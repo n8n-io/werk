@@ -1,6 +1,6 @@
 import type {ThreadData} from '../../stores/workspace/types';
 import type {JournalEntry} from '../../threads/thread-recovery';
-import {foldThread, type LogEntry, seedEntries} from '../runs/log-entry';
+import {foldForSave, type LogEntry, seedEntries} from '../runs/log-entry';
 import {
   canWithdraw,
   isLive,
@@ -309,7 +309,7 @@ export class PgThreadRuns implements ThreadRuns {
       this.entries(id),
     ]);
 
-    return this.saved.prepare(id, foldThread(saved, [...entries, ...more]));
+    return this.saved.prepare(id, foldForSave(saved, [...entries, ...more]));
   }
 
   /** Starts the thread's log, or takes in what an app from before logs left in it since. */

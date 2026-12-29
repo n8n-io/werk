@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
+import type {CoreEvent} from '@n8n-werk/protocol';
+
+import {
+  emptyTranscript,
+  reduce,
+} from '../src/renderer/src/features/transcript/transcript-reducer.ts';
 import {
   applyFinishRestore,
   applyResizeEvent,
@@ -9,10 +15,101 @@ import {
   applyUserUnfollow,
   AWAY_THRESHOLD,
   createScrollMachine,
+  didPrepend,
   FOLLOW_SLACK,
+  type PrependSnapshot,
   resetScrollMachine,
   syncScrollMachine,
 } from '../src/renderer/src/features/transcript/use-transcript-scroll.ts';
+
+let seq = 0;
+const ev = (e: object) => ({sessionId: 't1', seq: seq++, ...e}) as CoreEvent;
+
+test('didPrepend returns false when pending is null or for another thread', () => {
+  const snap: PrependSnapshot = {
+    threadId: 't1',
+    prevCount: 2,
+    prevItemCount: 4,
+    prevFirstItemId: 'item-1',
+  };
+
+  assert.equal(didPrepend(null, 't1', 6, 'item-0'), false);
+  assert.equal(didPrepend(snap, 't2', 6, 'item-0'), false);
+});
+
+test('didPrepend detects earlier events prepended into the same leading turn', () => {
+  const tail = reduce(emptyTranscript, {
+    type: 'load',
+    events: [
+      ev({type: 'tool.started', callId: 'c2', tool: 'read_file', input: {}}),
+      ev({type: 'tool.finished', callId: 'c2', output: 'ok'}),
+      ev({type: 'assistant.message', text: 'done'}),
+    ],
+  });
+
+  const snap: PrependSnapshot = {
+    threadId: 't1',
+    prevCount: 1,
+    prevItemCount: tail.items.length,
+    prevFirstItemId: tail.items[0]?.id,
+  };
+
+  const combined = reduce(tail, {
+    type: 'prepend',
+    events: [
+      ev({type: 'turn.started', text: 'huge turn'}),
+      ev({type: 'tool.started', callId: 'c1', tool: 'read_file', input: {}}),
+      ev({type: 'tool.finished', callId: 'c1', output: 'ok'}),
+    ],
+  });
+
+  assert.equal(
+    didPrepend(snap, 't1', combined.items.length, combined.items[0]?.id),
+    true,
+  );
+});
+
+test('didPrepend ignores items appended at the end while an earlier-page fetch is in flight', () => {
+  const tail = reduce(emptyTranscript, {
+    type: 'load',
+    events: [
+      ev({type: 'turn.started', text: 'first'}),
+      ev({type: 'assistant.message', text: 'reply 1'}),
+    ],
+  });
+
+  const snap: PrependSnapshot = {
+    threadId: 't1',
+    prevCount: 1,
+    prevItemCount: tail.items.length,
+    prevFirstItemId: tail.items[0]?.id,
+  };
+
+  const appended = reduce(tail, {
+    type: 'events',
+    events: [
+      ev({type: 'turn.started', text: 'second'}),
+      ev({type: 'assistant.message', text: 'reply 2'}),
+    ],
+  });
+
+  assert.equal(
+    didPrepend(snap, 't1', appended.items.length, appended.items[0]?.id),
+    false,
+  );
+});
+
+test('didPrepend handles empty pages and initially empty transcripts', () => {
+  const emptySnap: PrependSnapshot = {
+    threadId: 't1',
+    prevCount: 0,
+    prevItemCount: 0,
+    prevFirstItemId: undefined,
+  };
+
+  assert.equal(didPrepend(emptySnap, 't1', 0, undefined), false);
+  assert.equal(didPrepend(emptySnap, 't1', 2, 'item-1'), true);
+});
 
 test('growing clientHeight clamps scrollTop down without unfollowing', () => {
   const m = createScrollMachine();
@@ -22,7 +119,6 @@ test('growing clientHeight clamps scrollTop down without unfollowing', () => {
     clientHeight: 800,
   });
 
-  // Bottom dock (e.g. job bars / files changed) disappears: clientHeight grows by 140px, browser clamps scrollTop to 4060.
   const t = applyScrollEvent(m, {
     scrollTop: 4060,
     scrollHeight: 5000,
@@ -42,7 +138,6 @@ test('shrinking scrollHeight clamps scrollTop down without unfollowing', () => {
     clientHeight: 800,
   });
 
-  // A "Worked for…" fold collapses: scrollHeight drops by 1200px, browser clamps scrollTop to 3000.
   const t = applyScrollEvent(m, {
     scrollTop: 3000,
     scrollHeight: 3800,
@@ -73,6 +168,56 @@ test('HiDPI subpixel scrollTop jitter does not unfollow', () => {
   assert.equal(t.away, false);
 });
 
+test('explicit 1px upward trackpad wheel stays in reading until user scrolls down', () => {
+  const m = createScrollMachine();
+  syncScrollMachine(m, {
+    scrollTop: 4200,
+    scrollHeight: 5000,
+    clientHeight: 800,
+  });
+
+  // Wheel up transitions to reading with explicit upward intent.
+  const wheel = applyUserUnfollow(m, {
+    scrollTop: 4200,
+    scrollHeight: 5000,
+    clientHeight: 800,
+  });
+
+  assert.equal(m.mode, 'reading');
+  assert.equal(wheel.unfollowed, true);
+
+  // Follow-up 1px scroll event (within SCROLL_EPSILON and FOLLOW_SLACK) must NOT snap back to following.
+  const tinyUp = applyScrollEvent(m, {
+    scrollTop: 4199,
+    scrollHeight: 5000,
+    clientHeight: 800,
+  });
+
+  assert.equal(m.mode, 'reading');
+  assert.equal(tinyUp.reachedEnd, false);
+  assert.equal(tinyUp.shouldPin, false);
+
+  // Another 1px upward step while content streams below still stays in reading.
+  const secondUp = applyScrollEvent(m, {
+    scrollTop: 4198,
+    scrollHeight: 5020,
+    clientHeight: 800,
+  });
+
+  assert.equal(m.mode, 'reading');
+  assert.equal(secondUp.reachedEnd, false);
+
+  // Once the user actively scrolls downward into FOLLOW_SLACK, following resumes.
+  const scrollDown = applyScrollEvent(m, {
+    scrollTop: 4215,
+    scrollHeight: 5020,
+    clientHeight: 800,
+  });
+
+  assert.equal(m.mode, 'following');
+  assert.equal(scrollDown.reachedEnd, true);
+});
+
 test('genuine upward scroll unfollows even for small movements near the bottom', () => {
   const m = createScrollMachine();
   syncScrollMachine(m, {
@@ -81,7 +226,6 @@ test('genuine upward scroll unfollows even for small movements near the bottom',
     clientHeight: 800,
   });
 
-  // User drags scrollbar up 10px (within FOLLOW_SLACK, but genuine upward delta with no clamp).
   const t1 = applyScrollEvent(m, {
     scrollTop: 4190,
     scrollHeight: 5000,
@@ -92,7 +236,6 @@ test('genuine upward scroll unfollows even for small movements near the bottom',
   assert.equal(t1.unfollowed, true);
   assert.equal(t1.away, false);
 
-  // User continues scrolling further up past AWAY_THRESHOLD.
   const t2 = applyScrollEvent(m, {
     scrollTop: 4200 - AWAY_THRESHOLD - 40,
     scrollHeight: 5000,
@@ -103,7 +246,6 @@ test('genuine upward scroll unfollows even for small movements near the bottom',
   assert.equal(t2.unfollowed, false);
   assert.equal(t2.away, true);
 
-  // User scrolls back down into FOLLOW_SLACK: resumes following.
   const t3 = applyScrollEvent(m, {
     scrollTop: 5000 - 800 - FOLLOW_SLACK,
     scrollHeight: 5000,
@@ -123,7 +265,6 @@ test('scroller resize from async bottom bars stays pinned in following mode', ()
     clientHeight: 800,
   });
 
-  // Job bars and "2 files changed" mount below the scroller: clientHeight shrinks by 120px.
   const t = applyResizeEvent(m, 'scroller', {
     scrollTop: 4200,
     scrollHeight: 5000,
@@ -144,7 +285,6 @@ test('expanding a fold transitions cleanly to reading instead of snapping to bot
     clientHeight: 800,
   });
 
-  // User clicks a "Worked for…" summary to expand it; content grows by 600px below viewport.
   m.pendingFoldExpand = true;
   const t = applyResizeEvent(m, 'content', {
     scrollTop: 4200,
@@ -158,7 +298,6 @@ test('expanding a fold transitions cleanly to reading instead of snapping to bot
   assert.equal(t.unfollowed, true);
   assert.equal(t.away, true);
 
-  // Subsequent streamed tokens do not snap the reader back to the bottom.
   const t2 = applyResizeEvent(m, 'content', {
     scrollTop: 4200,
     scrollHeight: 5800,
@@ -178,7 +317,6 @@ test('jumping mode settles cleanly on scrollend and cancels on user unfollow', (
     clientHeight: 800,
   });
 
-  // Mid-jump scroll event does not cancel or snap.
   const mid = applyScrollEvent(m, {
     scrollTop: 2500,
     scrollHeight: 5200,
@@ -189,7 +327,6 @@ test('jumping mode settles cleanly on scrollend and cancels on user unfollow', (
   assert.equal(mid.shouldPin, false);
   assert.equal(mid.away, false);
 
-  // Smooth scroll completes: transitions to following and pins to latest height.
   const end = applyScrollEnd(m, {
     scrollTop: 4200,
     scrollHeight: 5400,
@@ -201,7 +338,6 @@ test('jumping mode settles cleanly on scrollend and cancels on user unfollow', (
   assert.equal(end.shouldPin, true);
   assert.equal(end.away, false);
 
-  // User interrupts an active jump with wheel/pointer: transitions immediately to reading.
   m.mode = 'jumping';
   const interrupted = applyUserUnfollow(m, {
     scrollTop: 2000,
@@ -228,7 +364,6 @@ test('restoring mode ignores interim scroll/resize and resumes following when re
   assert.equal(during.unfollowed, false);
   assert.equal(during.shouldPin, false);
 
-  // Restoring a turn that is already within FOLLOW_SLACK of the bottom resumes following.
   const nearEnd = applyFinishRestore(m, {
     scrollTop: 4190,
     scrollHeight: 5000,
@@ -239,7 +374,6 @@ test('restoring mode ignores interim scroll/resize and resumes following when re
   assert.equal(m.mode, 'following');
   assert.equal(nearEnd.away, false);
 
-  // Restoring a turn well above the bottom enters reading and shows away pill.
   m.mode = 'restoring';
   const farUp = applyFinishRestore(m, {
     scrollTop: 1200,
@@ -262,7 +396,6 @@ test('resetScrollMachine prevents the first scroll event after a thread switch f
 
   resetScrollMachine(m);
 
-  // New thread is much shorter than the previous thread.
   const t = applyScrollEvent(m, {
     scrollTop: 400,
     scrollHeight: 1200,

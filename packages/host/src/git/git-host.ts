@@ -120,9 +120,13 @@ export interface GitHost {
   /** A path for a scratch file that nothing else uses, scoped to `forDir` when given. */
   tempPath(forDir?: string): string;
   writeFile(abs: string, data: string): Promise<void>;
-  /** Copies a file byte for byte, making the folders it goes in; one already at `to` is left alone. */
+  /** Copies a file (using copy-on-write cloning where supported), making the folders it goes in; one already at `to` is left alone. */
   copyFile(from: string, to: string): Promise<void>;
+  /** Renames a file or folder on the same filesystem, making parent folders if needed. */
+  rename?(from: string, to: string): Promise<void>;
   remove(abs: string): Promise<void>;
+  /** Removes a file or folder asynchronously without blocking the event loop. */
+  removeAsync?(abs: string): Promise<void>;
 }
 
 /**
@@ -290,15 +294,52 @@ export const localGit: GitHost = {
     mkdirSync(dirname(to), {recursive: true});
 
     try {
-      copyFileSync(from, to, constants.COPYFILE_EXCL);
+      // Request copy-on-write cloning (APFS/btrfs/XFS); libuv falls back automatically on most filesystems,
+      // and we also fall back explicitly for kernels/FUSE mounts that return ENOTSUP/EXDEV/EINVAL.
+      copyFileSync(
+        from,
+        to,
+        constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE,
+      );
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === 'EEXIST') return;
+
+      if (
+        code === 'ENOTSUP' ||
+        code === 'EOPNOTSUPP' ||
+        code === 'EXDEV' ||
+        code === 'EINVAL' ||
+        code === 'ENOSYS'
+      ) {
+        try {
+          copyFileSync(from, to, constants.COPYFILE_EXCL);
+        } catch (fallbackErr) {
+          if ((fallbackErr as NodeJS.ErrnoException).code !== 'EEXIST')
+            throw fallbackErr;
+        }
+
+        return;
+      }
+
+      throw err;
     }
+  },
+  async rename(from, to) {
+    const wsl = wslHostFor(from) ?? wslHostFor(to);
+    if (wsl?.rename) return wsl.rename(from, to);
+    mkdirSync(dirname(to), {recursive: true});
+    await osPlatform.rename(from, to);
   },
   async remove(abs) {
     const wsl = wslHostFor(abs);
     if (wsl) return wsl.remove(abs);
     osPlatform.rmSync(abs, {recursive: true, force: true});
+  },
+  async removeAsync(abs) {
+    const wsl = wslHostFor(abs);
+    if (wsl) return wsl.remove(abs);
+    await osPlatform.rm(abs, {recursive: true, force: true});
   },
 };
 

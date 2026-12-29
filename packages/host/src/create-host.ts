@@ -1,3 +1,5 @@
+import {join} from 'node:path';
+
 import {BIFROST_PROVIDER_ID, isLocalProvider} from '@n8n-werk/core';
 import {HostError} from '@n8n-werk/protocol/host-api/errors';
 
@@ -56,7 +58,9 @@ import {ArchivePurger} from './threads/archive-purge';
 import {continueAfterOlderApp} from './threads/older-restart';
 import {ProcessSocket} from './threads/process-socket';
 import {reviewHandlers} from './threads/review';
+import {sweepStalePools} from './worktrees/worktree-pool';
 import {worktreeService} from './worktrees/worktree-service';
+import {drainPendingTrash, sweepStaleTrash} from './worktrees/worktrees';
 
 function hostHandlers(ctx: AppContext) {
   const worktrees = worktreeService(ctx);
@@ -304,6 +308,13 @@ export async function createHost({
   const processSocket = env.cloudOnly
     ? undefined
     : await ProcessSocket.open(env.dataDir);
+
+  // Best-effort background cleanup of leftover worktree trash/pool folders from prior crashes.
+  if (!env.cloudOnly) {
+    const wtRoot = join(env.dataDir, 'worktrees');
+    void sweepStaleTrash(wtRoot);
+    void sweepStalePools(wtRoot);
+  }
 
   const context = await AppContext.open(
     settings,
@@ -555,6 +566,8 @@ export async function createHost({
             context.cloud.stopAll(),
             context.mcp.close(),
             context.memoryWatch.stop(),
+            context.worktreePool.dispose(),
+            drainPendingTrash(2_000),
           ]),
           snapshotMs,
         );

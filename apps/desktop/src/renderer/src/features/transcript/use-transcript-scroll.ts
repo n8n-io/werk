@@ -19,6 +19,35 @@ export interface Place {
   turn: number;
   key?: string;
   offset: number;
+  /** Visible item inside the turn (e.g. an activity row in an expanded Worked block) for sub-turn anchoring. */
+  itemKey?: string;
+  itemOffset?: number;
+}
+
+/** Snapshot taken before fetching an earlier page of events from the host, so layout can compensate scrollTop. */
+export interface PrependSnapshot {
+  threadId: string | null;
+  prevCount: number;
+  prevItemCount: number;
+  prevFirstItemId: string | undefined;
+}
+
+/**
+ * Whether earlier items were prepended at the front of the transcript since `pending` was captured.
+ * Checks the leading item id rather than segment count alone, so prepending into a split leading turn
+ * still compensates scrollTop, while new items appended at the end mid-fetch do not consume it early.
+ */
+export function didPrepend(
+  pending: PrependSnapshot | null,
+  threadId: string | null,
+  itemCount: number,
+  firstItemId: string | undefined,
+): boolean {
+  if (!pending || pending.threadId !== threadId) return false;
+
+  return (
+    itemCount > pending.prevItemCount && firstItemId !== pending.prevFirstItemId
+  );
 }
 
 /** Where each thread was left, for this session; threads left at the end aren't here and open at the end. */
@@ -46,6 +75,8 @@ export interface ScrollMachine {
   lastClientHeight: number;
   /** Set when the user clicks an expandable control inside the transcript; consumed if content grows away from bottom. */
   pendingFoldExpand: boolean;
+  /** Set on an explicit upward gesture (wheel/key/touch) so 1px trackpad steps near the bottom never snap back until the user scrolls downward. */
+  userScrolledUp: boolean;
 }
 
 export interface ScrollTransition {
@@ -74,6 +105,7 @@ export function createScrollMachine(): ScrollMachine {
     lastHeight: 0,
     lastClientHeight: Infinity,
     pendingFoldExpand: false,
+    userScrolledUp: false,
   };
 }
 
@@ -83,6 +115,7 @@ export function resetScrollMachine(state: ScrollMachine): void {
   state.lastHeight = 0;
   state.lastClientHeight = Infinity;
   state.pendingFoldExpand = false;
+  state.userScrolledUp = false;
 }
 
 export function syncScrollMachine(
@@ -118,6 +151,7 @@ export function applyScrollEvent(
   m: ScrollMetrics,
 ): ScrollTransition {
   const up = isUpwardScroll(state, m);
+  const down = m.scrollTop > state.lastTop;
   const dist = distanceFromEnd(m);
 
   state.lastTop = m.scrollTop;
@@ -142,7 +176,19 @@ export function applyScrollEvent(
     if (dist <= SCROLL_EPSILON) {
       state.mode = 'following';
       state.pendingFoldExpand = false;
+      state.userScrolledUp = false;
       reachedEnd = true;
+    }
+  } else if (state.userScrolledUp) {
+    if (down) {
+      state.userScrolledUp = false;
+
+      if (dist <= FOLLOW_SLACK) {
+        const wasFollowing = state.mode === 'following';
+        state.mode = 'following';
+        state.pendingFoldExpand = false;
+        reachedEnd = !wasFollowing;
+      }
     }
   } else if (dist <= FOLLOW_SLACK) {
     const wasFollowing = state.mode === 'following';
@@ -173,6 +219,7 @@ export function applyUserUnfollow(
 ): ScrollTransition {
   const wasFollowing = state.mode === 'following' || state.mode === 'jumping';
   state.pendingFoldExpand = false;
+  state.userScrolledUp = true;
 
   if (state.mode !== 'reading') {
     state.mode = 'reading';
@@ -238,6 +285,7 @@ export function applyScrollEnd(
 
   state.mode = 'following';
   state.pendingFoldExpand = false;
+  state.userScrolledUp = false;
 
   return {
     unfollowed: false,
@@ -252,6 +300,7 @@ export function applyFinishRestore(
   m: ScrollMetrics,
 ): {mode: 'following' | 'reading'; away: boolean} {
   state.pendingFoldExpand = false;
+  state.userScrolledUp = false;
   const dist = distanceFromEnd(m);
 
   if (dist <= FOLLOW_SLACK) {
@@ -287,7 +336,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 function isUpwardScrollKey(e: KeyboardEvent): boolean {
-  if (e.metaKey || e.ctrlKey || e.altKey) return false;
+  if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return false;
   if (isEditableTarget(e.target)) return false;
 
   return (
@@ -314,21 +363,44 @@ function isExpandControl(target: EventTarget | null): boolean {
   return expandable?.getAttribute('aria-expanded') === 'false';
 }
 
+export function turnElByKey(
+  endEl: HTMLElement | null,
+  key: string | undefined,
+): HTMLElement | null {
+  const parent = endEl?.parentElement;
+  if (!parent || !key) return null;
+
+  return (
+    parent.querySelector<HTMLElement>(
+      `:scope > [data-turn-key="${CSS.escape(key)}"]`,
+    ) ?? null
+  );
+}
+
+export function scrollItemEl(
+  endEl: HTMLElement | null,
+  itemKey: string | undefined,
+): HTMLElement | null {
+  const parent = endEl?.parentElement;
+  if (!parent || !itemKey) return null;
+
+  return (
+    parent.querySelector<HTMLElement>(
+      `[data-scroll-item="${CSS.escape(itemKey)}"]`,
+    ) ?? null
+  );
+}
+
 export function turnEl(
   endEl: HTMLElement | null,
   turn: number,
   key?: string,
 ): HTMLElement | null {
+  const byKey = turnElByKey(endEl, key);
+  if (byKey) return byKey;
+
   const parent = endEl?.parentElement;
   if (!parent) return null;
-
-  if (key) {
-    const byKey = parent.querySelector<HTMLElement>(
-      `:scope > [data-turn-key="${CSS.escape(key)}"]`,
-    );
-
-    if (byKey) return byKey;
-  }
 
   return (
     parent.querySelector<HTMLElement>(`:scope > [data-turn="${turn}"]`) ?? null
@@ -341,25 +413,53 @@ export function viewTop(scroller: Element): number {
     : scroller.getBoundingClientRect().top;
 }
 
+function firstVisibleScrollItem(
+  row: HTMLElement,
+  top: number,
+): {itemKey: string; itemOffset: number} | null {
+  const items = Array.from(
+    row.querySelectorAll<HTMLElement>('[data-scroll-item]'),
+  );
+
+  let match: {el: HTMLElement; top: number} | null = null;
+
+  for (const item of items) {
+    const box = item.getBoundingClientRect();
+    if (box.height <= 0 || box.bottom <= top) continue;
+
+    // Prefer an innermost visible item (e.g. a tool row inside an activity group) over its wrapper,
+    // since an outer activity group's id comes from its first tool and changes when earlier tools prepend.
+    if (match && !match.el.contains(item)) break;
+    match = {el: item, top: box.top};
+  }
+
+  return match?.el.dataset.scrollItem
+    ? {itemKey: match.el.dataset.scrollItem, itemOffset: match.top - top}
+    : null;
+}
+
 export function firstVisibleTurn(
   endEl: HTMLElement | null,
   scroller: Element,
 ): Place | null {
   const top = viewTop(scroller);
-  const rows = endEl?.parentElement?.querySelectorAll<HTMLElement>(
-    ':scope > [data-turn]',
+  const rows = Array.from(
+    endEl?.parentElement?.querySelectorAll<HTMLElement>(
+      ':scope > [data-turn]',
+    ) ?? [],
   );
 
-  if (!rows) return null;
-
-  for (const row of Array.from(rows)) {
+  for (const row of rows) {
     const box = row.getBoundingClientRect();
     if (box.bottom <= top) continue;
+
+    const item = firstVisibleScrollItem(row, top);
 
     return {
       turn: Number(row.dataset.turn),
       key: row.dataset.turnKey,
       offset: box.top - top,
+      ...item,
     };
   }
 
@@ -615,6 +715,7 @@ export function useFollowEnd(
     (scroller: Element) => {
       const h = scroller.scrollHeight;
       scroller.scrollTop = h;
+
       const nextAway = syncScrollMachine(
         machine.current,
         readMetrics(scroller, h),
@@ -637,6 +738,7 @@ export function useFollowEnd(
     hold: () => {
       machine.current.mode = 'reading';
       machine.current.pendingFoldExpand = false;
+      machine.current.userScrolledUp = false;
       const scroller = scrollerRef.current;
 
       if (scroller) {
@@ -648,6 +750,7 @@ export function useFollowEnd(
     beginRestore: () => {
       machine.current.mode = 'restoring';
       machine.current.pendingFoldExpand = false;
+      machine.current.userScrolledUp = false;
       setAwayIfChanged(false);
     },
     finishRestore: () => {
@@ -671,6 +774,7 @@ export function useFollowEnd(
     resume: () => {
       machine.current.mode = 'following';
       machine.current.pendingFoldExpand = false;
+      machine.current.userScrolledUp = false;
       const scroller = scrollerRef.current;
 
       if (scroller) {
@@ -687,6 +791,7 @@ export function useFollowEnd(
       const scroller = scrollerRef.current;
       if (!scroller) return;
       if (delta !== 0) scroller.scrollTop += delta;
+
       setAwayIfChanged(
         syncScrollMachine(machine.current, readMetrics(scroller)),
       );
@@ -703,6 +808,7 @@ export function useFollowEnd(
     sync: (knownHeight?: number) => {
       const scroller = scrollerRef.current;
       if (!scroller) return;
+
       const nextAway = syncScrollMachine(
         machine.current,
         readMetrics(scroller, knownHeight),
@@ -712,6 +818,7 @@ export function useFollowEnd(
     },
     jumpToEnd: () => {
       machine.current.pendingFoldExpand = false;
+      machine.current.userScrolledUp = false;
       setAwayIfChanged(false);
       jumpCb.current?.();
       const scroller = scrollerRef.current;
@@ -821,7 +928,15 @@ export function useFollowEnd(
       }
     };
 
-    const onKeyDown = (e: KeyboardEvent) => {
+    // Listen on `window` in bubble phase so React's delegated `onKeyDown` handlers (e.g. QuestionCard ArrowUp)
+    // run first and can call `e.preventDefault()` before we interpret the key as an upward transcript scroll.
+    const onWindowKeyDown = (e: KeyboardEvent) => {
+      const withinScroller =
+        target === window ||
+        (e.target instanceof Node && scroller.contains(e.target));
+
+      if (!withinScroller) return;
+
       if (isUpwardScrollKey(e)) {
         commit(applyUserUnfollow(machine.current, readMetrics(scroller)));
 
@@ -829,6 +944,7 @@ export function useFollowEnd(
       }
 
       if (
+        !e.defaultPrevented &&
         machine.current.mode === 'following' &&
         (e.key === 'Enter' || e.key === ' ') &&
         isExpandControl(e.target)
@@ -861,9 +977,9 @@ export function useFollowEnd(
       );
     });
 
-    target.addEventListener('scroll', onScroll, {passive: true});
-    target.addEventListener('scrollend', onScrollEnd, {passive: true});
     const passive = {passive: true} as const;
+    target.addEventListener('scroll', onScroll, passive);
+    target.addEventListener('scrollend', onScrollEnd, passive);
     target.addEventListener('wheel', onWheel as EventListener, passive);
     target.addEventListener(
       'touchstart',
@@ -879,7 +995,7 @@ export function useFollowEnd(
       passive,
     );
 
-    target.addEventListener('keydown', onKeyDown as EventListener, passive);
+    window.addEventListener('keydown', onWindowKeyDown, passive);
     content?.addEventListener('toggle', onToggle, true);
 
     scrollerResized.observe(scroller);
@@ -893,7 +1009,7 @@ export function useFollowEnd(
       target.removeEventListener('touchmove', onTouchMove as EventListener);
       target.removeEventListener('touchend', onTouchEnd);
       target.removeEventListener('pointerdown', onPointerDown as EventListener);
-      target.removeEventListener('keydown', onKeyDown as EventListener);
+      window.removeEventListener('keydown', onWindowKeyDown);
       content?.removeEventListener('toggle', onToggle, true);
       scrollerResized.disconnect();
       contentResized.disconnect();

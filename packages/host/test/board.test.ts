@@ -204,6 +204,7 @@ function makeFakeContext(opts?: {
     gitLocks: {
       exclusive: async (_key: string, _ids: unknown, fn: () => Promise<any>) =>
         fn(),
+      acquire: async (_keys: readonly string[], fn: () => Promise<any>) => fn(),
     },
     env: {worktreesDir: '/tmp'},
     bots: {

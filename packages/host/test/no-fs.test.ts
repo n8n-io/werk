@@ -94,6 +94,10 @@ const ALLOWED: Record<string, string> = {
   'cloud/cloud.ts': "the project's secret files, sent to its cloud machine",
   'cloud/cloud-move.ts': 'worktrees',
   'handlers/cloud-handlers.ts': 'worktrees',
+  'worktrees/worktrees.ts':
+    'worktrees: cleans up empty parent folders and sweeps local .trash directories on startup',
+  'worktrees/worktree-pool.ts':
+    'worktrees: manages local pre-warmed detached worktree slots and startup pool cleanup',
 
   // This computer only
   'boot.ts':
