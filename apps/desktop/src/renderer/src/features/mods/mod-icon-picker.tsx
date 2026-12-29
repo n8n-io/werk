@@ -130,7 +130,7 @@ export function ModIconPicker({
             aria-label={`Change icon for ${modName}`}
             className={
               compact
-                ? 'flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-ink hover:bg-surface-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring data-popup-open:bg-surface-raised data-popup-open:text-ink'
+                ? 'flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-ink hover:bg-floor-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring data-popup-open:bg-selected data-popup-open:text-ink'
                 : 'flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-[10px] border border-hairline-soft bg-surface text-ink shadow-(--shadow-sm) transition-transform duration-(--duration-fast) ease-(--ease-out) hover:scale-[1.04] focus-visible:outline-2 focus-visible:outline-focus-ring data-popup-open:border-hairline'
             }
           />

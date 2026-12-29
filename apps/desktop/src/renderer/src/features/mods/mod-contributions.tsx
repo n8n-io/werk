@@ -7,6 +7,7 @@ import {EyeIcon, EyeOffIcon, PencilIcon, RotateCcwIcon} from 'lucide-react';
 import {createElement, type ReactElement, useState} from 'react';
 
 import {Button} from '@/components/ui/button';
+import {shortcutHint} from '@/lib/shortcuts';
 
 import {ModIconPicker} from './mod-icon-picker';
 import {ModSlotLabelDialog} from './mod-slot-label';
@@ -68,7 +69,7 @@ function rowsFor(modId: string, ui: ModUiSnapshot): Row[] {
       rows.push({
         key: `cmd:${c.id}`,
         label: c.title,
-        place: 'Command in ⌘K',
+        place: `Command in ${shortcutHint('palette') ?? 'the command palette'}`,
         icon: c.icon,
       });
   }
@@ -137,6 +138,17 @@ function rowsFor(modId: string, ui: ModUiSnapshot): Row[] {
   return rows;
 }
 
+/** One thing a mod can do behind the scenes, in words, with the specifics under it (which tools, events or apps). */
+export interface ModAccessLine {
+  label: string;
+  details?: readonly {
+    key: string;
+    text: string;
+    /** For mod authors: the ID or namespace behind the words, shown on hover. */
+    hint?: string;
+  }[];
+}
+
 /**
  * What a mod does: what it has put into n8n Werk, each with where it shows and what the user can change, then the
  * access it has behind the scenes. Before it's on, the access leads, since that's what to check before turning it on.
@@ -152,7 +164,7 @@ export function ModContributions({
   /** It may add pages, panels, pills and the like, which only show once it's on. */
   canAdd: boolean;
   /** What else it can do, in words. */
-  access: readonly string[];
+  access: readonly ModAccessLine[];
 }): ReactElement {
   const {snapshot} = useModUiContext();
   const [editing, setEditing] = useState<ModSlotLabel | null>(null);
@@ -161,9 +173,7 @@ export function ModContributions({
   const accessList = access.length > 0 && (
     <ul className="flex flex-col gap-1.5">
       {access.map(line => (
-        <li key={line} className="type-caption text-muted-ink">
-          {line}
-        </li>
+        <AccessItem key={line.label} line={line} />
       ))}
     </ul>
   );
@@ -204,9 +214,7 @@ export function ModContributions({
               </li>
             )}
             {access.map(line => (
-              <li key={line} className="type-caption text-muted-ink">
-                {line}
-              </li>
+              <AccessItem key={line.label} line={line} />
             ))}
             {!canAdd && access.length === 0 && (
               <li className="type-caption text-muted-ink">
@@ -220,6 +228,28 @@ export function ModContributions({
         <ModSlotLabelDialog slot={editing} onClose={() => setEditing(null)} />
       )}
     </div>
+  );
+}
+
+/** One line of access, with its specifics indented under it. */
+function AccessItem({line}: {line: ModAccessLine}): ReactElement {
+  return (
+    <li className="type-caption text-muted-ink">
+      {line.label}
+      {line.details && line.details.length > 0 && (
+        <ul className="mt-1 flex flex-col gap-1 border-l border-hairline-soft pl-2.5">
+          {line.details.map(detail => (
+            <li
+              key={detail.key}
+              title={detail.hint}
+              className="break-words text-muted-soft"
+            >
+              {detail.text}
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
   );
 }
 
@@ -238,7 +268,7 @@ function ContributionRow({
   const hidden = Boolean(pill?.hidden);
 
   return (
-    <li className="group/row -mx-1.5 flex min-w-0 items-center gap-2.5 rounded-(--radius-control) px-1.5 py-1 hover:bg-surface">
+    <li className="group/row -mx-1.5 flex min-w-0 items-center gap-2.5 rounded-(--radius-control) px-1.5 py-1 hover:bg-floor-hover">
       {pill ? (
         <ModIconPicker
           compact
