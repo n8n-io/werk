@@ -886,6 +886,37 @@ test('checks run again after a review only when the agent changed something', as
   assert.equal(rig.checked.length, 3);
 });
 
+test('later steps know what passed on these files, and stop counting it once they change', async t => {
+  const ctx = await open(t);
+  const {rig, write, git, view} = ctx;
+  checkBuild(ctx);
+  const auditor = rig.addReviewer('Proof Auditor', 'proof');
+  const id = await rig.card();
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  write('export.ts', 'fixed\n');
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  await until(() => rig.board(id).stageId === 'proof', 'the move');
+  git('add', '.');
+  git('commit', '-qm', 'Fix it');
+  await rig.finish(id);
+  await until(() => rig.isRunning(auditor.threadId), 'the review');
+  assert.match(
+    rig.turnsOf(auditor.threadId)[0]!.text,
+    /already ran `pnpm test` on the files as they are now/,
+  );
+
+  await rig.review(auditor, id);
+  await rig.tool(id, {action: 'move'});
+  await present(rig, id);
+  assert.deepEqual((await view(id)).evidence!.checks, ['pnpm test']);
+
+  write('export.ts', 'changed again\n');
+  await assert.rejects(() => rig.decide(id, MOVE_ON), /changed since/);
+  assert.equal((await view(id)).evidence!.checks, undefined);
+});
+
 test('what a check writes itself does not make it run forever, or count as a later change', async t => {
   const ctx = await open(t);
   const {rig, write, view} = ctx;

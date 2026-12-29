@@ -234,13 +234,18 @@ test(
       );
 
     git('init', '-q');
-    git('commit', '-q', '--allow-empty', '-m', 'the start');
+    writeFileSync(path.join(repo, 'old.txt'), 'old');
+    git('add', '.');
+    git('commit', '-q', '-m', 'the start');
     const task = path.join(tempDir('loop-wt-'), 'task');
     git('worktree', 'add', '-q', task);
     writeFileSync(path.join(task, 'a.txt'), 'a');
+    // The one looking works in a checkout of the same repository.
+    const own = path.join(tempDir('loop-wt-'), 'own');
+    git('worktree', 'add', '-q', own);
 
     const sandbox = new LocalSandbox({
-      root: tempDir('loop-in-'),
+      root: own,
       isolation: process.platform === 'darwin' ? 'seatbelt' : 'bubblewrap',
     });
 
@@ -252,12 +257,28 @@ test(
     assert.equal(log.exitCode, 0, log.output);
     assert.equal(log.output, 'the start\na');
 
-    for (const command of ['echo b > a.txt', 'touch new.txt', 'rm a.txt']) {
+    for (const command of [
+      'echo b > a.txt',
+      'touch new.txt',
+      'rm a.txt',
+      // Leaves the files alone and changes what git thinks of them.
+      'git rm -q --cached old.txt',
+    ]) {
       const res = await sandbox.exec(command, {cwd: task});
       assert.notEqual(res.exitCode, 0, command);
     }
 
     assert.equal(readFileSync(path.join(task, 'a.txt'), 'utf8'), 'a');
     assert.equal(existsSync(path.join(task, 'new.txt')), false);
+    const status = await sandbox.exec('git status --short', {cwd: task});
+    assert.equal(status.output.trim(), '?? a.txt');
+
+    // Bubblewrap keeps git's own folder read-only for every worktree.
+    if (process.platform !== 'darwin') return;
+    const commit = await sandbox.exec(
+      'echo mine > mine.txt && git add . && git -c user.name=t -c user.email=t@t commit -qm mine',
+    );
+
+    assert.equal(commit.exitCode, 0, commit.output);
   },
 );

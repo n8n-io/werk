@@ -347,12 +347,12 @@ export const reviewAsk = (
       : []),
     ...(folders.length
       ? [
-          `Its files are in ${folders.map(f => `"${f}"`).join(' and ')}. You can read them and run commands that read there without asking. You can't change anything there: say what has to change instead.`,
+          `Its files are in ${folders.map(f => `"${f}"`).join(' and ')}. You can read them and run commands that read there without asking. You can't change anything there: say what has to change instead. Keep files of your own, such as a copy to try something on, in your own folder.`,
         ]
       : []),
     ...(checks.length
       ? [
-          `n8n Werk already ran ${checks.map(c => `\`${c}\``).join(' and ')} on it, and ${checks.length === 1 ? 'it' : 'all of them'} passed, so you don't have to.`,
+          `n8n Werk already ran ${checks.map(c => `\`${c}\``).join(' and ')} on the files as they are now, and ${checks.length === 1 ? 'it' : 'all of them'} passed, so you don't have to.`,
         ]
       : []),
     ...(notes.length

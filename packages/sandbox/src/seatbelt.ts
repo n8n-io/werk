@@ -138,6 +138,14 @@ function seatbeltProfile(
   const quote = (s: string) =>
     `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 
+  // What git keeps for a checkout elsewhere is as much a part of it as its files. A repository this sandbox works in as
+  // well stays writable, apart from the other checkout's own corner of it.
+  const own = new Set(mounts.flatMap(m => externalGitDirs(m.path)));
+  const closed = readable.flatMap(dir => [
+    dir,
+    ...externalGitDirs(dir).filter(d => !own.has(d)),
+  ]);
+
   const subpaths = (paths: Iterable<string>) =>
     [...paths].map(p => `(subpath ${quote(p)})`).join(' ');
 
@@ -147,7 +155,7 @@ function seatbeltProfile(
     '(deny file-write*)',
     `(allow file-write* ${subpaths(writable)})`,
     // Also when it's in one of the folders above, such as a checkout in the temp folder.
-    ...(readable.length ? [`(deny file-write* ${subpaths(readable)})`] : []),
+    ...(closed.length ? [`(deny file-write* ${subpaths(closed)})`] : []),
     '(allow file-write* (regex #"^/dev/"))',
     ...networkRules(network),
   ].join('\n');

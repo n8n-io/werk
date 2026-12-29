@@ -1875,7 +1875,11 @@ test('reviewers look at work that passed its checks, and are told which', async 
   rig.check = passing;
   await rig.finish(id);
   const {text} = rig.turnsOf(bot.threadId)[0]!;
-  assert.match(text, /already ran `test` on it, and it passed/);
+  assert.match(
+    text,
+    /already ran `test` on the files as they are now, and it passed/,
+  );
+
   assert.match(text, /Its files are in "\/work\/task-1"/);
 });
 

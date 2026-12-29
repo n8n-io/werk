@@ -68,6 +68,7 @@ import {
   presentEvidence,
   nudge,
   notesOf,
+  passedOn,
   refreshReview,
   remind,
   reportOutcome,
@@ -518,12 +519,13 @@ export class Flows {
   private async refreeze(
     record: FlowRecord,
   ): Promise<FlowEvidence | undefined> {
-    const {item, evidence, decisions} = record;
+    const {item, attempts, evidence, decisions} = record;
     const seen = this.evidenceAsked(record);
     const lastDecided = decisions.findLast(d => d.evidenceId)?.evidenceId;
     const now = await captureEvidence(
       this.ctx,
       item,
+      attempts,
       seen ?? evidence.find(e => e.id === lastDecided),
     );
 
@@ -1774,17 +1776,19 @@ export class Flows {
     if (action.kind === 'request-review') {
       // The event tells the bots what the thread said last, which has to be loaded after a restart.
       await ctx.threads.events(threadId);
+      const record = this.need(item.id);
+      const checks = [...record.attempts, attempt].some(a => a.checks)
+        ? passedOn(await filesNow(ctx, threadId), [...record.attempts, attempt])
+        : [];
+
       ctx.loopEvents.boardStageFinished(threadId, {
         attemptId: attempt.id,
         botIds: action.botIds ?? [],
         ask: reviewAsk(threadId, {
           again: Boolean(action.again),
           folders: this.foldersOf(item),
-          checks:
-            attempt.checks?.state === 'passed'
-              ? attempt.checks.results.map(c => c.command)
-              : [],
-          notes: notesOf(this.need(item.id)),
+          checks,
+          notes: notesOf(record),
         }),
       });
 

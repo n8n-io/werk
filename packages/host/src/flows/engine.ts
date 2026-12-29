@@ -924,6 +924,20 @@ export function checksBroke(
   };
 }
 
+/** The commands that passed on these very files, in whichever step they ran. */
+export const passedOn = (
+  files: string,
+  attempts: readonly FlowAttempt[],
+): string[] => [
+  ...new Set(
+    attempts.flatMap(({checks}) =>
+      checks?.state === 'passed' && checks.files === files
+        ? checks.results.map(c => c.command)
+        : [],
+    ),
+  ),
+];
+
 /** Why a stage's checks hold a card up, once its agent had all its goes at them. */
 export function checksProblem({checks}: FlowAttempt): string | undefined {
   if (checks?.state !== 'failed' || checks.round < MAX_CHECK_ROUNDS)

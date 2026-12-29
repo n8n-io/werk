@@ -3,7 +3,11 @@ import {readdir, readFile, stat} from 'node:fs/promises';
 import {extname, join, relative} from 'node:path';
 
 import type {CoreEvent} from '@n8n-werk/protocol';
-import type {FlowEvidence, FlowItem} from '@n8n-werk/protocol/host-api/flows';
+import type {
+  FlowAttempt,
+  FlowEvidence,
+  FlowItem,
+} from '@n8n-werk/protocol/host-api/flows';
 import {runDigest} from '@n8n-werk/protocol/host-api/run-digest';
 
 import type {AppContext} from '../app-context';
@@ -12,6 +16,7 @@ import {defaultBranch} from '../git/git';
 import {type GitHost, tryGit} from '../git/git-host';
 import {pathspecs, SECRET_EXCLUDES} from '../git/snapshot';
 import {workingTree} from '../threads/turns';
+import {passedOn} from './engine';
 
 const MAX_FILES = 200;
 const MAX_PROOF = 100;
@@ -266,6 +271,8 @@ async function changedBetween(
 export async function captureEvidence(
   ctx: AppContext,
   item: FlowItem,
+  /** The card's attempts before the one under way. */
+  attempts: readonly FlowAttempt[],
   /** What the person looked at last, to say what's different now. */
   last: FlowEvidence | undefined,
 ): Promise<FlowEvidence> {
@@ -328,8 +335,9 @@ export async function captureEvidence(
             : `${r.name} did not finish its review.`,
       );
 
-  const {checks} = item.attempt;
-  if (checks && checks.files !== stateOf(found, repos.length, events))
+  const state = stateOf(found, repos.length, events);
+  const passed = passedOn(state, [...attempts, item.attempt]);
+  if (item.attempt.checks && item.attempt.checks.files !== state)
     missing.push('The files changed after the checks ran.');
 
   const now = {repos: found, proof};
@@ -355,9 +363,7 @@ export async function captureEvidence(
     files: files.slice(0, MAX_FILES),
     fileCount: files.length,
     ...(last && {changed: await changedBetween(repos, last, now)}),
-    ...(checks?.state === 'passed' && {
-      checks: checks.results.map(c => c.command),
-    }),
+    ...(passed.length && {checks: passed}),
     missing,
   };
 }
