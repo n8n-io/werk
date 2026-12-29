@@ -58,7 +58,7 @@ import {
   readMcpFile,
   type ResolvedServer,
 } from './config.ts';
-import {IconFinder} from './icons.ts';
+import {IconFinder, isPublicHttpsUrl} from './icons.ts';
 import {
   type BeforeCall,
   callToolRaw,
@@ -1635,7 +1635,7 @@ export class McpService {
       if (declared) return declared;
     }
 
-    if (activeConn?.websiteUrl) {
+    if (activeConn?.websiteUrl && isPublicHttpsUrl(activeConn.websiteUrl)) {
       const fromWebsite = this.icons?.get(activeConn.websiteUrl);
       if (fromWebsite) return fromWebsite;
     }

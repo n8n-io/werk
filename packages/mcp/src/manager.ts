@@ -32,7 +32,7 @@ import {type JSONSchema7, jsonSchema} from 'ai';
 
 import {signInClientFor} from './clients.ts';
 import {callWithGoogleApproval} from './google-approval.ts';
-import {pickServerIcons} from './icons.ts';
+import {isPublicHttpsUrl, pickServerIcons} from './icons.ts';
 import {
   OAuthProvider,
   singleFlightRefreshFetch,
@@ -514,7 +514,9 @@ export class McpManager {
 
       const iconUrls = pickServerIcons(info?.icons);
       conn.iconUrls = iconUrls.length > 0 ? iconUrls : undefined;
-      conn.websiteUrl = info?.websiteUrl?.trim() || undefined;
+      const websiteUrl = info?.websiteUrl?.trim();
+      conn.websiteUrl =
+        websiteUrl && isPublicHttpsUrl(websiteUrl) ? websiteUrl : undefined;
 
       conn.state = 'connected';
 
