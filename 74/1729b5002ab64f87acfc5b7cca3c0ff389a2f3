@@ -1,0 +1,42 @@
+.agents/skills/verify-werk/features/composer-and-transcript.md
+  h_8fb27e0cdf6d1e 76-91
+.agents/skills/verify-werk/scripts/mermaid.json
+  h_8fb27e0cdf6d1e 1-7
+apps/desktop/package.json
+  h_8fb27e0cdf6d1e 46
+apps/desktop/src/renderer/src/components/link-chips.ts
+  h_8fb27e0cdf6d1e 118
+apps/desktop/src/renderer/src/components/markdown.tsx
+  h_8fb27e0cdf6d1e 52,181-184
+apps/desktop/src/renderer/src/components/mermaid-block.tsx
+  h_8fb27e0cdf6d1e 1-222
+apps/desktop/src/renderer/src/components/mermaid-diagram.tsx
+  h_8fb27e0cdf6d1e 1-298
+apps/desktop/src/renderer/src/features/artifacts/doc-editor/doc-editor.css
+  h_8fb27e0cdf6d1e 123-134
+apps/desktop/src/renderer/src/features/artifacts/doc-editor/doc-editor.tsx
+  h_8fb27e0cdf6d1e 47,183,189
+apps/desktop/src/renderer/src/features/artifacts/doc-editor/mermaid-code-block.ts
+  h_8fb27e0cdf6d1e 1-47
+apps/desktop/src/renderer/src/features/artifacts/doc-editor/mermaid-view.tsx
+  h_8fb27e0cdf6d1e 1-64
+apps/desktop/src/renderer/src/features/comments/reply-copy.ts
+  h_8fb27e0cdf6d1e 73,78-79,189-190,197-200,270-299,307-372,381,387,391,396,426
+apps/desktop/src/renderer/src/lib/mermaid.ts
+  h_8fb27e0cdf6d1e 1-236
+apps/desktop/test/shortcuts-table.test.ts
+  h_8fb27e0cdf6d1e 31-32
+pnpm-lock.yaml
+  h_8fb27e0cdf6d1e 288-290
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "741729b5002ab64f87acfc5b7cca3c0ff389a2f3",
+  "prompts": {},
+  "humans": {
+    "h_8fb27e0cdf6d1e": {
+      "author": "Tomi Turtiainen <10324676+tomi@users.noreply.github.com>"
+    }
+  }
+}
