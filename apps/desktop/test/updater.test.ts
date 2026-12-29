@@ -415,7 +415,7 @@ test(
       {detached: boolean; stdio: string; env: NodeJS.ProcessEnv},
     ];
 
-    assert.equal(command, '/bin/sh');
+    assert.match(command, /^\/bin\/(ba)?sh$/);
     assert.equal(args.at(-1), image);
     assert.equal(args.at(-3), String(process.pid));
     assert.equal(options.detached, true);

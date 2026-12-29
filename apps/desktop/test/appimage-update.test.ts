@@ -69,7 +69,7 @@ test('relaunchAppImage spawns a detached shell and forwards optional launch argu
     {detached: boolean; stdio: string; env: NodeJS.ProcessEnv},
   ];
 
-  assert.equal(command, '/bin/sh');
+  assert.match(command, /^\/bin\/(ba)?sh$/);
   assert.equal(args[0], '-c');
   assert.equal(args[2], 'werk-relaunch');
   assert.equal(args[3], String(process.pid));

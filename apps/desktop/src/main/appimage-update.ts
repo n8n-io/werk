@@ -97,14 +97,20 @@ export function relaunchAppImage(
   image: string,
   args: readonly string[] = [],
 ): void {
+  // Prefer /bin/bash when present: bash supports multi-digit `exec N>&-` so every inherited FD >= 3 (including the
+  // AppImage FUSE keep-alive pipe and any non-CLOEXEC sockets) is closed. POSIX /bin/sh (dash) only accepts single-
+  // digit FD redirections and parses `exec 10>&-` as `exec "10"`, so fall back to closing [3-9] there.
+  const useBash = existsSync('/bin/bash');
+  const shell = useBash ? '/bin/bash' : '/bin/sh';
+  const closeFds = useBash
+    ? 'for f in /proc/$$/fd/*; do f=${f##*/}; case $f in [012]|*[!0-9]*) ;; *) eval "exec $f>&-" 2>/dev/null ;; esac; done; '
+    : 'for f in /proc/$$/fd/*; do f=${f##*/}; case $f in [3-9]) eval "exec $f>&-";; esac; done; ';
+
   const child = spawn(
-    '/bin/sh',
+    shell,
     [
       '-c',
-      // Close inherited FDs 3-9 (including the old AppImage runtime's mount keep-alive pipe), or the old FUSE mount
-      // and replaced file outlive the quit. POSIX sh / dash only support single-digit redirections (multi-digit
-      // `exec 10>&-` is parsed as `exec "10"` and aborts the shell). Then wait for this process to exit so locks free.
-      'for f in /proc/$$/fd/*; do f=${f##*/}; case $f in [3-9]) eval "exec $f>&-";; esac; done; ' +
+      closeFds +
         'i=0; while kill -0 "$1" 2>/dev/null && [ "$i" -lt "$2" ]; do sleep 1; i=$((i + 1)); done; shift 2; exec "$@"',
       'werk-relaunch',
       String(process.pid),
