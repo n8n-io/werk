@@ -351,11 +351,21 @@ function Pending({
     confirmBeforeSubmit,
   });
 
+  const singleSelect = q.type !== 'text' && !many;
+
   const choose = (row: Row) => {
     // Also when an own answer is removed: its text left in the field would be offered, and sent, again.
     setQuery('');
-    if (many || waitForSubmit) update(step, changeOf(row));
-    else picked(changeOf(row));
+    if (many || waitForSubmit) {
+      update(step, changeOf(row));
+
+      // Clearing the filter unmounts the temporary "own" row button; return focus to the input so Cmd+Enter still works.
+      if (row.kind === 'own') {
+        card.current
+          ?.querySelector<HTMLElement>('[data-question-input]')
+          ?.focus();
+      }
+    } else picked(changeOf(row));
   };
 
   const count = d.choices.length + (d.text.trim() ? 1 : 0);
@@ -517,9 +527,13 @@ function Pending({
             />
             <TooltipContent side="top" className="flex-col items-start gap-0.5">
               <span>
-                {confirmBeforeSubmit
-                  ? 'Confirm before submitting'
-                  : 'Submit on click'}
+                {singleSelect
+                  ? confirmBeforeSubmit
+                    ? 'Confirm before submitting'
+                    : 'Submit on click'
+                  : confirmBeforeSubmit
+                    ? 'Single-choice: confirm before submitting'
+                    : 'Single-choice: submit on click'}
               </span>
               <span className="font-normal text-muted-ink">
                 Click to change in Settings
