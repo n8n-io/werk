@@ -277,7 +277,16 @@ export class FileThreadLog implements ThreadLog {
 
   /** Takes log entries into the saved conversation. */
   async fold(id: string, entries: readonly LogEntry[]): Promise<void> {
-    await this.replace(id, foldThread(await this.read(id), entries));
+    const saved = await this.read(id);
+    const folded = foldThread(saved, entries);
+
+    if (folded.incomplete) {
+      console.warn(
+        `Thread ${id} had an out-of-range checkpoint while folding its log (saved history length ${saved.history.length}); keeping the valid prefix.`,
+      );
+    }
+
+    await this.replace(id, folded);
   }
 
   private async replace(id: string, data: ThreadData): Promise<void> {
@@ -536,8 +545,14 @@ class FileRunStore implements LocalRunStore {
       await appendLinesDurableAsync(this.stepsFile(id), [JSON.stringify(line)]);
     }
 
-    if (step?.fold) await this.fold(id, next, before?.run.foldedSeq ?? 0);
-    else await writeFileAtomicAsync(this.file(id), JSON.stringify(next));
+    if (step?.fold) {
+      await this.fold(id, next, before?.run.foldedSeq ?? 0);
+    } else {
+      await writeFileAtomicAsync(this.file(id), JSON.stringify(next));
+      if (!step && next.run.foldedSeq === next.run.nextSeq)
+        rmSync(this.stepsFile(id), {force: true});
+    }
+
     this.loaded.set(id, next);
   }
 

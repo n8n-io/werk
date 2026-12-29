@@ -176,9 +176,10 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
         ctx.threads.status(t.id) === 'idle' &&
         !ctx.isStartingTurn(t.id) &&
         ctx.queue.list(t.id).length === 0 &&
-        !(await ctx.threads.peekEvents(t.id)).some(
-          e => e.type === 'turn.started',
-        )
+        !(await ctx.threads
+          .peekEvents(t.id)
+          .then(events => events.some(e => e.type === 'turn.started'))
+          .catch(() => true))
       )
         unused.push(t.id);
     }
