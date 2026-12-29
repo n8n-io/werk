@@ -582,6 +582,9 @@ export const ComposerInput = forwardRef<
         heading: {levels: [1, 2, 3]},
         dropcursor: false,
         gapcursor: false,
+        // Disable StarterKit's default TrailingNode so lists/blockquotes/headings don't
+        // append a phantom blank paragraph at the bottom of the composer.
+        trailingNode: false,
       }),
       TaskList,
       TaskItem.configure({nested: true}),
@@ -1199,9 +1202,9 @@ export const ComposerInput = forwardRef<
           className={cn(
             'py-1 text-ink outline-none',
             fill
-              ? 'min-h-0 flex-1 overflow-y-auto text-[14px]/[1.55] max-md:text-[16px]/[1.55] [&>.ProseMirror]:min-h-full'
+              ? 'min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] text-[14px]/[1.55] max-md:text-[16px]/[1.55] [&>.ProseMirror]:min-h-full'
               : cn(
-                  'max-h-[min(40vh,calc(12lh+0.5rem))] overflow-y-auto text-[14px]/[1.5] max-md:text-[16px]/[1.45]',
+                  'max-h-[min(40vh,calc(12lh+0.5rem))] overflow-y-auto [scrollbar-gutter:stable] text-[14px]/[1.5] max-md:text-[16px]/[1.45]',
                   minLines === 4
                     ? 'min-h-[calc(4lh+0.5rem)] [&>.ProseMirror]:min-h-[4lh]'
                     : 'min-h-[calc(2lh+0.5rem)] [&>.ProseMirror]:min-h-[2lh]',
