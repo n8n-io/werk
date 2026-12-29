@@ -139,6 +139,27 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
     ],
   },
   {
+    id: 'editor-confirm-before-submit',
+    tab: 'editor',
+    section: 'Transcript',
+    title: 'Confirm before submitting answers',
+    description:
+      'Wait for the Answer or Send button on single-choice and yes/no questions instead of submitting on click.',
+    keywords: [
+      'question',
+      'questions',
+      'ask_user',
+      'submit',
+      'auto submit',
+      'auto-submit',
+      'selection',
+      'choice',
+      'confirm',
+      'answer',
+      'click',
+    ],
+  },
+  {
     id: 'editor-links',
     tab: 'editor',
     section: 'Transcript',
