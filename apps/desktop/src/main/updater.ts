@@ -1,3 +1,6 @@
+import {existsSync, readFileSync, statSync} from 'node:fs';
+import {isAbsolute, join} from 'node:path';
+
 import type {Handlers} from '@n8n-werk/host';
 import type {
   ReleaseInfo,
@@ -41,6 +44,66 @@ const RELEASES_URL =
 
 /** How many releases Settings › Updates lists. */
 const RELEASES_SHOWN = 5;
+
+const LINUX_PACKAGE_TYPES = new Set(['deb', 'rpm', 'pacman']);
+
+function appUpdateConfigPath(): string | undefined {
+  return process.resourcesPath
+    ? join(process.resourcesPath, 'app-update.yml')
+    : undefined;
+}
+
+function hasSupportedLinuxPackageType(
+  resourcesPath: string | undefined,
+): boolean {
+  if (!resourcesPath) return false;
+  const identity = join(resourcesPath, 'package-type');
+  if (!existsSync(identity)) return false;
+
+  try {
+    return LINUX_PACKAGE_TYPES.has(readFileSync(identity, 'utf8').trim());
+  } catch {
+    return false;
+  }
+}
+
+function isRegularFile(filePath: string): boolean {
+  try {
+    return statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** Missing `resources/app-update.yml` (e.g. extracted AppImage whose temp dir was cleaned, or unpacked build). */
+export function isMissingUpdateConfigError(error: Error): boolean {
+  const withCode = error as Error & {
+    code?: unknown;
+    path?: unknown;
+    cause?: {code?: unknown; path?: unknown};
+  };
+
+  const code =
+    typeof withCode.code === 'string'
+      ? withCode.code
+      : typeof withCode.cause?.code === 'string'
+        ? withCode.cause.code
+        : undefined;
+
+  const target =
+    typeof withCode.path === 'string'
+      ? withCode.path
+      : typeof withCode.cause?.path === 'string'
+        ? withCode.cause.path
+        : '';
+
+  const message = error.message ?? '';
+
+  return (
+    (code === 'ENOENT' || /\bENOENT\b/.test(message)) &&
+    (/app-update\.yml/i.test(target) || /app-update\.yml/i.test(message))
+  );
+}
 
 const TRANSIENT_UPDATER_CODES = new Set([
   'ETIMEDOUT',
@@ -139,6 +202,12 @@ export class Updater {
   private appImageUpdate?: UpdateDownloadedEvent;
   private checking = false;
   private updater?: AppUpdater;
+  /** Initial startup check timer, cleared if updates become disabled. */
+  private firstCheckTimer?: ReturnType<typeof setTimeout>;
+  /** Periodic check interval, cleared if updates become disabled. */
+  private checkInterval?: ReturnType<typeof setInterval>;
+  /** Errors already processed via electron-updater's 'error' event before checkForUpdates() rejects. */
+  private readonly handledErrors = new WeakSet<Error>();
   /** The next look at whether agents are done, while a restart waits for them. */
   private idleTimer?: ReturnType<typeof setTimeout>;
   /** Where the user triggered the pending restart, forwarded to `update_installed` telemetry. */
@@ -164,36 +233,78 @@ export class Updater {
   private static disabledReason(): UpdateState['disabledReason'] {
     if (!app.isPackaged) return 'dev';
 
+    // E2E update tests (scripts/e2e-update.mjs) and unit tests override the update feed directly.
+    if (process.env.WERK_UPDATE_FEED || process.env.LOOP_UPDATE_FEED) {
+      return undefined;
+    }
+
     // Running Squirrel.Mac from ~/Downloads or a mounted DMG (App Translocation) fails macOS's
-    // same-bundle self-update check and can trigger App Management prompts. E2E update tests
-    // set LOOP_UPDATE_FEED to test against a temporary copy.
+    // same-bundle self-update check and can trigger App Management prompts.
     if (
       process.platform === 'darwin' &&
-      !(process.env.WERK_UPDATE_FEED || process.env.LOOP_UPDATE_FEED) &&
       typeof app.isInApplicationsFolder === 'function' &&
       !app.isInApplicationsFolder()
     ) {
       return 'not-in-applications';
     }
 
+    // On Linux, electron-updater only supports self-updating an AppImage (with APPIMAGE pointing
+    // to the image file) or a packaged deb/rpm/pacman install. Extracted AppImages (--appimage-extract),
+    // Snap sandboxes, and local unpacked builds cannot auto-update.
+    if (process.platform === 'linux') {
+      if (process.env.SNAP) return 'unsupported-install';
+
+      if (!hasSupportedLinuxPackageType(process.resourcesPath)) {
+        const appImage = process.env.APPIMAGE;
+
+        if (!appImage || !isAbsolute(appImage) || !isRegularFile(appImage)) {
+          return 'unsupported-install';
+        }
+      }
+    }
+
+    // electron-updater reads resources/app-update.yml lazily on checkForUpdates(); if it is missing
+    // (e.g. an --appimage-extract-and-run temp directory was cleaned up, or a local build lacks publish
+    // metadata), disable auto-updates cleanly instead of throwing ENOENT every 30 minutes.
+    const configPath = appUpdateConfigPath();
+
+    if (!configPath || !existsSync(configPath)) {
+      return 'unsupported-install';
+    }
+
     return undefined;
+  }
+
+  private stopChecking(): void {
+    if (this.firstCheckTimer) {
+      clearTimeout(this.firstCheckTimer);
+      this.firstCheckTimer = undefined;
+    }
+
+    if (this.checkInterval) {
+      clearInterval(this.checkInterval);
+      this.checkInterval = undefined;
+    }
   }
 
   start(): void {
     // End-to-end tests (scripts/e2e-update.mjs) serve releases from a local folder instead of GitHub.
     const feed = process.env.WERK_UPDATE_FEED || process.env.LOOP_UPDATE_FEED;
-    // Disabled builds (dev or outside /Applications) don't update, but still list recent releases.
+    // Disabled builds (dev, outside /Applications, or non-updatable installs) still list recent releases.
     if (!feed) void this.refreshReleases();
     if (this.state.status === 'disabled') return;
-    setTimeout(
+    this.firstCheckTimer = setTimeout(
       () => void this.check(),
       Number(
         process.env.WERK_UPDATE_FIRST_CHECK_MS ||
           process.env.LOOP_UPDATE_FIRST_CHECK_MS,
       ) || FIRST_CHECK_MS,
-    ).unref();
+    );
 
-    setInterval(() => void this.check(), CHECK_EVERY_MS).unref();
+    this.firstCheckTimer.unref();
+
+    this.checkInterval = setInterval(() => void this.check(), CHECK_EVERY_MS);
+    this.checkInterval.unref();
   }
 
   private async loadUpdater(): Promise<AppUpdater> {
@@ -253,12 +364,28 @@ export class Updater {
   }
 
   private handleError(e: Error): void {
+    if (this.handledErrors.has(e)) return;
+    this.handledErrors.add(e);
+
     const stage: 'check' | 'download' | 'install' =
       this.state.status === 'downloading'
         ? 'download'
         : this.state.status === 'installing'
           ? 'install'
           : 'check';
+
+    if (stage === 'check' && isMissingUpdateConfigError(e)) {
+      this.stopChecking();
+
+      if (!this.readyVersion) {
+        this.set({
+          status: 'disabled',
+          disabledReason: 'unsupported-install',
+        });
+      }
+
+      return;
+    }
 
     const telemetry = getMainTelemetry();
     telemetry.track('update_failed', {stage});
@@ -299,6 +426,20 @@ export class Updater {
       )
     )
       return this.state;
+
+    // Re-check before invoking electron-updater: an --appimage-extract-and-run temp dir can be
+    // removed while the app is running, making resources/app-update.yml disappear after startup.
+    const disabledReason = Updater.disabledReason();
+
+    if (disabledReason) {
+      this.stopChecking();
+
+      if (!this.readyVersion) {
+        this.set({status: 'disabled', disabledReason});
+      }
+
+      return this.state;
+    }
 
     this.checking = true;
 

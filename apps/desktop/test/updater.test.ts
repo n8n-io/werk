@@ -725,3 +725,293 @@ test('update_installed records source and mode for now and idle installs', async
     ],
   );
 });
+
+async function withInstallEnv(
+  t: TestContext,
+  opts: {
+    platform: NodeJS.Platform;
+    appImage?: string;
+    snap?: string;
+    hasUpdateYml?: boolean;
+    packageType?: string;
+  },
+) {
+  const dir = await mkdtemp(join(tmpdir(), 'werk-install-env-'));
+  const resourcesDir = join(dir, 'resources');
+  const {mkdir} = await import('node:fs/promises');
+  await mkdir(resourcesDir, {recursive: true});
+
+  if (opts.hasUpdateYml) {
+    await writeFile(
+      join(resourcesDir, 'app-update.yml'),
+      'provider: github\nowner: n8n-io\nrepo: werk\n',
+    );
+  }
+
+  if (opts.packageType) {
+    await writeFile(join(resourcesDir, 'package-type'), opts.packageType);
+  }
+
+  let appImagePath = opts.appImage;
+
+  if (appImagePath === '<valid>') {
+    appImagePath = join(dir, 'n8n-Werk.AppImage');
+    await writeFile(appImagePath, 'appimage', {mode: 0o755});
+  }
+
+  const origPlatform = process.platform;
+  const origResources = process.resourcesPath;
+  const origAppImage = process.env.APPIMAGE;
+  const origSnap = process.env.SNAP;
+  const origLoopFeed = process.env.LOOP_UPDATE_FEED;
+  const origWerkFeed = process.env.WERK_UPDATE_FEED;
+
+  t.after(async () => {
+    Object.defineProperty(process, 'platform', {value: origPlatform});
+    Object.defineProperty(process, 'resourcesPath', {
+      value: origResources,
+      configurable: true,
+    });
+
+    if (origAppImage === undefined) delete process.env.APPIMAGE;
+    else process.env.APPIMAGE = origAppImage;
+    if (origSnap === undefined) delete process.env.SNAP;
+    else process.env.SNAP = origSnap;
+    if (origLoopFeed === undefined) delete process.env.LOOP_UPDATE_FEED;
+    else process.env.LOOP_UPDATE_FEED = origLoopFeed;
+    if (origWerkFeed === undefined) delete process.env.WERK_UPDATE_FEED;
+    else process.env.WERK_UPDATE_FEED = origWerkFeed;
+    await rm(dir, {recursive: true, force: true});
+  });
+
+  delete process.env.LOOP_UPDATE_FEED;
+  delete process.env.WERK_UPDATE_FEED;
+  Object.defineProperty(process, 'platform', {value: opts.platform});
+  Object.defineProperty(process, 'resourcesPath', {
+    value: resourcesDir,
+    configurable: true,
+  });
+
+  if (appImagePath === undefined) delete process.env.APPIMAGE;
+  else process.env.APPIMAGE = appImagePath;
+  if (opts.snap === undefined) delete process.env.SNAP;
+  else process.env.SNAP = opts.snap;
+
+  return {dir, resourcesDir, appImagePath};
+}
+
+test('disables updates cleanly when resources/app-update.yml is missing on Linux, macOS, or Windows', async t => {
+  const {Updater} = await load();
+  const {getMainTelemetry} = await import('../src/main/telemetry.ts');
+  const captured: unknown[] = [];
+  t.mock.method(getMainTelemetry(), 'captureError', (e: unknown) => {
+    captured.push(e);
+  });
+
+  for (const platform of ['linux', 'darwin', 'win32'] as const) {
+    await withInstallEnv(t, {
+      platform,
+      appImage: platform === 'linux' ? '<valid>' : undefined,
+      hasUpdateYml: false,
+    });
+
+    const updater = new Updater(
+      () => {},
+      async () => {},
+      noWork,
+    );
+
+    const state = await updater.handlers().updateState();
+    assert.equal(state.status, 'disabled', platform);
+    assert.equal(state.disabledReason, 'unsupported-install', platform);
+
+    await updater.handlers().updateCheck();
+    assert.equal(fakeUpdater.checkCalls, 0, platform);
+  }
+
+  assert.equal(captured.length, 0);
+});
+
+test('disables updates cleanly for extracted Linux AppImages without APPIMAGE env or inside Snap', async t => {
+  const {Updater} = await load();
+
+  // Manually extracted AppImage (--appimage-extract -> ./squashfs-root/AppRun): app-update.yml exists, APPIMAGE is unset.
+  await withInstallEnv(t, {
+    platform: 'linux',
+    appImage: undefined,
+    hasUpdateYml: true,
+  });
+
+  const extracted = new Updater(
+    () => {},
+    async () => {},
+    noWork,
+  );
+
+  assert.deepEqual(await extracted.handlers().updateState(), {
+    version: '0.1.35',
+    status: 'disabled',
+    disabledReason: 'unsupported-install',
+  });
+
+  await extracted.handlers().updateCheck();
+  assert.equal(fakeUpdater.checkCalls, 0);
+
+  // Snap sandbox on Linux.
+  await withInstallEnv(t, {
+    platform: 'linux',
+    appImage: '<valid>',
+    snap: '/snap/n8n-werk/1',
+    hasUpdateYml: true,
+  });
+
+  const snap = new Updater(
+    () => {},
+    async () => {},
+    noWork,
+  );
+
+  assert.equal((await snap.handlers().updateState()).status, 'disabled');
+  assert.equal(
+    (await snap.handlers().updateState()).disabledReason,
+    'unsupported-install',
+  );
+});
+
+test('enables updates for a normal Linux AppImage and disables gracefully if app-update.yml disappears later', async t => {
+  const {Updater} = await load();
+  const {getMainTelemetry} = await import('../src/main/telemetry.ts');
+  const captured: unknown[] = [];
+  t.mock.method(getMainTelemetry(), 'captureError', (e: unknown) => {
+    captured.push(e);
+  });
+
+  const {resourcesDir} = await withInstallEnv(t, {
+    platform: 'linux',
+    appImage: '<valid>',
+    hasUpdateYml: true,
+  });
+
+  const states: UpdateState[] = [];
+  const updater = new Updater(
+    s => states.push(s),
+    async () => {},
+    noWork,
+  );
+
+  assert.equal((await updater.handlers().updateState()).status, 'idle');
+
+  fakeUpdater.onCheck = () => {
+    fakeUpdater.emit('checking-for-update');
+    fakeUpdater.emit('update-not-available');
+  };
+
+  await updater.handlers().updateCheck();
+  assert.equal(fakeUpdater.checkCalls, 1);
+  assert.equal((await updater.handlers().updateState()).status, 'latest');
+
+  // Simulate --appimage-extract-and-run temp dir cleanup deleting resources/app-update.yml mid-session.
+  await rm(join(resourcesDir, 'app-update.yml'));
+
+  await updater.handlers().updateCheck();
+  assert.equal(fakeUpdater.checkCalls, 1);
+  const finalState = await updater.handlers().updateState();
+  assert.equal(finalState.status, 'disabled');
+  assert.equal(finalState.disabledReason, 'unsupported-install');
+  assert.equal(finalState.error, undefined);
+  assert.equal(captured.length, 0);
+});
+
+test('disables updates without reporting telemetry if electron-updater throws ENOENT for app-update.yml', async t => {
+  const {Updater, isMissingUpdateConfigError} = await load();
+  const {getMainTelemetry} = await import('../src/main/telemetry.ts');
+  const telemetry = getMainTelemetry();
+  const tracked: string[] = [];
+  const captured: unknown[] = [];
+
+  t.mock.method(telemetry, 'track', (event: string) => {
+    tracked.push(event);
+  });
+
+  t.mock.method(telemetry, 'captureError', (e: unknown) => {
+    captured.push(e);
+  });
+
+  const enoent = Object.assign(
+    new Error(
+      "ENOENT: no such file or directory, open '/tmp/appimage_extracted_abc/resources/app-update.yml'",
+    ),
+    {
+      code: 'ENOENT',
+      path: '/tmp/appimage_extracted_abc/resources/app-update.yml',
+    },
+  );
+
+  assert.equal(isMissingUpdateConfigError(enoent), true);
+  assert.equal(
+    isMissingUpdateConfigError(
+      Object.assign(new Error('ENOENT: missing AppImage'), {
+        code: 'ENOENT',
+        path: '/home/u/n8n-Werk.AppImage',
+      }),
+    ),
+    false,
+  );
+
+  // Simulate electron-updater emitting 'error' AND rejecting checkForUpdates() with the same error.
+  fakeUpdater.onCheck = () => {
+    fakeUpdater.emit('error', enoent);
+
+    return Promise.reject(enoent);
+  };
+
+  const updater = new Updater(
+    () => {},
+    async () => {},
+    noWork,
+  );
+
+  await updater.handlers().updateCheck();
+
+  const state = await updater.handlers().updateState();
+  assert.equal(state.status, 'disabled');
+  assert.equal(state.disabledReason, 'unsupported-install');
+  assert.equal(state.error, undefined);
+  assert.deepEqual(tracked, []);
+  assert.deepEqual(captured, []);
+});
+
+test('deduplicates errors that electron-updater both emits and rejects from checkForUpdates', async t => {
+  const {Updater} = await load();
+  const {getMainTelemetry} = await import('../src/main/telemetry.ts');
+  const telemetry = getMainTelemetry();
+  const tracked: string[] = [];
+  const captured: unknown[] = [];
+
+  t.mock.method(telemetry, 'track', (event: string) => {
+    tracked.push(event);
+  });
+
+  t.mock.method(telemetry, 'captureError', (e: unknown) => {
+    captured.push(e);
+  });
+
+  const err = new Error('Unexpected signature failure');
+
+  fakeUpdater.onCheck = () => {
+    fakeUpdater.emit('error', err);
+
+    return Promise.reject(err);
+  };
+
+  const updater = new Updater(
+    () => {},
+    async () => {},
+    noWork,
+  );
+
+  await updater.handlers().updateCheck();
+
+  assert.equal(tracked.filter(e => e === 'update_failed').length, 1);
+  assert.equal(captured.length, 1);
+});
