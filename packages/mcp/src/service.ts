@@ -1134,6 +1134,7 @@ export class McpService {
 
       if (authResult === 'REDIRECT') {
         const serviceIcon =
+          curatedIcon(plan.server.config) ??
           (plan.launch ? curatedIcon(plan.launch.config) : undefined) ??
           this.icons?.get(url);
 
@@ -1141,7 +1142,9 @@ export class McpService {
           provider.stateValue,
           SIGN_IN_TIMEOUT_MS,
           signal,
-          (plan.launch ? curatedName(plan.launch.config) : undefined) ?? name,
+          curatedName(plan.server.config) ??
+            (plan.launch ? curatedName(plan.launch.config) : undefined) ??
+            name,
           serviceIcon,
         );
 
@@ -1558,11 +1561,7 @@ export class McpService {
       file: server.file,
       config: server.config,
       // Looking up an icon contacts the site, so an untrusted repository config must not do it.
-      icon:
-        curatedIcon(server.config) ??
-        (p.launch && server.config.url
-          ? this.icons?.get(server.config.url)
-          : undefined),
+      icon: this.resolveIcon(p),
       signedIn: false,
       eventAccount: this.accountFor(p),
       tools: [] as McpServerStatus['tools'],
@@ -1618,6 +1617,32 @@ export class McpService {
       error: state === 'needs-auth' ? signIn?.error : conn.error,
       tools: conn.tools.map(t => ({name: t.name, description: t.description})),
     };
+  }
+
+  private resolveIcon(p: Plan): string | undefined {
+    const curated =
+      curatedIcon(p.server.config) ??
+      (p.launch ? curatedIcon(p.launch.config) : undefined);
+
+    if (curated) return curated;
+    if (!p.launch) return undefined;
+
+    const conn = this.manager.get(p.key);
+    const activeConn = conn && conn.hash === p.launchHash ? conn : undefined;
+
+    if (activeConn?.iconUrls?.length) {
+      const declared = this.icons?.getImages(activeConn.iconUrls);
+      if (declared) return declared;
+    }
+
+    if (activeConn?.websiteUrl) {
+      const fromWebsite = this.icons?.get(activeConn.websiteUrl);
+      if (fromWebsite) return fromWebsite;
+    }
+
+    const url = p.launch.config.url ?? p.server.config.url;
+
+    return url ? this.icons?.get(url) : undefined;
   }
 
   private key(

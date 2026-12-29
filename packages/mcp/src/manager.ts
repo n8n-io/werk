@@ -32,6 +32,7 @@ import {type JSONSchema7, jsonSchema} from 'ai';
 
 import {signInClientFor} from './clients.ts';
 import {callWithGoogleApproval} from './google-approval.ts';
+import {pickServerIcons} from './icons.ts';
 import {
   OAuthProvider,
   singleFlightRefreshFetch,
@@ -99,6 +100,10 @@ export interface Connection {
   instructions?: string;
   /** What the server is, from its own description or title. */
   description?: string;
+  /** Prioritized icon srcs declared in the server's `serverInfo.icons`. */
+  iconUrls?: string[];
+  /** Vendor website declared in the server's `serverInfo.websiteUrl`. */
+  websiteUrl?: string;
   /** Google's servers ask the user to approve some calls themselves. */
   googleApproval?: boolean;
   /** Settles once the connection is up or has failed. */
@@ -506,6 +511,10 @@ export class McpManager {
       const info = client.getServerVersion();
       conn.description =
         info?.description?.trim() || info?.title?.trim() || undefined;
+
+      const iconUrls = pickServerIcons(info?.icons);
+      conn.iconUrls = iconUrls.length > 0 ? iconUrls : undefined;
+      conn.websiteUrl = info?.websiteUrl?.trim() || undefined;
 
       conn.state = 'connected';
 
