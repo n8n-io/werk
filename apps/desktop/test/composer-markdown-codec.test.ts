@@ -406,3 +406,23 @@ test('plainTextToDoc round-trips through docToSegments and segmentsToDoc without
 
   assert.equal(segmentsToText(docToSegments(restoredAgain)), snippet);
 });
+
+test('multiline literal paragraph inside a blockquote prefixes every line with >', () => {
+  const doc = {
+    type: 'doc',
+    content: [
+      {
+        type: 'blockquote',
+        content: plainTextToDoc('first\n# second').content ?? [],
+      },
+    ],
+  };
+
+  const segs = docToSegments(doc);
+  assert.equal(segmentsToText(segs), '> first\n> # second');
+
+  const restored = segmentsToDoc(segs);
+  assert.equal(restored.content?.length, 1);
+  assert.equal(restored.content?.[0]?.type, 'blockquote');
+  assert.equal(restored.content?.[0]?.content?.[0]?.type, 'paragraph');
+});

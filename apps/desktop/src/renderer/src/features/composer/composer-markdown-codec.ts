@@ -767,6 +767,13 @@ function prefixSegments(
   for (const seg of segments) {
     if (typeof seg === 'string') {
       pushSegment(out, seg.replaceAll('\n', `\n${prefix}`));
+    } else if ('literal' in seg) {
+      const lines = seg.literal.split('\n');
+
+      lines.forEach((line, i) => {
+        if (i > 0) pushSegment(out, `\n${prefix}`);
+        if (line) pushSegment(out, {literal: line});
+      });
     } else {
       pushSegment(out, seg);
     }
