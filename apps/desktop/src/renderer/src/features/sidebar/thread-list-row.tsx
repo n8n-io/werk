@@ -353,55 +353,61 @@ export const ThreadListRow = memo(function ThreadListRow({
           )}
         </SidebarRowMain>
       )}
-      {/* Right-side cluster: hover ⋯ reveals to the left of chips, pin and age/mark so nothing to its right shifts on hover. */}
-      <span className="flex shrink-0 items-center gap-0.5 pr-1">
-        <SidebarRowActions inline className="mr-0">
-          {menu ? (
-            <DropdownMenu
-              open={menu.open}
-              onOpenChange={open => {
-                setMenu(m =>
-                  open
-                    ? {open: true, kind: 'button'}
-                    : m
-                      ? {...m, open: false}
-                      : {open: false, kind: 'button'},
-                );
-              }}
-            >
-              <DropdownMenuTrigger
-                render={
-                  <SidebarAction
-                    title="Thread actions"
-                    aria-label={`Actions for ${thread.title}`}
-                    className="size-5"
-                  />
-                }
-              >
-                <MoreIcon size={13} />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                anchor={menu.kind === 'context' ? menu.anchor : undefined}
-                align={menu.kind === 'context' ? 'start' : 'end'}
-                side="bottom"
-                sideOffset={menu.kind === 'context' ? 0 : 6}
-                finalFocus={false}
-                className="min-w-48"
-              >
-                {menuItems()}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : (
-            <SidebarAction
-              title="Thread actions"
-              aria-label={`Actions for ${thread.title}`}
-              className="size-5"
-              onClick={() => setMenu({open: true, kind: 'button'})}
+      {/* Hover ⋯ reveals to the left of badges, chips, pin and age/mark so nothing to its right shifts on hover. */}
+      <SidebarRowActions inline className="mr-0.5">
+        {menu ? (
+          <DropdownMenu
+            open={menu.open}
+            onOpenChange={open => {
+              setMenu(m =>
+                open
+                  ? {open: true, kind: 'button'}
+                  : m
+                    ? {...m, open: false}
+                    : {open: false, kind: 'button'},
+              );
+            }}
+          >
+            <DropdownMenuTrigger
+              render={
+                <SidebarAction
+                  title="Thread actions"
+                  aria-label={`Actions for ${thread.title}`}
+                  className="size-5"
+                />
+              }
             >
               <MoreIcon size={13} />
-            </SidebarAction>
-          )}
-        </SidebarRowActions>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              anchor={menu.kind === 'context' ? menu.anchor : undefined}
+              align={menu.kind === 'context' ? 'start' : 'end'}
+              side="bottom"
+              sideOffset={menu.kind === 'context' ? 0 : 6}
+              finalFocus={false}
+              className="min-w-48"
+            >
+              {menuItems()}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          <SidebarAction
+            title="Thread actions"
+            aria-label={`Actions for ${thread.title}`}
+            className="size-5"
+            onClick={() => setMenu({open: true, kind: 'button'})}
+          >
+            <MoreIcon size={13} />
+          </SidebarAction>
+        )}
+      </SidebarRowActions>
+      <ModThreadBadges
+        threadId={thread.id}
+        workspaceId={thread.workspaceId}
+        max={1}
+        className="mr-0.5 max-w-[45%] shrink"
+      />
+      <span className="flex shrink-0 items-center gap-0.5 pr-1">
         {ownIssue && (
           <IssueChip
             id={ownIssue}
@@ -428,12 +434,6 @@ export const ThreadListRow = memo(function ThreadListRow({
             +{extraOwnTaskCount}
           </span>
         )}
-        <ModThreadBadges
-          threadId={thread.id}
-          workspaceId={thread.workspaceId}
-          max={1}
-          className="max-w-[45%] shrink"
-        />
         {isSyncing && (
           <Tooltip>
             <TooltipTrigger
@@ -531,36 +531,14 @@ function ThreadPinButton({
   onToggle: () => void;
 }): React.JSX.Element {
   const [menuOpen, setMenuOpen] = useState(false);
+  const open = pinned && menuOpen;
 
-  if (!pinned) {
-    return (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <button
-              type="button"
-              data-row-pin=""
-              aria-label="Pin thread"
-              aria-pressed={false}
-              onClick={e => {
-                e.stopPropagation();
-                onToggle();
-              }}
-              className="hidden size-5 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink"
-            />
-          }
-        >
-          <PinIcon size={12} className="rotate-45" />
-        </TooltipTrigger>
-        <TooltipContent side="top" sideOffset={6}>
-          Pin thread
-        </TooltipContent>
-      </Tooltip>
-    );
-  }
-
+  // Keep a single trigger button mounted across pinned/unpinned transitions so keyboard focus stays in the sidebar.
   return (
-    <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+    <DropdownMenu
+      open={open}
+      onOpenChange={next => setMenuOpen(pinned ? next : false)}
+    >
       <Tooltip>
         <TooltipTrigger
           render={
@@ -569,12 +547,20 @@ function ThreadPinButton({
                 <button
                   type="button"
                   data-row-pin=""
-                  aria-label="Pinned thread"
-                  aria-pressed={true}
-                  onClick={e => e.stopPropagation()}
+                  aria-label={pinned ? 'Pinned thread' : 'Pin thread'}
+                  aria-pressed={pinned}
+                  onClick={e => {
+                    e.stopPropagation();
+
+                    if (!pinned) {
+                      e.preventDefault();
+                      onToggle();
+                    }
+                  }}
                   className={cn(
-                    'inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink',
-                    menuOpen && 'bg-floor-hover text-ink',
+                    'size-5 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink',
+                    pinned ? 'inline-flex' : 'hidden',
+                    open && 'bg-floor-hover text-ink',
                   )}
                 />
               }
@@ -583,9 +569,9 @@ function ThreadPinButton({
         >
           <PinIcon size={12} className="rotate-45" />
         </TooltipTrigger>
-        {!menuOpen && (
+        {!open && (
           <TooltipContent side="top" sideOffset={6}>
-            Pinned · Click to unpin
+            {pinned ? 'Pinned · Click to unpin' : 'Pin thread'}
           </TooltipContent>
         )}
       </Tooltip>
@@ -593,7 +579,6 @@ function ThreadPinButton({
         align="end"
         side="bottom"
         sideOffset={4}
-        finalFocus={false}
         className="min-w-36"
       >
         <DropdownMenuItem
