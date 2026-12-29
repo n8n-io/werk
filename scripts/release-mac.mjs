@@ -118,8 +118,8 @@ const dmg = join(dist, `n8n-Werk-${version}-mac.dmg`);
 const zip = join(dist, `n8n-Werk-${version}-mac.zip`);
 const app = join(dist, 'mac-arm64', 'n8n Werk.app');
 
-// Builds, signs and notarizes the app, then signs the DMG (dmg.sign in electron-builder.yml) and writes the zip and
-// latest-mac.yml that installed apps update from. Uploading is done below, once the DMG is notarized too.
+// Builds and signs the app and DMG without electron-builder notarization, then notarizes the DMG once (which covers
+// every signed binary inside the app), staples both, and packages the ZIP + latest-mac.yml from the stapled app.
 run('pnpm', ['exec', 'electron-vite', 'build'], {
   N8N_WERK_RELEASE_BUILD: '1',
   N8N_LOOP_RELEASE_BUILD: '1',
@@ -188,16 +188,23 @@ if (posthogCliKey) {
   );
 }
 
-run(
-  'pnpm',
-  ['exec', 'electron-builder', '--mac', '--publish', 'never'],
-  hasAppleIdNotary ? {} : {APPLE_KEYCHAIN_PROFILE: profile},
-);
+// Build and sign the app and DMG without electron-builder notarizing the .app separately.
+// Notarizing the DMG once below covers both the DMG and every signed binary inside the app.
+run('pnpm', [
+  'exec',
+  'electron-builder',
+  '--mac',
+  'dmg',
+  '--arm64',
+  '--publish',
+  'never',
+  '-c.mac.notarize=false',
+]);
 
-// The DMG is a separate artifact: notarize and staple it so it passes offline Gatekeeper checks.
 run('xcrun', ['notarytool', 'submit', dmg, ...notaryAuthArgs, '--wait']);
 
 run('xcrun', ['stapler', 'staple', dmg]);
+run('xcrun', ['stapler', 'staple', app]);
 
 await verifyPackagedFeed(join(app, 'Contents/Resources/app-update.yml'));
 assert.equal(
@@ -207,8 +214,23 @@ assert.equal(
 );
 
 run('xcrun', ['stapler', 'validate', dmg]);
+run('xcrun', ['stapler', 'validate', app]);
 run('spctl', ['-a', '-vv', '-t', 'exec', app]);
 run('spctl', ['-a', '-vv', '-t', 'install', dmg]);
+
+// Package the auto-update ZIP, its blockmap, and latest-mac.yml from the already-stapled app.
+run('pnpm', [
+  'exec',
+  'electron-builder',
+  '--mac',
+  'zip',
+  '--arm64',
+  '--prepackaged',
+  app,
+  '--publish',
+  'never',
+  '-c.mac.notarize=false',
+]);
 
 // Fixed-name DMG aliases (n8n-Werk-mac.dmg, Loop-mac.dmg) are materialized in verify/draft
 // by release-assets.mjs so we only upload one copy of the DMG through Actions artifacts.

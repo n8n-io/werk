@@ -13,7 +13,7 @@ import test from 'node:test';
 import {parse} from 'yaml';
 
 import {signatureState} from '../apps/desktop/scripts/sign-win.mjs';
-import {codeFiles} from './win-signatures.mjs';
+import {chunkFiles, codeFiles} from './win-signatures.mjs';
 
 const yaml = path =>
   parse(readFileSync(new URL(`../${path}`, import.meta.url), 'utf8'));
@@ -86,4 +86,15 @@ test('releases are signed, and pull request builds never can be', () => {
     yaml('apps/desktop/electron-builder.yml').win.signtoolOptions,
     undefined,
   );
+});
+
+test('splits large Windows signature batches evenly across workers without dropping files', () => {
+  const small = ['a.exe', 'b.dll', 'c.node'];
+  assert.deepEqual(chunkFiles(small, 4), [small]);
+
+  const files = Array.from({length: 151}, (_, i) => `file-${i}.dll`);
+  const chunks = chunkFiles(files, 4);
+  assert.equal(chunks.length, 4);
+  assert.deepEqual(chunks.flat(), files);
+  assert(chunks.every(chunk => chunk.length >= 37 && chunk.length <= 38));
 });

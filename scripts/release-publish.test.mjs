@@ -11,11 +11,12 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import {stringify} from 'yaml';
+import {parse, stringify} from 'yaml';
 
 import {
   filenames,
   hashStream,
+  parseUpdaterYaml,
   releaseContext,
   stagedHashes,
   verifyMetadata,
@@ -482,4 +483,32 @@ test('both packaged apps need the native anonymous GitHub provider', async t => 
     write('app-update.yml', stringify({...feed, ...change}));
     await assert.rejects(verifyPackagedFeed(file));
   }
+});
+
+test('parseUpdaterYaml matches yaml.parse on electron-builder manifests and fails closed on invalid input', () => {
+  const samples = [
+    stringify({
+      version: '0.1.114',
+      files: [
+        {url: 'n8n-Werk-0.1.114-mac.zip', sha512: 'abc==', size: 164487706},
+        {url: 'n8n-Werk-0.1.114-mac.dmg', sha512: 'def==', size: 170286493},
+      ],
+      path: 'n8n-Werk-0.1.114-mac.zip',
+      sha512: 'abc==',
+      releaseDate: '2026-12-29T21:58:36.784Z',
+    }),
+    stringify({
+      provider: 'github',
+      owner: 'n8n-io',
+      repo: 'werk',
+      private: false,
+    }),
+  ];
+
+  for (const sample of samples) {
+    assert.deepEqual(parseUpdaterYaml(sample), parse(sample));
+  }
+
+  assert.throws(() => parseUpdaterYaml('  orphan: true'));
+  assert.throws(() => parseUpdaterYaml('not-a-key-value'));
 });
