@@ -4050,13 +4050,11 @@ export function App() {
       'next-tab': () => stepTab(1),
       'prev-tab': () => stepTab(-1),
       // Flips between the conversation and a terminal; from a page in front of them, such as Settings, to the terminal.
-      'toggle-terminal': () => {
-        if (dispatch({type: 'leave'}) === false) return false;
-        if (showingTool) selectTab(null);
-        else tabs.showTerminal();
-
-        return true;
-      },
+      'toggle-terminal': () =>
+        dispatch({type: 'leave'}, () => {
+          if (showingTool) selectTab(null);
+          else tabs.showTerminal();
+        }),
       'split-right': () => splitNewArtifact('right'),
       'split-down': () => splitNewArtifact('bottom'),
     },
@@ -5359,7 +5357,8 @@ export function App() {
       return {
         ok: false,
         summary: failed,
-        detail: 'The open page has unsaved changes or is still working.',
+        detail:
+          'The open page asks about its unsaved changes first, or is still working.',
       };
   };
 

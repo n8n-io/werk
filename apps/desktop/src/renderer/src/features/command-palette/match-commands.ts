@@ -82,3 +82,14 @@ export function matchCommands<T extends MatchableCommand>(
     truncatedCount: matches.length - shown.length,
   };
 }
+
+/** Where the row the user went to is now, as rows found later can come in above it; the first row until they go to one. */
+export function selectedIndex(
+  shown: readonly Pick<MatchableCommand, 'id'>[],
+  picked: string | null,
+): number {
+  return Math.max(
+    0,
+    shown.findIndex(c => c.id === picked),
+  );
+}

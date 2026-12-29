@@ -25,7 +25,7 @@ import {COMPOSER_INPUT} from '@/lib/focus';
 import {keyHint} from '@/lib/shortcut-labels';
 import {telemetry} from '@/lib/telemetry';
 
-import {MAX_SHOWN, matchCommands} from './match-commands';
+import {MAX_SHOWN, matchCommands, selectedIndex} from './match-commands';
 
 /** One row of the palette. Give `items` instead of `run` to open a nested list (e.g. the model picker). */
 export interface PaletteCommand {
@@ -134,7 +134,8 @@ export function CommandPalette({
 
   const [query, setQuery] = useState('');
   const [stack, setStack] = useState<PaletteCommand[]>([]);
-  const [active, setActive] = useState(0);
+  // The row the user went to, by its id: rows found later can come in above it. Null for the first one.
+  const [picked, setPicked] = useState<string | null>(null);
   // Rows opened with Tab or their chevron, and what each shows once loaded.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [details, setDetails] = useState<ReadonlyMap<string, ReactNode>>(
@@ -198,7 +199,7 @@ export function CommandPalette({
 
       setQuery('');
       setStack(start ? [start] : []);
-      setActive(0);
+      setPicked(null);
       setExpanded(new Set());
       setDetails(new Map());
     }
@@ -291,6 +292,9 @@ export function CommandPalette({
     [source, term, results],
   );
 
+  const active = selectedIndex(shown, picked);
+  const pick = (i: number) => setPicked(shown[i]?.id ?? null);
+
   const searchGroups = new Set(
     Array.isArray(results) ? results.map(r => r.group) : [],
   );
@@ -305,7 +309,7 @@ export function CommandPalette({
   }, [open, startAt]);
 
   useEffect(() => {
-    if (!reselect.current) setActive(0);
+    if (!reselect.current) setPicked(null);
   }, [query, parent]);
 
   useEffect(() => {
@@ -317,7 +321,7 @@ export function CommandPalette({
     if (list.current && rescroll.current !== undefined)
       list.current.scrollTop = rescroll.current;
     rescroll.current = undefined;
-    setActive(i);
+    setPicked(shown[i]!.id);
   }, [shown]);
 
   useEffect(() => {
@@ -404,10 +408,10 @@ export function CommandPalette({
       toggle(shown[active]);
     } else if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) {
       e.preventDefault();
-      setActive(a => (n ? (a + 1) % n : 0));
+      if (n) pick((active + 1) % n);
     } else if (e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'p')) {
       e.preventDefault();
-      setActive(a => (n ? (a - 1 + n) % n : 0));
+      if (n) pick((active - 1 + n) % n);
     } else if (e.key === 'Enter') {
       e.preventDefault();
       choose(shown[active]);
@@ -492,7 +496,11 @@ export function CommandPalette({
           {shown.map((c, i) => {
             const prevGroup = i > 0 ? shown[i - 1]?.group : undefined;
             const header =
-              (!term || searchGroups.has(c.group)) && c.group !== prevGroup
+              c.group !== prevGroup &&
+              // Rows after a headed group need a heading too, or they'd seem to belong to it.
+              (!term ||
+                searchGroups.has(c.group) ||
+                (prevGroup !== undefined && searchGroups.has(prevGroup)))
                 ? c.group
                 : undefined;
 
@@ -514,7 +522,7 @@ export function CommandPalette({
                   c.expand && 'relative pr-9',
                   c.unavailable && 'cursor-default [&_svg]:opacity-50',
                 )}
-                onMouseMove={() => setActive(i)}
+                onMouseMove={() => setPicked(c.id)}
                 // Focus stays in the search box, so typing still filters after a click opens or leaves a list.
                 onMouseDown={e => e.preventDefault()}
                 title={

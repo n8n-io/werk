@@ -5,6 +5,7 @@ import {
   type MatchableCommand,
   matchCommands,
   MAX_SHOWN,
+  selectedIndex,
 } from '../src/renderer/src/features/command-palette/match-commands';
 
 const row = (
@@ -65,5 +66,24 @@ describe('matchCommands', () => {
 
     assert.equal(shown.length, MAX_SHOWN);
     assert.equal(truncatedCount, 5);
+  });
+});
+
+describe('selectedIndex', () => {
+  it('stays on the row the user went to when a thread found later comes in above it', () => {
+    const source = [off('Toggle terminal')];
+    const before = matchCommands(source, 'toggle').shown;
+    const after = matchCommands(source, 'toggle', [
+      row('Toggle later', {id: 'thread:1'}),
+    ]).shown;
+
+    assert.equal(selectedIndex(before, 'Toggle terminal'), 0);
+    assert.equal(selectedIndex(after, 'Toggle terminal'), 1);
+  });
+
+  it('is the first row until the user goes to one, or once theirs is gone', () => {
+    const shown = [row('New thread'), row('Settings')];
+    assert.equal(selectedIndex(shown, null), 0);
+    assert.equal(selectedIndex(shown, 'Archive thread'), 0);
   });
 });
