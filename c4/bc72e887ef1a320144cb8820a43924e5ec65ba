@@ -1,0 +1,26 @@
+.agents/skills/verify-loop/features/README.md
+  h_a348dde7c02e89 25,29
+.agents/skills/verify-loop/features/tabs-and-panes.md
+  h_a348dde7c02e89 1-64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c4bc72e887ef1a320144cb8820a43924e5ec65ba",
+  "prompts": {},
+  "humans": {
+    "h_a348dde7c02e89": {
+      "author": "r00gm <raul00gm@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_4c6e263f185b3e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "29341317-4224-4246-9737-e3998e3521d5",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}

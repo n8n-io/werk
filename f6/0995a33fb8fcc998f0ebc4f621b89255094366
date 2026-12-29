@@ -1,0 +1,33 @@
+apps/desktop/src/renderer/src/features/settings/editor-tab.tsx
+  s_65032089361ca4::t_d661d31ae01f8e 45,483,583-600
+apps/desktop/src/renderer/src/app/right-panel.tsx
+  s_65032089361ca4::t_d661d31ae01f8e 307-309
+apps/desktop/src/renderer/src/features/vim/vim-indicator.tsx
+  s_65032089361ca4::t_d661d31ae01f8e 1-45
+apps/desktop/src/renderer/src/lib/vim-mode.ts
+  s_65032089361ca4::t_d661d31ae01f8e 1-63
+apps/desktop/src/renderer/src/features/transcript/approval-card.tsx
+  s_65032089361ca4::t_d661d31ae01f8e 254-260,263-268
+apps/desktop/src/renderer/src/features/vim/use-vim-navigation.ts
+  s_65032089361ca4::t_d661d31ae01f8e 1-442
+apps/desktop/src/renderer/src/app/app.tsx
+  s_65032089361ca4::t_d661d31ae01f8e 75-78,192-193,228,1404-1424,3572-3576,4325
+apps/desktop/src/renderer/src/features/sidebar/sidebar-parts.tsx
+  s_65032089361ca4::t_d661d31ae01f8e 64-65,225-226
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f60995a33fb8fcc998f0ebc4f621b89255094366",
+  "prompts": {},
+  "sessions": {
+    "s_65032089361ca4": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a28554-da79-769c-9de3-712ae71c1594",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

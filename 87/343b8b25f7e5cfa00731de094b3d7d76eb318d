@@ -1,0 +1,84 @@
+apps/desktop/src/renderer/src/features/panes/layout.ts
+  h_a348dde7c02e89 1-650
+apps/desktop/test/pane-layout.test.ts
+  h_a348dde7c02e89 1-378
+apps/desktop/src/renderer/src/components/ui/context-menu.tsx
+  h_a348dde7c02e89 5,7,42-124
+apps/desktop/src/renderer/src/features/tabs/tab-marks.ts
+  h_a348dde7c02e89 1-65
+apps/desktop/src/renderer/src/features/tabs/use-tab-marks.ts
+  h_a348dde7c02e89 1-76
+apps/desktop/test/tab-marks.test.ts
+  h_a348dde7c02e89 1-50
+apps/desktop/src/main/browser.ts
+  h_a348dde7c02e89 240-241,278-279,319-322,330-335,430,902-904,908-909,911,917-918,920-921,997
+apps/desktop/src/main/ipc/browser-handlers.ts
+  h_a348dde7c02e89 13,26
+apps/desktop/src/main/window.ts
+  h_a348dde7c02e89 187,189,202,209-215
+apps/desktop/src/shared/main-calls.ts
+  h_a348dde7c02e89 27
+packages/protocol/src/host-api/capabilities.ts
+  h_a348dde7c02e89 40
+packages/protocol/src/host-api/ipc-channels.ts
+  h_a348dde7c02e89 198
+packages/protocol/src/host-api/ipc.ts
+  h_a348dde7c02e89 911-915,1149-1150,1157
+apps/desktop/src/renderer/src/features/composer/composer.tsx
+  h_a348dde7c02e89 450-452
+apps/desktop/src/renderer/src/lib/focus.ts
+  h_a348dde7c02e89 1-29,33-47,56-58,64
+apps/desktop/src/renderer/src/app/use-place.ts
+  h_a348dde7c02e89 158-162
+apps/desktop/src/renderer/src/features/artifacts/use-artifact-tabs.ts
+  h_a348dde7c02e89 35-39,41-42,45-47,69
+apps/desktop/src/renderer/src/features/browser/browser-tabs.ts
+  h_a348dde7c02e89 26-33,36-37,42-43,46-47,50-51,60,65-66,75-76,82-86,118
+apps/desktop/src/renderer/src/app/app.tsx
+  h_a348dde7c02e89 17-20,34,120-128,152-153,155,158,175-176,221,334-349,446-454,465,679,700-795,798-799,807,817,819-821,1548,1550-1554,1566,1967,1971-1972,1976,2375,2377-2382,2442-2444,2446-2452,2476-2482,2484-2530,2533-2539,2543,2555,2557-2633,2635-2641,2644,2652-2666,2669-2671,2673-2700,2702-2705,2707-2708,2710-2713,2715-2732,2817-2818,2881-2887
+apps/desktop/src/renderer/src/app/thread-tab-deck.tsx
+  h_a348dde7c02e89 44-47,50-55,65-68,91-92,99-100,149-164,167-182,185-187,189-208,218-252,254-268,270-289,292-297
+apps/desktop/src/renderer/src/app/use-thread-tabs.ts
+  h_a348dde7c02e89 52-53,59,65-66,72,90-95,162-168,239-259,301,352,359-366
+apps/desktop/src/renderer/src/features/artifacts/artifact-view.tsx
+  h_a348dde7c02e89 1001-1002,1196,1246-1247
+apps/desktop/src/renderer/src/features/artifacts/code-guide-view.tsx
+  h_a348dde7c02e89 42,170,200-201
+apps/desktop/src/renderer/src/features/artifacts/command-view.tsx
+  h_a348dde7c02e89 31,39-40,47-48
+apps/desktop/src/renderer/src/features/artifacts/file-view.tsx
+  h_a348dde7c02e89 76,98-99,287,289,515,742,745-746,752-753
+apps/desktop/src/renderer/src/features/browser/browser-view.tsx
+  h_a348dde7c02e89 24,26,51,57-58,78,83-89
+apps/desktop/src/renderer/src/features/panes/index.ts
+  h_a348dde7c02e89 1-4
+apps/desktop/src/renderer/src/features/panes/pane-frames.tsx
+  h_a348dde7c02e89 1-332
+apps/desktop/src/renderer/src/features/panes/pane-style.ts
+  h_a348dde7c02e89 1-25
+apps/desktop/src/renderer/src/features/panes/use-pane-layout.ts
+  h_a348dde7c02e89 1-334
+apps/desktop/src/renderer/src/features/tabs/index.ts
+  h_a348dde7c02e89 7-8,10,13
+apps/desktop/src/renderer/src/features/tabs/tab-menu.tsx
+  h_a348dde7c02e89 1-286
+apps/desktop/src/renderer/src/features/tabs/tab-strip.tsx
+  h_a348dde7c02e89 5,7,14,16,19-20,60-62,68-71,82-92,103-116,154-167,177-181,192-200,204-206,228-230,233-234,240,266-267,273-275,284,291-296,305-306,309,315,324-328,330,354-355,357,360-372,378,380-393,397-400,410-414,416-418,420-427,429,434,439-477
+apps/desktop/src/renderer/src/features/tabs/tool-view.tsx
+  h_a348dde7c02e89 8-10,15,19,21-22,34
+apps/desktop/src/renderer/src/features/tabs/use-place-tabs.ts
+  h_a348dde7c02e89 6-7,11-12,18-24,37,42,49-51,53-56
+apps/desktop/src/renderer/src/features/terminal/terminal-view.tsx
+  h_a348dde7c02e89 22-31,199-200
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "87343b8b25f7e5cfa00731de094b3d7d76eb318d",
+  "prompts": {},
+  "humans": {
+    "h_a348dde7c02e89": {
+      "author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}

@@ -1,0 +1,18 @@
+apps/desktop/tsconfig.node.json
+  h_a348dde7c02e89 3-9
+packages/core/src/control/capabilities/history-tool.ts
+  h_a348dde7c02e89 26-42,44-45
+packages/core/src/control/capabilities/skills/skill-tools.ts
+  h_a348dde7c02e89 16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f6f2b4f0dc4fca0eafc67dd419f74897c5afa9f9",
+  "prompts": {},
+  "humans": {
+    "h_a348dde7c02e89": {
+      "author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}

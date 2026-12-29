@@ -1,0 +1,20 @@
+apps/desktop/src/renderer/src/features/changes/source-control-action.ts
+  h_8a472ace01776f 30-31,37-44,63,66,70,73
+apps/desktop/src/renderer/src/features/changes/source-control.tsx
+  h_8a472ace01776f 494-498,516,526
+apps/desktop/src/renderer/src/features/sidebar/place-actions.tsx
+  h_8a472ace01776f 381-382
+apps/desktop/test/source-control-action.test.ts
+  h_8a472ace01776f 127-153
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "47ed423249f0af0120e160f8fae662ab9ef40f87",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

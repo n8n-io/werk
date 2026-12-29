@@ -1,0 +1,14 @@
+apps/desktop/src/renderer/src/features/composer/composer.tsx
+  h_a348dde7c02e89 450-452
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1dbbb46480794cf2c096553f77af8029323b884c",
+  "prompts": {},
+  "humans": {
+    "h_a348dde7c02e89": {
+      "author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}

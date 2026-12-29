@@ -1,0 +1,30 @@
+packages/core/src/control/capabilities/tools/command-jobs.ts
+  h_b48525a15b2d62 116
+packages/core/src/control/capabilities/tools/run-command.ts
+  h_b48525a15b2d62 209,212-215,218
+packages/core/src/control/loop/session.ts
+  h_b48525a15b2d62 1187-1195,1668-1671
+packages/core/src/intelligence/context/system-prompt.ts
+  h_b48525a15b2d62 57-58
+packages/core/src/intelligence/models/harness/layers.ts
+  h_b48525a15b2d62 5,53-55
+packages/core/src/intelligence/models/harness/steer-turns.ts
+  h_b48525a15b2d62 1-46
+packages/core/test/models/harness.test.ts
+  h_b48525a15b2d62 4,12,306-372
+packages/core/test/session/session.test.ts
+  h_b48525a15b2d62 261-265,269-275,303-307
+packages/core/test/tools/command-jobs.test.ts
+  h_b48525a15b2d62 152-157
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1862787762c6474520c90f0a87d9d6f177b557c7",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

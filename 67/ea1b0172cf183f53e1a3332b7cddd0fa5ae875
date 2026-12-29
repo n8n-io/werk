@@ -1,0 +1,16 @@
+apps/desktop/src/renderer/src/app/nav-history.ts
+  h_a348dde7c02e89 25-30,44-46
+apps/desktop/test/nav-history.test.ts
+  h_a348dde7c02e89 79-93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "67ea1b0172cf183f53e1a3332b7cddd0fa5ae875",
+  "prompts": {},
+  "humans": {
+    "h_a348dde7c02e89": {
+      "author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}

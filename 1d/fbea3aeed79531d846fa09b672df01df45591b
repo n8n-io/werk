@@ -1,0 +1,16 @@
+knip.json
+  h_8a472ace01776f 4-12
+packages/host/test/keymap-file.test.ts
+  h_8a472ace01776f 169-171,174-175,305-311
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1dfbea3aeed79531d846fa09b672df01df45591b",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

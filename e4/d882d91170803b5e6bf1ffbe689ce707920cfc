@@ -1,0 +1,14 @@
+packages/host/src/app-context.ts
+  h_b48525a15b2d62 435-441,445-451,453,455-456,459,462
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e4d882d91170803b5e6bf1ffbe689ce707920cfc",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

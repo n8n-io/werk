@@ -1,0 +1,38 @@
+packages/core/src/control/capabilities/tools/read-file.ts
+  h_23d60aac2fe72e 44
+packages/core/src/control/capabilities/tools/run-script.ts
+  h_23d60aac2fe72e 630-633,759-762,1464-1468,1503,1505-1506
+packages/core/src/control/capabilities/tools/search.ts
+  h_23d60aac2fe72e 100
+packages/core/src/control/loop/tool-runner.ts
+  h_23d60aac2fe72e 260
+packages/core/src/control/policy/approval-flow.ts
+  h_23d60aac2fe72e 357-371
+packages/core/src/execution/jobs.ts
+  h_23d60aac2fe72e 2-7,88,100-104,109-113,219-220
+packages/core/src/execution/sandbox.ts
+  h_23d60aac2fe72e 1,7-10,16
+packages/core/src/execution/tool-output.ts
+  h_23d60aac2fe72e 55-56,80,110-115,160-162,166-169,174-178
+packages/core/test/tools/run-script.test.ts
+  h_23d60aac2fe72e 7,517-518,584-588,607-608
+packages/core/test/tools/tool-output.test.ts
+  h_23d60aac2fe72e 20,113-168
+packages/sandbox/src/bubblewrap.ts
+  h_23d60aac2fe72e 88,135-163,178-182,220-222
+packages/sandbox/src/local-sandbox.ts
+  h_23d60aac2fe72e 47-48,90,326
+packages/sandbox/test/bubblewrap.test.ts
+  h_23d60aac2fe72e 38-64,174-181,383-385,397-399
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a4a6d5df134ea8ec82b27da092293092bd2b1048",
+  "prompts": {},
+  "humans": {
+    "h_23d60aac2fe72e": {
+      "author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}

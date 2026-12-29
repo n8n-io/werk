@@ -1,0 +1,26 @@
+packages/core/src/control/capabilities/app/app-tools.ts
+  h_8a472ace01776f 112-116,126,142-144
+packages/core/src/control/capabilities/app/thread-tool.ts
+  h_8a472ace01776f 75-80,106,126,166-172,219,228,235,245,422-434
+packages/core/test/app/auto-approve.test.ts
+  h_8a472ace01776f 408-433
+packages/host/src/git/branch-pr.ts
+  h_8a472ace01776f 702-712
+packages/host/src/threads/review-pr.ts
+  h_8a472ace01776f 1-255
+packages/host/src/threads/thread-starter.ts
+  h_8a472ace01776f 19-20,22,24,1013-1056
+packages/host/test/review-pr.test.ts
+  h_8a472ace01776f 1-297
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1f675b36b1d7e085339baf9c8fe54a5bed2b154a",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

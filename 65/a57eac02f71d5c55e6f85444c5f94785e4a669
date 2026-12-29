@@ -1,0 +1,28 @@
+apps/server/src/http.ts
+  h_b48525a15b2d62 19-24,476-489
+apps/server/src/server.ts
+  h_b48525a15b2d62 14-17,27-28
+apps/server/test/mcp-oauth-proxy.test.ts
+  h_b48525a15b2d62 6-7
+apps/server/test/server.test.ts
+  h_b48525a15b2d62 378-397
+infra/gcp/README.md
+  h_b48525a15b2d62 62-73
+packages/mcp/src/clients.ts
+  h_b48525a15b2d62 2
+packages/protocol/src/constants/index.ts
+  h_b48525a15b2d62 2-8
+packages/protocol/src/constants/mcp-oauth.ts
+  h_b48525a15b2d62 1-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "65a57eac02f71d5c55e6f85444c5f94785e4a669",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

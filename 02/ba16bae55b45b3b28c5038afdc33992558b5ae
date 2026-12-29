@@ -1,0 +1,16 @@
+packages/host/src/git/branch-sync.ts
+  h_b48525a15b2d62 1-2,25-53,57,76-79,81,88-93,108-111,114
+packages/host/test/worktree-service.test.ts
+  h_b48525a15b2d62 9,517-543
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "02ba16bae55b45b3b28c5038afdc33992558b5ae",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

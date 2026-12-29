@@ -1,0 +1,14 @@
+apps/desktop/src/renderer/src/features/transcript/transcript-view.tsx
+  h_b48525a15b2d62 1725-1736,2089
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a75dc085e1cb30f912f812463704189618b3f21e",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

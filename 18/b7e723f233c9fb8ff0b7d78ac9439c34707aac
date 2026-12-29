@@ -1,0 +1,48 @@
+apps/desktop/src/renderer/src/app/app.tsx
+  h_a348dde7c02e89 12-15,29,114-122,146-147,149,152,169-170,207,313-328,425-433,444,658,679-774,777-778,786,796,798-800,1196,1203,1205-1209,1219,1618,1622-1623,1627,2052,2054-2059,2119-2121,2123-2129,2153-2159,2161-2207,2210-2216,2220,2232,2321-2397,2399-2405,2408,2416-2462,2464-2467,2469-2470,2472-2475,2477-2494,2579-2580,2643-2649,2900
+apps/desktop/src/renderer/src/app/thread-tab-deck.tsx
+  h_a348dde7c02e89 3,22-31,41-44,67-68,75-76,98-113,116-131,134-136,138-157,159-193,195-209,211-230,233-238
+apps/desktop/src/renderer/src/app/use-thread-tabs.ts
+  h_a348dde7c02e89 51-52,58,64-65,71,89-94,161-167,238-258,295,346,353-360
+apps/desktop/src/renderer/src/features/artifacts/artifact-view.tsx
+  h_a348dde7c02e89 1001-1002,1196,1246-1247
+apps/desktop/src/renderer/src/features/artifacts/code-guide-view.tsx
+  h_a348dde7c02e89 42,170,200-201
+apps/desktop/src/renderer/src/features/artifacts/command-view.tsx
+  h_a348dde7c02e89 31,39-40,47-48
+apps/desktop/src/renderer/src/features/artifacts/file-view.tsx
+  h_a348dde7c02e89 76,98-99,261,263,489,716,719-720,726-727
+apps/desktop/src/renderer/src/features/browser/browser-view.tsx
+  h_a348dde7c02e89 24,26,51,57-58,78,83-89
+apps/desktop/src/renderer/src/features/panes/index.ts
+  h_a348dde7c02e89 1-4
+apps/desktop/src/renderer/src/features/panes/pane-frames.tsx
+  h_a348dde7c02e89 1-332
+apps/desktop/src/renderer/src/features/panes/pane-style.ts
+  h_a348dde7c02e89 1-25
+apps/desktop/src/renderer/src/features/panes/use-pane-layout.ts
+  h_a348dde7c02e89 1-334
+apps/desktop/src/renderer/src/features/tabs/index.ts
+  h_a348dde7c02e89 7-8,10,13
+apps/desktop/src/renderer/src/features/tabs/tab-menu.tsx
+  h_a348dde7c02e89 1-286
+apps/desktop/src/renderer/src/features/tabs/tab-strip.tsx
+  h_a348dde7c02e89 5,7,14,16,19-20,60-62,68-71,82-92,103-116,154-167,177-181,192-200,204-206,228-230,233-234,240,266-267,273-275,284,291-296,305-306,309,315,324-328,330,354-355,357,360-372,378,380-393,397-400,410-414,416-418,420-427,429,434,439-477
+apps/desktop/src/renderer/src/features/tabs/tool-view.tsx
+  h_a348dde7c02e89 8-10,15,19,21-22,34
+apps/desktop/src/renderer/src/features/tabs/use-place-tabs.ts
+  h_a348dde7c02e89 6-7,11-12,18-24,37,42,49-51,53-56
+apps/desktop/src/renderer/src/features/terminal/terminal-view.tsx
+  h_a348dde7c02e89 21-30,180-181
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "18b7e723f233c9fb8ff0b7d78ac9439c34707aac",
+  "prompts": {},
+  "humans": {
+    "h_a348dde7c02e89": {
+      "author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}

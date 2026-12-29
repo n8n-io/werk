@@ -1,0 +1,30 @@
+.agents/skills/verify-loop/features/vim-navigation.md
+  h_8a472ace01776f 38-43
+apps/desktop/src/renderer/src/features/browser/agent-panel.tsx
+  h_8a472ace01776f 41-47
+apps/desktop/src/renderer/src/features/settings/editor-tab.tsx
+  h_8a472ace01776f 572
+apps/desktop/src/renderer/src/features/transcript/approval-card.tsx
+  h_8a472ace01776f 71-72
+apps/desktop/src/renderer/src/features/transcript/bot-ask-card.tsx
+  h_8a472ace01776f 111-117,120
+apps/desktop/src/renderer/src/features/transcript/proposal-card.tsx
+  h_8a472ace01776f 55-75
+apps/desktop/src/renderer/src/features/vim/keymap.ts
+  h_8a472ace01776f 11-13,19,32-33,44,196-226,403,405,429-430,442-443,446-449,523-524,531-532,542,548,555-560,564
+apps/desktop/src/renderer/src/features/vim/use-vim-navigation.ts
+  h_8a472ace01776f 51,62-78,122-149,161,171,179-198,201-206,208-209,265-278,280-281,343-344,418-419,493,495-497,499-570,639-644,657,679,685,725-732,756-762
+apps/desktop/test/vim-keymap.test.ts
+  h_8a472ace01776f 324-391,626-650
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6020e59e21cbc878102affd0d24fd6deef1fb8c7",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

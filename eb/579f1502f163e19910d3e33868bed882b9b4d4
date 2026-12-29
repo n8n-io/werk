@@ -1,0 +1,16 @@
+packages/host/src/handlers/thread-handlers.ts
+  h_8a472ace01776f 331,336-338
+packages/protocol/src/host-api/ipc.ts
+  h_8a472ace01776f 439-442,1625
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "eb579f1502f163e19910d3e33868bed882b9b4d4",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

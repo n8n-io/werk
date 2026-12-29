@@ -1,0 +1,26 @@
+packages/host/src/handlers/mcp-handlers.ts
+  h_23d60aac2fe72e 16-21
+packages/mcp/src/catalog.ts
+  h_23d60aac2fe72e 59
+packages/mcp/src/config.ts
+  h_23d60aac2fe72e 195-202
+packages/mcp/src/service.ts
+  h_23d60aac2fe72e 3-6,48,221-253,981,987,1007-1011,1013-1015,1093-1107
+packages/mcp/test/catalog.test.ts
+  h_23d60aac2fe72e 32-38
+packages/mcp/test/config-store.test.ts
+  h_23d60aac2fe72e 37,56-120
+packages/protocol/src/mcp.ts
+  h_23d60aac2fe72e 196-197,366-367,379-380
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b47b51b8fd9c8500d8519844d7ee5901e1e89cd1",
+  "prompts": {},
+  "humans": {
+    "h_23d60aac2fe72e": {
+      "author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}

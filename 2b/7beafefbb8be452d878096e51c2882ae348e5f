@@ -1,0 +1,18 @@
+apps/desktop/src/renderer/src/features/vim/keys.ts
+  h_8a472ace01776f 100,102-105,118,129-130
+apps/desktop/src/renderer/src/features/vim/use-vim-navigation.ts
+  h_8a472ace01776f 272-280,396,495-506,516,525-526
+apps/desktop/test/vim-keymap.test.ts
+  h_8a472ace01776f 708-725,727-728,731-741
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2b7beafefbb8be452d878096e51c2882ae348e5f",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

@@ -1,0 +1,14 @@
+apps/desktop/src/renderer/src/features/composer/composer-input.tsx
+  h_b48525a15b2d62 6,398-405,694-695,699-708
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "48a71457a799dd5b10842a8f30054b40d05ddedb",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

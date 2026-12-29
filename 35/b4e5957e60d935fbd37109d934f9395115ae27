@@ -1,0 +1,26 @@
+apps/desktop/src/renderer/src/app/app.tsx
+  h_8fb27e0cdf6d1e 166,2146,2154,2157-2159,2164-2168,2170-2179,6873-6875
+apps/desktop/src/renderer/src/features/artifacts/file-tabs.ts
+  h_8fb27e0cdf6d1e 29-30,56,63-64,86,91,97-99
+apps/desktop/src/renderer/src/features/changes/source-control.tsx
+  h_8fb27e0cdf6d1e 63-68,264,481-482,487-488,494-495,2047-2052,2060,2074-2081
+apps/desktop/src/renderer/src/features/panes/index.ts
+  h_8fb27e0cdf6d1e 2-3
+apps/desktop/src/renderer/src/features/panes/pane-drag.ts
+  h_8fb27e0cdf6d1e 1-18
+apps/desktop/src/renderer/src/features/panes/pane-frames.tsx
+  h_8fb27e0cdf6d1e 6,16-22,81-83,85-86,88,97,100,110-140,154-165,167,172,190-205,237,251,276
+apps/desktop/test/file-tabs.test.ts
+  h_8fb27e0cdf6d1e 117-145
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "35b4e5957e60d935fbd37109d934f9395115ae27",
+  "prompts": {},
+  "humans": {
+    "h_8fb27e0cdf6d1e": {
+      "author": "Tomi Turtiainen <10324676+tomi@users.noreply.github.com>"
+    }
+  }
+}

@@ -1,0 +1,16 @@
+packages/host/src/git/branch-pr.ts
+  h_8a472ace01776f 10-11,741-836,839-840,881,884
+packages/host/test/branch-pr.test.ts
+  h_8a472ace01776f 2,6,420-424,426-479,485-542
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "329df6312f2bc5f9f3ed2f5cf92812727d9b32bb",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

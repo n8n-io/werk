@@ -1,0 +1,30 @@
+packages/core/src/execution/sandbox.ts
+  h_23d60aac2fe72e 8
+packages/core/test/tools/tool-output.test.ts
+  h_23d60aac2fe72e 144-153
+packages/host/src/app-context.ts
+  h_23d60aac2fe72e 625-626,1349,1380
+packages/host/src/threads/thread-registry.ts
+  h_23d60aac2fe72e 95,170-171,713-714,726,974
+packages/host/test/thread-own-settings.test.ts
+  h_23d60aac2fe72e 250-302
+packages/sandbox/src/factory.ts
+  h_23d60aac2fe72e 15,27,38
+packages/sandbox/src/local-sandbox.ts
+  h_23d60aac2fe72e 90
+packages/sandbox/src/types.ts
+  h_23d60aac2fe72e 27-28
+packages/sandbox/test/bubblewrap.test.ts
+  h_23d60aac2fe72e 39,42,45-54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7f4be520cc634baaffdb813d693124bde4b74591",
+  "prompts": {},
+  "humans": {
+    "h_23d60aac2fe72e": {
+      "author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}

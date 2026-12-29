@@ -1,0 +1,20 @@
+packages/mcp/src/oauth.ts
+  h_b48525a15b2d62 13-16,147-160,743-745,887,897
+packages/mcp/test/clients.test.ts
+  h_b48525a15b2d62 7-8,21,233-264
+packages/mcp/test/oauth-refresh.test.ts
+  h_b48525a15b2d62 2,58-69,89,92-130,136-138
+packages/mcp/test/oauth-server.ts
+  h_b48525a15b2d62 21-22,32,115-117,135-136
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3ff4ce3fe9bc58483eb4a1fa259adbd42835e1c4",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

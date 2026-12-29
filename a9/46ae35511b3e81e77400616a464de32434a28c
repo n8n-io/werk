@@ -1,0 +1,14 @@
+apps/desktop/src/renderer/src/features/changes/source-control-pr.tsx
+  h_b48525a15b2d62 6,41-42,516-632,746-755,759,767
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a946ae35511b3e81e77400616a464de32434a28c",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

@@ -1,0 +1,18 @@
+apps/desktop/src/renderer/src/features/changes/changes-page.tsx
+  h_8a472ace01776f 208-210
+apps/desktop/src/renderer/src/features/changes/use-review.ts
+  h_8a472ace01776f 106-107,343,648
+packages/host/src/threads/review.ts
+  h_8a472ace01776f 388-390
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "01cebbf632e993dd35171ed7f1888fa07467fc80",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

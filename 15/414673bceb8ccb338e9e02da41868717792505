@@ -1,0 +1,52 @@
+apps/desktop/src/renderer/src/app/app.tsx
+  h_8a472ace01776f 79-82,196-197,232,1521-1542,2447,3738-3742,4513
+apps/desktop/src/renderer/src/app/right-panel.tsx
+  h_8a472ace01776f 307-309
+apps/desktop/src/renderer/src/features/composer/workspace-line.tsx
+  h_8a472ace01776f 14,57,80-81,571
+apps/desktop/src/renderer/src/features/settings/editor-tab.tsx
+  h_8a472ace01776f 24,45,482-483,565-610
+apps/desktop/src/renderer/src/features/sidebar/sidebar-parts.tsx
+  h_8a472ace01776f 55-58,67-68,71-72,200-205,218,221-223,239-242,244
+apps/desktop/src/renderer/src/features/vim/keymap.ts
+  h_8a472ace01776f 1-399
+apps/desktop/src/renderer/src/features/vim/mode-slot.ts
+  h_8a472ace01776f 1-53
+apps/desktop/src/renderer/src/features/vim/use-vim-navigation.ts
+  h_8a472ace01776f 1-459
+apps/desktop/src/renderer/src/features/vim/user-keymap.ts
+  h_8a472ace01776f 1-79
+apps/desktop/src/renderer/src/features/vim/vim-indicator.tsx
+  h_8a472ace01776f 1-109
+apps/desktop/src/renderer/src/lib/vim-mode.ts
+  h_8a472ace01776f 1-47
+apps/desktop/src/renderer/src/styles/base.css
+  h_8a472ace01776f 156-157,172
+apps/desktop/test/vim-keymap.test.ts
+  h_8a472ace01776f 1-393
+packages/host/src/create-host.ts
+  h_8a472ace01776f 20,97
+packages/host/src/handlers/keymap-handlers.ts
+  h_8a472ace01776f 1-198
+packages/host/test/keymap-file.test.ts
+  h_8a472ace01776f 1-214
+packages/host/test/no-fs.test.ts
+  h_8a472ace01776f 100-101
+packages/protocol/src/host-api/capabilities.ts
+  h_8a472ace01776f 24-25,122
+packages/protocol/src/host-api/ipc-channels.ts
+  h_8a472ace01776f 178-179,330
+packages/protocol/src/host-api/ipc.ts
+  h_8a472ace01776f 819-841,1479-1480,1493-1510
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "15414673bceb8ccb338e9e02da41868717792505",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

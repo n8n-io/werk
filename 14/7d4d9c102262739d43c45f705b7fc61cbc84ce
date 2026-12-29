@@ -1,0 +1,33 @@
+packages/host/src/thread-commit.ts
+  s_cab7ea59478698::t_432d0e9c56ab34 278,281-292
+  s_cab7ea59478698::t_208c5e7d086506 1
+  s_cab7ea59478698::t_f960e71f96cc19 330-332
+  s_cab7ea59478698::t_8ac307840cab84 304-329,333-347,349-381
+  s_cab7ea59478698::t_d7f2111190579f 348
+packages/host/src/handlers/thread-handlers.ts
+  s_cab7ea59478698::t_51c09cdfcc9737 551,559-560
+  s_cab7ea59478698::t_a7f12c29088fe9 585
+  s_cab7ea59478698::t_879016037ddbe4 880-884,886-900,902-923,925,1001
+  s_cab7ea59478698::t_8b3b96b5f86216 468,470-475,480-483,485-491,495,497
+  s_cab7ea59478698::t_d51ceb6604989c 2,49,875-878,924,926-940,992,995-996,1000
+packages/host/test/file-diffs.test.ts
+  s_cab7ea59478698::t_c1dc7ddd44741d 1-89
+packages/host/test/thread-commit.test.ts
+  s_cab7ea59478698::t_7680715c5a82d5 3-9,19,310-348
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "147d4d9c102262739d43c45f705b7fc61cbc84ce",
+  "prompts": {},
+  "sessions": {
+    "s_cab7ea59478698": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ee6b0c53-5708-4c30-ac60-0d7fbad1b455",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}

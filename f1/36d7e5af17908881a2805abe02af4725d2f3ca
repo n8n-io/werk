@@ -1,0 +1,21 @@
+.github/actions/appimage/action.yml
+  s_b11edf7479d58c::t_c537ab8e1e4763 10-11
+.github/workflows/release.yml
+  s_b11edf7479d58c::t_04f5b518b80ee9 141-147
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f136d7e5af17908881a2805abe02af4725d2f3ca",
+  "prompts": {},
+  "sessions": {
+    "s_b11edf7479d58c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a294f6-9f57-7552-9d99-eaf19d4453eb",
+        "model": "unknown"
+      },
+      "human_author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}

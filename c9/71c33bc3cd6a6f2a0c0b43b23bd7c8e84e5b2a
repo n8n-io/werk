@@ -1,0 +1,22 @@
+.agents/skills/verify-loop/SKILL.md
+  h_a348dde7c02e89 63,65-67,159-162
+.agents/skills/verify-loop/lib/args.mjs
+  h_a348dde7c02e89 14,61-85
+.agents/skills/verify-loop/lib/input.mjs
+  h_a348dde7c02e89 105-110,114,127,154-252
+.agents/skills/verify-loop/loopctl.mjs
+  h_a348dde7c02e89 7,19,58,60,327-337,353,358-407
+.agents/skills/verify-loop/test/pure.test.mjs
+  h_a348dde7c02e89 13-19,44-80
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c971c33bc3cd6a6f2a0c0b43b23bd7c8e84e5b2a",
+  "prompts": {},
+  "humans": {
+    "h_a348dde7c02e89": {
+      "author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}

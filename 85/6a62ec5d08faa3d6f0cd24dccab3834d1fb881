@@ -1,0 +1,18 @@
+apps/desktop/src/renderer/src/features/vim/lines.ts
+  h_8a472ace01776f 1-78
+apps/desktop/src/renderer/src/features/vim/transcript-cursor.ts
+  h_8a472ace01776f 4-7,10,98-115,197-198,201-202,245,252,282-283,305-306,347-376,380-381,383,508,531,566-592,598-599,602-603,657,671-688,690-835,838-1029,1031-1032,1175,1178,1209,1220,1248,1276,1359,1374,1380-1382
+apps/desktop/test/vim-lines.test.ts
+  h_8a472ace01776f 1-143
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "856a62ec5d08faa3d6f0cd24dccab3834d1fb881",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

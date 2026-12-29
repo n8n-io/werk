@@ -1,0 +1,16 @@
+apps/desktop/src/renderer/src/features/checks/pr-comments.tsx
+  h_b48525a15b2d62 2-3,6,12,18-27,29,34
+apps/desktop/src/renderer/src/features/checks/review-threads.tsx
+  h_b48525a15b2d62 7-8,165-166,186-195,197,217
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "75f14cb05772125e656aba412911a4015d1a4365",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

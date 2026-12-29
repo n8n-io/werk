@@ -1,0 +1,1408 @@
+packages/host/src/threads/thread-attention.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 5,13-16,19,23-24
+apps/desktop/src/renderer/src/features/browser/browser-view.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 4-10,18,21,154,209-218
+packages/host/src/git/ref-cache.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-128
+packages/host/src/stores/workspace/types.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 48-51,53-56,69-71,74,78-85,87,89,91,104,107-115
+packages/host/test/durability.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 191-268
+apps/desktop/src/renderer/src/features/transcript/started-waiting.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-53
+packages/protocol/src/host-api/schedule.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-94
+packages/protocol/src/host-api/types.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 5,12,16-17,101,106,108,110-117,230-233,235-236,239-243,511-518,612-615,617,619-626,628-629,631-647,652-655,657,659-662,692,694,696-705,707-708,739-740,747-748,771-779
+apps/desktop/src/renderer/src/lib/model-format.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1,4-14
+  s_c370d2f16ebe1f::t_f01786d34d4e8e 15
+apps/desktop/src/renderer/src/features/sidebar/recent-threads.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-63
+apps/desktop/src/renderer/src/features/bots/bot-pages.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-59
+apps/desktop/src/renderer/src/features/transcript/use-learned.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-42
+apps/desktop/src/renderer/src/styles/theme.css
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 240-262,271-280,324-396
+  s_c370d2f16ebe1f::t_699f8f7bdeaa46 397
+packages/host/src/handlers/project-handlers.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 8-9,14,46-63,74-79,84-93,95
+packages/host/src/data/file-storage.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-19
+apps/desktop/src/main/browser.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 21-24,60-64,71-101,104-124,138-153,155,167-170,173,176-190,362-365,425-453,460,467-469,484,566-571,573-576,580,587,607-609,631,633,635,720,735-738,763-764,822-832,837-841,844-852,855-856,862-873,899-920
+  s_c370d2f16ebe1f::t_37413a93e4d806 921
+apps/desktop/src/renderer/src/features/transcript/index.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 2-5,7-9,19
+packages/core/test/skills/skill-tools.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 143,161-194
+  s_c370d2f16ebe1f::t_77e6565f276e8c 195
+apps/desktop/src/renderer/src/features/changes/review.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-2,19-20,53-61
+  s_c370d2f16ebe1f::t_730ac2e6a63c89 62
+apps/desktop/src/renderer/src/features/settings/models-tab.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 12-18,26,34,40,42,63-65,89,131,168-184,212-215,224,226,228-248,250,252,255-258,276,286-315,321-323,325-343,345-353,355-365,367
+apps/desktop/src/renderer/src/app/app.tsx
+  s_c370d2f16ebe1f::t_b18a20d20900f0 1290-1291
+  s_c370d2f16ebe1f::t_3920792f243b27 164-165,2148-2151,2153,2155-2165,2167,2169-2184,2186-2187,2603-2604
+  s_c370d2f16ebe1f::t_487d8971ffdf78 2401-2402,2405-2410,2518-2530,2553,2555-2602
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1,3,12,26,28-29,33-43,46-47,68-75,82,96,99-104,109-118,122,126-132,141-142,145-146,148-154,158,169-170,184,212-223,237,243-249,269-271,283-288,290,323-328,330-342,347-359,365,373,385,387-397,399-400,412-440,444-464,508,510,519-553,580-602,605,614-615,625-635,640-641,659-661,673-714,716-719,767-770,802,821-822,834-837,841-845,849,856-859,885,893-904,929,934-947,949-951,954-955,957,959,962,968-973,1004-1005,1019-1026,1028-1118,1120,1122-1123,1125,1130-1155,1198-1199,1202-1203,1206-1220,1229,1243,1263-1265,1267-1287,1335,1345,1352-1360,1367-1375,1384,1387-1397,1399,1402-1412,1415-1439,1441-1502,1506,1517,1520,1529-1535,1546,1552,1557,1561-1577,1594-1598,1608,1611-1624,1632,1634,1636-1665,1674-1831,1835-1851,1854-1867,1869-1871,1880,1885,1887-1892,1897-1920,1922-1923,1925-1949,1951-1953,1955-1993,1995-2009,2011-2089,2091-2104,2107,2109-2110,2117-2146,2189-2191,2193-2233,2235-2270,2272-2317,2320-2340,2343-2374,2376-2378,2380-2400,2403-2404,2411-2493,2495-2501,2504-2517,2531-2550,2552,2554,2605,2608-2635
+  s_c370d2f16ebe1f::t_cb37d2cce0c513 1309,1312
+  s_c370d2f16ebe1f::t_4816710257582b 171-174,715,1872-1878,1881,2234,2551
+  s_c370d2f16ebe1f::t_f2238b0802f134 168,2147
+apps/desktop/src/renderer/src/features/sidebar/thread-list-row.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-86
+apps/desktop/src/main/dev-data.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1,15-38,40-46,52-54,56-63,78-80,82-97,119-120,142,144,152
+packages/core/test/context/system-prompt.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 35,56
+packages/host/src/create-host.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 2-3,9,24,26,29,47,71-72,99,101-112,114-115,136,139,141,146-149
+  s_c370d2f16ebe1f::t_94e341e9985280 50
+packages/host/src/data/file-documents.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-102
+packages/host/test/bot-browser.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-141
+packages/host/src/data/pg/pg-storage.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-679
+packages/host/src/data/pg/migrations.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-113
+apps/desktop/src/renderer/src/features/transcript/bot-ask-card.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-124
+apps/desktop/test/bot-turns.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-289
+apps/desktop/src/renderer/src/features/changes/index.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 2-3
+  s_c370d2f16ebe1f::t_df0ccfd9ac7483 6-7
+apps/desktop/src/renderer/src/features/transcript/running-jobs.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-53
+apps/desktop/src/renderer/src/features/ports/ports-panel.tsx
+  s_c370d2f16ebe1f::t_920ad8a70e2242 63
+apps/desktop/src/renderer/src/features/mcp/use-mcp-icons.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-29
+apps/desktop/src/renderer/src/features/transcript/tool-calls.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-82
+packages/core/src/control/capabilities/skills/resolve-skill.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-42
+packages/core/src/intelligence/models/thread-title.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 11,89-103,105-107,109
+apps/desktop/src/renderer/src/features/threads/started-by-thread.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 7,12,17-18,33
+apps/desktop/src/renderer/src/features/settings/predefined-models-tab.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 126-127
+packages/host/test/file-handlers.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-44,46-49,51-157
+  s_c370d2f16ebe1f::t_6fd3f71aff287b 45,50
+apps/desktop/src/renderer/src/features/bots/bot-palette.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-89
+packages/core/src/control/capabilities/agents/agents.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 5,16,20,22,24,28,50-58,80-107,130-131,168-169,172-176,182-184,193-336,339,351-355,359,385-391,396-417,456-457,462-463,465-480,494,501,506-513,554-555,562-563,570,625-634,647-653,683
+apps/desktop/src/renderer/src/features/composer/index.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1,3-4,8
+packages/host/src/stores/settings-store.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 2,9,23-24,29,45-46,80-87,95-98,103-108,144-147,149,151,158-163,165,168,175,180,187,189,200,207-208,221,227-233,297-303,312-327,332-339,344-362,469-476,479-481,484-487,671,693-742,877,895-898,903-904,906-908,1127-1130
+packages/host/test/pg-thread-cache.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-158
+apps/desktop/test/mentions.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-68
+packages/mcp/src/manager.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 291
+apps/desktop/src/renderer/src/features/changes/editor-options.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-39
+apps/desktop/src/renderer/src/features/browser/agent-ask.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-51
+.oxlintrc.json
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 36
+apps/desktop/src/renderer/src/features/usage/usage-page.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1,3-6,8-13,24,27-30,33-36,40,42,44-52,61,63-67,70-83,86-125,128-130,133-141,144-222,224-231,234,237-322,325-352,354-399,401-458,460-461,470,475-477,479-480,482,484-485,487-489,493-506,508,510-532,535,539,541-542,545-547,549,551,555-565
+  s_c370d2f16ebe1f::t_506ce2a9769de6 566
+packages/host/test/storage.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-273
+apps/desktop/src/renderer/src/features/tabs/new-artifact-page.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 8,19,23,39,49-50,58,67-78,80-82,88-89,109-114,116,198,242
+packages/protocol/src/sandbox.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 85-87,89
+apps/desktop/src/renderer/src/components/proposal-card.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 14-15
+apps/desktop/src/renderer/src/features/transcript/group-items.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 12,32-33,41-54,123,130,143,152,160-161,168-171,173,195-228,231-233,249,289-307,319,379,408,441,481-485,522-546,566-568
+apps/desktop/src/renderer/src/features/transcript/tool-row.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 28-34,80,102,105-109,151-156,166,251
+apps/desktop/src/renderer/src/components/composer-tab.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 6
+apps/desktop/src/renderer/src/features/command-palette/app-commands.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 6,12,23-28,34-57,67-76,80-85,89-90,103-104,108-110,113-116,123-157,174-183,223-225,227,229,241,245-288,290,292-336,374-417,419-452,456,461,476-486,511-527,531,534-535
+apps/desktop/src/renderer/src/components/ui/tooltip.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 47-49
+apps/desktop/src/renderer/src/features/artifacts/model.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 148-156
+apps/desktop/src/renderer/src/features/changes/source-control.tsx
+  s_c370d2f16ebe1f::t_df0ccfd9ac7483 68
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 13,19-24,73,76,78-80,482,976-1043,1052-1063,1066-1115,1261-1285
+  s_c370d2f16ebe1f::t_5e7758c75c0328 400,411,474,522,525
+  s_c370d2f16ebe1f::t_5ba9b8b0bf1394 649
+  s_c370d2f16ebe1f::t_4b5d86d9f9b2c6 1065
+  s_c370d2f16ebe1f::t_2a9b2ab199dded 5,8,171
+apps/desktop/src/renderer/src/features/comments/sources.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-218
+apps/desktop/src/renderer/src/features/transcript/review-message.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 3-5,28-31,37-65
+  s_c370d2f16ebe1f::t_a77ce9001f9048 66-67
+packages/host/package.json
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 13-15,18,31-32
+packages/host/src/handlers/file-handlers.ts
+  s_c370d2f16ebe1f::t_2c361fe8644874 280-283
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 284,290,355-356,361,369-383,404,425-428,452,460-465,485-490,502,535,540-603,704-707
+apps/desktop/src/renderer/src/app/main-page.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 2,6,11,14-17,19,23,28-29,32,34-35,84-85,90-91,108-110,138-142,150-151,155-156,164-171,227,241-244,278,280-284,288-297,331,333-337,387-403,414-423,425-430,453,456-475,486,488,518,520-525,550-551,553-554,557-627
+packages/host/src/handlers/skill-handlers.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 7,9-15,33-34,36-37
+packages/core/src/control/capabilities/skills/skill-tools.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 17,79,81-86,116-117,119-120
+packages/host/src/data/pg/sql.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-125
+packages/host/test/data-lock.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-78
+apps/desktop/src/renderer/src/features/sidebar/more-fewer.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-59
+packages/host/src/secret-scan.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 19-23,62
+packages/host/test/port-server.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-167
+packages/protocol/src/host-api/views.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-632
+packages/protocol/src/question.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 9,39-49
+apps/desktop/src/renderer/src/lib/review-message.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 5,32,37-41,45-60,69-71
+apps/desktop/src/renderer/src/features/views/view-card.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-189
+apps/desktop/src/renderer/src/features/agent-sessions/agent-sessions-panel.tsx
+  s_c370d2f16ebe1f::t_920ad8a70e2242 51
+apps/desktop/src/renderer/src/components/ui/dropdown-menu.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 133
+apps/desktop/src/renderer/src/features/transcript/key-fix.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-14
+packages/host/src/stores/workspace/workspace-file.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 4,11-12,15-19,22-23,25,27,43,50-54,57-73,76-101,103,113-114,116,119-122,124,126-133,136-155
+  s_c370d2f16ebe1f::t_003c401dca1d68 156
+apps/desktop/src/renderer/src/features/mcp/catalog-picker.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 109
+packages/host/src/threads/thread-starter.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 5,8-12,17-19,23-24,31-100,107,178,186-193,195-196,201,220-245,257,266-268,276-278,284-297,300-329,334-340,345-348,351-352,354-356,359-426
+  s_c370d2f16ebe1f::t_01f50329b6e9dd 427
+apps/desktop/src/renderer/src/features/composer/use-btw.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-120
+packages/host/test/bot-guidance.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-72
+apps/desktop/src/renderer/index.html
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 7
+apps/desktop/src/renderer/src/features/transcript/job-bar.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 15-16,65,72,85
+apps/desktop/src/renderer/src/main.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 9,36-47
+  s_c370d2f16ebe1f::t_750e25dbbe8a2c 48
+packages/core/src/intelligence/memory/recall.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 513-521,523-546,548-551
+packages/host/src/threads/user-edits.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-53
+apps/desktop/src/renderer/src/components/file-paths.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-41
+apps/desktop/src/renderer/src/features/artifacts/artifact-card.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 15,17-21,121
+apps/desktop/src/renderer/src/features/changes/use-git-state.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 16-17,99-101,110-118,133-136,309
+apps/desktop/src/renderer/src/features/artifacts/code-guide-card.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 23
+packages/core/src/intelligence/models/harness/tool-media.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-108
+.agents/skills/verify-loop/features/worktrees.md
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 36-56
+packages/host/test/usage-ledger.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-265
+packages/host/test/cloud-place.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 42-46
+apps/desktop/src/renderer/src/features/sidebar/project-section.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-422
+packages/core/test/agents/agents.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 4,28,47,214,218-541
+  s_c370d2f16ebe1f::t_5143eb30bfc830 542
+packages/core/src/intelligence/memory/observer.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1,4,7-8,38-55,79-90,100-101,107-167,195-211,216-219,222-225,232-270,283-291,303-314,316-320,322-324,326-347,396-413,417-422,428-429,431-439,441-454,456-457,459,463-474,478,480-482,485-487,491-492,494-496,499-509,512-517,519-521,525-526,582-590,609
+apps/desktop/src/renderer/src/features/mentions/index.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-17
+apps/desktop/src/renderer/src/features/sidebar/use-git-actions.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 12,14,17-28,31,35-36,38-39,71,78-84,86,94,137,153-158,171,202-207,224,241-242
+apps/desktop/src/renderer/src/features/sidebar/activity-line.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-69
+apps/desktop/src/renderer/src/features/transcript/commit-outcomes.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-79
+apps/desktop/src/server/index.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-231
+packages/host/src/app-context.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 10-18,26-33,35,37-41,44-46,64,68,74-75,83,137-138,141-142,147-159,167-169,181-182,185-186,191-212,219,246,277-295,301-307,310-311,324-328,331,404-408,411-413,503-523,529,591,619-680,683-734
+packages/core/src/intelligence/models/review-guide.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 7-11,34,72,100
+packages/host/src/bots/bot-activity.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-144
+apps/desktop/src/renderer/src/features/artifacts/index.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 10-11
+apps/desktop/src/renderer/src/features/context-meter/prompt-items.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 263,322
+packages/host/src/canvas/preview.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-10,234-235,237,241,243-244,246-255,257-260,262-265,267-268,270-287,289-301,304-328,330-334,354-355,361,366-367
+packages/host/test/git-parse.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 9,66-86
+  s_c370d2f16ebe1f::t_b565c176041304 87
+packages/core/src/control/capabilities/tools/ask-user.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 29
+packages/core/src/index.ts
+  s_c370d2f16ebe1f::t_3920792f243b27 57
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 13-17,36,58-74,81-91,102-105,143,145,152-153
+packages/host/src/memory-watch/evidence.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 5-7,118,122-123,126-128,140-141,157
+packages/host/test/usage.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 6
+packages/protocol/test/schedule-and-digest.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-101
+apps/desktop/src/renderer/src/features/artifacts/file-view.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 5-12,16-24,34-35,42-56,58-66,74,76-77,82-84,97-100,103-108,110-114,117-124,126-132,136-139,166-225,227,229,233-235,237-245,248-259,262-337,355-382,439,443,447-458,462-469,481-482,488-489,491,507-510,512-515,517-565,568-609,611-724
+  s_c370d2f16ebe1f::t_9389bc21bdbf9c 26-30,67-68,94-96,135,141-160,162-165,226,228,232,496-501
+  s_c370d2f16ebe1f::t_f0e9b395cfa371 140
+apps/desktop/src/renderer/src/components/ui/button.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 13,16-17,19
+packages/host/src/git/thread-git/thread-git.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 5
+  s_c370d2f16ebe1f::t_1b3495c5863cc8 44-45
+packages/protocol/src/settings.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 61-75,99-100,137-172,187-194,203-209,212-217,266-267,281-289,298-301,314-319,321-331,338
+apps/desktop/src/renderer/src/features/explorer/content-search.tsx
+  s_c370d2f16ebe1f::t_920ad8a70e2242 211
+packages/host/test/workspace-feed.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-134
+apps/desktop/src/renderer/src/features/comments/tray.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-222
+apps/desktop/src/renderer/src/features/transcript/other-thread.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-104
+apps/desktop/src/renderer/src/app/use-local-git.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-66
+apps/desktop/src/renderer/src/features/settings/feature-flags-tab.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 5,8-14,16,23-26,28,34-39,41-43,48
+packages/mcp/test/config-store.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-115
+.agents/skills/verify-loop/scripts/bot-stuck.json
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-46
+packages/protocol/test/wire.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-56
+packages/host/src/handlers/cloud-handlers.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 11,23,134,140,144,147
+packages/host/src/git/parse.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 71-97
+apps/desktop/src/renderer/src/web.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1,4,14,30-35,44-50
+apps/desktop/test/server-flag.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-57
+packages/host/src/bots/unattended.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-157
+apps/desktop/src/renderer/src/features/onboarding/import-step.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 24-25,234,338
+apps/desktop/src/renderer/src/components/settings-select.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 127
+apps/desktop/src/renderer/src/features/context-meter/context-meter.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 77
+packages/host/test/save-image.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-67
+apps/server/test/server.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 9-12,43-50,55,164,189-233
+  s_c370d2f16ebe1f::t_532ecbfce8cb85 234
+apps/desktop/test/expanded.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 55-79
+packages/host/src/git/thread-git/cloud.ts
+  s_c370d2f16ebe1f::t_eb970d889531db 58-61
+apps/desktop/src/renderer/src/features/terminal/live-output.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-28,53,76
+apps/desktop/src/renderer/src/features/changes/diff-viewer.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 14
+packages/host/test/cloud-live.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 52
+apps/desktop/src/renderer/src/features/composer/workspace-line.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 2,5,13-14,23-25,28-29,37-40,76-84,88,101,109-110,112-122,127-135
+apps/desktop/test/streamed-output.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 17,167-208
+  s_c370d2f16ebe1f::t_14709d63e86937 209
+packages/host/test/storage-contract.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-258
+packages/host/test/cloud-threads.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 37-41,124,143-263
+  s_c370d2f16ebe1f::t_201e89c1787d7f 264
+packages/core/src/intelligence/models/model-config.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1,45-46,145,174
+apps/desktop/test/tabs.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 35-37,50-74,78-80,94
+apps/desktop/src/renderer/src/features/settings/updates-tab.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 10,18,132-135,166,169-172,178
+packages/host/src/bots/move-automations.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-159
+packages/core/scripts/update-catalog-snapshot.mjs
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1,37-38,46
+packages/core/test/policy/approval-policy.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 4-9,18-21,31-34,45-205
+  s_c370d2f16ebe1f::t_43a22e9bafbfe7 206
+packages/host/test/no-fs.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-52,57-74,77-116
+  s_c370d2f16ebe1f::t_c4fdb1f3aa70ff 53-56,75-76
+packages/host/src/bots/bots.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-525
+packages/protocol/src/host-api/project-icons.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 56,58,60-66,70
+apps/desktop/src/renderer/src/features/comments/thread-comments.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-124
+apps/desktop/src/renderer/src/features/views/view-controls.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-284
+apps/desktop/src/renderer/web.html
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 8
+apps/desktop/src/renderer/src/components/link-chip.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 5
+apps/desktop/src/renderer/src/app/panel-state.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-2,10-15,20-21
+  s_c370d2f16ebe1f::t_fddce6417477f4 3-9
+  s_c370d2f16ebe1f::t_6294c697c19387 16-19
+packages/host/test/git-locks.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 106-127
+apps/desktop/src/main/preview-scheme.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 27-30,39
+apps/desktop/src/renderer/src/components/image-menu.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-181
+apps/desktop/src/renderer/src/features/composer/skill-picker.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 14,84-85
+packages/host/src/stores/workspace-store.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 11,24,33,49,59-60,62,68,76,218-222,227-237,287-291,411-414,422-424,430-432,436-444
+  s_c370d2f16ebe1f::t_c65bbc73a00e15 445
+packages/core/src/control/loop/session-options.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-6,15,49-53,86-95,107-108,128-133
+apps/desktop/src/renderer/src/app/dev-data-menu.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 45-47,109-111,113-117,120-137,149-151,153-159,174-175,178-179,183
+packages/host/test/archive-next.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 5,9,15-16,23,26-27,30-40,43,45-46,49,52-53,59
+packages/protocol/src/skills.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 43-47,53
+apps/desktop/src/renderer/src/features/memory/memory-proposal-card.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 15,20,115,117-125,132-133,139,145-178
+apps/desktop/src/renderer/src/features/transcript/bot-turns.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-271
+apps/desktop/src/renderer/src/features/transcript/live-proposals.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-27
+apps/desktop/src/renderer/src/lib/host.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 22,24-36,50-51
+  s_c370d2f16ebe1f::t_a1a7f21004f27c 52
+packages/core/test/memory/recall.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 292-314
+.agents/skills/verify-loop/scripts/bot-burst.json
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-24
+apps/desktop/src/renderer/src/features/artifacts/code-guide-view.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 274
+packages/core/test/tools/ask-user.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 2-3,142-250
+  s_c370d2f16ebe1f::t_51025f2b28d5a3 251
+apps/desktop/src/renderer/src/features/browser/browser-peek.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 2,7,15,20,24,52,56-63
+  s_c370d2f16ebe1f::t_82ee9170e31c0a 64
+apps/desktop/src/renderer/src/features/sidebar/sidebar-resize-handle.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-79
+apps/desktop/src/renderer/src/components/link-chips.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-115
+apps/desktop/src/renderer/src/features/projects/sources.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-80
+docs/plans/central-data.md
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-151
+packages/host/src/data/backend.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-28
+apps/desktop/src/renderer/src/features/sidebar/branch-picker.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 18-24,30-31,34,47,49-50,62,72-73,160,164,173,196-205,245-271,334-339,386-388,390-394,429-436
+apps/desktop/src/renderer/src/components/file-tree.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 94
+apps/desktop/src/renderer/src/features/sidebar/machine-side.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 4-5,16-25,52,57,67,71-77
+packages/protocol/src/app.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 3,77-88,102-113,116-148,161,163,174-182,240-251,256-263,267-269
+apps/desktop/src/renderer/src/features/composer/skill-search.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-21
+packages/core/src/control/capabilities/app/thread-tool.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 14-26,29-32,36,57-70,77-83,91-96,100,104-127,130,132-136,139-140,143-146,150,154-156,158-159,163-177,188,192,197-212,216
+apps/desktop/src/renderer/src/app/app-rail.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-6,9-17,20-30,32-49,52-64,69-85,89-107,113,115-247,252-265,269-271,274,277-280,283-298,300-311
+apps/desktop/src/renderer/src/features/views/view-kit.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-477
+packages/protocol/src/index.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 38-39,98-106,110-223,257-300,331-332,417-427,457-458,547-559
+apps/desktop/src/renderer/src/features/bots/bot-face.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-420
+apps/desktop/src/renderer/src/features/sidebar/index.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 2,11,17-19,22-24
+apps/desktop/src/renderer/src/features/bots/bot-requests.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-300
+apps/desktop/src/renderer/src/features/settings/task-models.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 6,27-30,60
+apps/desktop/src/renderer/src/features/mcp/server-dialog.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 28-29
+apps/desktop/scripts/bench-memory.cjs
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 36-40,49-51,53-61
+apps/desktop/src/renderer/src/components/empty-state.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 40
+apps/desktop/src/renderer/src/features/settings/credential-status.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 3,6
+packages/host/src/composition/usage.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-181
+apps/desktop/src/renderer/src/features/changes/anchors.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-5
+packages/core/src/control/policy/shell-scan.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-232
+apps/desktop/src/renderer/src/features/settings/custom-model-tab.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 2-5,20,38-51,55,62,68-69,71,74-83,90-91,107,192,198-230,237
+apps/desktop/src/renderer/src/features/usage/aggregate.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 3,52-53,56,101-102,104-105,107,111-112,119,123-127,132,134,139,145,147-150,152-153,155,168,172,179-186,190,199-224,229-232,236,244
+packages/host/src/handlers/thread-handlers.ts
+  s_c370d2f16ebe1f::t_325639534c8be0 534-535
+  s_c370d2f16ebe1f::t_3920792f243b27 5-7
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1,8-10,19,34-37,40-41,47,58-59,68,89,94-102,108-110,121,134,138-141,151-153,155-157,171-172,174-175,181,188-189,201-202,204-213,246,248-249,262-263,267,270,279,289-290,301,306-310,317-324,337-408,416-417,423,427,435-436,536,554,584,588-592,632-640,643,647
+  s_c370d2f16ebe1f::t_6baaa5a39e495a 537
+packages/host/src/worktrees/worktrees.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 380-381,410,489-506,651-663,666-667,672,674-678,683-684,690-736,738-770,772-779,782-797
+packages/core/test/models/models.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 315
+packages/protocol/src/host-api/port-rpc.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-131
+apps/desktop/src/renderer/src/features/settings/index.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 4-8
+apps/desktop/src/renderer/src/features/skills/use-skills.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 7-14,23-26,42
+apps/desktop/scripts/bench-scale.cjs
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-984
+apps/desktop/src/renderer/src/features/sidebar/thread-item.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-201
+apps/desktop/test/transcript-agents.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 107-111,118-141,169-253,266
+apps/desktop/src/renderer/src/features/settings/provider-page.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 7,10,15,17,19-24,32-34,59,147,150-153,249,251-255,258,293-310,315-330,332-339,342-371,436-445
+packages/core/src/intelligence/models/quick-reply.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-114
+apps/desktop/src/renderer/src/features/projects/index.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1,4-5
+packages/core/src/execution/jobs.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 207-208,210-214,231
+packages/host/src/cloud/cloud.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 22-28,57-65,67-69,74
+packages/host/src/threads/attachments.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 3,18-22,55-59,64-76,79,103-125,136,140-148,157,214-244
+  s_c370d2f16ebe1f::t_77b4dc1da801d3 245
+packages/core/src/intelligence/memory/types.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 6,18-23,34-40,90-91,134-135
+packages/core/src/control/capabilities/app/app-tools.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 7-11,27-31,34-37,51-73,85,88-96,100,107,116
+apps/desktop/src/renderer/src/features/browser/agent-panel.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 3,5
+packages/host/src/data/json-doc.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-47
+packages/core/src/control/loop/context-budget.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 3-7,17-18,50-55,57-69
+packages/host/src/data/storage.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-55
+packages/core/src/intelligence/context/system-prompt.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 9,48
+apps/desktop/tsconfig.node.json
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 7-8
+packages/host/src/worktrees/worktree-service.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 23,38-43,180-182,188,215,259-269,456-459,473,476-484,486-487,495-534,549-559,561,568,701-732,734-738,740-745,773-786,1037-1042,1044-1054
+apps/desktop/src/renderer/src/features/transcript/agent-row.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 5,71-72,75-81,87-88,91-92,127-129,138,144-148,165-167,220-221,223,225,230-237,245-246,252,258-270,289-297,300-301,339-341,347,350-355
+apps/desktop/src/renderer/src/features/worktrees/worktree-proposal-card.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 2,5,11,65,81-83,186-252
+  s_c370d2f16ebe1f::t_a66ca34347371a 253
+packages/host/scripts/heavy/thread.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-852
+packages/host/test/model-price.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-188
+packages/protocol/src/memory.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 22-27
+.agents/skills/verify-loop/features/README.md
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 15
+apps/desktop/test/comments-message.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-187
+apps/desktop/src/renderer/src/features/changes/file-editor.css
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-11
+apps/desktop/src/renderer/src/features/changes/lazy-viewers.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 6-9,19-26,45-60
+apps/desktop/src/renderer/src/features/onboarding/feature-slides.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 540
+packages/host/test/worktree-service.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 15,113-172,370-539,541-542
+  s_c370d2f16ebe1f::t_0dcffe9a87d392 540
+apps/desktop/src/renderer/src/app/use-scroll-fade.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 55
+apps/desktop/src/renderer/src/components/item-row.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 11
+apps/desktop/src/renderer/src/features/transcript/bot-peers-context.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-19
+packages/core/src/intelligence/models/btw.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-103
+apps/desktop/src/renderer/src/features/bots/index.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-9
+apps/desktop/src/renderer/src/lib/comments-message.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-258
+packages/host/test/preview-stage.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-83
+packages/core/test/models/btw.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-94
+packages/host/test/bot-settings-tool.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-292
+packages/protocol/src/host-api/thread-bundle.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 10,103-104
+packages/host/src/index.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 19-20,43,45-51,55-60,91-101
+packages/protocol/src/host-api/inputs.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 5,10,58-62,67-68,70-73,136
+apps/desktop/src/renderer/src/features/usage/kinds.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-138
+apps/desktop/src/renderer/src/features/tabs/index.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-5,7
+packages/host/src/memory/skill-watch.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 4-11,85,87-88,92-93
+packages/host/scripts/seed-heavy.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-354
+apps/desktop/src/renderer/src/features/conflicts/conflicts-page.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 290
+packages/core/src/intelligence/models/bot-draft.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-93
+apps/desktop/src/renderer/src/app/use-thread-tabs.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 2,14-15,18-38,42,58,81-86,113,117,121,123-129,153-154,159-217,235-238,256-257,269-290,292,301,310-311
+apps/desktop/src/renderer/src/features/comments/index.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-7
+packages/host/src/thread-bundle/runtime.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 52-56,58,60,64
+apps/desktop/src/renderer/src/components/bot-row.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-16
+apps/desktop/src/renderer/src/app/use-place.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 5,34-71
+  s_c370d2f16ebe1f::t_a2dcfa53ca4ae5 72
+apps/desktop/src/renderer/src/features/sidebar/project-places.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-44
+packages/host/test/bots.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-588
+apps/desktop/src/renderer/src/lib/kept-tabs.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-62
+packages/core/src/intelligence/models/harness/layers.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 5-9,36-39,67-69
+apps/desktop/src/renderer/src/app/pair-page.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-82
+apps/desktop/src/renderer/src/components/ui/context-menu.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 6,8,31-41
+apps/desktop/src/renderer/src/features/tabs/tab-path.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 2,6,8,10,18-20,28,32-34,39-42,45,48-55,61-69,95,97-116,118,120-164,167-169,171,173-174,176-179,184,186,189-192,195-198,203-204,215
+apps/desktop/src/renderer/src/features/projects/source-icon.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-18
+.agents/skills/verify-loop/scripts/tool-images.json
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-42
+apps/desktop/src/renderer/src/features/mcp/index.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1,4-6
+apps/desktop/src/renderer/src/features/mcp/mcp-icons.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 2,6
+apps/desktop/src/renderer/src/features/transcript/started-thread-ids.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-23
+packages/host/src/workspace-feed.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-81
+packages/core/src/intelligence/models/adapters/openai-compatible.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 4,10-15
+apps/desktop/src/renderer/src/features/settings/recommended-provider.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-15
+apps/desktop/src/renderer/src/features/composer/btw-card.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-82
+.agents/skills/verify-loop/fake-model/script.mjs
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 97-125
+apps/desktop/src/renderer/src/app/titlebar.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 2-9,24,31,33,38,41,45-46,48-49,59-60,62-71,101-102,105-118,123-124,173,175-185,187,193,196-207,214-228
+apps/desktop/src/renderer/src/components/markdown.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-13,16-17,20-21,23-24,60-65,148-149,163-169,173,175-194,211,228,231-239,288-318,335-339,341-346,375
+  s_c370d2f16ebe1f::t_3920792f243b27 325,330-331
+  s_c370d2f16ebe1f::t_4d8787fcbe6ead 333-334,340
+  s_c370d2f16ebe1f::t_3356df1f24848d 319
+packages/host/src/handlers/view-state-handlers.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-19
+packages/host/test/thread-bundle.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 92,238-432
+  s_c370d2f16ebe1f::t_e1de66229d8f64 433
+apps/desktop/src/shared/main-calls.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-50
+apps/desktop/src/renderer/src/features/worktrees/project-proposal-card.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-155
+apps/desktop/src/renderer/src/features/changes/use-review.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 2,10,23-25,28,30-38,55,59-61,63,65,67,107-108,118-119,127-144,147,193-200,208,220-222,225-229,231-232,234-247,251-259,376-409,423,437-438,440-442,444,446-463,493
+packages/host/src/thread-bundle/scrub.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 9,27-35,48-53,58,60-63,67,70-71,76,78-87,95-104,110-131,178-251,254
+packages/protocol/src/host-api/review.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 13-14,17-62,116-133,166-167,172-173,180,184
+packages/host/src/data/data-classes.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-184
+apps/desktop/src/renderer/src/features/mcp/mcp-proposal-card.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 28-29,31-32
+apps/desktop/src/renderer/src/features/composer/parse-btw.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-11
+packages/core/src/control/policy/approval-policy.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 3-4,7-82,96-100,175-177,185-204,206,209-212,214,220,222-249,251-329,331,334-461
+packages/core/test/models/tool-images-wire.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-236
+apps/desktop/src/renderer/src/features/comments/capture.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-410
+apps/desktop/src/renderer/src/features/settings/editor-tab.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 14,60-63,80,82-85,105
+packages/protocol/src/host-api/artifacts.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 45-50
+packages/host/test/view-state.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-98
+apps/desktop/src/renderer/src/features/bots/bot-proposal-card.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-201
+.agents/skills/verify-loop/scripts/bot-turn.json
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-18
+packages/host/src/memory-watch/ledger.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 3-5,79-82,84-85,90-91,94-108,126,131,134,215,300
+packages/host/test/worktrees.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 3-10,15-21,27,420-554
+packages/host/src/bots/bot-guidance.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-111
+apps/desktop/src/renderer/src/features/changes/changes-page.tsx
+  s_c370d2f16ebe1f::t_206844025b4798 238
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 32-34,36,41,44-45,60-71,92,95-96,114,153,157-166,170,173-175,199-219,254,265-266,268,305,460,594-632,644,677,697,702,709,733,735,750,752,755,757,766,870,874,876,893-906,944
+apps/desktop/src/renderer/src/styles/base.css
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 85-94
+packages/core/test/session/session.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 271-365,397-481
+  s_c370d2f16ebe1f::t_028e8ed500bb5e 482
+packages/core/src/control/policy/approval-flow.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 32-38,86-92,104-139,147-148,156-164,167,172,228-229,235,237-239,244-254,298,314-317,322,328-332,337-338,340-341,344-345,353-385,387,389
+packages/protocol/test/workspace-delta.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-137
+apps/desktop/test/perf-paths.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 61-142
+packages/core/src/intelligence/models/usage/price.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-155
+packages/core/test/app/settings-tool.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 86,163-166,171-173,175-176,182,188-189,200-204,263,336,415,423,427-471
+  s_c370d2f16ebe1f::t_8bb1187bf73900 472-473
+packages/host/src/usage.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 13-29,31,42,44,73,94,103,108-109
+apps/desktop/src/renderer/src/features/context-meter/context-page.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 137,325-326
+apps/desktop/src/main/index.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 6-7,10-12,17-21,23,25-30,32-38,46-47,80-86,99-132,140-146,161,164-190,192-193,195,200,204,206-207,209,215-238,243-258,270-271,274-276,279-281,283-284,286-292,297-322,324,329-350,352-355,385-386,391-400,402-403,431-442,460-461
+  s_c370d2f16ebe1f::t_d0ef21ef0d905e 462
+apps/desktop/src/renderer/src/styles/themes/n8n-dark.css
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 11-16
+packages/host/test/host-bindings.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-151
+apps/desktop/src/renderer/src/features/comments/highlights.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-110
+apps/desktop/test/btw.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-22
+apps/desktop/src/renderer/src/features/sidebar/project-column.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-445
+packages/mcp/src/config-store.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-114
+.agents/skills/verify-loop/fake-model/server.mjs
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 13,34-43,140-166,188-191,206-222
+packages/core/src/intelligence/models/catalog-snapshot.json
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 11-13,17-18,24-26,31,43-44,47-62,76,89,94-96,99-101,116,132-135,138-140,148,150-153,157,169-170,173-176,179-181,189-191,196,208-209,212-215,218-220,231-234,238,255-257,260-262,266-267,271-272,284-285,288-291,328-330,333-335,339-346,350,363,366-369,372-374,389,406-408,411-413,431,447-450,481-483,486-521,524-526,533,539,555-558,561-563,578,594-597,600-602,617,633-636,638-656,660-661,664,668-669,671-676,678-680,688,690-693,697,709-710,713-716,718-732,745,756,760-761,764-782,785-787,794-795,798-819,822-824,830-831,833,838,842,849,853-855,858-873,876-879,881-912,919-920,923-925,928-930,936,939,944,959-961,964-966,975-976,981,985-986,989,993-994,997-1018,1021-1023,1025-1026,1029,1036-1037,1040-1041,1044-1046,1049-1050,1054,1062,1065-1066,1069-1071,1077,1080-1082,1087,1102-1105,1108-1110,1112-1113,1117-1118,1121,1125-1126,1129-1131,1134-1136,1142,1144,1149-1150,1161-1162,1165-1166,1169-1171,1179-1181,1186,1190-1191,1198-1199,1202-1223,1226-1251,1257,1260-1262,1267,1270-1272,1279-1280,1282-1324,1327-1328,1335-1336,1339-1341,1344-1346,1349,1352-1353,1360-1361,1364-1366,1369-1371,1381-1382,1387,1399,1403-1424,1427-1442,1444,1455-1456,1459-1461,1464-1466,1472,1475-1477,1482,1486-1487,1494,1498-1519,1522-1524,1540,1556-1577,1580-1582,1588-1590,1595-1620,1622,1634,1637-1638,1641-1669,1676-1677,1682,1686,1693-1694,1697-1712,1715-1717,1723-1724,1730-1731,1735-1736,1743-1744,1748-1749,1752-1754,1764-1765,1770,1782-1783,1786-1807,1810-1812,1820,1825,1841-1856,1859-1874,1876,1880-1881,1888-1889,1892-1894,1897-1899,1905,1909,1914,1930-1948,1983-1984,1987-1989,1991-1993,1996,2003-2004,2007-2009,2012-2014,2020,2023-2024,2029,2040-2041,2044-2046,2049-2051,2055,2062,2071-2073,2076-2082,2089-2090,2094-2095,2098-2100,2103-2105,2120,2136-2157,2160-2162,2172-2173,2178,2182-2183,2190,2194-2215,2218-2220,2226,2231,2235,2242-2243,2246-2247,2250-2265,2267,2271-2272,2275-2276,2280-2281,2284-2288,2291-2293,2295-2296,2299,2306-2307,2310-2311,2336-2337,2340-2343,2345,2349,2356-2357,2360-2362,2365-2367,2371,2374,2381-2382,2385-2386,2394,2409,2411-2413,2415-2416,2420-2421,2424,2428-2429,2431-2435,2437-2439,2449,2454,2466-2467,2470-2472,2475-2477,2481,2492-2493,2496-2498,2501-2503,2513,2518,2522-2523,2530,2534-2552,2555-2557,2570-2571,2574,2585-2587,2590-2595,2602,2606-2607,2610-2612,2627,2643-2664,2667-2669,2685,2701-2722,2725-2727,2733,2741,2752-2753,2756-2758
+apps/desktop/src/renderer/src/features/memory/index.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 2,4
+packages/core/test/session/images.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-460
+docs/research/ux-audit-2026-11-20.md
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-89
+apps/desktop/src/renderer/src/features/transcript/thread-report-card.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-110
+packages/host/src/memory/memory-transport.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 7,24-35,43,45,51-52,59,63
+apps/desktop/src/renderer/src/features/changes/finding-notes.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-21
+packages/host/src/memory-watch/transcript.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 64-68
+apps/desktop/src/renderer/src/components/attachment-chip.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 6,99,185,194,291,320-326
+apps/desktop/src/renderer/src/features/sidebar/place-folds.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-111
+apps/desktop/src/renderer/src/features/sidebar/new-worktree-request.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-31
+docs/plans/bots-always-on.md
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-245
+apps/desktop/src/renderer/src/components/ui/menu-styles.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 14-20,22
+apps/desktop/src/renderer/src/features/sidebar/place-actions.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-311
+packages/host/scripts/bench-storage.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-129
+apps/desktop/src/renderer/src/features/feature-flags/feature-flags.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-5,8,10,12-17,19,21-26,31-36,40-44,48-49,51-53,55-57,60,62,64-65
+packages/host/src/stores/workspace/workspace-records.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-126
+packages/host/src/browser.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 14,21-25,28-160,163-166,170,173-193,206-208,230,257-277,280,282,290-295,300-307,312-318,323-335,338-368,373-381,423
+apps/desktop/src/renderer/src/components/use-page.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-23
+packages/host/src/composition/bots.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-253
+packages/host/src/canvas/view-tools.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-48
+packages/host/src/data/memory-backend.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-49
+packages/host/src/memory/dreaming.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 13,15-17,20-26,58-59,64-65,112,119-123,130-131,134-135,138,142,145-146,189-192,256-264
+packages/host/test/data-store.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-125
+packages/host/test/json-transport.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-104
+apps/desktop/src/renderer/src/components/code-languages.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-83
+apps/desktop/test/preview.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 392-396
+packages/core/src/intelligence/attachments.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 33-44,162-382
+  s_c370d2f16ebe1f::t_50a807070e0023 383
+packages/host/test/thread-attention.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 6,19-27,46-49
+  s_c370d2f16ebe1f::t_44b0d008f879ce 50-53
+packages/host/test/thread-starter.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 2-3,11,15-18,21-36,39,58-85,87,92-93,98-109,111-114,123,129,131,136,138-142,151,153-154,159,161-166,178-179,184,186-188,193-255,259-260,279-367
+packages/protocol/src/host-api/capabilities.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 19,30,73-74
+packages/core/src/intelligence/models/harness/harness.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 3,109-110,127,170-171
+apps/desktop/src/renderer/src/features/transcript/bot-peers.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-366
+apps/desktop/src/renderer/src/features/settings/settings-proposal-card.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 3,179-211,219-220,222-223,229,231-236,239-240,249-272,369,371-372,387,398,400-423,441-442,682-695,699-700,706
+packages/core/src/control/capabilities/app/project-tool.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-174
+packages/host/src/memory-watch/call-log.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 3-4,14-15,17,20-24,30,51,55,58
+apps/desktop/src/renderer/src/features/transcript/transcript-reducer.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 73-78,94-95,109-110,151-152,166-167,252-316,320,340,391,432,439-458,484,488,500-514,541-545,548-564,570,579-587,676-683,686-704,712,799-813,815-826,895,930
+  s_c370d2f16ebe1f::t_34aa63bbbe7bc8 72
+apps/desktop/src/renderer/src/features/composer/composer-controls.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 29-48,55-57,61,66,108,111,125,128,141,144
+apps/desktop/src/renderer/src/features/threads/threads-context.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-5
+packages/host/src/memory-watch/types.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 12,147-148
+apps/desktop/src/renderer/src/features/transcript/user-message-text.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 10-12,24,29-50,58,66,80,84-85,95-97,112-113,116-121,134-139
+packages/host/src/model-price.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-23
+packages/host/src/stores/memory-store.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 23-24,42-58,72-73,82-83,85-87,116-118,142,155,248-250,257-258,486,519,523,527,567-568
+packages/core/src/control/capabilities/app/worktree-tool.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 66,69-77,83
+apps/desktop/src/renderer/src/features/artifacts/artifact-view.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 52,57,506,555,701
+packages/host/src/threads/sidebar-order.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 4-7,9,13-25,27-28,30
+packages/host/src/handlers/usage-handlers.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1,6,8,11-12
+packages/core/test/app/project-tool.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-100
+packages/core/src/intelligence/models/test-connection.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 5,62-71
+apps/desktop/src/renderer/src/features/sidebar/place-tree.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1,11,14,21,23-24,33,38-41,43-44,53,56-58,62-106,133,164-165,167-175,180,183,196,203-204,209-234,236-286,288-289,312-325,328-366,368-426,428-429,431,435-459,464,483,520,539-540,542-543,553,559-581,583-593,604,611-612,623-629
+packages/host/src/threads/thread-defaults.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-51
+packages/host/src/composition/memory.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 5,27,57-63,80,100,177-184,212,220
+packages/protocol/test/port-rpc.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-77
+apps/desktop/src/renderer/src/features/sidebar/place-format.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 14-20
+apps/desktop/src/renderer/src/features/settings/settings-tabs.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 10,12-17,24,31-32,39-40,48-49,57-58,65,72,77-83
+apps/server/src/http.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 10-14,16-22,65,117,122-138,182-187,198-202,204
+packages/host/src/stores/workspace/project-repo.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 14,18,129-155
+  s_c370d2f16ebe1f::t_d950e2f61e5bf3 156
+packages/host/src/stores/workspace/thread-files.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1,9-10,20-24,34-36,45-49,79,81,86,97-98,100,110,115,118,120,123-128,130,135,138,140,144,165,183,195-199
+apps/desktop/src/renderer/src/features/comments/quote-excerpt.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-25
+apps/desktop/src/renderer/src/features/mentions/mention-directory.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-63
+packages/host/test/memory-watch.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 355
+apps/desktop/src/renderer/src/features/changes/code-viewer.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 4
+apps/desktop/test/custom-price.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-49
+apps/desktop/src/renderer/src/features/mcp/server-row.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1,14,25-32
+apps/desktop/src/renderer/src/features/sidebar/git-notice.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 32
+packages/host/src/data/record.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-45
+apps/desktop/src/renderer/src/features/comments/offer.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-35
+apps/desktop/src/renderer/src/features/browser/browser-tabs.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-99
+packages/host/src/stores/workspace/selection-state.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1,5,8
+packages/core/src/intelligence/models/catalog.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 4,51,160-229,365,432
+packages/host/src/thread-bundle/zip.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-8,17-120,128
+apps/desktop/test/transcript-memory.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 110-155
+packages/protocol/src/host-api/bots.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-287
+packages/host/test/branch-pr.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-34
+apps/desktop/src/renderer/src/features/settings/agent-tab.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 8,20,56-122,150-156,173-176,221-266,295-296,298-317,321-401,427
+apps/desktop/src/renderer/src/lib/places.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 4,20-26,35-36,45,79-175
+  s_c370d2f16ebe1f::t_32839069357ded 176
+apps/desktop/src/renderer/src/features/changes/changes-bar.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 3,20,23,25,45-46,59-62,83-86,112-113,205-212
+  s_c370d2f16ebe1f::t_e39d18839e7c65 213-214
+apps/desktop/src/renderer/src/features/mcp/secret-fields.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 5
+apps/desktop/src/renderer/src/features/context-meter/turn-model.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 216
+packages/core/src/control/loop/types.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 10,65-66
+packages/core/src/intelligence/models/usage/meter.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-275
+packages/core/test/session/memory.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 27,49-63,72,715,1026,1084-1085,1097,1119-1121,1124-1125,1131-1139,1142-1144,1146-1149,1163-1547,1551-1675,1746,1772,1804,1872,1902-1949,1951,1953-1954
+  s_c370d2f16ebe1f::t_3849b294edc759 1950,1952,1955
+apps/desktop/src/renderer/src/features/changes/severity.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-28
+apps/desktop/src/renderer/src/features/mentions/mention.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-109
+apps/desktop/src/renderer/src/features/sidebar/place-group.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-168
+packages/core/src/intelligence/memory/prompts.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 174-178,192-198
+packages/host/src/git/thread-git/local.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 10,21,669-670,672,675
+  s_c370d2f16ebe1f::t_4d8787fcbe6ead 309-319
+  s_c370d2f16ebe1f::t_0d63c52b2fd3a4 320-323
+apps/desktop/src/renderer/src/features/command-palette/command-palette.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 24-28,45-49,70-74,81,98,103-104,116-126,128,130,132,134,136,139-142,144,226-229,243-248,259-262,279,283-284,298,308,393-395,400,420,435-436,450
+packages/core/src/intelligence/models/resolve-model.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-2,14,18-20,27,37-43
+packages/host/src/thread-bundle/export.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 2,20,23,73-74,81-99,104-105,112,115,120,122-132,135,151-153,155,157,160-167,170,181,185-186,189-190,192-196,198,202,228,250,257,262,270-271,280,293,339-357
+  s_c370d2f16ebe1f::t_0b78f3bd56ed89 358-359
+apps/desktop/src/renderer/src/features/hub/index.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-2
+packages/core/src/control/capabilities/skills/skill-write-tool.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 13,34,225-229,232-233
+packages/protocol/test/project-icons.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 12,14-16,32
+apps/desktop/src/renderer/src/features/changes/review-view.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 5,10,13,28-29,81
+apps/desktop/src/renderer/src/features/transcript/activity-group.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 111-116,124-125
+packages/host/src/canvas/kit.css
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 164-167,172-184
+packages/host/src/thread-model.ts
+  s_c370d2f16ebe1f::t_dc3ac9db1f7404 15-17,23-29,47-53
+packages/core/src/control/loop/errors.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 27-225,228-229,232-238,240,243-262,266-268,270-284,288-292,294-297,299
+packages/host/src/memory-watch/moment-words.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 5-7,49,55-66,142
+apps/desktop/src/preload/index.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 6-10,18-25,28,31,34-91,93-96,99-104,106-109,112-114,116-119
+apps/desktop/src/main/tabs.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 20-21,35-36,39-42,48,97-103
+  s_c370d2f16ebe1f::t_d850756b6b8db3 104-106
+apps/desktop/src/renderer/src/components/virtual-rows.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 3-4
+apps/desktop/test/state-colours.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-89
+apps/desktop/src/renderer/src/features/onboarding/onboarding.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 22,26,481-482
+packages/host/src/git/branch-pr.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-68
+apps/desktop/src/renderer/src/app/use-app-state.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 13,22-24,94-95,108-112,139-140,172-182,256-258,274,290-354,359-364,368-381,383-384,392,404-413,422-423,427,429,436-437,444,459,463-467,557-558
+packages/host/test/ref-cache.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-146
+packages/host/test/settings-store.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 432-581
+apps/desktop/src/renderer/src/lib/use-glide.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-60
+apps/desktop/src/renderer/src/components/file-link.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 4,24,59,83-87,89,91,94,109-110,115-120
+apps/desktop/src/renderer/src/features/sidebar/thread-needs.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-54
+apps/desktop/src/renderer/src/features/sidebar/new-worktree-dialog.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 165-166,195-203,217,247,298
+apps/desktop/src/renderer/src/features/sidebar/thread-row.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 19,30,64-68,104-108,132,158,165-175,183,190,206
+apps/desktop/src/renderer/src/components/code-block.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 11-12
+apps/desktop/src/renderer/src/features/settings/provider-card.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 69,72
+packages/host/src/composition/tools.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 12-14,18,24-25,36-44,54-55,58-63,83-84,87,93-111,119,121-125,132-151,153,177-182,184-193
+apps/desktop/src/renderer/src/features/settings/cloud-tab.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 8,31-34,50,52-55,64
+packages/protocol/package.json
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 15-16
+apps/desktop/src/renderer/src/app/right-panel.tsx
+  s_c370d2f16ebe1f::t_3920792f243b27 222
+  s_c370d2f16ebe1f::t_fddce6417477f4 3,9,29,31-35,215-218,220-221,223,228-231,234,238,253
+  s_c370d2f16ebe1f::t_6294c697c19387 30
+  s_c370d2f16ebe1f::t_6fd3f71aff287b 219
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 25,168-189,214,224-227,232-233,235-237,239-240
+apps/desktop/src/renderer/src/features/threads/started-card.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-326
+apps/desktop/src/renderer/src/features/projects/project-icon.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 65,67,69-77,173-230,444,473,485,521-522
+packages/protocol/src/host-api/ipc.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 37-42,85,100-101,114,128,185-192,209-210,230-237,259-268,270,274-287,310-318,338-342,345-346,426,631-635,638-641,650-664,715-723,726-729,731-735,742-745,892-893,896-901,912-917,934-935,938-941,1039-1040,1047,1051-1053
+  s_c370d2f16ebe1f::t_1b3495c5863cc8 427-430
+  s_c370d2f16ebe1f::t_29be89390009ee 1054-1055
+docs/plans/cloud-ready.md
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-166
+packages/core/src/intelligence/models/adapters/openai.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 4,7-8
+apps/desktop/src/renderer/src/features/settings/credential-state.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-23
+apps/desktop/src/shared/bridge.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-55
+apps/desktop/src/renderer/src/features/changes/commit-flow.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 2,11
+packages/core/src/intelligence/skills/pass.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 21,134-139
+apps/desktop/src/renderer/src/components/settings-group.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 41-84,101,199
+apps/desktop/src/renderer/src/features/transcript/approval-card.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-6,11-16,18,32-33,35,42,45-56,58-62,64-103,105-116,118-137,139-155,157,161,163,178-210,212-222,228,230,234-236,238-247,250-269,272-285,287-309,311,314-335
+apps/desktop/src/main/ipc/terminal-handlers.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1,13,20-24,26,35-36,40,55-56
+  s_c370d2f16ebe1f::t_b502ee91dcffda 57-58
+apps/desktop/src/renderer/src/app/window-bar.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 13,25,39-43,47-55,62-64,104-105,108-122
+apps/desktop/src/renderer/src/features/transcript/comments-message.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-106
+packages/core/src/control/policy/permission-rules.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 104-106
+apps/desktop/src/renderer/src/features/sidebar/place-actions-picker.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-137
+apps/desktop/test/markdown-blocks.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 4-7,48-76
+apps/desktop/src/renderer/src/features/composer/segments.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-111
+packages/host/src/settings-apply.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 10,34-35,51,68-86,112-113,117-118,134-164,173
+packages/host/scripts/heavy/content.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-394
+apps/desktop/src/renderer/src/features/bots/bot-look.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-58
+apps/desktop/src/renderer/src/features/projects/thread-list.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 5,7-22,24-26,42-45,70,73-88,91-112,114-131,133,135-137,140,157,164,166-178,180-223,225-226
+apps/desktop/src/renderer/src/features/views/view-shared.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-132
+packages/core/src/intelligence/models/adapters/anthropic.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 4,7-8
+apps/desktop/src/renderer/src/features/threads/thread-proposal-card.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 19-20,33-35,54-57,81-83,94,96-97,100,112-115,119,134-137,142,162,201,214-242,357
+apps/desktop/src/renderer/src/lib/remote-host.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 6-17,28-29,38,44,46-56,79,89,101,105,135-143,155-159,171
+  s_c370d2f16ebe1f::t_23f1ae4e6ffbff 75
+apps/desktop/test/shown-tabs.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-39
+apps/desktop/src/renderer/src/features/sidebar/project-threads.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1,7,11,14-15,19,21,24,27,29,34-44,46-49,55,63-64,81,83-89,91-92,103,106-107,112-115,118-119,140-141,143,145-149,151-161,163-259,264-270,272,283-286,323-324,327-329,345,378-386,388-389
+apps/desktop/src/renderer/src/app/live-transcript-view.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-7,13-15,19-26,29-68,70-88,90-122
+apps/desktop/src/renderer/src/features/artifacts/parts.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 75,77
+apps/desktop/src/renderer/src/lib/cost.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 2-5,20,22-23,26-41,72-75,78-92,95,99
+packages/host/test/review.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 34-56,89-96,102-103,105-110
+apps/desktop/src/renderer/src/components/ui/badge.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 17,21
+apps/desktop/src/renderer/src/features/mentions/mention-search.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-173
+apps/desktop/src/renderer/src/features/changes/agent-review.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-240
+apps/desktop/src/renderer/src/lib/custom-price.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-55
+.agents/skills/verify-loop/scripts/bot-asked.json
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-42
+apps/desktop/src/renderer/src/features/sidebar/use-sidebar-open.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 3-4,6-9,11-27,30
+apps/desktop/src/renderer/src/features/transcript/transcript-view.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 6,9-16,20,36,46-48,62-67,80,84-87,89,92-94,97,126-136,217-222,225,227-228,256-264,274-294,296-315,376,379,386-388,504-516,541,545,547,567-568,574-575,578-579,585-586,588-623,635-641,649-661,663-671,677-699,729,734-735,744-1045,1149-1154,1198,1204-1319,1324-1325,1347-1349,1352-1357,1360-1361,1363-1365,1368-1369,1378-1382,1384-1397,1406-1426,1431-1433,1518-1521,1537-1544,1567-1686,1690-1695,1713-1718,1724,1743-1744,1761-1772,1775-1779,1785-1801,1813-1815,1952-2026,2040,2044-2048,2054,2057-2059,2062-2066,2087-2099,2104-2179,2268-2269,2271-2272,2278-2279,2281-2284,2286-2299,2313,2318-2320
+packages/core/src/control/capabilities/tools/define-tool.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 42-43,63-66
+packages/host/src/views/workspace.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 8,22-25,28,31-39,41-43,55-62,71,88,91-93,95,107-108,115-116,142,156-162,164-166,168
+apps/desktop/src/renderer/src/features/sidebar/sidebar-parts.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1,13,22-23,25-35,39-40,45-49,64,66,89-92,96-99,105-111,114-116,121-134,153-154,167,175-178,180-203,211-214,217
+apps/desktop/src/main/ipc/dev-data-handlers.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 4,33-48,54-55
+packages/host/src/git/repo-identity.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 42-44,67-68
+.agents/skills/verify-loop/SKILL.md
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 53,152-153
+apps/desktop/src/renderer/src/components/copy-button.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 36
+apps/desktop/src/renderer/src/app/use-app-shortcuts.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 4,16,20-27,52-55,58-59,62-63,73-74,80-104,111-124,151-157
+apps/desktop/src/renderer/src/lib/chime.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 2-4,7-14,21-40,42-47,52-57,59-60,63-89,98-100,109,117-119,126,134-170
+  s_c370d2f16ebe1f::t_16528624fdf57c 171
+packages/host/src/data-lock.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-119
+packages/mcp/src/service.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 22,59-60,74-78,81-82,131,143,146-150,227,236,244,284-291,297-304,307-308,311-312,318-322,324-327,329-391,425-426,431,560
+apps/desktop/src/renderer/src/features/changes/use-index.ts
+  s_c370d2f16ebe1f::t_df0ccfd9ac7483 1-64
+packages/host/test/event-batcher.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-74
+packages/core/src/intelligence/models/work-status.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-44
+apps/desktop/src/renderer/src/features/settings/edit-model-dialog.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-80
+packages/core/test/context/workspace-watch.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-70
+apps/desktop/src/renderer/src/features/artifacts/project-tree.tsx
+  s_c370d2f16ebe1f::t_bfede013992485 714
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 8,11,37-38,91-117,126-127,131-132,136-141,147-153,183-192,222,227,233-239,318-379,390-395,397-398,428-433,773,788,792-800,859,868-870,872-935,939-942
+  s_c370d2f16ebe1f::t_3920792f243b27 598-619
+  s_c370d2f16ebe1f::t_d8386aa3dc4212 25,52-53,57-58,417,620,661
+  s_c370d2f16ebe1f::t_6fd3f71aff287b 662-705,707-710,715-772
+  s_c370d2f16ebe1f::t_d091f281dc4a83 871
+apps/desktop/src/renderer/src/features/sidebar/worktree-menu.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 17,30-33,45,61-65,74-80,112,120,133-143,147-158,160-161,188-199,215,275-276,278,282-291
+packages/host/src/event-batcher.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-91
+apps/desktop/src/renderer/src/features/artifacts/use-artifact-tabs.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-3,12-14,16,20-22
+apps/desktop/src/renderer/src/features/hub/hub-pages.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-33
+apps/desktop/src/renderer/src/features/home/home.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-6,8-14,53,55-57,61,67-68,72-73,222-225,228,233-234,240,255-256,260-284,286,303,305,308-311,314-325,330,354,468-616,627-630,633-641,660-685,687-698,701-705,707-708,712-731
+apps/desktop/src/renderer/src/features/artifacts/file-drafts.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-128
+packages/host/src/thread-bundle/pace.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-143
+packages/core/test/app/auto-approve.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-213
+apps/desktop/src/renderer/src/components/model-effort-picker.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 22,29
+apps/desktop/test/recent-stops.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-48
+packages/host/src/data/copy-storage.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-102
+packages/host/src/threads/thread-registry.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 8,12,14-19,34,46-47,54-55,72-73,84-97,116-118,242-243,258,272,274-279,281-284,287-295,339-340,353-359,382-383,418,422,536,541,554-556,560-561,564,579,605-611,615,759-766,772-774
+apps/desktop/src/renderer/src/features/mentions/mention-picker.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-137
+apps/desktop/src/renderer/src/features/mcp/server-status.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-83
+packages/host/src/data/host-bindings.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-172
+packages/core/test/session/thinking.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 56-57
+apps/desktop/src/renderer/src/features/transcript/commit-request.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 12
+apps/desktop/src/renderer/src/features/memory/memory-page.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 46,68,1518
+apps/desktop/src/renderer/src/features/changes/use-commit-flow.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-76
+packages/host/src/data/pg/open-storage.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-228
+packages/host/src/threads/turn-runtime.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 16
+packages/host/test/browser-tools.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-238
+packages/core/src/intelligence/models/adapters/request-guard.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-42
+apps/desktop/src/renderer/src/features/transcript/pending-card.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-24
+apps/desktop/src/renderer/src/components/icons.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 7-12,21
+packages/host/test/bot-handoff.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-897
+packages/host/src/git/git-locks.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 14-27,66-70,82,95-97,103,105
+packages/sandbox/src/local-sandbox.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 86,89-91
+packages/host/src/data/data-store.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-230
+.agents/skills/verify-loop/scripts/bot-handoff.json
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-30
+packages/host/src/handlers/settings-handlers.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 38-42,93-96
+packages/core/src/control/capabilities/tools/tool-catalog.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 29-33,49-78,120,232-233,292,307,356-369
+packages/host/src/git/branch-sync.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 11-17,19-20
+packages/protocol/src/host-api/run-digest.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-68
+apps/desktop/src/renderer/src/features/changes/guide-view.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 23,25,37-39,233-235
+packages/host/test/thread-own-settings.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-226
+apps/desktop/src/renderer/src/lib/archive.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-98
+apps/desktop/src/renderer/src/features/bots/bots-nav.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-170
+packages/core/src/control/loop/memory-scheduler.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 73-81,128-129,160,334-336,344,355,376-385,526-531,533,549-552,558-566,601
+packages/protocol/test/views.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-127
+apps/desktop/src/renderer/src/features/sidebar/use-worktree-status.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 9-30,33-34,38,44-51
+packages/host/src/threads/agent-review.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-524
+packages/host/src/threads/review.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 39-83,223,251-255,277-278,280,283-284,287-288,292-293,296-302
+  s_c370d2f16ebe1f::t_6fd3f71aff287b 4
+  s_c370d2f16ebe1f::t_1eda0035a3fe72 303
+packages/mcp/src/config.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 60-67,70,74
+apps/desktop/src/renderer/src/features/composer/git-queue-bar.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 110
+apps/desktop/src/renderer/src/features/terminal/command-terminal.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 9-10,13,43-44,51,58-83,147,149-150,179-180,233-268,270-271,322-328
+packages/host/src/git/git.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 4,8-40,166-174,176-184,187-188,190-205,211,218-234,447-469,471,523
+apps/desktop/src/renderer/src/features/composer/kept-drafts.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-67
+packages/protocol/src/host-api/ipc-channels.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 22,31,48-49,53-59,65,73-74,93,143,154-155,161,209-211,217-219,227-228
+packages/core/src/intelligence/models/action-summary.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-46
+apps/desktop/electron-builder.yml
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 32-33
+apps/desktop/src/renderer/src/features/bots/bot-folders.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-70
+apps/desktop/src/renderer/src/features/mcp/tool-list.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 103,306-307
+apps/desktop/src/renderer/src/features/sidebar/use-sidebar-section.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-115
+apps/desktop/src/renderer/src/features/usage/usage-card.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1,3,13-14,34-53,55-56,58-62
+apps/desktop/src/renderer/src/features/bots/bot-hello.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-171
+apps/desktop/src/renderer/src/features/projects/project-page.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 53,271-283
+packages/host/src/runtime.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 5,12,17,21,49-50,76-87,102-107,111,179,187-193,201-202,231-246,249,253,256-260
+apps/desktop/src/renderer/src/features/bots/bot-delete.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-15
+.agents/skills/verify-loop/lib/instance.mjs
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 279-284
+apps/desktop/src/renderer/src/features/tabs/tab-strip.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-303
+packages/core/test/session/errors.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-136
+packages/host/src/worktrees/place-machine.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 62-66,68-70,72-80
+packages/host/test/learned-skills.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 214-310,447-473
+  s_c370d2f16ebe1f::t_e743ebdacc041c 474
+packages/host/src/port-server.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-43
+apps/desktop/src/renderer/src/features/sidebar/machine-switch.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 7,10-11,66
+apps/desktop/electron.vite.config.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 25-35
+apps/desktop/src/renderer/src/features/sidebar/use-sidebar-width.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-40
+.agents/skills/verify-loop/features/bots.md
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-73
+packages/core/src/control/capabilities/app/settings-tool.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 32-33,138,301-308,321,323,327,329-331,536-541,555,564-565,567,578-596,599,602-604,614,619,720-724,741-742,744-746,748-753,755
+apps/desktop/src/renderer/src/app/recent-stops.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-61
+apps/desktop/src/renderer/src/features/bots/run-routine.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-34
+packages/core/src/control/capabilities/tools/run-command.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 11,123-124,126,128,134,148-154,156-158,178-180
+apps/desktop/src/renderer/src/features/mentions/mention-chip-node.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-57
+packages/core/src/intelligence/models/adapters/adapter.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 11
+apps/desktop/src/renderer/src/features/mentions/mention-chip-style.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-50
+packages/core/test/app/app-tools.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 38-51
+packages/host/src/memory/memory-import.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 11-13,100-101,108-114,199
+apps/desktop/src/renderer/src/features/mentions/mention-chip.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-95
+packages/host/src/stores/durable-file.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 8-16,20
+packages/host/src/worktrees/thread-project.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-219
+apps/desktop/src/renderer/src/features/command-palette/explorer-commands.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 3,75-76,193-199
+  s_c370d2f16ebe1f::t_ccb21adbe9c430 200
+apps/desktop/src/renderer/src/components/markdown-blocks.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 7-81,89-90,96
+packages/core/src/control/loop/session.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 18-21,60,76-86,101-109,131,134-138,155-170,186,207-208,217,239,256,260-265,312-315,356,358,366,368-370,390,398-412,417-419,425-427,430,435-512,518-522,586,590,660-661,688-690,698-716,719-734,745-746,800-801,803-812,814,817,931-935,937,942-943,956-972,1017-1029,1058-1114,1121-1129,1131,1138-1142,1146-1147,1151,1175-1178,1180,1206-1213,1247,1249-1269,1273-1276,1295-1296,1300-1325
+packages/mcp/src/index.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 3-9
+packages/host/test/pg-database.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-316
+.agents/skills/verify-loop/scripts/bot-task.json
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-35
+packages/host/src/env.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1,29,33,40-46,80-83,85-89,93-94,96,101-102,127-131
+apps/desktop/src/renderer/src/features/transcript/question-card.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 6,9,22,70,73-74,325-337,408-420,587-589,594,597,599-600,607-609,612-617,620,625,629,635-636,639,642,647-653,656-657,659,661-670,677,679-709,715-727
+  s_c370d2f16ebe1f::t_b1763f8defdc2a 728-729
+packages/core/src/control/loop/tool-runner.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 53-54,180
+apps/desktop/src/main/server-process.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-255
+apps/desktop/src/renderer/src/features/settings/settings-page.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 43-49
+packages/host/src/bots/bot-handoff.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-682
+apps/desktop/src/renderer/src/features/transcript/memory-marks.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 6
+apps/desktop/src/renderer/src/features/mcp/mcp-panel.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 10,17-18,44-58,62-63,78,86,120-133,192
+packages/core/test/models/usage.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-274
+packages/host/src/stores/workspace/thread-log.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-213
+apps/desktop/src/renderer/src/features/composer/composer-input.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 6,15-26,35-42,105-106,192,194,199-200,218-221,278,327,337,339-341,344,349-356,361-363,372,383-392,410,414-417,431-432,441-444,461-481,486-489,497-498,590,612-639,648,676,780,792-803,807,919,922,927,929
+packages/host/src/stores/workspace/thread-index.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 6,18-19,28,43,90-91,96,123-127,137,173-177,180-192,207-216,246
+packages/core/src/intelligence/memory/index.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 35
+apps/desktop/src/renderer/src/features/composer/composer.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 9,12,16-18,20,25,27-32,34,37-39,138,149-154,156-165,170-171,186-187,206,211,213,230,239-243,248-257,271,298,307,328-336,342-343,373-374,386-392
+apps/desktop/src/renderer/src/components/pager.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 4,7
+apps/desktop/src/renderer/src/features/bots/bot-activity.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-131
+apps/desktop/src/renderer/src/app/use-view.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 3,37-43,46,66-76,78-81,84-140,160-173,177,180-183,186,188-189,191,196-209,315,317-320,329-331
+apps/desktop/src/renderer/src/features/transcript/proposal-card.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-2,5,10,14-15,27,29,58,62
+apps/desktop/src/renderer/src/features/bots/use-bots.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-58
+packages/host/src/usage-ledger.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-317
+apps/desktop/src/renderer/src/features/onboarding/actions.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 10,13
+apps/desktop/src/renderer/src/features/settings/shown-tabs.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-24
+apps/desktop/src/renderer/src/app/use-nav-history.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 24,50
+apps/desktop/src/renderer/src/features/bots/bot-edit-page.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-767
+apps/desktop/src/renderer/src/features/sidebar/place-header.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 13,20,29,32,40-48,52-55,63,74-75,77,79-80,82,84,89-90,102,105-109,111-113,115-121,124-133,140-142,145-168,171-176,178,180-182,184,186-198,200,227,230-232,239-244,247-260,263-278,282,285-291,300-305,311-325,347-358,408-410,412-413,415-429,432-440
+.agents/skills/verify-loop/features/sidebar-threads.md
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 6-11,15,18-20,23,25-26,28,31-32,35,39-40
+apps/desktop/package.json
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 3,25-27
+packages/host/scripts/memory-reflect-replay.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-193
+apps/desktop/src/main/electron-env.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 24,27-33,43-48,50,52-54,56-73,75,77,87-88,90-91,110,114,133,144,173-191,194-195,198,203
+apps/desktop/src/renderer/src/features/artifacts/use-command-tabs.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-3,22-25,27-29
+apps/desktop/src/renderer/src/features/artifacts/use-file-tabs.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 2-6,22-25,36-37,39-42,44,53,86-94,105-116,123-143,149-169
+  s_c370d2f16ebe1f::t_66efa20b200a6d 63-65,68-75,95-103
+  s_c370d2f16ebe1f::t_3f4e78650377f7 104
+apps/desktop/src/renderer/src/components/scroll-row-into-view.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-25
+apps/desktop/src/renderer/src/features/changes/file-editor.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-255
+apps/desktop/src/renderer/src/features/mcp/secrets.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-21
+apps/desktop/src/renderer/src/lib/view-state.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-124
+packages/host/src/bots/bot-gate.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-101
+packages/host/test/thread-project.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-167
+apps/desktop/src/main/window.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 80-83,91-95,126,161,170-171,176,184-186,188,191,195,203-207
+  s_c370d2f16ebe1f::t_53938f611ed650 79
+packages/core/test/tools/command-jobs.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 135-165
+apps/desktop/src/renderer/src/features/home/index.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 6-7
+packages/host/src/stores/skill-store.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 41-61,114-125,148-159,177,344,368,439,451
+packages/host/src/data/memory-storage.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-145
+packages/host/src/handlers/bundle-handlers.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 84,88
+packages/host/test/unattended.test.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-327
+packages/protocol/src/host-api/wire.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-96
+apps/desktop/src/renderer/src/features/transcript/key-error-card.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 2,7
+apps/desktop/src/renderer/src/features/home/backdrop-host.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-7
+apps/desktop/src/renderer/src/features/hub/hub-view.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-26
+apps/desktop/src/renderer/src/features/mentions/use-mention-results.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-48
+apps/desktop/src/renderer/src/features/transcript/expanded.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 77-78
+packages/host/src/memory-watch/index.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 133-136
+packages/host/src/view-state.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-54
+apps/desktop/src/renderer/src/features/sidebar/sidebar.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1,3,5-7,10,22,25-27,31-33,38,51-53,55-59,63,65-66,93,104-105,107-110,112,117,132,203,209-210,214-215,217,237,263-264,267-272,275-296,298-307
+packages/core/src/intelligence/context/workspace-watch.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 185-207,210-212,249-277
+  s_c370d2f16ebe1f::t_fff6c152bf9ad2 278-279
+apps/desktop/src/main/server-flag.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-53
+apps/desktop/src/renderer/src/features/views/view-registry.tsx
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-422
+packages/host/src/bots/bot-settings-tool.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-526
+packages/host/src/handlers/bot-handlers.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-67
+packages/protocol/src/host-api/workspace-delta.ts
+  s_c370d2f16ebe1f::t_ff14ed1e60eae3 1-207
+apps/desktop/src/renderer/src/features/checks/checks-list.tsx
+  s_c370d2f16ebe1f::t_ef692c3a14d66b 115,137
+pnpm-lock.yaml
+  s_c370d2f16ebe1f::t_303ce2de675128 44-52,232-234,269-271,303-308,563-565,1037-1046,5285-5286,5657-5667
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9973e62d018d80efb3ed11bc2c2ddc70308dfe48",
+  "prompts": {},
+  "sessions": {
+    "s_c370d2f16ebe1f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "72ea96bc-d405-4ddb-90a5-89855d53356f",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}

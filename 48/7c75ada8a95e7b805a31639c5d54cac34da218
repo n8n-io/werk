@@ -1,0 +1,28 @@
+docs/cli-ci-contract.md
+  h_b48525a15b2d62 14-15
+packages/core/src/control/capabilities/skills/skill-tools.ts
+  h_b48525a15b2d62 137,179-182,186,190-195,199,431
+packages/core/src/control/loop/session.ts
+  h_b48525a15b2d62 1,86,197-204,1189,1247-1248,1250-1260
+packages/core/src/control/review-profile.ts
+  h_b48525a15b2d62 1-2,11-25
+packages/core/src/harness/tools.ts
+  h_b48525a15b2d62 36,66
+packages/core/src/intelligence/context/context-block.ts
+  h_b48525a15b2d62 165-168,176-185,191
+packages/core/test/context/system-prompt.test.ts
+  h_b48525a15b2d62 3,13-18,225-263
+packages/host/src/composition/tools.ts
+  h_b48525a15b2d62 79-80,84-85,88,222,238-240
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "487c75ada8a95e7b805a31639c5d54cac34da218",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

@@ -1,0 +1,37 @@
+.github/actions/appimage/action.yml
+  s_b11edf7479d58c::t_2df3609b36190c 1-21
+.github/workflows/ci.yml
+  s_b11edf7479d58c::t_05e21f5262c817 33-39,46,68-69,71,74,76,98,103,106
+.github/workflows/release.yml
+  s_b11edf7479d58c::t_9991a5bf5484c9 4,106,120-121,153-158
+README.md
+  s_b11edf7479d58c::t_cf1c4f5ca6fb7d 1,3,7,9,13,15,19,23,25,29,40,50-52,56,59-60,63,65,67,71,75,77,86
+apps/desktop/electron-builder.yml
+  s_b11edf7479d58c::t_27d9cdbb457ffa 3,5-6,56,62,67-68,75,79,91,93,97
+apps/desktop/package.json
+  s_b11edf7479d58c::t_cbca722aaab2b4 2,5,13,21,34-38,81-82
+apps/desktop/scripts/AppRun
+  s_b11edf7479d58c::t_5d6e0e712bde06 5,8,10,17,43
+scripts/release-linux.mjs
+  s_b11edf7479d58c::t_7803abd822bb6e 24,41,50-51,97-98,128,152
+scripts/release-mac.mjs
+  s_b11edf7479d58c::t_dc23e6e9a886c5 1,19,23,115,135-142,147,150-154,165-166,169-171,176,215,228,256-258,260-263,266-275
+scripts/release.mjs
+  s_b11edf7479d58c::t_234d05bb11ce78 1,70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6731e050a56985b148f682c0e6db784d5e5f96bc",
+  "prompts": {},
+  "sessions": {
+    "s_b11edf7479d58c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a294f6-9f57-7552-9d99-eaf19d4453eb",
+        "model": "unknown"
+      },
+      "human_author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}

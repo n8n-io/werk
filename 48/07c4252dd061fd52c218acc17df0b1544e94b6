@@ -1,0 +1,16 @@
+apps/desktop/src/renderer/src/features/panes/layout.ts
+  h_a348dde7c02e89 126
+apps/desktop/src/renderer/src/features/panes/use-pane-layout.ts
+  h_a348dde7c02e89 143-144,161-175
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "4807c4252dd061fd52c218acc17df0b1544e94b6",
+  "prompts": {},
+  "humans": {
+    "h_a348dde7c02e89": {
+      "author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}

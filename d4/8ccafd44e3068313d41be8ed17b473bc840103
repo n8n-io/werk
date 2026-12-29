@@ -1,0 +1,14 @@
+apps/desktop/src/renderer/src/features/sidebar/place-header.tsx
+  h_b48525a15b2d62 236-241,243,261-274,423
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d48ccafd44e3068313d41be8ed17b473bc840103",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

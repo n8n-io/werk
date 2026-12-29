@@ -1,0 +1,14 @@
+apps/desktop/src/renderer/src/features/changes/brief-view.tsx
+  h_8a472ace01776f 7-8,13,26,145,150,393-476
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "da6522ac99feea2dfbbaafab4914b875f6563cc2",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

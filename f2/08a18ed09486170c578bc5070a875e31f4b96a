@@ -1,0 +1,16 @@
+README.md
+  h_23d60aac2fe72e 67-68,79
+apps/desktop/src/main/appimage-update.ts
+  h_23d60aac2fe72e 49-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f208a18ed09486170c578bc5070a875e31f4b96a",
+  "prompts": {},
+  "humans": {
+    "h_23d60aac2fe72e": {
+      "author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}

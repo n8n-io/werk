@@ -1,0 +1,24 @@
+apps/desktop/src/renderer/src/features/threads/thread-proposal-card.tsx
+  h_b48525a15b2d62 23,124,246
+apps/desktop/src/renderer/src/features/transcript/approval-card.tsx
+  h_b48525a15b2d62 20,226
+apps/desktop/src/renderer/src/features/transcript/question-card.tsx
+  h_b48525a15b2d62 25,194
+apps/desktop/src/renderer/src/features/worktrees/project-proposal-card.tsx
+  h_b48525a15b2d62 10,42
+apps/desktop/src/renderer/src/features/worktrees/worktree-proposal-card.tsx
+  h_b48525a15b2d62 12,47
+apps/desktop/src/renderer/src/lib/focus.ts
+  h_b48525a15b2d62 1-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "371ab8c98be2a50b410d16b16f34c028ce8976b6",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

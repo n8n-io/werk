@@ -1,0 +1,20 @@
+packages/core/src/intelligence/models/usage/meter.ts
+  h_b48525a15b2d62 64-71,362-368,449-450,463-465,495-496,507,591,593
+packages/core/test/models/usage.test.ts
+  h_b48525a15b2d62 18,392-441
+packages/host/src/composition/usage.ts
+  h_b48525a15b2d62 46,113-118
+packages/host/test/ai-telemetry.test.ts
+  h_b48525a15b2d62 157-170
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4ccb4d3c4bc933674ead7d5fd85e690da384246a",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

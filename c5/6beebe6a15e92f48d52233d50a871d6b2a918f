@@ -1,0 +1,24 @@
+apps/desktop/src/renderer/src/features/mcp/mcp-proposal-card.tsx
+  h_23d60aac2fe72e 769
+apps/desktop/src/renderer/src/features/mcp/secret-fields.tsx
+  h_23d60aac2fe72e 1-2,16,24,27-30,62-66
+packages/mcp/src/config.ts
+  h_23d60aac2fe72e 19
+packages/mcp/src/service.ts
+  h_23d60aac2fe72e 25
+packages/mcp/test/catalog.test.ts
+  h_23d60aac2fe72e 8,22-48
+packages/protocol/src/mcp.ts
+  h_23d60aac2fe72e 25-45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c56beebe6a15e92f48d52233d50a871d6b2a918f",
+  "prompts": {},
+  "humans": {
+    "h_23d60aac2fe72e": {
+      "author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}

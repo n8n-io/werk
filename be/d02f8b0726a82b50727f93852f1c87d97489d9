@@ -1,0 +1,24 @@
+packages/core/src/control/loop/memory-scheduler.ts
+  h_b48525a15b2d62 25,198-202,205-209,449-459
+packages/core/src/control/loop/session.ts
+  h_b48525a15b2d62 62,849-855,864-866
+packages/core/src/intelligence/models/harness/harness.ts
+  h_b48525a15b2d62 4,116-117
+packages/core/src/intelligence/models/resolve-model.ts
+  h_b48525a15b2d62 3,127-130
+packages/core/src/intelligence/models/usage/meter.ts
+  h_b48525a15b2d62 80-81,349-353
+packages/core/test/agents/agents.test.ts
+  h_b48525a15b2d62 9,29-31,33,236-249,261-267,295-298,300
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bed02f8b0726a82b50727f93852f1c87d97489d9",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

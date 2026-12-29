@@ -1,0 +1,296 @@
+packages/host/test/dreaming-lease.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 5
+packages/host/src/runtime.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 15,96
+apps/desktop/src/main/browser.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 44
+packages/host/src/memory-watch/index.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1230,1253
+.agents/skills/preview/landing-screens/mock.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 593
+packages/host/src/stores/workspace/thread-files.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 14-15
+packages/host/src/threads/attachments.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-168
+packages/host/turbo.json
+  s_c370d2f16ebe1f::t_c40f54246a9be2 3
+packages/host/src/threads/fork.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-60
+packages/host/test/memory-watch.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 23
+packages/host/src/git/thread-git/local.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 18-19,27-35,55
+packages/host/src/canvas/code-guide.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-152
+packages/host/test/shared-data.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 20
+apps/desktop/src/main/startup-trace.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 48
+apps/server/turbo.json
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-4
+packages/host/raw-loader.mjs
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-7
+packages/host/src/git/git-locks.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-92
+packages/host/src/handlers/memory-handlers.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 6
+packages/host/package.json
+  s_c370d2f16ebe1f::t_c40f54246a9be2 7-8,12-13
+packages/host/src/threads/thread-snapshots.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-117
+packages/host/test/thread-snapshots.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 17,53,75-76,144-145
+packages/host/test/automations.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 10,12
+packages/host/test/memory-learning.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 19-20
+apps/server/Dockerfile
+  s_c370d2f16ebe1f::t_c40f54246a9be2 21
+apps/desktop/src/renderer/src/features/settings/provider-page.tsx
+  s_c370d2f16ebe1f::t_c40f54246a9be2 7,50,62-72,112,249-286,291,294-308,355,379
+packages/host/src/worktrees/worktree-service.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 18-22,33,53
+packages/host/src/git/thread-commit.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-18,20-848
+  s_c370d2f16ebe1f::t_3e4166df258922 19
+packages/host/src/env.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 3
+apps/desktop/src/renderer/src/features/settings/custom-model-tab.tsx
+  s_c370d2f16ebe1f::t_c40f54246a9be2 36,42,50-53
+packages/host/raw-hooks.mjs
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-80
+packages/host/src/memory/long-term-memory.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-61
+packages/host/src/thread-bundle/import.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 13,20,65
+packages/host/test/repo-identity.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 8-11
+apps/server/src/devices.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 24
+packages/host/src/log.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-63
+packages/host/test/review.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 14
+packages/host/src/canvas/canvas-theme.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-560
+packages/host/src/canvas/preview-files.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-236
+packages/host/src/git/git-host.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-200
+packages/host/src/threads/thread-starter.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-217
+packages/host/test/code-guide.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 14
+packages/host/src/app-context.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 4-9,18-20,27-32,37-38,45-49,77-80,413-436
+  s_c370d2f16ebe1f::t_22aeb66f0ccb79 437-438
+packages/host/src/threads/message-queue.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-205
+packages/host/src/canvas/kit.css
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-834
+packages/host/src/threads/turn-runtime.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-77
+packages/host/test/learned-skills.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 21
+packages/host/src/canvas/canvas-check.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-231
+packages/host/test/log.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-73
+packages/host/src/handlers/bundle-handlers.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 10
+packages/host/src/thread-bundle/export.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 15
+knip.json
+  s_c370d2f16ebe1f::t_c40f54246a9be2 4,7-8,17-18
+packages/host/src/git/thread-git/cloud.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 11
+turbo.json
+  s_c370d2f16ebe1f::t_c40f54246a9be2 29-34
+packages/host/src/composition/automations.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 7-8
+packages/host/test/canvas-kit.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-70
+packages/host/src/cloud/cloud-move.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-236
+packages/host/src/stores/workspace/thread-index.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 9
+packages/host/src/memory/memory-source.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-209
+packages/host/test/fork.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 7
+packages/host/test/thread-attention.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 4
+packages/host/src/handlers/import-handlers.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 11
+packages/host/src/canvas/canvas-kit.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-49
+packages/mcp/turbo.json
+  s_c370d2f16ebe1f::t_c40f54246a9be2 3
+packages/host/src/automations/automation-run.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-98
+apps/desktop/src/renderer/src/features/settings/add-model-dialog.tsx
+  s_c370d2f16ebe1f::t_c40f54246a9be2 28,31,88
+packages/host/test/turn-runtime.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 6-9
+packages/host/src/git/git-queue.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-136
+apps/server/package.json
+  s_c370d2f16ebe1f::t_c40f54246a9be2 7-8,10
+packages/host/src/handlers/thread-handlers.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 16-17,20,27-34
+packages/host/src/threads/review.ts
+  s_c370d2f16ebe1f::t_88acca1a361d70 21
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-20,22-398
+packages/host/test/thread-branches.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 4
+packages/protocol/src/host-api/ipc.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 159-160
+packages/host/test/canvas-check.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 4
+packages/host/src/composition/tools.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 12,14-16,18-19
+packages/host/src/memory/skill-watch.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-147
+packages/host/src/cloud/cloud-git.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-211
+packages/host/src/git/conflicts.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-128
+packages/host/src/git/repo-identity.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-75
+packages/core/src/control/capabilities/tools/registry.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 50-54
+packages/host/src/sources.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 92
+packages/host/src/stores/workspace-store.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 10-11,13-14
+packages/host/src/threads/thread-attention.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-47
+packages/host/src/git/git.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-501
+packages/host/src/git/thread-repos.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-48
+packages/host/src/threads/thread-registry.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-706
+packages/host/src/memory-watch/types.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 12,49,54,125
+packages/host/src/handlers/settings-handlers.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 23,38,43-65,105-108,111-131
+packages/host/src/threads/turns.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-200
+packages/host/test/cloud-git.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 10-12
+packages/host/test/thread-starter.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 11
+packages/protocol/src/host-api/ipc-channels.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 9
+packages/host/src/handlers/file-handlers.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 35
+packages/host/src/handlers/commit-message-handlers.ts
+  s_c370d2f16ebe1f::t_c3dcbe6cd7d05f 5
+packages/host/src/cloud/cloud.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-325
+packages/host/src/worktrees/worktrees.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-803
+packages/host/test/thread-eviction.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 23
+packages/host/test/git-queue.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 9
+packages/host/src/canvas/canvas-assets.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-65
+packages/core/test/models/models.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 334-391
+packages/host/src/memory/memory-import.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-196
+packages/host/src/threads/thread-recovery.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-124
+packages/host/test/git-locks.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 7
+packages/host/test/message-queue.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 7-10
+packages/host/src/handlers/cloud-handlers.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 18,20,22
+apps/desktop/electron-builder.yml
+  s_c370d2f16ebe1f::t_c40f54246a9be2 18
+packages/host/src/canvas/kit.js
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-1820
+packages/host/src/threads/turn-history.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-273
+packages/host/test/durability.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 30
+packages/core/turbo.json
+  s_c370d2f16ebe1f::t_c40f54246a9be2 3
+packages/host/src/memory/memory-stats.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-112
+packages/host/src/memory/dreaming.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-311
+packages/host/src/stores/skill-store.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 28
+packages/host/src/memory/memory-transport.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-60
+packages/host/src/worktrees/place-machine.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 6-7
+packages/host/src/canvas/raw.d.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-5
+packages/host/src/create-host.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 5,25,95,99
+packages/host/test/canvas-theme.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 4
+packages/core/src/intelligence/models/catalog.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 373-374,391,427-431
+apps/desktop/package.json
+  s_c370d2f16ebe1f::t_c40f54246a9be2 21,64
+packages/host/src/canvas/page.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-482
+packages/host/test/worktrees.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 8,18
+packages/host/src/composition/memory.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 10-14
+packages/host/src/automations/automations.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-476
+packages/host/test/thread-commit.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 30
+apps/desktop/src/renderer/src/features/settings/models-tab.tsx
+  s_c370d2f16ebe1f::t_c40f54246a9be2 10,12-13,28-29,77-78,83-111,169-189
+packages/host/src/handlers/checks-handlers.ts
+  s_c370d2f16ebe1f::t_c3dcbe6cd7d05f 13
+packages/host/src/memory-watch/policy.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 13
+packages/host/src/canvas/preview.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-370
+packages/host/src/worktrees/thread-move.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 7-8,13
+packages/host/src/thread-bundle/scrub.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 11,88
+packages/host/src/git/snapshot.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-301
+packages/host/src/handlers/project-handlers.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 8
+packages/host/src/git/branch-sync.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-83
+packages/host/src/index.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 15,20-21,27-28,44,46,50-51,60,76
+packages/host/src/memory-watch/moment-words.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 35
+apps/desktop/src/main/electron-env.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 36
+packages/host/test/automation-run.test.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 12
+packages/host/src/git/thread-branches.ts
+  s_c370d2f16ebe1f::t_c40f54246a9be2 1-64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "aa9fe1d6cfef38cd4ff6c16a1086e79bff018999",
+  "prompts": {},
+  "sessions": {
+    "s_c370d2f16ebe1f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "72ea96bc-d405-4ddb-90a5-89855d53356f",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}

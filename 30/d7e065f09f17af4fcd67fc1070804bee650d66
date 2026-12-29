@@ -1,0 +1,14 @@
+scripts/smoke-appimage.mjs
+  h_23d60aac2fe72e 114-115,121-128
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "30d7e065f09f17af4fcd67fc1070804bee650d66",
+  "prompts": {},
+  "humans": {
+    "h_23d60aac2fe72e": {
+      "author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}

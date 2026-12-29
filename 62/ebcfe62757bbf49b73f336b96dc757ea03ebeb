@@ -1,0 +1,21 @@
+apps/desktop/src/renderer/src/features/panes/layout.ts
+  s_27bb887d5cef63::t_e0f54db9b09620 545-551,588-592,629-630
+apps/desktop/test/pane-layout.test.ts
+  s_27bb887d5cef63::t_c88bbd45eb285a 280-345
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "62ebcfe62757bbf49b73f336b96dc757ea03ebeb",
+  "prompts": {},
+  "sessions": {
+    "s_27bb887d5cef63": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a3c6808d-f460-4adb-a1d3-e90358d64090",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}

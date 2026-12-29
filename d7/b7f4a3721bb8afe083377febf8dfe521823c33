@@ -1,0 +1,26 @@
+.agents/skills/verify-loop/features/composer-and-transcript.md
+  h_b48525a15b2d62 45-59
+.agents/skills/verify-loop/scripts/delayed-proposal.json
+  h_b48525a15b2d62 1-22
+apps/desktop/src/renderer/src/features/bots/bot-proposal-card.tsx
+  h_b48525a15b2d62 7,143
+apps/desktop/src/renderer/src/features/changes/changes-bar.tsx
+  h_b48525a15b2d62 67-74,293,301
+apps/desktop/src/renderer/src/features/settings/settings-proposal-card.tsx
+  h_b48525a15b2d62 36,548
+apps/desktop/src/renderer/src/features/transcript/approval-card.tsx
+  h_b48525a15b2d62 257
+apps/desktop/src/renderer/src/lib/focus.ts
+  h_b48525a15b2d62 51
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d7b7f4a3721bb8afe083377febf8dfe521823c33",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

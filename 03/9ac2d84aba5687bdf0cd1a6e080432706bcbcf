@@ -1,0 +1,20 @@
+apps/desktop/src/renderer/src/app/app.tsx
+  h_8fb27e0cdf6d1e 2154,2156,2167-2174
+apps/desktop/src/renderer/src/features/changes/source-control.tsx
+  h_8fb27e0cdf6d1e 61,927,969,998,1005,2022,2042,2067-2069,2084-2086,2088-2090
+apps/desktop/src/renderer/src/features/panes/pane-drag.ts
+  h_8fb27e0cdf6d1e 6-8,11
+apps/desktop/src/renderer/src/features/panes/pane-frames.tsx
+  h_8fb27e0cdf6d1e 92,94,105,107-111,147,166-167,260-262,264
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "039ac2d84aba5687bdf0cd1a6e080432706bcbcf",
+  "prompts": {},
+  "humans": {
+    "h_8fb27e0cdf6d1e": {
+      "author": "Tomi Turtiainen <10324676+tomi@users.noreply.github.com>"
+    }
+  }
+}

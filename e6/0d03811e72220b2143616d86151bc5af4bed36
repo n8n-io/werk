@@ -1,0 +1,14 @@
+.github/workflows/ci.yml
+  h_23d60aac2fe72e 18-19
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e60d03811e72220b2143616d86151bc5af4bed36",
+  "prompts": {},
+  "humans": {
+    "h_23d60aac2fe72e": {
+      "author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}

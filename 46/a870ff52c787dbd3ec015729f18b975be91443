@@ -1,0 +1,21 @@
+.agents/skills/verify-loop/lib/args.mjs
+  s_da7415adab8896::t_a7692b1589ee26 61-74
+.agents/skills/verify-loop/test/pure.test.mjs
+  s_da7415adab8896::t_d764ca717df3cc 19,61-70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "46a870ff52c787dbd3ec015729f18b975be91443",
+  "prompts": {},
+  "sessions": {
+    "s_da7415adab8896": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "674efc70-6c47-49f6-a81d-8c4b1266bef2",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}

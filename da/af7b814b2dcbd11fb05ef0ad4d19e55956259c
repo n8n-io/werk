@@ -1,0 +1,46 @@
+apps/cli/src/args.ts
+  h_b48525a15b2d62 60,119,154,223-227,269
+apps/cli/src/host/connect.ts
+  h_b48525a15b2d62 53,92,135,255,258,298
+apps/cli/src/main.ts
+  h_b48525a15b2d62 142
+apps/cli/test/args.test.ts
+  h_b48525a15b2d62 35-37
+apps/cli/test/ephemeral-mcp.test.ts
+  h_b48525a15b2d62 330-369
+packages/core/src/control/capabilities/tools/define-tool.ts
+  h_b48525a15b2d62 16,36
+packages/core/src/control/capabilities/tools/read-file.ts
+  h_b48525a15b2d62 40,48-54,112,115-123,136
+packages/core/src/control/capabilities/tools/search.ts
+  h_b48525a15b2d62 6,8-11,37-38,60,62,64,81-83,137,146-174
+packages/core/src/control/loop/session-options.ts
+  h_b48525a15b2d62 27,59
+packages/core/src/control/loop/session.ts
+  h_b48525a15b2d62 69,83,196-198,407
+packages/core/src/control/loop/tool-runner.ts
+  h_b48525a15b2d62 24,64,318
+packages/core/src/control/review-profile.ts
+  h_b48525a15b2d62 1-7
+packages/core/src/index.ts
+  h_b48525a15b2d62 205
+packages/core/test/tools/coding-tools.test.ts
+  h_b48525a15b2d62 2,15-19,117-138
+packages/host/src/app-context.ts
+  h_b48525a15b2d62 550
+packages/host/src/env.ts
+  h_b48525a15b2d62 194-195
+packages/host/src/threads/thread-registry.ts
+  h_b48525a15b2d62 12,81,423-426
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "daaf7b814b2dcbd11fb05ef0ad4d19e55956259c",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

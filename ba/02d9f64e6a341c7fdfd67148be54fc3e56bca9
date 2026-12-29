@@ -1,0 +1,20 @@
+packages/core/src/control/loop/session-options.ts
+  h_8a472ace01776f 94-98
+packages/core/src/control/loop/session.ts
+  h_8a472ace01776f 1342
+packages/core/src/intelligence/context/context-block.ts
+  h_8a472ace01776f 29-32,59-60,72,162
+packages/core/src/intelligence/models/review-guide.ts
+  h_8a472ace01776f 135-141,144-146
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ba02d9f64e6a341c7fdfd67148be54fc3e56bca9",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

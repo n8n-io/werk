@@ -1,0 +1,32 @@
+.agents/skills/verify-loop/features/vim-navigation.md
+  h_8a472ace01776f 3-4,17,31,44-45,50
+apps/desktop/src/renderer/src/app/app-rail.tsx
+  h_8a472ace01776f 689
+apps/desktop/src/renderer/src/app/app.tsx
+  h_8a472ace01776f 199,2450
+apps/desktop/src/renderer/src/features/composer/workspace-line.tsx
+  h_8a472ace01776f 14,57,80-81,571
+apps/desktop/src/renderer/src/features/settings/editor-tab.tsx
+  h_8a472ace01776f 572
+apps/desktop/src/renderer/src/features/vim/keymap.ts
+  h_8a472ace01776f 11-12,17,35-36,42,110-114,498,569-570,581-582,591-592,600-601
+apps/desktop/src/renderer/src/features/vim/mode-slot.ts
+  h_8a472ace01776f 1-53
+apps/desktop/src/renderer/src/features/vim/use-vim-navigation.ts
+  h_8a472ace01776f 26,52-54,86-87,111-122,180,194,236-245,282-286,403,447,452,492-512,670-674,728-737,739
+apps/desktop/src/renderer/src/features/vim/vim-indicator.tsx
+  h_8a472ace01776f 1-4,7,25-42,44-47,52,55-56,58,61,63-111,114,116-117,120-125,130,132,140
+apps/desktop/test/vim-keymap.test.ts
+  h_8a472ace01776f 695-735
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2be0039a152e6f1ff3eccd13800366292347635b",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

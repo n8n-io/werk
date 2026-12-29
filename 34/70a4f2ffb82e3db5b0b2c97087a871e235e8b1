@@ -1,0 +1,24 @@
+apps/desktop/src/renderer/src/features/changes/source-control-pr.tsx
+  h_b48525a15b2d62 519-522
+packages/host/src/handlers/checks-gh.ts
+  h_b48525a15b2d62 84,92,96,110-111,130-137,151-152,155
+packages/host/src/handlers/checks-handlers.ts
+  h_b48525a15b2d62 35-36,130-134,138,206,224
+packages/host/test/checks-gh.test.ts
+  h_b48525a15b2d62 68-74,81-84,86-92
+packages/host/test/checks-handlers.test.ts
+  h_b48525a15b2d62 303
+packages/protocol/src/host-api/checks.ts
+  h_b48525a15b2d62 98-99
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3470a4f2ffb82e3db5b0b2c97087a871e235e8b1",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

@@ -1,0 +1,18 @@
+apps/desktop/src/renderer/src/features/vim/user-keymap.ts
+  h_8a472ace01776f 29-30,56-61,67-69
+packages/host/src/handlers/keymap-handlers.ts
+  h_8a472ace01776f 27-30,210,217-220
+packages/host/test/keymap-file.test.ts
+  h_8a472ace01776f 193-194,199,203,233-246
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d6eae31efae605986072761a7a3727152dce5159",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

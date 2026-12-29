@@ -1,0 +1,16 @@
+packages/host/src/handlers/keymap-handlers.ts
+  h_8a472ace01776f 3,5,7,9,216-240,246-247,250
+packages/host/test/keymap-file.test.ts
+  h_8a472ace01776f 2,5,147-163
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9bef1fc3c9ff0b98592235971c352771b0a6df1b",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

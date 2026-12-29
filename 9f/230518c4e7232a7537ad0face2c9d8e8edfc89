@@ -1,0 +1,22 @@
+apps/desktop/src/renderer/src/features/transcript/use-transcript-scroll.ts
+  h_8a472ace01776f 15-25,452-462,476,486
+apps/desktop/src/renderer/src/features/vim/keymap.ts
+  h_8a472ace01776f 120,125,129-138
+apps/desktop/src/renderer/src/features/vim/transcript-cursor.ts
+  h_8a472ace01776f 7-11,46-47,84-90,92,105,107-115,176-177,179-183,187-258,286,291-292,321,328,421-463,466-475,477,481,484,518,531-532,534-537,719,721,743-801,804-853,855,906-969,1036-1039,1093,1201-1202
+apps/desktop/src/renderer/src/features/vim/use-vim-navigation.ts
+  h_8a472ace01776f 241-242,497-499
+apps/desktop/test/vim-keymap.test.ts
+  h_8a472ace01776f 179-182
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9f230518c4e7232a7537ad0face2c9d8e8edfc89",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

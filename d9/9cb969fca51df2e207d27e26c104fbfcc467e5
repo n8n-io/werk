@@ -1,0 +1,16 @@
+packages/host/src/git/thread-git/local.ts
+  h_8a472ace01776f 597-603,606-624
+packages/host/test/branch-log.test.ts
+  h_8a472ace01776f 84-88
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d99cb969fca51df2e207d27e26c104fbfcc467e5",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

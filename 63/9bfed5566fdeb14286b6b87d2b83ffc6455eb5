@@ -1,0 +1,18 @@
+apps/desktop/src/renderer/src/features/mcp/catalog-auth.tsx
+  h_23d60aac2fe72e 47,70
+apps/desktop/src/renderer/src/features/mcp/mcp-panel.tsx
+  h_23d60aac2fe72e 349
+apps/desktop/src/renderer/src/features/mcp/server-row.tsx
+  h_23d60aac2fe72e 374
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "639bfed5566fdeb14286b6b87d2b83ffc6455eb5",
+  "prompts": {},
+  "humans": {
+    "h_23d60aac2fe72e": {
+      "author": "Michael Drury <michael.drury@n8n.io>"
+    }
+  }
+}

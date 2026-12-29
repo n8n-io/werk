@@ -1,0 +1,18 @@
+apps/desktop/src/renderer/src/features/changes/changes-page.tsx
+  h_8a472ace01776f 633-649,652-653,660,664-670,676,687-688,773,776
+apps/desktop/src/renderer/src/features/changes/diff-mounts.ts
+  h_8a472ace01776f 43-47,113-118,145,147
+apps/desktop/test/diff-mounts.test.ts
+  h_8a472ace01776f 92,311-354
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "05bddfc00330400386a8ac17ad65edfeb73a34ec",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

@@ -1,0 +1,22 @@
+apps/desktop/src/renderer/src/features/bots/bot-edit-page.tsx
+  h_8a472ace01776f 1341
+apps/desktop/src/renderer/src/features/settings/agent-tab.tsx
+  h_8a472ace01776f 677
+apps/desktop/src/renderer/src/features/transcript/approval-answers.ts
+  h_8a472ace01776f 1-45
+apps/desktop/src/renderer/src/features/transcript/approval-card.tsx
+  h_8a472ace01776f 7,23-27,54,56-60,76-91,243-255,273,276,287,289,292-312
+apps/desktop/test/approval-answers.test.ts
+  h_8a472ace01776f 1-68
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ccfed9923e4087a0868920d67dd9d08e9da6849e",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

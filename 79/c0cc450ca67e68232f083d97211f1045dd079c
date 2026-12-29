@@ -1,0 +1,37 @@
+packages/host/src/handlers/checks-handlers.ts
+  s_c370d2f16ebe1f::t_e7a77559a36822 84-86
+  s_c370d2f16ebe1f::t_acd8971b65d5c6 175-180
+  s_c370d2f16ebe1f::t_ea9e4a5fbf9944 201-203
+  s_c370d2f16ebe1f::t_2645b942786475 159-160
+  s_c370d2f16ebe1f::t_2c6f878f9e4a13 204
+packages/host/test/checks-handlers.test.ts
+  s_c370d2f16ebe1f::t_0d4ab1bac1aa37 181-184,187-189,193
+  s_c370d2f16ebe1f::t_eca2a301745971 280-302
+  s_c370d2f16ebe1f::t_53a7fc2946e7c7 41
+  s_c370d2f16ebe1f::t_23c277da2762b3 303-305
+apps/desktop/src/renderer/src/features/checks/use-checks.ts
+  s_c370d2f16ebe1f::t_fb02075cf99b54 7-8,19-21,38-39,60,69,71,103
+apps/desktop/src/renderer/src/features/checks/checks-pure.ts
+  s_c370d2f16ebe1f::t_0e88a50207854a 1-26,28-33
+  s_c370d2f16ebe1f::t_96128dae56c071 27
+apps/desktop/test/checks-pure.test.ts
+  s_c370d2f16ebe1f::t_96128dae56c071 4,59,77
+  s_c370d2f16ebe1f::t_e56fd9a2b0ed0d 9-10,51-58,60-76,78-90
+  s_c370d2f16ebe1f::t_360a95682f890b 91
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "79c0cc450ca67e68232f083d97211f1045dd079c",
+  "prompts": {},
+  "sessions": {
+    "s_c370d2f16ebe1f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "72ea96bc-d405-4ddb-90a5-89855d53356f",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "r00gm <raul00gm@gmail.com>"
+    }
+  }
+}

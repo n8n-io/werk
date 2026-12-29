@@ -1,0 +1,18 @@
+packages/core/src/control/loop/memory-scheduler.ts
+  h_b48525a15b2d62 751
+packages/core/src/intelligence/memory/observer.ts
+  h_b48525a15b2d62 15,103-104,225-233,235,252,361,398,402
+packages/core/src/intelligence/memory/prompts.ts
+  h_b48525a15b2d62 88-97,102,107,110,112,117,125-126,135,144-159
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ece1572e491857e2d99fe2cddb5eb74a152fb67c",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

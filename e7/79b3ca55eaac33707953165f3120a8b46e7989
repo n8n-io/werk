@@ -1,0 +1,20 @@
+docs/cli-ci-contract.md
+  h_b48525a15b2d62 14
+packages/core/src/control/loop/tool-runner.ts
+  h_b48525a15b2d62 256
+packages/core/src/execution/tool-output.ts
+  h_b48525a15b2d62 104,107-108,119
+packages/core/test/tools/tool-output.test.ts
+  h_b48525a15b2d62 104,108,113,116-134,136-154,158-160,162-169
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e779b3ca55eaac33707953165f3120a8b46e7989",
+  "prompts": {},
+  "humans": {
+    "h_b48525a15b2d62": {
+      "author": "Robin Braumann <robin.braumann@n8n.io>"
+    }
+  }
+}

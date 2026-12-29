@@ -1,0 +1,37 @@
+apps/desktop/src/renderer/src/features/sidebar/folder-model.ts
+  s_2bf6f604e5534d::t_70eb1b97f33313 1-176
+  s_2bf6f604e5534d::t_13d47b63763b1a 177-179
+apps/desktop/test/folder-model.test.ts
+  s_2bf6f604e5534d::t_96702bbbda4405 1-64
+  s_2bf6f604e5534d::t_e672153a62d672 65-79
+apps/desktop/src/renderer/src/features/sidebar/folder-tree.tsx
+  s_2bf6f604e5534d::t_d990b66cd2e754 1-285
+apps/desktop/src/renderer/src/features/sidebar/folder-store.ts
+  s_2bf6f604e5534d::t_7af0738c75ec5e 1-51
+apps/desktop/src/renderer/src/features/sidebar/project-column.tsx
+  s_2bf6f604e5534d::t_3914ceca593212 13,81-82,157,184-189,516-519,543-551,726-738,750,822-902,950-951,1051,1070,1072-1074,1092-1120,1169-1171,1181-1207,1226,1263,1265,1273,1275-1276,1316,1318-1320
+apps/desktop/src/renderer/src/features/sidebar/project-threads.tsx
+  s_2bf6f604e5534d::t_f96ece7ad9be95 608
+apps/desktop/src/renderer/src/features/sidebar/thread-group-items.tsx
+  s_2bf6f604e5534d::t_bd50fc40934f1b 16
+apps/desktop/src/renderer/src/features/sidebar/thread-list-row.tsx
+  s_2bf6f604e5534d::t_20395f04ab9f5e 67,80-81,246
+apps/desktop/src/renderer/src/lib/thread-group-by.ts
+  s_2bf6f604e5534d::t_2338c39dece3e2 3-7,22,27,33
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a9794540598aafdb778d2e1999121dde8dc2f706",
+  "prompts": {},
+  "sessions": {
+    "s_2bf6f604e5534d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "19db8be6-9728-489d-96bf-3a56ec85ce62",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Thanasis Gkliatis <thanasis.gkliatis@n8n.io>"
+    }
+  }
+}

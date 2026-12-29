@@ -1,0 +1,16 @@
+apps/desktop/src/renderer/src/features/changes/diff-mounts.ts
+  h_8a472ace01776f 132-133
+apps/desktop/test/diff-mounts.test.ts
+  h_8a472ace01776f 285-309
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "da0759c285e7f7ade19a548bac9a9ca14259bfe1",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
