@@ -1318,8 +1318,9 @@ export function worktreeService(ctx: AppContext) {
         let deleted = 0;
 
         for (const path of paths) {
-          const real = await m.g.host.realpath(path).catch(() => path);
-          const match = found.get(pathKey(real));
+          // Match the submitted path directly against the refreshed canonical paths — never re-resolve symlinks
+          // on the caller's path, or a stale path replaced with a symlink to another worktree would delete the target.
+          const match = found.get(pathKey(path));
 
           if (!match) {
             warnings.push(

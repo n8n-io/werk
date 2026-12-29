@@ -7,6 +7,8 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -1092,6 +1094,29 @@ test('workspace opened on a linked worktree of a bare repo excludes itself and t
       found.map(w => w.branch),
       ['ext'],
     );
+  } finally {
+    host.dispose();
+  }
+});
+
+test('deleteOutsideWorktrees rejects a stale path replaced by a symlink to another external worktree', async () => {
+  const {dir, h, work, host, workspaceId} = await setup();
+
+  try {
+    const wtA = join(dir, 'out', 'wt-a');
+    const wtB = join(dir, 'out', 'wt-b');
+    git(work, 'worktree', 'add', '-q', '-b', 'branch-a', wtA);
+    git(work, 'worktree', 'add', '-q', '-b', 'branch-b', wtB);
+
+    // User saw wtA in the list; before confirming, wtA is removed and replaced with a symlink to wtB.
+    rmSync(wtA, {recursive: true, force: true});
+    git(work, 'worktree', 'prune');
+    symlinkSync(wtB, wtA, 'dir');
+
+    const res = await h.deleteOutsideWorktrees(workspaceId, [wtA]);
+    assert.match(res.message, /Deleted 0 worktrees/);
+    assert.ok(res.warnings.some(w => /isn't a worktree outside/.test(w)));
+    assert.ok(existsSync(wtB), 'symlink target worktree B must not be deleted');
   } finally {
     host.dispose();
   }
