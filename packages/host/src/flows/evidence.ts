@@ -40,6 +40,14 @@ async function reposOf(ctx: AppContext, threadId: string): Promise<Repo[]> {
   );
 }
 
+/** The project folder Canvas puts this thread's pages (and proof) in, whether or not it is a git root. */
+function proofRootOf(ctx: AppContext, threadId: string): string | undefined {
+  const meta = ctx.store.thread(threadId);
+  if (!meta) return undefined;
+
+  return ctx.store.mounts(meta.workspaceId, threadId)[0]?.path;
+}
+
 async function filesUnder(dir: string): Promise<string[]> {
   const entries = await readdir(dir, {
     withFileTypes: true,
@@ -76,13 +84,9 @@ async function proofIn(dir: string, threadId: string) {
   return {files, left: Math.max(0, paths.length - MAX_PROOF)};
 }
 
-/** One repository as it is now: its frozen tree, what changed since the branch began, and the proof saved in it. */
-async function readRepo({key, dir, host}: Repo, threadId: string) {
-  const saved = await proofIn(dir, threadId);
-  const proof = saved.files;
-  const missing = saved.left
-    ? [`${saved.left} more proof files are not listed.`]
-    : [];
+/** One repository as it is now: its frozen tree and what changed since the branch began. */
+async function readRepo({key, dir, host}: Repo) {
+  const missing: string[] = [];
 
   const head = await tryGit(host, dir, [
     'rev-parse',
@@ -93,7 +97,7 @@ async function readRepo({key, dir, host}: Repo, threadId: string) {
   if (!head) {
     missing.push(`${key} has no commits yet, so its changes are not shown.`);
 
-    return {proof, missing, files: []};
+    return {missing, files: []};
   }
 
   const began = await branchStart(host, dir);
@@ -147,7 +151,7 @@ async function readRepo({key, dir, host}: Repo, threadId: string) {
       };
     });
 
-  return {proof, missing, files, repo: {key, head, base, tree}};
+  return {missing, files, repo: {key, head, base, tree}};
 }
 
 /**
@@ -235,6 +239,15 @@ export async function captureEvidence(
   /** An email, a post or a plan: what the agent handed in is all there is to see. */
   const onlyWords = repos.length === 0 && Boolean(item.attempt.handIn);
 
+  const proofRoot = proofRootOf(ctx, threadId);
+
+  if (proofRoot) {
+    const saved = await proofIn(proofRoot, threadId);
+    proof.push(...saved.files);
+    if (saved.left)
+      missing.push(`${saved.left} more proof files are not listed.`);
+  }
+
   if (repos.length === 0 && !onlyWords)
     missing.push(
       'There is no git repository, so changes to files are not shown.',
@@ -242,8 +255,7 @@ export async function captureEvidence(
 
   for (const repo of repos) {
     try {
-      const read = await readRepo(repo, threadId);
-      proof.push(...read.proof);
+      const read = await readRepo(repo);
       missing.push(...read.missing);
       if (read.repo) found.push(read.repo);
       unsure ||= read.missing.length > 0;
@@ -345,7 +357,7 @@ export async function frozenProof(
   evidence: FlowEvidence,
   budget: number,
 ): Promise<string> {
-  const repos = await reposOf(ctx, item.threadId);
+  const dir = proofRootOf(ctx, item.threadId);
   const parts: string[] = [];
   let left = budget;
 
@@ -359,15 +371,18 @@ export async function frozenProof(
       if (p.size <= left) {
         note = 'not shown: it changed since';
 
-        for (const {dir} of repos) {
+        if (dir) {
           const path = join(proofDir(dir, item.threadId), p.path);
           const now = await stat(path).catch(() => undefined);
-          if (now?.size !== p.size) continue;
-          const data = await readFile(path);
-          if (sha(data) !== p.hash) continue;
-          left -= data.length;
-          note = `\n${data.toString('utf8')}`;
-          break;
+
+          if (now?.size === p.size) {
+            const data = await readFile(path);
+
+            if (sha(data) === p.hash) {
+              left -= data.length;
+              note = `\n${data.toString('utf8')}`;
+            }
+          }
         }
       }
     }

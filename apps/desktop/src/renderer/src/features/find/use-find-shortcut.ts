@@ -21,7 +21,8 @@ function selectedText(): string {
 }
 
 /**
- * Cmd+F (Ctrl+F elsewhere) opens the find bar over the window; Cmd+G and Cmd+Shift+G step through its matches. In a
+ * Cmd+F (Ctrl+F elsewhere) opens the find bar over the window; Cmd+G / Cmd+Shift+G (Ctrl and F3 / Shift+F3
+ * elsewhere) step through its matches. In a
  * code editor it searches the editor's whole file, in place of Monaco's own find.
  * `view` names what the window shows; when it changes, an open search runs again over the new content.
  * Only on the user's own machine: the find bar is a view main lays over the window.

@@ -96,7 +96,6 @@
 .werk-md-composer .ProseMirror ul:not([data-type='taskList']) {
   list-style: disc;
   padding-left: 1.35em;
-  margin: 0.25em 0;
 }
 
 .werk-md-composer
@@ -118,7 +117,6 @@
 .werk-md-composer .ProseMirror ol {
   list-style: decimal;
   padding-left: 1.45em;
-  margin: 0.25em 0;
 }
 
 .werk-md-composer .ProseMirror li > ol,
@@ -137,7 +135,6 @@
 .werk-md-composer .ProseMirror ul[data-type='taskList'] {
   list-style: none;
   padding-left: 0;
-  margin: 0.25em 0;
 }
 
 .werk-md-composer .ProseMirror ul[data-type='taskList'] li {
