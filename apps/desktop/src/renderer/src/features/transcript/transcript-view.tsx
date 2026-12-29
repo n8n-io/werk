@@ -143,6 +143,7 @@ import {
   type Place,
   places,
   type PrependSnapshot,
+  scrollItemEl,
   turnEl,
   turnElByKey,
   useFollowEnd,
@@ -1227,6 +1228,24 @@ export function TranscriptView({
           liveAnchor.current = firstVisibleTurn(end.current, scroller);
 
           return;
+        }
+
+        // When earlier events prepend into the leading turn itself (e.g. an expanded Worked block),
+        // anchor to the visible item inside it so content added below (like a preview) never shifts the view.
+        if (prepended && anchor.itemKey && anchor.itemOffset !== undefined) {
+          const itemEl = scrollItemEl(end.current, anchor.itemKey);
+
+          if (itemEl) {
+            scroller.scrollTop +=
+              itemEl.getBoundingClientRect().top -
+              viewTop(scroller) -
+              anchor.itemOffset;
+
+            follow.sync();
+            liveAnchor.current = firstVisibleTurn(end.current, scroller);
+
+            return;
+          }
         }
       }
 
@@ -3131,13 +3150,14 @@ function WorkedGroup({
       {(renderBody || open || latest) && (
         <div className="mt-2 flex flex-col gap-3">
           {item.items.map(child => (
-            <GroupedItem
-              key={child.id}
-              item={child}
-              pricing={pricing}
-              onShowCost={onShowCost}
-              onAnswer={onAnswer}
-            />
+            <div key={child.id} data-scroll-item={child.id}>
+              <GroupedItem
+                item={child}
+                pricing={pricing}
+                onShowCost={onShowCost}
+                onAnswer={onAnswer}
+              />
+            </div>
           ))}
         </div>
       )}
@@ -3209,13 +3229,14 @@ function BotWork({
       {open && (
         <div className="mt-1 ml-1.5 flex flex-col gap-3 border-l border-hairline py-1 pl-3">
           {item.items.map(child => (
-            <GroupedItem
-              key={child.id}
-              item={child}
-              pricing={pricing}
-              onShowCost={onShowCost}
-              onAnswer={onAnswer}
-            />
+            <div key={child.id} data-scroll-item={child.id}>
+              <GroupedItem
+                item={child}
+                pricing={pricing}
+                onShowCost={onShowCost}
+                onAnswer={onAnswer}
+              />
+            </div>
           ))}
         </div>
       )}

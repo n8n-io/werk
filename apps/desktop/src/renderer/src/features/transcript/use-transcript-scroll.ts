@@ -10,6 +10,9 @@ export interface Place {
   turn: number;
   key?: string;
   offset: number;
+  /** Visible item inside the turn (e.g. an activity row in an expanded Worked block) for sub-turn anchoring. */
+  itemKey?: string;
+  itemOffset?: number;
 }
 
 /** Snapshot taken before fetching an earlier page of events from the host, so layout can compensate scrollTop. */
@@ -55,6 +58,20 @@ export function turnElByKey(
   );
 }
 
+export function scrollItemEl(
+  endEl: HTMLElement | null,
+  itemKey: string | undefined,
+): HTMLElement | null {
+  const parent = endEl?.parentElement;
+  if (!parent || !itemKey) return null;
+
+  return (
+    parent.querySelector<HTMLElement>(
+      `[data-scroll-item="${CSS.escape(itemKey)}"]`,
+    ) ?? null
+  );
+}
+
 export function turnEl(
   endEl: HTMLElement | null,
   turn: number,
@@ -77,6 +94,31 @@ export function viewTop(scroller: Element): number {
     : scroller.getBoundingClientRect().top;
 }
 
+function firstVisibleScrollItem(
+  row: HTMLElement,
+  top: number,
+): {itemKey: string; itemOffset: number} | null {
+  const items = Array.from(
+    row.querySelectorAll<HTMLElement>('[data-scroll-item]'),
+  );
+
+  let match: {el: HTMLElement; top: number} | null = null;
+
+  for (const item of items) {
+    const box = item.getBoundingClientRect();
+    if (box.height <= 0 || box.bottom <= top) continue;
+
+    // Prefer an innermost visible item (e.g. a tool row inside an activity group) over its wrapper,
+    // since an outer activity group's id comes from its first tool and changes when earlier tools prepend.
+    if (match && !match.el.contains(item)) break;
+    match = {el: item, top: box.top};
+  }
+
+  return match?.el.dataset.scrollItem
+    ? {itemKey: match.el.dataset.scrollItem, itemOffset: match.top - top}
+    : null;
+}
+
 export function firstVisibleTurn(
   endEl: HTMLElement | null,
   scroller: Element,
@@ -92,10 +134,13 @@ export function firstVisibleTurn(
     const box = row.getBoundingClientRect();
     if (box.bottom <= top) continue;
 
+    const item = firstVisibleScrollItem(row, top);
+
     return {
       turn: Number(row.dataset.turn),
       key: row.dataset.turnKey,
       offset: box.top - top,
+      ...item,
     };
   }
 
