@@ -233,6 +233,10 @@ const EXPECTED_RPC_ERROR_PATTERNS = [
   /^Enter the key again\b/i,
   /^The agent is still working\b/i,
   /^Folders can['’]t be attached\b/i,
+  /^Files must be under \d+ MB\.?$/i,
+  /is over \d+ MB\.?$/i,
+  /^File name is too long\b/i,
+  /no longer exists\.?$/i,
   /^No (?:OpenAI|Google|xAI) API key found\b/i,
   /^Another worktree operation\b.*still running/i,
 ];

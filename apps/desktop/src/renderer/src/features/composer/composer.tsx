@@ -1,4 +1,8 @@
 import type {MessageWhileRunning, SkillInfo} from '@n8n-werk/protocol';
+import {
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENT_MB,
+} from '@n8n-werk/protocol/host-api/inputs';
 import {fileView} from '@n8n-werk/protocol/host-api/preview';
 import {Maximize2Icon, Minimize2Icon} from 'lucide-react';
 import {
@@ -36,6 +40,11 @@ import {sendKeyLabel, useSendKey} from '@/lib/send-key';
 import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
+import {
+  formatOversizedFileError,
+  isUnreadableFileError,
+  normalizeAttachmentName,
+} from './attachment-validation';
 import {ComposerInput, type ComposerInputHandle} from './composer-input';
 import {keptDrafts, onFillDraft, onResetDraft} from './kept-drafts';
 import {keepSentPast, shownPromptSuggestion} from './prompt-suggestion';
@@ -82,7 +91,8 @@ function PendingChip({
   onRemove: () => void;
 }) {
   const {file} = attachment;
-  const kind = fileView(file.name)?.kind;
+  const normalizedName = normalizeAttachmentName(file.name);
+  const kind = fileView(normalizedName)?.kind;
   const served =
     kind === 'page' || kind === 'pdf' || kind === 'video' || kind === 'audio';
 
@@ -95,17 +105,46 @@ function PendingChip({
   useEffect(() => {
     if (!served) return;
     let live = true;
-    (kind === 'page'
-      ? file.text().then(html => host.stagePendingPage(html))
-      : file
-          .arrayBuffer()
-          .then(data => host.stagePendingFile(file.name, new Uint8Array(data)))
-    )
+    const label = normalizedName || 'file';
+
+    const stage = async (): Promise<string | null> => {
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        throw new Error(formatOversizedFileError(label, file.size));
+      }
+
+      if (kind === 'page') {
+        const html = await file.text();
+
+        if (html.length > MAX_ATTACHMENT_BYTES) {
+          throw new Error(
+            `${label} is too large. Files must be under ${MAX_ATTACHMENT_MB} MB.`,
+          );
+        }
+
+        return host.stagePendingPage(html);
+      }
+
+      const bytes = new Uint8Array(await file.arrayBuffer());
+
+      if (bytes.byteLength > MAX_ATTACHMENT_BYTES) {
+        throw new Error(formatOversizedFileError(label, bytes.byteLength));
+      }
+
+      return host.stagePendingFile(normalizedName, bytes);
+    };
+
+    stage()
       .then(staged => live && setUrl(staged))
       .catch(err => {
         if (!live) return;
+        const message = isUnreadableFileError(err)
+          ? `Couldn't read ${label}. Check that the file still exists and is readable.`
+          : ipcErrorMessage(err);
+
         notify(
-          `Couldn't attach ${file.name || 'file'}: ${ipcErrorMessage(err)}`,
+          message.includes(label)
+            ? message
+            : `Couldn't attach ${label}: ${message}`,
           'error',
         );
 
@@ -115,7 +154,7 @@ function PendingChip({
     return () => {
       live = false;
     };
-  }, [file, kind, served]);
+  }, [file, kind, normalizedName, served]);
 
   const loadText = useCallback(() => file.text(), [file]);
   const view: AttachmentView | undefined =
@@ -127,7 +166,7 @@ function PendingChip({
 
   return (
     <AttachmentChip
-      name={file.name || 'Pasted image'}
+      name={normalizedName || 'Pasted image'}
       preview={attachment.preview}
       view={view}
       onRemove={onRemove}

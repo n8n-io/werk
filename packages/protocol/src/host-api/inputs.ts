@@ -138,6 +138,12 @@ export const SourceInput = z.discriminatedUnion('kind', [
 export type SourceInput = z.infer<typeof SourceInput>;
 
 export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+export const MAX_ATTACHMENT_MB = MAX_ATTACHMENT_BYTES / (1024 * 1024);
+export const MAX_ATTACHMENT_NAME_LENGTH = 500;
+export const MAX_ATTACHMENT_MEDIA_TYPE_LENGTH = 200;
+
+export const ATTACHMENT_SIZE_ERROR = `Files must be under ${MAX_ATTACHMENT_MB} MB.`;
+export const ATTACHMENT_NAME_ERROR = `File name is too long (max ${MAX_ATTACHMENT_NAME_LENGTH} characters).`;
 
 /** A file to attach: one on disk, which main reads itself, or pasted bytes that have no path. */
 export const AttachmentInput = z.union([
@@ -148,14 +154,11 @@ export const AttachmentInput = z.union([
     ),
   }),
   z.strictObject({
-    name: text(500),
-    mediaType: text(200),
+    name: z.string().max(MAX_ATTACHMENT_NAME_LENGTH, ATTACHMENT_NAME_ERROR),
+    mediaType: text(MAX_ATTACHMENT_MEDIA_TYPE_LENGTH),
     data: z
       .instanceof(Uint8Array)
-      .refine(
-        d => d.byteLength <= MAX_ATTACHMENT_BYTES,
-        'The file is over 20 MB.',
-      ),
+      .refine(d => d.byteLength <= MAX_ATTACHMENT_BYTES, ATTACHMENT_SIZE_ERROR),
   }),
 ]);
 export type AttachmentInput = z.infer<typeof AttachmentInput>;

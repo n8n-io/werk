@@ -15,6 +15,7 @@ import {
   HOST_FLAG_DEFAULTS,
   HostEvents,
   hostId,
+  isExpectedRpcError,
   type Place,
   stagedDir,
   type TerminalHandlers,
@@ -800,6 +801,7 @@ app.whenReady().then(async () => {
       return cachedMergedHandlers;
     },
     (name, err) => {
+      if (isExpectedRpcError(err)) return;
       getMainTelemetry().captureError(err, {
         error_source: 'host_rpc',
         method: name,

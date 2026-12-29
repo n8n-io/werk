@@ -1,4 +1,8 @@
-export type {AppHandlers, Host} from './create-host.ts';
+export {
+  type AppHandlers,
+  type Host,
+  isExpectedRpcError,
+} from './create-host.ts';
 export type {Place} from './app-context.ts';
 export {
   bootHost,
