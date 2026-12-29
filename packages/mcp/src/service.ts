@@ -1615,7 +1615,11 @@ export class McpService {
       ...base,
       state,
       error: state === 'needs-auth' ? signIn?.error : conn.error,
-      tools: conn.tools.map(t => ({name: t.name, description: t.description})),
+      tools: conn.tools.map(t => ({
+        name: t.name,
+        description: t.description,
+        ...(isReadableTool(conn, t) && {readOnly: true}),
+      })),
     };
   }
 

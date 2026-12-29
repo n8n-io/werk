@@ -151,7 +151,12 @@ function openTurn(
         );
 
       if (callId && questions.has(e.requestId))
-        asked.push({requestId: e.requestId, callId, action: e.action});
+        asked.push({
+          requestId: e.requestId,
+          callId,
+          action: e.action,
+          ...(e.scope && {scope: e.scope}),
+        });
       else lost.add(e.requestId);
     }
 

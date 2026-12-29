@@ -47,6 +47,8 @@ export class LocalSandbox implements Sandbox {
   private readonly maxOutputBytes: number;
   /** Folders outside the mounts the user allowed, absolute and symlink-resolved. */
   private readonly allowed = new Set<string>();
+  /** Folders outside the mounts that may be read but not changed right now. */
+  private readable: () => readonly string[] = () => [];
   /** Extra folders mounted read-only inside the Linux sandbox. */
   private readonly readOnly: readonly string[];
   /** Host-created outputs for this sandbox only, never the shared temp directory. */
@@ -176,6 +178,8 @@ export class LocalSandbox implements Sandbox {
 
   async writeFile(workspacePath: string, data: string): Promise<void> {
     const abs = this.resolve(workspacePath);
+    if (this.outsideFolder(workspacePath, {write: true}))
+      throw new Error(`This folder can only be read: ${workspacePath}`);
     await mkdir(path.dirname(abs), {recursive: true});
     await writeFile(abs, data, 'utf8');
   }
@@ -237,7 +241,10 @@ export class LocalSandbox implements Sandbox {
     return readFile(abs, 'utf8');
   }
 
-  outsideFolder(workspacePath: string): string | undefined {
+  outsideFolder(
+    workspacePath: string,
+    {write = false}: {write?: boolean} = {},
+  ): string | undefined {
     let target: {real: string; candidates: readonly Mount[]};
 
     try {
@@ -249,7 +256,8 @@ export class LocalSandbox implements Sandbox {
 
     if (
       target.candidates.some(m => inside(m.path, target.real)) ||
-      this.allowedMount(target.real)
+      this.allowedMount(target.real) ||
+      (!write && this.readableMount(target.real))
     )
       return undefined;
 
@@ -260,17 +268,32 @@ export class LocalSandbox implements Sandbox {
     this.allowed.add(resolveRealPath(dir));
   }
 
-  private allowedMount(real: string): Mount | undefined {
-    for (const dir of this.allowed)
-      if (inside(dir, real)) return {name: dir, path: dir};
+  allowReading(folders: () => readonly string[]): void {
+    this.readable = () => folders().map(resolveRealPath);
+  }
 
-    return undefined;
+  private allowedMount(real: string): Mount | undefined {
+    return mountHolding([...this.allowed], real);
+  }
+
+  /** The folders that may be read, without what may be changed as well. */
+  private onlyReadable(): string[] {
+    return this.readable().filter(
+      dir =>
+        !this.mounts.some(m => inside(m.path, dir)) && !this.allowedMount(dir),
+    );
+  }
+
+  private readableMount(real: string): Mount | undefined {
+    return mountHolding(this.readable(), real);
   }
 
   private locateOne(workspacePath: string): Location {
     const {real, candidates} = this.target(workspacePath);
     const mount =
-      candidates.find(m => inside(m.path, real)) ?? this.allowedMount(real);
+      candidates.find(m => inside(m.path, real)) ??
+      this.allowedMount(real) ??
+      this.readableMount(real);
 
     if (!mount)
       throw new Error(`Path is outside the workspace: ${workspacePath}`);
@@ -361,6 +384,7 @@ export class LocalSandbox implements Sandbox {
             mounts: this.mounts.map(m => m.path),
             allowed: [...this.allowed],
             readOnly: this.readOnly,
+            readable: this.onlyReadable(),
             readOnlyFiles: [...(this.toolOutputFiles ?? [])],
           },
           cwd,
@@ -531,9 +555,19 @@ export class LocalSandbox implements Sandbox {
         command,
         [...this.mounts, ...[...this.allowed].map(d => ({name: d, path: d}))],
         this.network,
+        this.onlyReadable(),
       ),
     ];
   }
+}
+
+function mountHolding(
+  dirs: readonly string[],
+  real: string,
+): Mount | undefined {
+  const dir = dirs.find(d => inside(d, real));
+
+  return dir === undefined ? undefined : {name: dir, path: dir};
 }
 
 /** How a write or nested-sandbox restriction refused by Seatbelt shows up in a command's output. */

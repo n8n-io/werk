@@ -51,6 +51,7 @@ import {
   useDirtyPaths,
   versionAt,
 } from '@/features/artifacts';
+import {TaskBar} from '@/features/board/task-bar';
 import {
   botPeers,
   BotRequestsScope,
@@ -4298,6 +4299,10 @@ export function App() {
     void askAgent(req.text, req.intent);
   };
 
+  const taskThread = workspace.threads.find(
+    t => t.id === session.threadId && t.board,
+  );
+
   const composer = (docked: boolean) =>
     conflictBlocked && conflicts.state && place ? (
       <ConflictGate
@@ -4473,6 +4478,15 @@ export function App() {
             ) : (
               <>
                 <BtwCard btw={btw} onDismiss={dismissBtw} />
+                {boardOn && taskThread && currentProject && (
+                  <TaskBar
+                    // Another thread's error or open panel isn't this one's. The composer beside it goes by the thread too.
+                    key={`task:${taskThread.id}`}
+                    thread={taskThread}
+                    project={currentProject}
+                    onOpenThread={id => void host.openThread(id)}
+                  />
+                )}
                 {/* First, so the commands stack above the queue and changes like the other tabs. */}
                 <JobBar items={transcript.items} />
                 <CloudProgressBar progress={cloudProgress} />

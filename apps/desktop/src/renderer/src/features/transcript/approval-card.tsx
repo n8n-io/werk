@@ -92,6 +92,7 @@ export function ApprovalCard({
   const only = rules.length === 1 ? rules[0] : undefined;
   const {fix} = useArtifacts();
   const {action} = item;
+  const where = item.scope ? ` in ${item.scope.name}` : '';
   const pending = item.status === 'pending';
   // App proposals and questions have their own cards; see ProposalCard and QuestionCard.
   if (action.kind === 'app' || action.kind === 'question') return null;
@@ -347,7 +348,7 @@ export function ApprovalCard({
               // One rule needs no telling apart: the card already shows what it covers.
               title={
                 only
-                  ? `Don't ask again: ${describeRule(only)}`
+                  ? `Don't ask again${where}: ${describeRule(only)}`
                   : choosing
                     ? 'Save the ticked rules and allow this'
                     : 'Choose what to stop asking about'
@@ -356,6 +357,7 @@ export function ApprovalCard({
               onClick={always}
             >
               {choosing ? 'Always allow these' : 'Always allow'}
+              {where}
               <VimKeyHint command="card.always" />
             </Button>
           )}
@@ -382,10 +384,13 @@ function commonBatchRule(
   if (!first || first.length !== 1) return undefined;
   const candidate = first[0]!;
   const key = JSON.stringify(candidate);
+  const scope = items[0]!.scope?.id;
 
   return items.every(
     item =>
-      item.suggest?.length === 1 && JSON.stringify(item.suggest[0]) === key,
+      item.suggest?.length === 1 &&
+      JSON.stringify(item.suggest[0]) === key &&
+      item.scope?.id === scope,
   )
     ? candidate
     : undefined;
@@ -537,6 +542,8 @@ export function ApprovalBatchCard({
     reasons[0] && reasons.every(r => r === reasons[0]) ? reasons[0] : null;
 
   const commonRule = commonBatchRule(pendingItems);
+  const scope = commonRule && pendingItems[0]?.scope;
+  const where = scope ? ` in ${scope.name}` : '';
 
   const title = sameTool
     ? `${items.length} ${firstTool} calls from ${firstServer}`
@@ -814,11 +821,11 @@ export function ApprovalBatchCard({
             variant="outline"
             size="sm"
             disabled={!batchArmed}
-            title={`Don't ask again: ${describeRule(commonRule)}`}
+            title={`Don't ask again${where}: ${describeRule(commonRule)}`}
             {...cardAnswerTarget('always')}
             onClick={alwaysAllowAll}
           >
-            Always allow
+            Always allow{where}
             <VimKeyHint command="card.always" />
           </Button>
         )}

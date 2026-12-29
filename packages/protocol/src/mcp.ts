@@ -239,7 +239,12 @@ export const McpServerStatus = z.object({
   /** Signs in with this built-in OAuth client; see `McpView.clients` for whether the OAuth broker is available. */
   client: McpSignInClient.optional(),
   tools: z.array(
-    z.object({name: z.string(), description: z.string().optional()}),
+    z.object({
+      name: z.string(),
+      description: z.string().optional(),
+      /** It only looks things up, by the server's own account; one that may change something leaves it out. */
+      readOnly: z.boolean().optional(),
+    }),
   ),
 });
 export type McpServerStatus = z.infer<typeof McpServerStatus>;

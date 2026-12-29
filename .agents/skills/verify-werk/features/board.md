@@ -44,6 +44,11 @@ A task an agent stopped to ask about reads "Waiting for you" too: end a script w
 To see a task picked up after a crash, give a turn `firstTokenDelayMs: 25000`, `force-quit` while it waits, then
 `launch --model` with the turns that are left. The thread must hold each "[Board: …]" message once.
 
+Checks: with "Track new tasks with a flow" on, a step's settings have "Checks before moving on", one command per line.
+Give one that fails until the script's second turn fixes a file: the card reads "Running checks", the thread shows
+"Checks failed", and the card moves on by itself once they pass. A step whose turn ends without a `move` gets one
+"Asked to go on" message, so a script needs a turn for it.
+
 ## Gotchas
 
 - The "Help us improve" toast covers the Board's buttons at first: `click button "No thanks"`.

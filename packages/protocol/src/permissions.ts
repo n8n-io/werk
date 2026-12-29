@@ -49,6 +49,13 @@ export const PermissionRule = z.object({
 });
 export type PermissionRule = z.infer<typeof PermissionRule>;
 
+/** A place rules can be kept for, by name, that's narrower than everywhere: a board stage. */
+export const RuleScope = z.object({
+  id: z.string().min(1).max(200),
+  name: z.string().min(1).max(200),
+});
+export type RuleScope = z.infer<typeof RuleScope>;
+
 export const MAX_REMEMBERED_RULES = 5;
 
 /** A rule as one line, e.g. "Run `pnpm test *`". */

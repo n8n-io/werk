@@ -1,6 +1,7 @@
 import {z} from 'zod';
 
-import type {BotFace, BotShape} from './bots.ts';
+import {PermissionRule} from '../permissions.ts';
+import {MAX_BOT_RULES, type BotFace, type BotShape} from './bots.ts';
 import {type FlowCardState, WorkspaceFlowSettings} from './flows.ts';
 import {Id, Placement} from './inputs.ts';
 
@@ -32,6 +33,26 @@ export function isRecommendedBoardModel(model: {
 export const BoardStageGate = z.enum(['auto', 'you']);
 export type BoardStageGate = z.infer<typeof BoardStageGate>;
 
+/**
+ * How far a stage's agent may go in one app. `read` only looks, `ask` asks before every change, whatever was allowed
+ * elsewhere, and `auto` makes changes without asking.
+ */
+export const StageAppAccess = z.object({
+  access: z.enum(['read', 'ask', 'auto']),
+  /** The only changes it may make there, by tool name. Left out, it may make any. Reading is never limited by this. */
+  only: z.array(z.string().min(1).max(200)).max(200).optional(),
+});
+export type StageAppAccess = z.infer<typeof StageAppAccess>;
+
+/** What a stage's agent may use. A stage without this has everything, as any thread does. */
+export const StageTools = z.object({
+  /** The apps it may use, by name, the browser included. One that isn't here is off limits, also one connected later. */
+  apps: z.record(z.string().min(1).max(200), StageAppAccess),
+  /** `read`: it may look at files and run commands that only read, and nothing else. Left out: as the thread may. */
+  files: z.literal('read').optional(),
+});
+export type StageTools = z.infer<typeof StageTools>;
+
 /** One column on a project's board. */
 export const BoardStage = z.object({
   id: z.string().trim().min(1).max(60),
@@ -40,6 +61,14 @@ export const BoardStage = z.object({
   summary: z.string().trim().max(140).optional(),
   prompt: z.string().max(4000),
   gate: BoardStageGate,
+  tools: StageTools.optional(),
+  /**
+   * Commands n8n Werk runs itself, in the task's folder, before work may move on from here. All of them have to exit
+   * with 0. The agent gets what a failing one printed, and never gets to say for itself that they passed.
+   */
+  checks: z.array(z.string().trim().min(1).max(500)).max(10).optional(),
+  /** What the user said "Always allow" to while a task was in this stage. It holds here and nowhere else. */
+  rules: z.array(PermissionRule).max(MAX_BOT_RULES).optional(),
 });
 export type BoardStage = z.infer<typeof BoardStage>;
 
@@ -319,4 +348,6 @@ export interface MoveBoardCardResult {
   status: BoardCardStatus;
   pausedForGate?: boolean;
   pendingStageId?: string;
+  /** The stage's checks run first, once the agent's turn is over. The card moves on by itself if they pass. */
+  checksFirst?: string[];
 }

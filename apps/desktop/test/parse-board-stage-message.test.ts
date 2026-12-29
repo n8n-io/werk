@@ -402,6 +402,49 @@ describe('parseBoardStageMessage', () => {
     assert.equal(info?.prompt, 'Reproduce it.');
   });
 
+  it('a card the user handed back says so, with what they said', () => {
+    const info = parseBoardStageMessage(
+      '[Board: handed back in Build]\nReason: Add the tests.\nKeep what they did.',
+      {
+        kind: 'board',
+        stageId: 'build',
+        stageName: 'Build',
+        reason: 'Add the tests.',
+      },
+    );
+
+    assert.equal(info?.handedBack, true);
+    assert.equal(info?.reason, 'Add the tests.');
+    assert.equal(info?.prompt, 'Keep what they did.');
+  });
+
+  it('a step shows what the user said when they let the card go on to it', () => {
+    const info = parseBoardStageMessage(
+      '[Board: moved to Build]\n\n[Note from the user]\nNo new packages.\n[/Note]\n\nBuild it.',
+      {
+        kind: 'board',
+        stageId: 'build',
+        stageName: 'Build',
+        fromStageName: 'Plan',
+        note: 'No new packages.',
+      },
+    );
+
+    assert.equal(info?.note, 'No new packages.');
+    assert.equal(info?.sentBack, false);
+    assert.match(info!.prompt, /Build it\.$/);
+  });
+
+  it('failed checks say so, with the output behind the toggle', () => {
+    const info = parseBoardStageMessage(
+      '[Board: checks failed in Build]\n\n1 of 2 failed.',
+      {kind: 'board', stageId: 'build', stageName: 'Build'},
+    );
+
+    assert.equal(info?.checksFailed, true);
+    assert.equal(info?.prompt, '1 of 2 failed.');
+  });
+
   it('a card that was asked to go on says so, without the plumbing', () => {
     const info = parseBoardStageMessage(
       '[Board: still in Build]\n\nYour last turn ended before Build was finished.',

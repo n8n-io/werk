@@ -2,7 +2,7 @@ import {type BoardStage, stageSummary} from '@n8n-werk/protocol/host-api/board';
 import type {Bot} from '@n8n-werk/protocol/host-api/bots';
 import type {FlowItemView} from '@n8n-werk/protocol/host-api/flows';
 import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
-import {EyeOffIcon, HandIcon} from 'lucide-react';
+import {EyeOffIcon, HandIcon, ListChecksIcon, LockIcon} from 'lucide-react';
 import {useEffect, useMemo, useState} from 'react';
 
 import {Button} from '@/components/ui/button';
@@ -20,7 +20,7 @@ import {
   STEP_GAP,
   STEP_WIDTH,
 } from './flow-layout';
-import {pathText} from './flow-text';
+import {pathText, toolsText} from './flow-text';
 
 export interface FlowStepView {
   stage: BoardStage;
@@ -326,8 +326,28 @@ export function FlowView({
                   className="flex w-full shrink-0 flex-col justify-center gap-0.5 px-3.5 text-left"
                   style={{height: HEAD_HEIGHT}}
                 >
-                  <span className="w-full truncate type-small font-medium text-ink">
-                    {stage.name}
+                  <span className="flex w-full items-center gap-1.5 type-small font-medium text-ink">
+                    <span className="truncate">{stage.name}</span>
+                    {stage.tools && (
+                      <span
+                        title={toolsText(stage.tools)}
+                        className="flex shrink-0 items-center gap-1 type-caption font-normal text-muted-ink"
+                      >
+                        <LockIcon size={11} />
+                        Limited tools
+                      </span>
+                    )}
+                    {stage.checks && (
+                      <span
+                        title={`Has to pass first: ${stage.checks.join(', ')}`}
+                        className="flex shrink-0 items-center gap-1 type-caption font-normal text-muted-ink"
+                      >
+                        <ListChecksIcon size={11} />
+                        {stage.checks.length === 1
+                          ? '1 check'
+                          : `${stage.checks.length} checks`}
+                      </span>
+                    )}
                   </span>
                   <span className="line-clamp-2 type-caption text-muted-ink">
                     {removed ? 'No longer on the board.' : stageSummary(stage)}

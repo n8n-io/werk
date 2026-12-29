@@ -108,6 +108,8 @@ export const invokeChannels = {
   decideFlow: 'flow:decide',
   moveFlowItem: 'flow:move',
   pauseFlowItem: 'flow:pause',
+  takeOverFlowItem: 'flow:take-over',
+  handBackFlowItem: 'flow:hand-back',
   retryFlowItem: 'flow:retry',
   getFlowItem: 'flow:item',
   getFlowComparisons: 'flow:comparisons',

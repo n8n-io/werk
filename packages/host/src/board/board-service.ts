@@ -883,9 +883,18 @@ export function boardService(ctx: AppContext) {
     }
 
     const flow = project.board?.flow;
-    // How a stage reads to people changes nothing about how the work goes.
+    // How a stage reads to people changes nothing about how the work goes. What it may use and what has to pass hold
+    // from now on for work in progress too.
     const work = (stages: readonly BoardStage[]) =>
-      JSON.stringify(stages.map(s => ({...s, summary: undefined})));
+      JSON.stringify(
+        stages.map(s => ({
+          ...s,
+          summary: undefined,
+          tools: undefined,
+          checks: undefined,
+          rules: undefined,
+        })),
+      );
 
     const stagesChanged =
       work(input.board.stages) !== work(workspaceBoardStages(project.board));
