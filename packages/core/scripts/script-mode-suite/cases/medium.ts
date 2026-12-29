@@ -213,6 +213,7 @@ const m2AnalyticsMcpMultiQuery: SuiteCaseDefinition = {
     const dir = await createTempWorkspace('m2-analytics');
     let mcpCalls = 0;
     let projectGetCalls = 0;
+    let prodProjectGetCalls = 0;
 
     const execTool = toolFromDef({
       description:
@@ -240,6 +241,8 @@ const m2AnalyticsMcpMultiQuery: SuiteCaseDefinition = {
           projectGetCalls++;
 
           if (command.includes('393382')) {
+            prodProjectGetCalls++;
+
             return ok(
               JSON.stringify({
                 id: 393382,
@@ -365,8 +368,8 @@ const m2AnalyticsMcpMultiQuery: SuiteCaseDefinition = {
           },
           {
             name: 'avoids-redundant-project-get',
-            passed: projectGetCalls === 1,
-            detail: `project-get calls=${projectGetCalls} (expected 1)`,
+            passed: projectGetCalls === 1 && prodProjectGetCalls === 1,
+            detail: `project-get calls=${projectGetCalls}, prodProjectGetCalls=${prodProjectGetCalls} (expected 1/1)`,
           },
           {
             name: 'uses-state-and-zero-errors',

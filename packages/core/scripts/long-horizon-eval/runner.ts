@@ -291,23 +291,53 @@ function finalizeChecks(
   };
 }
 
-function createEvalSandbox(
+async function createEvalSandbox(
   wsDir: string,
   allowUnsandboxed: boolean,
-): LocalSandbox {
-  const sandbox = new LocalSandbox({
+): Promise<LocalSandbox> {
+  const candidate = new LocalSandbox({
     root: wsDir,
     allowNetwork: 'off',
     isolation: process.platform === 'linux' ? 'bubblewrap' : 'auto',
   });
 
-  if (!sandbox.canEscalate && !allowUnsandboxed) {
-    throw new Error(
-      `OS sandbox isolation is unavailable on ${process.platform}. Re-run with --allow-unsandboxed only if you accept running model-generated commands on the host.`,
-    );
+  let isolated = false;
+
+  if (candidate.canEscalate) {
+    try {
+      const probe = await candidate.exec('true', {
+        cwd: wsDir,
+        timeoutMs: 5_000,
+      });
+
+      isolated = probe.exitCode === 0 && !probe.timedOut;
+    } catch {
+      isolated = false;
+    }
   }
 
-  return sandbox;
+  if (!isolated) {
+    if (!allowUnsandboxed) {
+      throw new Error(
+        `OS sandbox isolation is unavailable or failed to start on ${process.platform}. Re-run with --allow-unsandboxed only if you accept running model-generated commands on the host.`,
+      );
+    }
+
+    return new LocalSandbox({
+      root: wsDir,
+      allowNetwork: 'off',
+      isolation: 'none',
+    });
+  }
+
+  // Prevent policy: 'yolo' from promoting model shell commands outside the OS sandbox.
+  Object.defineProperty(candidate, 'canEscalate', {
+    value: false,
+    writable: false,
+    configurable: true,
+  });
+
+  return candidate;
 }
 
 async function gradeWorkspace(
@@ -598,7 +628,7 @@ async function runCase(
       }
     }
 
-    const sandbox = createEvalSandbox(wsDir, opts.allowUnsandboxed);
+    const sandbox = await createEvalSandbox(wsDir, opts.allowUnsandboxed);
     const callTools = new Map<string, string>();
     const session = new Session({
       model: mainModel,

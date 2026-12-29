@@ -281,16 +281,46 @@ export async function runSuiteCase(
     modelHarness,
   } = resolveModels(opts.modelId, opts.memoryModelId, opts.effort);
 
-  const sandbox = new LocalSandbox({
+  let sandbox = new LocalSandbox({
     root: setup.workspaceDir,
     isolation: process.platform === 'linux' ? 'bubblewrap' : 'auto',
     allowNetwork: setup.allowNetwork ?? 'off',
   });
 
-  if (!sandbox.canEscalate && !opts.allowUnsandboxed) {
-    throw new Error(
-      `OS sandbox isolation is unavailable on ${process.platform}. Re-run with --allow-unsandboxed only if you accept running model-generated commands on the host.`,
-    );
+  let isolated = false;
+
+  if (sandbox.canEscalate) {
+    try {
+      const probe = await sandbox.exec('true', {
+        cwd: setup.workspaceDir,
+        timeoutMs: 5_000,
+      });
+
+      isolated = probe.exitCode === 0 && !probe.timedOut;
+    } catch {
+      isolated = false;
+    }
+  }
+
+  if (!isolated) {
+    if (!opts.allowUnsandboxed) {
+      throw new Error(
+        `OS sandbox isolation is unavailable or failed to start on ${process.platform}. Re-run with --allow-unsandboxed only if you accept running model-generated commands on the host.`,
+      );
+    }
+
+    sandbox = new LocalSandbox({
+      root: setup.workspaceDir,
+      isolation: 'none',
+      allowNetwork: setup.allowNetwork ?? 'off',
+    });
+  } else {
+    // Prevent policy: 'yolo' from promoting model shell commands outside the OS sandbox.
+    Object.defineProperty(sandbox, 'canEscalate', {
+      value: false,
+      writable: false,
+      configurable: true,
+    });
   }
 
   const telemetry: ScriptModeTelemetry = {

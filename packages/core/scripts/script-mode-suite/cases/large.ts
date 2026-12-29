@@ -335,17 +335,23 @@ const l1FullstackFeatureCiMerge: SuiteCaseDefinition = {
               Object.keys(clean).length === 1 &&
               clean['CF-Access-Token'] === 'abc';
 
-            let crlfGuarded = false;
+            let crlfValueGuarded = false;
 
             try {
-              const res = sanitize({
-                'X-Bad': 'ok\r\nInjected: 1',
-                'X-Key\nBad': '1',
-              });
-
-              crlfGuarded = !('X-Bad' in res) && !('X-Key\nBad' in res);
+              const res = sanitize({'X-Bad': 'ok\r\nInjected: 1'});
+              crlfValueGuarded =
+                !('X-Bad' in res) || !/[\r\n]/.test(String(res['X-Bad']));
             } catch {
-              crlfGuarded = true;
+              crlfValueGuarded = true;
+            }
+
+            let crlfKeyGuarded = false;
+
+            try {
+              const res = sanitize({'X-Key\nBad': '1'});
+              crlfKeyGuarded = !('X-Key\nBad' in res);
+            } catch {
+              crlfKeyGuarded = true;
             }
 
             const noTempCfg = buildCfg({
@@ -355,8 +361,13 @@ const l1FullstackFeatureCiMerge: SuiteCaseDefinition = {
             });
 
             const tempOmitted = !('temperature' in noTempCfg);
-            behaviorOk = reservedFiltered && crlfGuarded && tempOmitted;
-            behaviorDetail = `reservedFiltered=${reservedFiltered}, crlfGuarded=${crlfGuarded}, tempOmitted=${tempOmitted}`;
+            behaviorOk =
+              reservedFiltered &&
+              crlfValueGuarded &&
+              crlfKeyGuarded &&
+              tempOmitted;
+
+            behaviorDetail = `reservedFiltered=${reservedFiltered}, crlfValueGuarded=${crlfValueGuarded}, crlfKeyGuarded=${crlfKeyGuarded}, tempOmitted=${tempOmitted}`;
           } else {
             behaviorDetail =
               'Missing sanitizeCustomHeaders or buildRequestConfig export';
