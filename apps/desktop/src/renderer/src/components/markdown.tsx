@@ -352,7 +352,14 @@ function ContextualMarkdownImage(
 ) {
   const base = useContext(MarkdownBaseContext);
 
-  return <MarkdownImage {...props} base={base} />;
+  return (
+    <MarkdownImage
+      {...props}
+      base={base}
+      // As written, for copying (features/comments/reply-copy.ts): a project's image is shown from another address.
+      data-markdown-src={props.src}
+    />
+  );
 }
 
 /** react-markdown drops links of schemes it doesn't know; thread and scratchpad `werk://` links are kept so they can be opened. */

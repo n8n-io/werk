@@ -1,5 +1,12 @@
 import {Code2Icon, Maximize2Icon, WorkflowIcon} from 'lucide-react';
-import {type ReactNode, useEffect, useState, useSyncExternalStore} from 'react';
+import {
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import {flushSync} from 'react-dom';
 
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {LruMap} from '@/lib/lru-map';
@@ -10,6 +17,7 @@ import {
   type MermaidResult,
   subscribeMermaidLook,
 } from '@/lib/mermaid';
+import {SHOW_SOURCE_EVENT} from '@/lib/mermaid-source';
 import {cn} from '@/lib/utils';
 
 import {CodeBlock} from './code-block';
@@ -25,20 +33,20 @@ function useMermaid(code: string, enabled: boolean): MermaidResult | undefined {
 
   useEffect(() => {
     if (!enabled) return;
-    let live = true;
+    const obsolete = new AbortController();
 
     // Source being typed beside it (a file's split view) is drawn once it rests.
     const timer = setTimeout(
       () => {
-        void drawMermaid(code, look).then(result => {
-          if (live) setLast(result);
+        void drawMermaid(code, look, obsolete.signal).then(result => {
+          if (result && !obsolete.signal.aborted) setLast(result);
         });
       },
       redraw && !drawnMermaid(code, look) ? 250 : 0,
     );
 
     return () => {
-      live = false;
+      obsolete.abort();
       clearTimeout(timer);
     };
   }, [code, look, enabled, redraw]);
@@ -110,8 +118,23 @@ export function MermaidFrame({
   const svg = result && 'svg' in result ? result.svg : undefined;
   const showSource = source || error !== undefined;
 
+  // The larger view goes with its diagram, and doesn't come back by itself once the source can be drawn again.
+  if (expanded && !svg) setExpanded(false);
+
+  const frame = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = frame.current;
+    // At once: whoever asks goes on to scroll to the source.
+    const show = () => flushSync(() => onSourceChange(true));
+    el?.addEventListener(SHOW_SOURCE_EVENT, show);
+
+    return () => el?.removeEventListener(SHOW_SOURCE_EVENT, show);
+  }, [onSourceChange]);
+
   return (
     <div
+      ref={frame}
       dir="ltr"
       className={cn(
         'overflow-hidden rounded-(--radius-card) border border-hairline bg-code-bg',

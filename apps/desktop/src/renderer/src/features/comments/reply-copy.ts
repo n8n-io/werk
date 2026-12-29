@@ -76,7 +76,7 @@ function buildSelectionBox(
     img.remove();
   pruneEmptyFileChips(fragment);
   // The browser's own copy suits spreadsheets better, but would leave a diagram out.
-  if (fragment.querySelector(diagrams ? 'img' : 'table, img')) return null;
+  if (!diagrams && fragment.querySelector('table, img')) return null;
 
   const box = document.createElement('div');
   const wrapAncestor =
@@ -96,9 +96,17 @@ function buildSelectionBox(
     box.append(fragment);
   }
 
-  for (const button of box.querySelectorAll('button')) button.remove();
+  removeButtons(box);
 
   return box.childElementCount ? box : null;
+}
+
+const IMAGE = 'img[data-markdown-src]';
+
+/** Drops controls such as Copy, but keeps an image that is itself a button opening it. */
+function removeButtons(box: Element): void {
+  for (const button of box.querySelectorAll('button'))
+    button.replaceWith(...button.querySelectorAll(IMAGE));
 }
 
 function restoreOrderedListStarts(
@@ -163,7 +171,7 @@ function singleCode(box: Element): Element | null {
 
   if (!target) return null;
 
-  for (const el of box.querySelectorAll('input, hr, br')) {
+  for (const el of box.querySelectorAll(`input, hr, br, ${IMAGE}`)) {
     if (!target.contains(el)) return null;
   }
 
@@ -198,6 +206,8 @@ function markdown(node: Node): string {
   // Rows or cells picked out of a table paste as the browser copies them.
   if (node instanceof HTMLTableRowElement)
     return Array.from(node.cells, markdownCell).join('\t') + '\n';
+
+  if (node instanceof HTMLImageElement) return markdownImage(node);
 
   if (node instanceof HTMLElement && node.dataset.filePath)
     return format(node, node.dataset.filePath);
@@ -244,6 +254,15 @@ function format(node: Element, text: string): string {
     default:
       return text;
   }
+}
+
+/** An image as it was written; one the app adds, such as an icon, isn't part of the text. */
+function markdownImage(img: HTMLImageElement): string {
+  const src = img.dataset.markdownSrc;
+  if (!src) return '';
+  const alt = img.alt.replace(/[[\]\\]/g, '\\$&');
+
+  return `![${alt}](${/[\s()]/.test(src) ? `<${src}>` : src})`;
 }
 
 /** A clipped phrase can start or end with a space, which must stay outside the markers. */
@@ -401,7 +420,7 @@ export function serializeFileChipFragment(
     box.append(fragment);
   }
 
-  for (const button of box.querySelectorAll('button')) button.remove();
+  removeButtons(box);
   restoreOrderedListStarts(box, range, el);
 
   // When a single file chip holds all selected text, copy its raw path without Markdown backticks.

@@ -224,12 +224,19 @@ async function draw(code: string, inLook: string): Promise<MermaidResult> {
   return result;
 }
 
-/** Draws one diagram at a time: Mermaid's settings are global, and a page of diagrams shouldn't start all at once. */
+/**
+ * Draws one diagram at a time: Mermaid's settings are global, and a page of diagrams shouldn't start all at once. One
+ * aborted before its turn is skipped, giving undefined, so a newer draft doesn't wait for those before it.
+ */
 export function drawMermaid(
   code: string,
   inLook: string,
-): Promise<MermaidResult> {
-  const next = queue.then(() => draw(code, inLook));
+  signal: AbortSignal,
+): Promise<MermaidResult | undefined> {
+  const next = queue.then(() =>
+    signal.aborted ? undefined : draw(code, inLook),
+  );
+
   queue = next.catch(() => {});
 
   return next;
