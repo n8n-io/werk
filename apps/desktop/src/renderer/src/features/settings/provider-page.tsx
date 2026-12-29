@@ -1,6 +1,7 @@
 import type {
   AppSettings,
   CatalogModelSummary,
+  ClaudeCliUpdateStatus,
   CredentialSummary,
   ModelSummary,
 } from '@n8n-werk/protocol/host-api/types';
@@ -124,6 +125,15 @@ export function ProviderPage({
 
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [cliStatus, setCliStatus] = useState<ClaudeCliUpdateStatus | null>(
+    null,
+  );
+
+  const [updatingCli, setUpdatingCli] = useState(false);
+  const [cliUpdateError, setCliUpdateError] = useState<string | null>(null);
+  const isLocalClaudeSubscription =
+    c.authKind === 'claude-subscription' && canSignInHere;
+
   const [query, setQuery] = useState('');
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<ModelSummary | null>(null);
@@ -186,6 +196,48 @@ export function ProviderPage({
     canDiscoverSubscription,
     canDiscoverOpenAICompatible,
   ]);
+
+  useEffect(() => {
+    if (!isLocalClaudeSubscription) return;
+
+    let cancelled = false;
+
+    void host
+      .claudeCliVersion()
+      .then(status => {
+        if (!cancelled) setCliStatus(status);
+      })
+      .catch(() => {
+        if (!cancelled) setCliStatus(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [c.id, isLocalClaudeSubscription]);
+
+  const updateCli = () => {
+    if (updatingCli) return;
+    setUpdatingCli(true);
+    setCliUpdateError(null);
+
+    void (async () => {
+      try {
+        const next = await host.updateClaudeCli(c.id);
+        setCliStatus(next);
+
+        if (canDiscoverSubscription) {
+          setDiscoveryError(null);
+          const models = await host.discoverCredentialModels(c.id);
+          setCatalog(models);
+        }
+      } catch (err) {
+        setCliUpdateError(ipcErrorMessage(err));
+      } finally {
+        setUpdatingCli(false);
+      }
+    })();
+  };
 
   const refresh = () => {
     if (refreshing || discovering) return;
@@ -397,6 +449,36 @@ export function ProviderPage({
                   </Button>
                 ) : null}
               </SettingsRow>
+              {isLocalClaudeSubscription && cliStatus?.installedVersion && (
+                <SettingsRow
+                  title="Claude CLI"
+                  description={
+                    cliUpdateError ? (
+                      <span className="text-destructive">{cliUpdateError}</span>
+                    ) : cliStatus.updateAvailable && cliStatus.latestVersion ? (
+                      `v${cliStatus.installedVersion} · Update to v${cliStatus.latestVersion} for the latest models`
+                    ) : cliStatus.latestVersion ? (
+                      `v${cliStatus.installedVersion} · Up to date`
+                    ) : (
+                      `v${cliStatus.installedVersion}`
+                    )
+                  }
+                >
+                  {cliStatus.updateAvailable && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={updatingCli}
+                      onClick={updateCli}
+                    >
+                      {updatingCli && (
+                        <Loader2Icon className="size-3.5 animate-spin" />
+                      )}
+                      {updatingCli ? 'Updating…' : 'Update'}
+                    </Button>
+                  )}
+                </SettingsRow>
+              )}
               {signIn === 'callback-url' && manualReconnecting && (
                 <ChatGptManualReconnectPanel
                   credentialId={c.id}

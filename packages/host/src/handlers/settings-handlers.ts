@@ -11,6 +11,7 @@ import {
   claudeCliAuthSchema,
   ClaudeCliError,
   claudeCliRefresh,
+  claudeCliVersionInfo,
   claudeSignIn,
   discoverBifrostModels,
   discoverChatGptSubscriptionModels,
@@ -24,6 +25,7 @@ import {
   minimalReasoning,
   resolveModel,
   testModelConnection,
+  updateClaudeCli,
 } from '@n8n-werk/core';
 import type {SettingsRequest, SubscriptionProvider} from '@n8n-werk/protocol';
 
@@ -54,6 +56,8 @@ type SettingsHandlers = Pick<
   | 'removeCredential'
   | 'testCredential'
   | 'subscriptionCliStatus'
+  | 'claudeCliVersion'
+  | 'updateClaudeCli'
   | 'signInSubscription'
   | 'cancelSubscriptionSignIn'
   | 'startChatGptSignIn'
@@ -383,6 +387,70 @@ export function settingsHandlers(
 
       return inspectClaudeCliSession();
     },
+    async claudeCliVersion() {
+      if (!onOwnMachine(ctx.env)) return null;
+
+      return claudeCliVersionInfo();
+    },
+    async updateClaudeCli(credentialId) {
+      if (!onOwnMachine(ctx.env)) {
+        throw new Error(
+          'Updating Claude Code CLI is only available on the local desktop app.',
+        );
+      }
+
+      const status = await updateClaudeCli();
+
+      if (credentialId) {
+        try {
+          settings.refresh();
+          const target = settings.credentialDiscoveryTarget(credentialId);
+
+          if (target?.authKind === 'claude-subscription' && target.usable) {
+            const stored = claudeCliAuthSchema.safeParse(
+              settings.subscriptionSecret(credentialId),
+            ).data;
+
+            if (stored) {
+              const refreshed = await claudeCliRefresh(stored);
+              const fingerprint = settings.refreshSubscriptionMetadata(
+                credentialId,
+                {
+                  accountEmail: refreshed.email,
+                  accountPlan: refreshed.plan,
+                  secretJson: JSON.stringify(refreshed),
+                },
+                target.fingerprint,
+              );
+
+              await ctx.refreshCatalog();
+              const discovered = await discoverClaudeSubscriptionModels(
+                refreshed.configDir,
+                ctx.catalog,
+              );
+
+              if (fingerprint && discovered && discovered.length > 0) {
+                settings.setSubscriptionModels(
+                  credentialId,
+                  discovered,
+                  fingerprint,
+                );
+              }
+
+              ctx.broadcastSession(false);
+              ctx.broadcastSettings();
+            }
+          }
+        } catch (err: unknown) {
+          logger('settings').warn(
+            'Claude CLI updated, but model re-discovery failed',
+            {err, credentialId},
+          );
+        }
+      }
+
+      return status;
+    },
     async signInSubscription(provider, credentialId) {
       // A subscription is one person's: it signs in only on a machine of their own, never on an accounts server.
       if (!onOwnMachine(ctx.env)) {
@@ -646,9 +714,11 @@ export function settingsHandlers(
         ctx.broadcastSettings();
 
         const catalogModels = ctx.catalog.anthropic?.models ?? [];
+        const savedModels = settings.subscriptionDiscoveredModels(credentialId);
         const savedIds = settings.subscriptionModelIds(credentialId);
         const models =
           discovered ??
+          savedModels ??
           (savedIds
             ? catalogModels.filter(m => savedIds.includes(m.id))
             : catalogModels);

@@ -16,6 +16,7 @@ import {
   configFromOpenAICompatibleModel,
   isBifrostChatModel,
   configFromCatalog,
+  configFromCatalogModel,
   configFromCustom,
   DEFAULT_MODELS,
   DEFAULT_SMALL_MODELS,
@@ -1070,16 +1071,21 @@ export class SettingsStore {
           c.providerId === BIFROST_PROVIDER_ID
             ? configFromBifrostModel(id, this.catalog)
             : (configFromCatalog(this.catalog, c.providerId, id) ??
-              (c.adapter === 'openai-compatible'
-                ? configFromOpenAICompatibleModel(
-                    c.providerId,
-                    c.name,
-                    id,
-                    this.catalog,
+              (this.isSubscriptionCredential(c)
+                ? this.configFromDiscoveredSubscriptionModel(
+                    c,
                     this.discoveredByCredential.get(c.id)?.get(id),
-                    c.baseURL,
                   )
-                : undefined));
+                : c.adapter === 'openai-compatible'
+                  ? configFromOpenAICompatibleModel(
+                      c.providerId,
+                      c.name,
+                      id,
+                      this.catalog,
+                      this.discoveredByCredential.get(c.id)?.get(id),
+                      c.baseURL,
+                    )
+                  : undefined));
 
         if (config)
           models.set(fullId, {...config, id: fullId, credentialId: c.id});
@@ -1515,6 +1521,8 @@ export class SettingsStore {
       existing.accountPlan = input.accountPlan;
       existing.hostId = this.installHostId;
       delete existing.subscriptionModelIds;
+      delete existing.discoveredModels;
+      this.discoveredByCredential.delete(existing.id);
       delete existing.check;
       this.setCredentialKey(existing.id, this.encrypt(input.secretJson));
       this.save();
@@ -1651,6 +1659,21 @@ export class SettingsStore {
     return this.credentialFingerprint(existing);
   }
 
+  private configFromDiscoveredSubscriptionModel(
+    c: StoredCredential,
+    model: CatalogModel | undefined,
+  ): ModelConfig | undefined {
+    if (!model) return undefined;
+    const provider = this.catalog[c.providerId] ?? {
+      id: c.providerId,
+      name: c.name,
+      adapter: c.adapter,
+      baseURL: c.baseURL,
+    };
+
+    return configFromCatalogModel(provider, model);
+  }
+
   /** Returns previously discovered model IDs for a subscription credential, if any. */
   subscriptionModelIds(id: string): string[] | undefined {
     const credential = this.data.credentials.find(c => c.id === id);
@@ -1662,7 +1685,20 @@ export class SettingsStore {
     return credential.subscriptionModelIds;
   }
 
-  /** Saves discovered subscription model IDs without modifying check status or in-flight check state. */
+  /** Returns previously discovered full model metadata for a subscription credential, if any. */
+  subscriptionDiscoveredModels(id: string): CatalogModel[] | undefined {
+    const credential = this.data.credentials.find(c => c.id === id);
+
+    if (!this.isSubscriptionCredential(credential)) {
+      return undefined;
+    }
+
+    return credential.discoveredModels?.length
+      ? credential.discoveredModels
+      : undefined;
+  }
+
+  /** Saves discovered subscription models without modifying check status or in-flight check state. */
   setSubscriptionModels(
     id: string,
     models: CatalogModel[],
@@ -1678,7 +1714,10 @@ export class SettingsStore {
       return;
     }
 
+    this.discoveredByCredential.set(id, new Map(models.map(m => [m.id, m])));
     credential.subscriptionModelIds = models.map(m => m.id);
+    credential.discoveredModels = models;
+    this.available = undefined;
     this.save();
   }
 
@@ -2150,7 +2189,32 @@ export class SettingsStore {
                   !this.isSubscriptionCredential(c),
               );
 
-            if (fallbackCred?.adapter === 'openai-compatible') {
+            const discoveredSubscription =
+              explicit && this.isSubscriptionCredential(explicit)
+                ? explicit
+                : this.data.credentials.find(
+                    c =>
+                      c.providerId === input.providerId &&
+                      this.isSubscriptionCredential(c) &&
+                      this.discoveredByCredential.get(c.id)?.has(input.modelId),
+                  );
+
+            if (discoveredSubscription) {
+              const discoveredMeta = this.discoveredByCredential
+                .get(discoveredSubscription.id)
+                ?.get(input.modelId);
+
+              config = this.configFromDiscoveredSubscriptionModel(
+                discoveredSubscription,
+                discoveredMeta,
+              );
+
+              if (config) {
+                config.credentialId = discoveredSubscription.id;
+              }
+            }
+
+            if (!config && fallbackCred?.adapter === 'openai-compatible') {
               const discoveredMeta = this.discoveredByCredential
                 .get(fallbackCred.id)
                 ?.get(input.modelId);
@@ -2165,7 +2229,9 @@ export class SettingsStore {
               );
 
               config.credentialId = fallbackCred.id;
-            } else {
+            }
+
+            if (!config) {
               throw new Error(
                 `${input.providerId}/${input.modelId} is not in the model catalog.`,
               );
@@ -2655,7 +2721,16 @@ export class SettingsStore {
         provider?.models[0]?.id,
       ]
         .filter((m): m is string => Boolean(m))
-        .map(m => configFromCatalog(catalog, credential.providerId, m))
+        .map(
+          m =>
+            configFromCatalog(catalog, credential.providerId, m) ??
+            (this.isSubscriptionCredential(credential)
+              ? this.configFromDiscoveredSubscriptionModel(
+                  credential,
+                  this.discoveredByCredential.get(id)?.get(m),
+                )
+              : undefined),
+        )
         .find(m => m?.adapter === credential.adapter);
 
     if (!model) return undefined;
@@ -2856,8 +2931,17 @@ export class SettingsStore {
       result.models &&
       result.models.length > 0 &&
       this.isSubscriptionCredential(credential)
-    )
+    ) {
+      this.discoveredByCredential.set(
+        id,
+        new Map(result.models.map(m => [m.id, m])),
+      );
+
       credential.subscriptionModelIds = result.models.map(m => m.id);
+      credential.discoveredModels = result.models;
+      this.available = undefined;
+    }
+
     credential.check = result.ok
       ? {ok: true}
       : {ok: false, message: result.message};

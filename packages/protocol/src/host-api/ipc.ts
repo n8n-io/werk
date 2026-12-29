@@ -205,6 +205,7 @@ import type {
   AccountStatus,
   ChatGptSignInCompleteResult,
   ChatGptSignInStart,
+  ClaudeCliUpdateStatus,
   SubscriptionCliStatus,
   AgentStaging,
   AgentTranscript,
@@ -439,6 +440,10 @@ export const invokes = {
   subscriptionCliStatus: returns<SubscriptionCliStatus | null>()(
     z.tuple([SubscriptionProvider]),
   ),
+  /** Checks the installed local Claude Code CLI version against the latest published release. */
+  claudeCliVersion: returns<ClaudeCliUpdateStatus | null>()(none),
+  /** Updates the local Claude Code CLI and optionally re-discovers models for the given credential. */
+  updateClaudeCli: returns<ClaudeCliUpdateStatus>()(z.tuple([Id.optional()])),
   /** Signs in with a Claude or ChatGPT subscription and saves (or reconnects) the credential. */
   signInSubscription: returns<AppSettings>()(
     z.tuple([SubscriptionProvider, Id.optional()]),
