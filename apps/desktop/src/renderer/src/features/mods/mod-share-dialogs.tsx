@@ -130,7 +130,8 @@ const PERMISSION_META: Record<
   'ui.slots': {
     icon: LayoutGridIcon,
     title: 'App interface',
-    detail: 'Add panels, pages, badges, and commands to n8n Werk',
+    detail:
+      'Add panels, pages, badges, and commands to n8n Werk, and send you notifications',
     shortLabel: 'add UI panels and commands',
   },
   'browser.open': {

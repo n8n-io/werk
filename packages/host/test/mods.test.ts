@@ -3231,6 +3231,132 @@ test('agent tools and extendThreadPrompt: permissions, catalog namespace, approv
   await h.manager.stop();
 });
 
+test('ui.notify with system reaches a user who is in another app, within a limit per mod', async t => {
+  t.mock.timers.enable({apis: ['Date'], now: 1_000_000});
+  let focused = true;
+  const toasts: Array<Record<string, unknown>> = [];
+  const notes: Array<{title: string; body: string}> = [];
+  const h = await createHarness([], {
+    uiEffect: effect => void toasts.push({...effect}),
+    windowFocused: () => focused,
+    systemNotify: note => void notes.push(note),
+  });
+
+  for (const [id, name] of [
+    ['inbox', 'Inbox'],
+    ['deploys', 'Deploys'],
+  ] as const) {
+    const dir = join(h.userDir, id);
+    mkdirSync(dir, {recursive: true});
+    writeFileSync(
+      join(dir, 'mod.json'),
+      JSON.stringify({
+        id,
+        name,
+        description: 'Says things',
+        host: 'host.mjs',
+        permissions: ['ui.slots'],
+      }),
+    );
+
+    writeFileSync(
+      join(dir, 'host.mjs'),
+      `export default {
+        onStart(ctx) {
+          ctx.rpc.handle('say', input => ctx.ui.notify(input));
+        },
+      };`,
+    );
+  }
+
+  await h.manager.start();
+  t.after(() => h.manager.stop());
+  const say = (input: unknown, mod = 'inbox') =>
+    h.manager.callRpc(mod, 'say', input);
+
+  const shownError = () =>
+    h.manager.view().mods.find(m => m.id === 'inbox')?.error;
+
+  // In the app, the toast is enough, and it doesn't use up the limit.
+  for (let i = 0; i < 6; i++) await say({title: 'Here', system: true});
+  assert.equal(toasts.length, 6);
+  assert.ok(toasts.every(toast => !('system' in toast)));
+  assert.deepEqual(notes, []);
+
+  // In another app, only a notice that asks for it goes out, under the mod's name.
+  focused = false;
+  await say({title: 'Left out'});
+  await say({title: 'Not quite', system: 'yes'});
+  assert.deepEqual(notes, []);
+  await say({title: 'New mail', detail: 'From Ada', system: true});
+  await say({title: 'No detail', system: true});
+  assert.deepEqual(notes, [
+    {title: 'Inbox', body: 'New mail\nFrom Ada'},
+    {title: 'Inbox', body: 'No detail'},
+  ]);
+
+  assert.equal(toasts.at(-1)?.system, true);
+
+  // Past the limit the toasts go on, and the mod's page says why the rest is missing.
+  assert.equal(shownError(), undefined);
+  for (let i = 0; i < 5; i++) await say({title: `More ${i}`, system: true});
+  assert.equal(notes.length, 5);
+  assert.equal(toasts.at(-1)?.title, 'More 4');
+  assert.ok(!('system' in toasts.at(-1)!));
+  assert.equal(
+    shownError(),
+    "Couldn't show system notification: a mod can send 5 in 10 minutes at most.",
+  );
+
+  // Each mod has its own limit, and it frees up with time.
+  await say({title: 'Deployed', system: true}, 'deploys');
+  assert.deepEqual(notes.at(-1), {title: 'Deploys', body: 'Deployed'});
+  t.mock.timers.tick(10 * 60_000);
+  await say({title: 'Later', system: true});
+  assert.deepEqual(notes.at(-1), {title: 'Inbox', body: 'Later'});
+  assert.equal(shownError(), undefined);
+});
+
+test('ui.notify with system is only a toast where the host has no system notifications', async t => {
+  const toasts: unknown[] = [];
+  const h = await createHarness([], {
+    uiEffect: effect => void toasts.push(effect),
+    windowFocused: () => false,
+  });
+
+  const dir = join(h.userDir, 'cloud');
+  mkdirSync(dir, {recursive: true});
+  writeFileSync(
+    join(dir, 'mod.json'),
+    JSON.stringify({
+      id: 'cloud',
+      name: 'Cloud',
+      description: 'Says things',
+      host: 'host.mjs',
+      permissions: ['ui.slots'],
+    }),
+  );
+
+  writeFileSync(
+    join(dir, 'host.mjs'),
+    `export default {
+      onStart(ctx) { ctx.ui.notify({title: 'Up', system: true}); },
+    };`,
+  );
+
+  await h.manager.start();
+  t.after(() => h.manager.stop());
+  assert.deepEqual(toasts, [
+    {
+      kind: 'notify',
+      modId: 'cloud',
+      modName: 'Cloud',
+      title: 'Up',
+      tone: 'info',
+    },
+  ]);
+});
+
 test('ctx.ui navigation, notifications, and interactive prompts (confirm, pick, prompt)', async () => {
   const effects: unknown[] = [];
   const prompts: Array<{requestId: string; kind: string; title: string}> = [];

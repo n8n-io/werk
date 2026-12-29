@@ -14,6 +14,8 @@ export interface NoticeOptions extends Omit<
   sticky?: boolean;
   /** How long it shows when not sticky; 4s by default. */
   duration?: number;
+  /** Its time starts once the user is in the window, so it's still there when they come back from another app. */
+  waitForFocus?: boolean;
   /** Called once it goes, whether dismissed, timed out or replaced by `dismissNotice`. */
   onDismiss?: () => void;
 }
@@ -28,6 +30,8 @@ interface InternalEntry extends NoticeRecord {
   onDismiss?: () => void;
   remaining: number | null;
   startedAt: number | null;
+  /** How long it will show once the window has the focus; null when its time isn't waiting for that. */
+  heldFor: number | null;
   timer: ReturnType<typeof setTimeout> | null;
 }
 
@@ -61,17 +65,41 @@ function scheduleTimer(entry: InternalEntry): void {
   }, entry.remaining);
 }
 
+/** The user is back in the window: notices that waited for them start running out. */
+function startHeld(): void {
+  let changed = false;
+
+  for (const entry of entries) {
+    if (entry.heldFor === null) continue;
+    entry.remaining = entry.heldFor;
+    entry.props = {...entry.props, duration: entry.heldFor};
+    entry.revision += 1;
+    entry.heldFor = null;
+    scheduleTimer(entry);
+    changed = true;
+  }
+
+  if (changed) emit();
+}
+
 /** Shows a notice top right, or updates the one with the same id. Returns its id. */
 export function showNotice({
   id,
   sticky,
   duration = DURATION,
+  waitForFocus,
   onDismiss,
   ...props
 }: NoticeOptions): string | number {
   const noticeId = id ?? nextId++;
-  const finiteDuration =
+  const fullDuration =
     sticky || !Number.isFinite(duration) ? undefined : duration;
+
+  const held = Boolean(waitForFocus) && !document.hasFocus();
+  const finiteDuration = held ? undefined : fullDuration;
+  const heldFor = held ? (fullDuration ?? null) : null;
+  // The same listener each time, so it's only added once.
+  if (held) window.addEventListener('focus', startHeld);
 
   const noticeProps: NoticeRecord['props'] = {
     ...props,
@@ -86,6 +114,7 @@ export function showNotice({
     existing.revision += 1;
     existing.remaining = finiteDuration ?? null;
     existing.startedAt = null;
+    existing.heldFor = heldFor;
     entries = [existing, ...entries.filter(e => e !== existing)];
     scheduleTimer(existing);
     emit();
@@ -100,6 +129,7 @@ export function showNotice({
     onDismiss,
     remaining: finiteDuration ?? null,
     startedAt: null,
+    heldFor,
     timer: null,
   };
 

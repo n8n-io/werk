@@ -606,6 +606,8 @@ export type ModUiEffect =
       tone: ModNotifyTone;
       durationMs?: number;
       action?: {label: string; rpcMethod: string; rpcPayload?: unknown};
+      /** A system notification said it too, as the user was in another app: the toast waits for them to come back. */
+      system?: true;
     }
   | {
       kind: 'open-thread';

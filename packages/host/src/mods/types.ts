@@ -124,6 +124,11 @@ export interface ModNotifyInput {
   tone?: ModNotifyTone;
   durationMs?: number;
   action?: {label: string; rpcMethod: string; rpcPayload?: unknown};
+  /**
+   * Also sends a system notification while the user is in another app, for something they'd want to know there. The
+   * toast then waits for them to come back. At most 5 in 10 minutes per mod; past that, only the toast shows.
+   */
+  system?: boolean;
 }
 
 export interface ModOpenFileOptions {
@@ -520,7 +525,7 @@ export interface HostModContext {
     setThreadBadge(threadId: string, badge: ModThreadBadgeInput | null): void;
     setStatusPill(id: string, pill: ModStatusPillInput | null): void;
     setComposerBanner(id: string, banner: ModComposerBannerInput | null): void;
-    /** Shows a native toast notification (with optional RPC action button). Needs `ui.slots`. */
+    /** Shows a native toast notification (with optional RPC action button), and with `system` a system one when the user is in another app. Needs `ui.slots`. */
     notify(input: ModNotifyInput): void;
     /** Navigates the window to an existing thread. Only works while handling a command, menu item or RPC call. Needs `ui.slots`. */
     openThread(threadId: string): Promise<void>;

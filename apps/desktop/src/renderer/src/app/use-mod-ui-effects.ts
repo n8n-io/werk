@@ -68,6 +68,7 @@ export function useModUiEffects(handlers: ModUiEffectsHandlers): {
           title: effect.title,
           ...(effect.detail ? {lines: [effect.detail]} : {}),
           ...(effect.durationMs ? {duration: effect.durationMs} : {}),
+          ...(effect.system ? {waitForFocus: true} : {}),
           ...(action
             ? {
                 actions: [

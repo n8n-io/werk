@@ -241,6 +241,10 @@ export interface ModManagerDeps {
     | undefined;
   /** Pushes a one-shot UI effect (toast notification or navigation) to the renderer. */
   uiEffect?(effect: ModUiEffect): void;
+  /** Whether the user is in the app now, so a toast is enough. */
+  windowFocused?(): boolean;
+  /** Sends a system notification; absent where the host has no way to, such as in the cloud. */
+  systemNotify?(note: {title: string; body: string}): void;
   /** Pushes an interactive prompt dialog request (confirm/pick/prompt) to the renderer. */
   promptRequest?(request: ModPromptRequest): void;
   mcp?: ModMcpBridge;
@@ -297,6 +301,8 @@ interface ActiveMod {
   tools: Map<string, ModToolDef>;
   triggerEvents: Map<string, ModTriggerEventSpec>;
   triggerEmitTimestamps: number[];
+  /** When the mod's latest system notifications went out, oldest first. */
+  systemNotifyTimestamps: number[];
   rpcHandlers: Map<string, (payload: unknown) => unknown | Promise<unknown>>;
   panels: Map<string, ModPanelDef>;
   railPages: Map<string, ModRailPageDef>;
@@ -331,6 +337,8 @@ const MAX_TOOLS_PER_MOD = 25;
 const MAX_TRIGGER_EVENTS_PER_MOD = 20;
 const MAX_TRIGGER_EMITS_PER_MINUTE = 60;
 const TRIGGER_RATE_WINDOW_MS = 60_000;
+const MAX_SYSTEM_NOTIFICATIONS = 5;
+const SYSTEM_NOTIFICATION_WINDOW_MS = 10 * 60_000;
 const MAX_TRIGGER_SUMMARY_CHARS = 500;
 const MAX_TRIGGER_DETAILS = 20;
 const MAX_TRIGGER_DETAIL_LABEL_CHARS = 80;
@@ -3924,6 +3932,36 @@ export class ModManager {
       if (!active.starting) this.deps.changed();
     };
 
+    // Tells a user who is in another app, and says whether it did. A mod past its limit is left with its toasts.
+    const notifySystem = (note: {title: string; detail?: string}): boolean => {
+      if (!this.deps.systemNotify || this.deps.windowFocused?.()) return false;
+      const what = 'system notification';
+      const now = Date.now();
+      const sent = active.systemNotifyTimestamps;
+
+      while (sent.length > 0 && sent[0]! <= now - SYSTEM_NOTIFICATION_WINDOW_MS)
+        sent.shift();
+
+      if (sent.length >= MAX_SYSTEM_NOTIFICATIONS) {
+        warn(
+          what,
+          `a mod can send ${MAX_SYSTEM_NOTIFICATIONS} in ${SYSTEM_NOTIFICATION_WINDOW_MS / 60_000} minutes at most`,
+        );
+
+        return false;
+      }
+
+      sent.push(now);
+      if (active.warnings.delete(what)) this.deps.changed();
+      // The mod's name is the title, so its own text can neither pass for the app's nor cut the name off.
+      this.deps.systemNotify({
+        title: item.manifest.name,
+        body: note.detail ? `${note.title}\n${note.detail}` : note.title,
+      });
+
+      return true;
+    };
+
     // Shows one item, or leaves just that item out when it isn't usable. An older one with its id goes too,
     // so the user never looks at something the mod meant to replace.
     const put = <T>(
@@ -4547,7 +4585,8 @@ export class ModManager {
           requirePerm('ui.slots');
           if (this.active.get(modId) !== active) return;
           const effect = parseNotifyInput(input, modId, item.manifest.name);
-          this.deps.uiEffect?.(effect);
+          const system = input.system === true && notifySystem(effect);
+          this.deps.uiEffect?.({...effect, ...(system && {system})});
         },
         openThread: async threadId => {
           requirePerm('ui.slots');
@@ -5251,6 +5290,7 @@ export class ModManager {
         tools: new Map(),
         triggerEvents: new Map(),
         triggerEmitTimestamps: [],
+        systemNotifyTimestamps: [],
         rpcHandlers: new Map(),
         panels: new Map(),
         railPages: new Map(),
