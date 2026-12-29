@@ -266,6 +266,8 @@ export class LocalThreadRuns implements ThreadRuns {
                 (writer.betweenTurns && !idle)));
 
       if (moved) throw new ThreadMovedError(id);
+      await write();
+
       const pendingUnfolded =
         kept !== undefined && kept.run.nextSeq !== kept.run.foldedSeq;
 
@@ -276,7 +278,6 @@ export class LocalThreadRuns implements ThreadRuns {
           undefined,
           {replaced: true},
         );
-      await write();
     });
   }
 

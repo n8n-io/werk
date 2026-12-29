@@ -509,3 +509,42 @@ test('FileThreadLog durable fold refuses to discard unapplied step log when save
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('a failed explicit replacement leaves pending steps intact', async () => {
+  const dir = tempDir();
+
+  try {
+    const log = new FileThreadLog(dir);
+    await log.runs.put('t1', {messageId: 'm1', body: {text: 'hello'}}, 'host');
+    const taken = await log.runs.take('t1', 'host/p/1', 'host');
+    assert.ok(taken);
+
+    await log.runs.append('t1', 'host/p/1', taken.seq, {
+      entries: [
+        {
+          kind: 'message',
+          messageId: 'm1',
+          checkpoint: {at: 0, messages: [user('hello')], pending: []},
+          events: [started(0, 'hello')],
+        },
+      ],
+    });
+
+    await log.runs.quit('t1', 'host/p/1', 'user');
+
+    await assert.rejects(
+      () =>
+        log.runs.replace('t1', undefined, async () => {
+          throw new Error('disk full');
+        }),
+      /disk full/,
+    );
+
+    assert.equal(existsSync(join(dir, 'runs', 't1.log.jsonl')), true);
+    const entries = await log.runs.entries('t1');
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0]?.kind, 'message');
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});

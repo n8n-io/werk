@@ -274,7 +274,7 @@ export class FileThreadLog implements ThreadLog {
     writer?: ThreadWriter,
   ): Promise<void> {
     await this.runs.replace(id, writer, async () => {
-      await this.replace(id, data);
+      await this.replace(id, data, {replaced: true});
       await this.clearJournal(id);
     });
   }
@@ -287,15 +287,36 @@ export class FileThreadLog implements ThreadLog {
     await this.replace(id, folded);
   }
 
-  private async replace(id: string, data: ThreadData): Promise<void> {
+  private async replace(
+    id: string,
+    data: ThreadData,
+    options?: {replaced?: true},
+  ): Promise<void> {
     await writeFileAtomicAsync(
       this.threadFile(id),
       JSON.stringify({
         ...MARK,
+        ...(options?.replaced && {replacedAt: Date.now()}),
         history: packHistory(data.history),
         events: compactEvents(data.events),
       }),
     );
+  }
+
+  /** Timestamp when this thread file was last explicitly replaced, if recorded. */
+  async replacedAt(id: string): Promise<number | undefined> {
+    const path = this.threadFile(id);
+    await waitForPath(path);
+
+    try {
+      const data = JSON.parse(readFileSync(path, 'utf8')) as {
+        replacedAt?: unknown;
+      };
+
+      return typeof data.replacedAt === 'number' ? data.replacedAt : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Marks the thread's file, so that an app from before logs saving it later can be told by the mark being gone. */
@@ -509,7 +530,10 @@ class FileRunStore implements LocalRunStore {
     if (ahead) kept = last;
 
     if (kept && (ahead || kept.run.state !== 'idle')) {
-      if (await this.replacedByOlderApp(id)) {
+      if (
+        (await this.replacedByOlderApp(id)) ||
+        (await this.replacedSinceSteps(id))
+      ) {
         kept = {...kept, run: onReplaced(kept.run)};
         await writeFileAtomicAsync(this.file(id), JSON.stringify(kept));
         this.setAside(id);
@@ -593,6 +617,21 @@ class FileRunStore implements LocalRunStore {
       (await this.log.savedWithoutLog(id)) ||
       (await this.log.journal(id)).length > 0
     );
+  }
+
+  /**
+   * The thread file was explicitly replaced after the step log was last written, and the process
+   * stopped before updating the run file and removing the step log.
+   */
+  private async replacedSinceSteps(id: string): Promise<boolean> {
+    const stepsPath = this.stepsFile(id);
+    await waitForPath(stepsPath);
+    const stepsVer = fileVersion(stepsPath);
+    if (stepsVer === 0) return false;
+    const replacedAt = await this.log.replacedAt(id);
+    if (replacedAt === undefined) return false;
+
+    return (await this.log.version(id)) > stepsVer;
   }
 
   /** Keeps the steps of a turn that was replaced, where they can still be rescued by hand. */
