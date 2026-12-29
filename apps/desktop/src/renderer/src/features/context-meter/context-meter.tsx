@@ -3,6 +3,7 @@ import type {ContextBreakdown} from '@n8n-werk/protocol';
 import {ComposerTab} from '@/components/composer-tab';
 import {ChevronRightIcon, ComposeIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {McpLogo} from '@/features/mcp';
 import {cn} from '@/lib/utils';
 
@@ -72,16 +73,32 @@ export function ContextToggle({
   const {ratio, percent, level} = usage(contextTokens, contextWindow);
 
   return (
-    <button
-      type="button"
-      className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover aria-expanded:bg-selected"
-      aria-label={`Context ${percent}% full`}
-      aria-expanded={open}
-      title={open ? 'Hide context usage' : 'Show context usage'}
-      onClick={onToggle}
-    >
-      <Ring ratio={ratio} level={level} />
-    </button>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover aria-expanded:bg-selected"
+            aria-label={`Context ${percent}% full`}
+            aria-expanded={open}
+            onClick={onToggle}
+          />
+        }
+      >
+        <Ring ratio={ratio} level={level} />
+      </TooltipTrigger>
+      <TooltipContent side="top">
+        <span>Context</span>
+        <span
+          className={cn(
+            'font-normal tabular-nums',
+            level === 'ok' ? 'text-muted-ink' : LEVEL_COLOR[level],
+          )}
+        >
+          {percent}% · {compact(contextTokens)} / {compact(contextWindow)}
+        </span>
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
