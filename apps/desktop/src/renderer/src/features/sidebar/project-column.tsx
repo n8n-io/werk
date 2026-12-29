@@ -86,6 +86,7 @@ import {cn} from '@/lib/utils';
 
 import {DraftItem} from './draft-item';
 import {useHiddenWorktrees} from './hidden-worktrees';
+import {HideClosedItem} from './hide-closed-item';
 import {
   getMachineSide,
   getSwitchable,
@@ -733,6 +734,10 @@ export const ProjectColumn = memo(function ProjectColumn({
                           issuesConnected={issuesConnected}
                           submenu
                         />
+                      )}
+                      {/* Only the list grouped by worktree has a Closed section. */}
+                      {isGit && effectiveGroupBy === 'place' && (
+                        <HideClosedItem workspaceId={project.id} />
                       )}
                       {canManageWorktrees && (
                         <DropdownMenuItem

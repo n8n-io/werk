@@ -25,6 +25,7 @@ import {
   defaultGroup,
   selectedGroup,
 } from '@/features/workspace-groups/state';
+import {useHideClosedThreads} from '@/lib/hide-closed-threads';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {dismissNotice, showNotice} from '@/lib/notify';
@@ -193,6 +194,7 @@ export function ProjectThreads({
   // Cloud is behind its feature flag: off, only this computer's places show, whatever side was saved.
   const cloudOn = useFeatureFlag('cloud');
   const projectsOn = useFeatureFlag('projects');
+  const hideClosed = useHideClosedThreads(project.id) && projectsOn;
   const viewingCloud = cloudHome || (cloudOn && side === 'cloud');
 
   // Cloud's state is read from the project's machine, so only when the user is actually viewing Cloud (never wake
@@ -646,11 +648,12 @@ export function ProjectThreads({
         a.kind === 'folder' && Boolean(a.path),
     )?.path ?? null;
 
-  const renderTree = ({
-    group,
-    visibleWorktrees,
-    visibleThreads,
-  }: FolderSection) => {
+  const renderTree = (
+    {group, visibleWorktrees, visibleThreads}: FolderSection,
+    closedSection: 'elsewhere' | 'only' | undefined = hideClosed
+      ? 'elsewhere'
+      : undefined,
+  ) => {
     const draftPlace = groupDraftPlace(
       activePlace,
       workspace.activeDraftGroupId,
@@ -693,7 +696,7 @@ export function ProjectThreads({
       openConflicts,
       openPr,
       onNewWorktree: placement => setNaming({placement, group}),
-      creating,
+      creating: closedSection === 'only' ? [] : creating,
       removing,
       onCreateWorktree: input => createWorktree(input, group),
       onRemoveWorktree: removeWorktree,
@@ -702,6 +705,7 @@ export function ProjectThreads({
       hiddenCount,
       onManageHidden: () => setManaging('hidden'),
       onHideWorktree: id => handleHideWorktrees([id]),
+      projectNames: closedSection === 'only' ? projectNames : undefined,
     };
 
     // Grouped by issue status (only while connected) or by PR status (only on git placements), else falls back to default.
@@ -742,6 +746,7 @@ export function ProjectThreads({
           })}
           renaming={renaming}
           onRenaming={setRenaming}
+          closedSection={closedSection}
         />
       );
     };
@@ -751,6 +756,13 @@ export function ProjectThreads({
     // not already listed in Cloud places so the sidebar never renders blank.
     const cloudReady = project.cloud?.state === 'ready';
     const cloudView = cloudSidebarView({cloudHome, hasGit, cloudReady});
+    // The shared Closed section lists worktrees only: none of the rows around a machine's places.
+    if (closedSection === 'only')
+      return treeFor(targetPlacement) === PlaceTree &&
+        (targetPlacement === 'local' || cloudView === 'tree')
+        ? tree(targetPlacement)
+        : null;
+
     if (targetPlacement === 'local') return tree('local');
 
     let cloudPrimary: ReactNode = null;
@@ -789,22 +801,45 @@ export function ProjectThreads({
     );
   };
 
+  const projectNames = new Map(
+    sections.flatMap(({group, visibleWorktrees}) =>
+      group.id === 'default'
+        ? []
+        : visibleWorktrees.map(w => [w.id, group.name] as const),
+    ),
+  );
+
   return (
     <div className="space-y-1">
       {/* Git work running in a place says so on that place's row. */}
       <WorkspaceIssuesContext.Provider value={issues}>
         <div aria-busy={busy}>
           {projectsOn ? (
-            <ProjectFolders
-              project={project}
-              sections={sections}
-              folders={folders}
-              onNewThread={onNewThread}
-              worktrees
-              canWorktree={canWorktree}
-            >
-              {renderTree}
-            </ProjectFolders>
+            <>
+              <ProjectFolders
+                project={project}
+                sections={sections}
+                folders={folders}
+                onNewThread={onNewThread}
+                worktrees
+                canWorktree={canWorktree}
+              >
+                {section => renderTree(section)}
+              </ProjectFolders>
+              {hideClosed && (
+                // Its rows read like the folders' rows above them.
+                <div className="project-tree" data-project-group="">
+                  {renderTree(
+                    {
+                      group: defaultGroup,
+                      visibleWorktrees: project.worktrees,
+                      visibleThreads: threads,
+                    },
+                    'only',
+                  )}
+                </div>
+              )}
+            </>
           ) : (
             sections[0] && renderTree(sections[0])
           )}
