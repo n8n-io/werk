@@ -99,6 +99,7 @@ function Report({text}: {text: string}): ReactElement {
       {(long || full) && (
         <button
           type="button"
+          aria-expanded={full}
           onClick={() => setFull(f => !f)}
           className="w-fit cursor-pointer px-3 pb-2.5 type-caption text-muted-soft transition-[color] duration-(--duration-fast) hover:text-ink"
         >

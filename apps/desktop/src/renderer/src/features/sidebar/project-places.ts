@@ -1,5 +1,6 @@
 import {usesWorkspaceThreads} from '@n8n-werk/protocol/host-api/types';
 import type {
+  BranchPr,
   Placement,
   Workspace,
   RepoBranchStatus,
@@ -9,6 +10,8 @@ import type {
   Worktree,
   WorktreeStatus,
 } from '@n8n-werk/protocol/host-api/types';
+
+import {worktreeFinished} from './place-format';
 
 /**
  * The threads a project's sidebar rows count: runs of the old automations are listed with the bot that took each over,
@@ -51,6 +54,63 @@ export function groupPlaces(
         : visible(t.worktreeId),
     ),
   };
+}
+
+/**
+ * The folders without the worktrees in `gone` or their threads: the ones listed elsewhere, in the shared Closed
+ * section. What a folder counts, marks unread, reveals and steps through then matches what it shows.
+ */
+export function withoutWorktrees<
+  T extends {visibleWorktrees: Worktree[]; visibleThreads: ThreadSummary[]},
+>(sections: T[], gone: ReadonlySet<string>): T[] {
+  if (!gone.size) return sections;
+
+  return sections.map(section => ({
+    ...section,
+    visibleWorktrees: section.visibleWorktrees.filter(w => !gone.has(w.id)),
+    visibleThreads: section.visibleThreads.filter(
+      t => t.worktreeId === null || !gone.has(t.worktreeId),
+    ),
+  }));
+}
+
+/** Worktrees on a placement that are finished and belong in the shared Closed section. */
+export function finishedWorktreeIds(
+  worktrees: readonly Worktree[],
+  status: WorktreeStatus | null | undefined,
+  prs: Readonly<Record<string, BranchPr | null | undefined>>,
+  threads: readonly ThreadSummary[],
+  placement: Placement,
+  hiddenIds: ReadonlySet<string>,
+): string[] {
+  return worktrees
+    .filter(
+      w =>
+        (w.placement ?? 'local') === placement &&
+        !hiddenIds.has(w.id) &&
+        worktreeFinished(
+          w,
+          status?.worktrees[w.id],
+          prs[w.id],
+          threads.some(t => t.worktreeId === w.id),
+        ) !== null,
+    )
+    .map(w => w.id);
+}
+
+/** Appends visible threads from the shared Closed section (newline-separated IDs) to the folder archive order. */
+export function appendListedThreads(
+  listed: ThreadSummary[],
+  closedListed: string,
+  threads: readonly ThreadSummary[],
+): ThreadSummary[] {
+  if (!closedListed) return listed;
+  const byId = new Map(threads.map(t => [t.id, t]));
+
+  return [
+    ...listed,
+    ...closedListed.split('\n').flatMap(id => byId.get(id) ?? []),
+  ];
 }
 
 /**

@@ -51,7 +51,7 @@ import {useReducedMotion, useAccessibility} from '@/lib/accessibility';
 import {parseCommentsMessage} from '@/lib/comments-message';
 import {costLabel, hasSubscriptionCost, totalCost} from '@/lib/cost';
 import {deferred} from '@/lib/deferred';
-import {scrollBehavior, flash} from '@/lib/motion';
+import {flash} from '@/lib/motion';
 import {parsePageCommentsMessage} from '@/lib/page-comments-message';
 import {parsePreviewErrorMessage} from '@/lib/preview-error-message';
 import {parseReviewMessage} from '@/lib/review-message';
@@ -136,12 +136,17 @@ import {
 } from './transcript-reducer';
 import {useLearned} from './use-learned';
 import {
+  didPrepend,
   firstVisibleTurn,
+  FOLLOW_SLACK,
   type FollowEnd,
   KEEP_PLACE_BUFFER,
   type Place,
   places,
+  type PrependSnapshot,
+  scrollItemEl,
   turnEl,
+  turnElByKey,
   useFollowEnd,
   useKeepPlace,
   viewTop,
@@ -719,13 +724,19 @@ export function TranscriptView({
   const lastUser = items.findLast(item => item.kind === 'user')?.id;
   const [restart, setRestart] = useState({threadId, lastUser, seq: 0});
 
-  if (
-    restart.threadId !== threadId ||
-    (restart.lastUser !== undefined &&
-      lastUser !== undefined &&
-      restart.lastUser !== lastUser)
-  ) {
+  const sentNewMessage =
+    restart.threadId === threadId &&
+    restart.lastUser !== undefined &&
+    lastUser !== undefined &&
+    restart.lastUser !== lastUser;
+
+  if (restart.threadId !== threadId || sentNewMessage) {
     setRestart({threadId, lastUser, seq: restart.seq + 1});
+
+    // Sending a message returns to the end of the thread: release earlier pages mounted while reading up.
+    if (sentNewMessage) {
+      setShown(n => (n > TURNS_SHOWN ? TURNS_SHOWN : n));
+    }
   } else if (restart.lastUser !== lastUser) {
     setRestart({...restart, lastUser});
   }
@@ -751,9 +762,9 @@ export function TranscriptView({
     liveAnchor.current = place;
   }, []);
 
-  const onPlaceRestored = useCallback((place: Place) => {
+  const onPlaceRestored = useCallback((place: Place | null) => {
     liveAnchor.current = place;
-    restoredJustNow.current = true;
+    restoredJustNow.current = place !== null;
   }, []);
 
   const [unfollowTick, setUnfollowTick] = useState(0);
@@ -770,6 +781,15 @@ export function TranscriptView({
     onJumpToEnd,
     onUnfollow,
   );
+
+  const jumpBtnRef = useRef<HTMLButtonElement>(null);
+
+  // Never leave focus on the pill once it hides (aria-hidden + tabIndex=-1).
+  useEffect(() => {
+    if (!away && document.activeElement === jumpBtnRef.current) {
+      jumpBtnRef.current?.blur();
+    }
+  }, [away]);
 
   const observeTurn = useTurnObserver(follow, threadId);
 
@@ -944,6 +964,30 @@ export function TranscriptView({
 
       const el = turnEl(end.current, targetTurn);
       if (!el) return;
+
+      // Only leave `following` if centering the target turn actually lands away from the bottom.
+      const scroller = follow.scroller();
+
+      if (scroller) {
+        const box = el.getBoundingClientRect();
+        const sBox = scroller.getBoundingClientRect();
+        const desiredTop =
+          scroller.scrollTop +
+          (box.top - sBox.top) -
+          (sBox.height - box.height) / 2;
+
+        const maxTop = Math.max(
+          0,
+          scroller.scrollHeight - scroller.clientHeight,
+        );
+
+        const clampedTop = Math.max(0, Math.min(maxTop, desiredTop));
+
+        if (maxTop - clampedTop > FOLLOW_SLACK) {
+          follow.hold();
+        }
+      }
+
       flash(el);
       clearTopicJump(threadId, targetTurn);
       setPendingTurn(null);
@@ -962,6 +1006,7 @@ export function TranscriptView({
     loadingEarlierEvents,
     onLoadEarlierEvents,
     threadId,
+    follow,
   ]);
 
   // Bots this one asked that haven't answered: what they're stuck on goes at the foot of the chat.
@@ -1046,11 +1091,7 @@ export function TranscriptView({
   // Only the latest turns are rendered; scrolling to the top brings in earlier ones.
   const hidden = Math.max(0, segments.length - shown);
   const prevHidden = useRef({threadId, hidden, segCount: segments.length});
-  const prepending = useRef<{
-    threadId: string | null;
-    prevCount: number;
-    prevHeight: number;
-  } | null>(null);
+  const prepending = useRef<PrependSnapshot | null>(null);
 
   const captureAnchor = useCallback(() => {
     if (follow.following()) {
@@ -1086,12 +1127,12 @@ export function TranscriptView({
     if (!onLoadEarlierEvents || loadingEarlierEvents) return;
     setFailedLoadThread(null);
     captureAnchor();
-    const scroller = follow.scroller();
     const requestThreadId = threadId;
     prepending.current = {
       threadId: requestThreadId,
       prevCount: segments.length,
-      prevHeight: scroller?.scrollHeight ?? 0,
+      prevItemCount: items.length,
+      prevFirstItemId: items[0]?.id,
     };
 
     const result = onLoadEarlierEvents();
@@ -1111,9 +1152,9 @@ export function TranscriptView({
     onLoadEarlierEvents,
     loadingEarlierEvents,
     captureAnchor,
-    follow,
     threadId,
     segments.length,
+    items,
   ]);
 
   // Runs before the follow/anchor layout effect below so a saved place holds following before paint.
@@ -1132,13 +1173,13 @@ export function TranscriptView({
   // When earlier events are prepended from the host, mount up to a page of the newly arrived turns right away.
   useLayoutEffect(() => {
     const p = prepending.current;
-    if (!p || p.threadId !== threadId) return;
-    const added = segments.length - p.prevCount;
+    if (!didPrepend(p, threadId, items.length, items[0]?.id)) return;
+    const added = segments.length - p!.prevCount;
 
     if (added > 0) {
       setShown(n => n + Math.min(added, TURNS_SHOWN));
     }
-  }, [threadId, segments.length]);
+  }, [threadId, segments.length, items]);
 
   // Keeps the viewport pinned to the bottom when following, or anchored to the same turn when earlier turns prepend or unload above.
   useLayoutEffect(() => {
@@ -1154,73 +1195,116 @@ export function TranscriptView({
       return;
     }
 
-    if (follow.following()) {
+    const mode = follow.mode();
+
+    if (mode === 'restoring') {
+      return;
+    }
+
+    if (mode === 'following' || mode === 'jumping') {
       liveAnchor.current = null;
 
       if (
-        prepending.current &&
-        prepending.current.threadId === threadId &&
-        segments.length > prepending.current.prevCount
+        didPrepend(prepending.current, threadId, items.length, items[0]?.id)
       ) {
         prepending.current = null;
       }
 
-      if (follow.jumping()) {
+      if (mode === 'jumping') {
         if (prev.threadId === threadId && hidden !== prev.hidden) {
-          scroller.scrollTo({
-            top: scroller.scrollHeight,
-            behavior: scrollBehavior(),
-          });
+          follow.retargetJump();
         }
 
         return;
       }
 
-      const h = scroller.scrollHeight;
-      scroller.scrollTop = h;
-      follow.sync(h);
+      follow.pinToBottom();
 
       return;
     }
 
-    const prepended =
-      prepending.current &&
-      prepending.current.threadId === threadId &&
-      segments.length > prepending.current.prevCount;
+    const prepended = didPrepend(
+      prepending.current,
+      threadId,
+      items.length,
+      items[0]?.id,
+    );
 
     if (prev.threadId === threadId && (hidden !== prev.hidden || prepended)) {
-      const prevHeight = prepended
-        ? prepending.current!.prevHeight
-        : follow.lastHeight();
+      const prevHeight = follow.lastHeight();
 
       if (prepended) prepending.current = null;
 
       const anchor = liveAnchor.current;
 
-      if (anchor && !prepended) {
-        const el = turnEl(end.current, anchor.turn, anchor.key);
+      if (anchor) {
+        // On a host prepend, match strictly by key and skip the leading turn itself: earlier
+        // activity prepended into a split leading turn (e.g. an expanded Worked block whose key
+        // comes from its turn-end) grows that turn below its unchanged top edge, so it must fall
+        // through to the live scrollHeight delta below. For any turn below the leading one, its
+        // top edge reflects the exact height inserted above it, immune to content added below.
+        const el = prepended
+          ? turnElByKey(end.current, anchor.key)
+          : turnEl(end.current, anchor.turn, anchor.key);
 
-        if (el) {
-          scroller.scrollTop +=
-            el.getBoundingClientRect().top - viewTop(scroller) - anchor.offset;
+        const firstTurn = prepended
+          ? (end.current?.parentElement?.querySelector<HTMLElement>(
+              ':scope > [data-turn]',
+            ) ?? null)
+          : null;
 
-          follow.sync();
+        if (el && (!prepended || el !== firstTurn)) {
+          follow.scrollBy(
+            el.getBoundingClientRect().top - viewTop(scroller) - anchor.offset,
+          );
+
           liveAnchor.current = firstVisibleTurn(end.current, scroller);
 
           return;
         }
+
+        // When earlier events prepend into the leading turn itself (e.g. an expanded Worked block),
+        // anchor to the visible item inside it so content added below (like a preview) never shifts the view.
+        if (prepended && anchor.itemKey && anchor.itemOffset !== undefined) {
+          const itemEl = scrollItemEl(end.current, anchor.itemKey);
+
+          if (itemEl) {
+            follow.scrollBy(
+              itemEl.getBoundingClientRect().top -
+                viewTop(scroller) -
+                anchor.itemOffset,
+            );
+
+            liveAnchor.current = firstVisibleTurn(end.current, scroller);
+
+            return;
+          }
+        }
       }
 
-      // Compensate by scrollHeight delta when earlier turns are prepended so the viewport stays anchored.
+      // Fallback when the anchored turn itself was split (key changed) or no anchor exists:
+      // use the live lastHeight rather than a stale pre-fetch height so turns added below mid-fetch aren't counted.
       const delta = scroller.scrollHeight - prevHeight;
 
       if (delta !== 0) {
-        scroller.scrollTop += delta;
-        follow.sync();
+        follow.scrollBy(delta);
         liveAnchor.current = firstVisibleTurn(end.current, scroller);
       }
     }
-  }, [follow, threadId, hidden, segments.length, items]);
+  }, [
+    follow,
+    threadId,
+    hidden,
+    segments.length,
+    items,
+    running,
+    showLoading,
+    modelStatus,
+    footer,
+    askedOpen.length,
+    startedIds.length,
+    teamWaiting.length,
+  ]);
 
   // A bot's work is never in view while it runs, so there's no place to keep when it folds.
   useKeepReading(
@@ -1591,9 +1675,11 @@ export function TranscriptView({
                                               endEl={endEl}
                                               onJump={jumpToTurn}
                                             />
-                                            {/* Zero-height sticky wrapper so showing/hiding the pill never shifts scrollHeight. */}
+                                            {/* Zero-height sticky wrapper so showing/hiding the pill never shifts scrollHeight.
+                                                Hidden state scales inward (never translates downward) so the transform never extends scrollHeight. */}
                                             <div className="pointer-events-none sticky bottom-3 z-20 flex h-0 items-end justify-center overflow-visible">
                                               <button
+                                                ref={jumpBtnRef}
                                                 type="button"
                                                 tabIndex={away ? 0 : -1}
                                                 aria-hidden={!away}
@@ -1602,12 +1688,15 @@ export function TranscriptView({
                                                     ? 'Follow latest'
                                                     : 'Jump to latest'
                                                 }
-                                                onClick={follow.jumpToEnd}
+                                                onClick={e => {
+                                                  e.currentTarget.blur();
+                                                  follow.jumpToEnd();
+                                                }}
                                                 className={cn(
                                                   'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-hairline bg-surface/95 px-3 type-caption font-medium text-ink shadow-(--shadow-md) backdrop-blur-xs transition-[opacity,transform,background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover active:scale-95',
                                                   away
-                                                    ? 'pointer-events-auto translate-y-0 opacity-100'
-                                                    : 'pointer-events-none translate-y-2 opacity-0',
+                                                    ? 'pointer-events-auto scale-100 opacity-100'
+                                                    : 'pointer-events-none scale-95 opacity-0',
                                                 )}
                                               >
                                                 <ArrowDownIcon size={13} />
@@ -2027,8 +2116,7 @@ function useKeepReading(
     const top = block.getBoundingClientRect().top;
 
     if (top < scroller.getBoundingClientRect().top) {
-      scroller.scrollTop += first.getBoundingClientRect().top - top;
-      follow.sync();
+      follow.scrollBy(first.getBoundingClientRect().top - top);
       setAnchor(firstVisibleTurn(end.current, scroller));
     }
   }, [end, follow, expanded, threadId, lastWorked, setAnchor]);
@@ -3110,13 +3198,14 @@ function WorkedGroup({
       {(renderBody || open || latest) && (
         <div className="mt-2 flex flex-col gap-3">
           {item.items.map(child => (
-            <GroupedItem
-              key={child.id}
-              item={child}
-              pricing={pricing}
-              onShowCost={onShowCost}
-              onAnswer={onAnswer}
-            />
+            <div key={child.id} data-scroll-item={child.id}>
+              <GroupedItem
+                item={child}
+                pricing={pricing}
+                onShowCost={onShowCost}
+                onAnswer={onAnswer}
+              />
+            </div>
           ))}
         </div>
       )}
@@ -3188,13 +3277,14 @@ function BotWork({
       {open && (
         <div className="mt-1 ml-1.5 flex flex-col gap-3 border-l border-hairline py-1 pl-3">
           {item.items.map(child => (
-            <GroupedItem
-              key={child.id}
-              item={child}
-              pricing={pricing}
-              onShowCost={onShowCost}
-              onAnswer={onAnswer}
-            />
+            <div key={child.id} data-scroll-item={child.id}>
+              <GroupedItem
+                item={child}
+                pricing={pricing}
+                onShowCost={onShowCost}
+                onAnswer={onAnswer}
+              />
+            </div>
           ))}
         </div>
       )}

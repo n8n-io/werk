@@ -1383,10 +1383,10 @@ export async function executeVoiceTool(
       const tab =
         typeof rawArgs.tab === 'string' ? rawArgs.tab.trim() : undefined;
 
-      const panelTab =
-        typeof rawArgs.panel_tab === 'string'
-          ? (rawArgs.panel_tab as VoicePanelTab)
-          : undefined;
+      const rawPanelTab =
+        typeof rawArgs.panel_tab === 'string' ? rawArgs.panel_tab.trim() : '';
+
+      const panelTab = rawPanelTab ? (rawPanelTab as VoicePanelTab) : undefined;
 
       if (action === 'open_file' && !path) {
         return {

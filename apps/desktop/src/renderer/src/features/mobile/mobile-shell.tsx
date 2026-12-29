@@ -134,6 +134,8 @@ export function MobileShell({
   sourceControl,
   toolsSheetOpen: controlledToolsSheetOpen,
   onToolsSheetOpenChange,
+  artifactsTab,
+  onArtifactsTabChange,
   // Bot panel state
   botPanelAllowed,
   botPanelHeader,
@@ -208,6 +210,9 @@ export function MobileShell({
   sourceControl: ReactNode;
   toolsSheetOpen?: boolean;
   onToolsSheetOpenChange?: (open: boolean) => void;
+  /** Whether the tools sheet shows the thread's artefacts rather than the panel's tab. */
+  artifactsTab: boolean;
+  onArtifactsTabChange: (shown: boolean) => void;
   botPanelAllowed: boolean;
   botPanelHeader?: ReactNode;
   botPanelBody?: ReactNode;
@@ -238,10 +243,6 @@ export function MobileShell({
     [onToolsSheetOpenChange],
   );
 
-  const [toolsTabOverride, setToolsTabOverride] = useState<'artifacts' | null>(
-    null,
-  );
-
   const [railNavOpen, setRailNavOpen] = useState(false);
   const [actionsTarget, setActionsTarget] = useState<{
     thread: ThreadSummary;
@@ -253,8 +254,7 @@ export function MobileShell({
     [artifacts],
   );
 
-  const showingArtifactsTab =
-    toolsTabOverride === 'artifacts' && artifactList.length > 0;
+  const showingArtifactsTab = artifactsTab && artifactList.length > 0;
 
   const hasToolsSheet =
     (panelAllowed && shownPanelTabs.length > 0) || artifactList.length > 0;
@@ -1058,7 +1058,7 @@ export function MobileShell({
                       artifactList.length > 0 &&
                       (!panelAllowed || shownPanelTabs.length === 0)
                     ) {
-                      setToolsTabOverride('artifacts');
+                      onArtifactsTabChange(true);
                     }
 
                     setToolsSheetOpen(true);
@@ -1208,7 +1208,7 @@ export function MobileShell({
               {artifactList.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setToolsTabOverride('artifacts')}
+                  onClick={() => onArtifactsTabChange(true)}
                   className={cn(
                     'flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-[12.5px] font-medium transition-colors',
                     showingArtifactsTab
@@ -1228,7 +1228,7 @@ export function MobileShell({
                     key={t}
                     type="button"
                     onClick={() => {
-                      setToolsTabOverride(null);
+                      onArtifactsTabChange(false);
                       onPanelTab(t);
                     }}
                     className={cn(

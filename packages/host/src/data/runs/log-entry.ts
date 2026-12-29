@@ -53,6 +53,8 @@ export interface FoldedThread extends ThreadData {
   open?: OpenTurn;
   /** What that turn runs with. */
   options?: TurnOptions;
+  /** Set when a log entry's checkpoint could not follow on from the history so folding stopped before it. */
+  incomplete?: boolean;
 }
 
 /** The conversation: what the tables search and sync read hold, and the log's entries since, in order. */
@@ -65,8 +67,20 @@ export function foldThread(
   let pending: Checkpoint['pending'] = [];
   const asked = new Set<string>();
   let options: TurnOptions | undefined;
+  let incomplete = false;
 
   for (const entry of entries) {
+    // A checkpoint that doesn't follow on can't be applied, nor anything after it; keep what came before.
+    if (
+      entry.checkpoint &&
+      (!Number.isInteger(entry.checkpoint.at) ||
+        entry.checkpoint.at < 0 ||
+        entry.checkpoint.at > history.length)
+    ) {
+      incomplete = true;
+      break;
+    }
+
     const {toSeq} = entry;
     if (entry.options) options = entry.options;
     else if (entry.kind === 'end') options = undefined;
@@ -93,7 +107,47 @@ export function foldThread(
     history,
     events,
     ...(open && {open, ...(options && {options})}),
+    ...(incomplete && {incomplete: true}),
   };
+}
+
+/**
+ * Whether `saved` already holds every event carried by `entries` (for example, after a crash between
+ * writing the folded thread file and updating the run state).
+ */
+export function alreadyFolded(
+  saved: ThreadData,
+  entries: readonly LogEntry[],
+): boolean {
+  const seqs = entries.flatMap(e => (e.events ?? []).map(x => x.seq));
+  if (seqs.length === 0) return false;
+  const lastSaved = saved.events.at(-1)?.seq ?? -1;
+
+  return seqs.every(s => s <= lastSaved);
+}
+
+/** Thrown when a durable fold encounters a checkpoint that cannot follow on from the saved history. */
+export class MissingCheckpointError extends Error {
+  constructor() {
+    super("A checkpoint is missing; the history can't be rebuilt.");
+    this.name = 'MissingCheckpointError';
+  }
+}
+
+/**
+ * Folds `entries` onto `saved` for a durable write. Allows an incomplete replay only when `saved`
+ * already holds every event in `entries` (crash recovery after the thread file was written);
+ * otherwise throws `MissingCheckpointError` so the caller refuses to advance the run or discard unapplied log entries.
+ */
+export function foldForSave(
+  saved: ThreadData,
+  entries: readonly LogEntry[],
+): FoldedThread {
+  const folded = foldThread(saved, entries);
+  if (!folded.incomplete) return folded;
+  if (alreadyFolded(saved, entries)) return saved;
+
+  throw new MissingCheckpointError();
 }
 
 function openTurn(
@@ -190,14 +244,10 @@ export function seedEntries(
 
   for (const {checkpoint, events} of journal) {
     const next: LogEntry[] = [...entries, {kind: 'reply', checkpoint, events}];
-
-    try {
-      open = foldThread(saved, next).open !== undefined;
-    } catch {
-      // A step that doesn't follow on, nor anything after it, can't be kept.
-      break;
-    }
-
+    const folded = foldThread(saved, next);
+    // A step that doesn't follow on, nor anything after it, can't be kept.
+    if (folded.incomplete) break;
+    open = folded.open !== undefined;
     entries.push(next.at(-1)!);
   }
 

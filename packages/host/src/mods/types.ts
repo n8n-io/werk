@@ -643,7 +643,7 @@ export interface HostModContext {
   };
 }
 
-/** Shape exported as default (or returned by `defineHostMod`) from a mod's host entrypoint. */
+/** What a mod's host entrypoint exports as default. */
 export interface HostModDefinition {
   onStart?(ctx: HostModContext): void | Promise<void>;
   onStop?(): void | Promise<void>;

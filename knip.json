@@ -1,6 +1,10 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema.json",
-  "ignore": ["**/components/ui/**", ".agents/**"],
+  "ignore": [
+    "**/components/ui/**",
+    ".agents/**",
+    "packages/host/skills/mod-author/werk.d.ts"
+  ],
   "ignoreBinaries": [
     "ditto",
     "ipcrm",

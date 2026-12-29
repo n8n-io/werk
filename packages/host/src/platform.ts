@@ -13,6 +13,7 @@ import {
   type RmOptions,
   writeFileSync,
 } from 'node:fs';
+import {rename as fsRename, rm as fsRm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {delimiter, dirname, join, normalize, resolve} from 'node:path';
 
@@ -23,7 +24,7 @@ import {parseWslUncPath} from './wsl/wsl';
 
 const PATH_COMMAND = ['-ilc', 'printf "<PATH>%s</PATH>" "$PATH"'];
 const SHELL_TIMEOUT_MS = 5_000;
-const RETRYABLE_FS_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
+const RETRYABLE_FS_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY']);
 
 export interface ShellSpawnOptions {
   cwd: string;
@@ -63,6 +64,10 @@ export interface PlatformAdapter {
   spawnShell(command: string, opts: ShellSpawnOptions): ChildProcess;
   /** Removes a file or directory (retrying transient lock errors on Windows). */
   rmSync(target: string, options?: RmOptions): void;
+  /** Removes a file or directory asynchronously (retrying transient lock errors on Windows). */
+  rm(target: string, options?: RmOptions): Promise<void>;
+  /** Renames a file or directory asynchronously (retrying transient lock errors on Windows). */
+  rename(from: string, to: string): Promise<void>;
   /** Command and args to open a URL in the default browser without shell parsing. */
   openExternalCommand(url: string): {command: string; args: string[]};
   /** Extra global git config flags needed on this OS (e.g. `-c core.longpaths=true` on Windows). */
@@ -151,6 +156,12 @@ function makePosixAdapter(openCmd: 'open' | 'xdg-open'): PlatformAdapter {
     },
     rmSync(target, options = {recursive: true, force: true}) {
       rmSync(target, options);
+    },
+    rm(target, options = {recursive: true, force: true}) {
+      return fsRm(target, options);
+    },
+    rename(from, to) {
+      return fsRename(from, to);
     },
     openExternalCommand: url => ({command: openCmd, args: [url]}),
     gitFlags: [],
@@ -339,6 +350,32 @@ const win32Adapter: PlatformAdapter = {
           0,
           25 * 2 ** i,
         );
+      }
+    }
+  },
+  async rm(target, options = {recursive: true, force: true}) {
+    for (let i = 0; i < 6; i++) {
+      try {
+        await fsRm(target, options);
+
+        return;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (i === 5 || !code || !RETRYABLE_FS_CODES.has(code)) throw err;
+        await new Promise(r => setTimeout(r, 40 * 2 ** i));
+      }
+    }
+  },
+  async rename(from, to) {
+    for (let i = 0; i < 4; i++) {
+      try {
+        await fsRename(from, to);
+
+        return;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (i === 3 || !code || !RETRYABLE_FS_CODES.has(code)) throw err;
+        await new Promise(r => setTimeout(r, 30 * 2 ** i));
       }
     }
   },

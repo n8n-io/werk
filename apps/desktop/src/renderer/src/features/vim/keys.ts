@@ -1,7 +1,3 @@
-/**
- * How a key press is named, and which command a run of keys stands for where the keyboard is. Kept free of the DOM so
- * it can be tested.
- */
 import type {
   ModCommand,
   VimBinding,
@@ -16,6 +12,11 @@ import {
   type ShortcutEnv,
   matchesShortcut,
 } from '../../../../shared/shortcuts';
+/**
+ * How a key press is named, and which command a run of keys stands for where the keyboard is. Kept free of the DOM so
+ * it can be tested.
+ */
+import {announceKeyTaken} from '../../lib/taken-keys';
 
 /**
  * How quickly the keys of a run typed in a field (`j k` in the composer) must follow each other, in ms. Slower than
@@ -92,6 +93,7 @@ export function takeKey(
 ): void {
   e.preventDefault();
   e.stopImmediatePropagation();
+  announceKeyTaken();
 }
 
 /**

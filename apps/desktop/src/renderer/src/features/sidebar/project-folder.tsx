@@ -74,9 +74,12 @@ export function ProjectFolders({
   worktrees = false,
   canWorktree = false,
   onNewThread,
+  after,
   children,
 }: {
   project: Workspace;
+  /** Drawn under the folders, where their rows can still be dragged onto one. */
+  after?: () => ReactNode;
   sections: FolderSection[];
   folders: FolderState;
   /** A Git workspace: its projects hold worktrees, so + offers one beside a thread. */
@@ -148,6 +151,7 @@ export function ProjectFolders({
           </ProjectFolder>
         );
       })}
+      {after?.()}
     </ProjectDropZone>
   );
 }

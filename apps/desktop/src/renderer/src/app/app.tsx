@@ -362,6 +362,7 @@ import {
   usePanelWidth,
   visibleBotPanelTabs,
   visiblePanelTabs,
+  whyNoPanelTab,
 } from './panel-state';
 import {useRecentStops} from './recent-stops';
 import {BotPanelTabs, PanelAside, RightPanel} from './right-panel';
@@ -439,6 +440,8 @@ export function App() {
   const terminalCwds = useTerminalCwds();
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [mobileBotSheetOpen, setMobileBotSheetOpen] = useState(false);
+  // On a phone, the tools sheet shows the thread's artefacts in place of the panel's own tab.
+  const [mobileArtifactsTab, setMobileArtifactsTab] = useState(false);
 
   // Where the user is: the thread's page, the pages over it and the tab in front. It survives a refresh, and so do
   // the settings tab, provider page and memory view below, which say where in those pages.
@@ -3315,34 +3318,76 @@ export function App() {
       );
   }
 
-  /** The side panel of what's in front and how to show or hide it: a sheet on a phone. Null where there's none. */
+  /** The side panel of what's in front, its tabs, and how to show or hide it: a sheet on a phone. Null where there's none. */
   const frontPanel = ((): {
     open: boolean;
     setOpen: (next: SetStateAction<boolean>) => void;
+    tabs: readonly (PanelTab | BotPanelTab)[];
+    /** Brings one of `tabs` to the front. */
+    showTab: (tab: string) => void;
   } | null => {
+    const showThreadTab = (tab: string) => {
+      const found = shownPanelTabs.find(t => t === tab);
+      if (!found) return;
+      setPanelTab(found);
+      setMobileArtifactsTab(false);
+    };
+
+    const showBotTab = (tab: string) => {
+      const found = shownBotPanelTabs.find(t => t === tab);
+      if (found) setBotPanelTab(found);
+    };
+
     if (isMobile) {
       if (panelAllowed && !readOnlyLocal)
         return {
           open: mobileToolsOpen,
           setOpen: next => setMobileSheet(false, next),
+          tabs: shownPanelTabs,
+          showTab: showThreadTab,
         };
 
       return requestsAllowed
         ? {
             open: mobileBotSheetOpen,
             setOpen: next => setMobileSheet(true, next),
+            tabs: shownBotPanelTabs,
+            showTab: showBotTab,
           }
         : null;
     }
 
-    if (panelAllowed) return {open: panelOpen, setOpen: setPanelOpen};
-    if (requestsAllowed) return {open: requestsOpen, setOpen: setRequestsOpen};
+    if (panelAllowed)
+      return {
+        open: panelOpen,
+        setOpen: setPanelOpen,
+        tabs: shownPanelTabs,
+        showTab: showThreadTab,
+      };
+
+    if (requestsAllowed)
+      return {
+        open: requestsOpen,
+        setOpen: setRequestsOpen,
+        tabs: shownBotPanelTabs,
+        showTab: showBotTab,
+      };
 
     if (todoPanelAllowed)
-      return {open: todos.inspectorOpen, setOpen: todos.setInspectorOpen};
+      return {
+        open: todos.inspectorOpen,
+        setOpen: todos.setInspectorOpen,
+        tabs: [],
+        showTab: () => {},
+      };
 
     return modPanelAllowed
-      ? {open: mods.inspectorOpen, setOpen: mods.setInspectorOpen}
+      ? {
+          open: mods.inspectorOpen,
+          setOpen: mods.setInspectorOpen,
+          tabs: [],
+          showTab: () => {},
+        }
       : null;
   })();
 
@@ -4434,6 +4479,7 @@ export function App() {
         bot={Boolean(openBotOf)}
         disabled={!ready}
         running={transcript.running}
+        turnStartedAt={transcript.turnStartedAt}
         awaiting={awaitingUser(transcript.items)}
         whileRunning={settings?.messageWhileRunning}
         sending={sending}
@@ -5335,7 +5381,14 @@ export function App() {
       activeBot: openBotOf ? {id: openBotOf.id, name: openBotOf.name} : null,
       sidebarOpen: columnShown,
       panelOpen: frontPanel?.open ?? false,
-      panelTab: isModPanelTab(activePanelTab) ? 'changes' : activePanelTab,
+      panelTab:
+        !panelAllowed && requestsAllowed
+          ? isModPanelTab(activeBotPanelTab)
+            ? 'requests'
+            : activeBotPanelTab
+          : isModPanelTab(activePanelTab)
+            ? 'changes'
+            : activePanelTab,
       panelDock: panelDrawnDock,
       modelId: session.modelId ?? null,
       modelName: activeModel?.name ?? activeModel?.modelId ?? null,
@@ -6957,22 +7010,40 @@ export function App() {
           if (action === 'toggle_panel') frontPanel.setOpen(open => !open);
           else frontPanel.setOpen(action === 'open_panel');
           break;
-        case 'set_panel_tab':
-          if (nextPanelTab) {
-            setPanelTab(nextPanelTab);
-            setPanelOpen(true);
-          }
 
+        case 'set_panel_tab': {
+          if (!nextPanelTab)
+            return {
+              ok: false,
+              summary: 'Missing panel tab',
+              detail: 'Say which panel tab to open.',
+            };
+
+          if (!frontPanel)
+            return runForVoice('toggle-panel', 'No side panel here');
+
+          const detail = whyNoPanelTab(nextPanelTab, frontPanel.tabs);
+          if (detail) return {ok: false, summary: 'No such panel tab', detail};
+
+          frontPanel.showTab(nextPanelTab);
+          frontPanel.setOpen(true);
           break;
+        }
+
         case 'dock_panel_right':
-          setPanelDock('right');
-          if (panelAllowed) setPanelOpen(true);
-          else if (requestsAllowed) setRequestsOpen(true);
-          break;
         case 'dock_panel_bottom':
-          setPanelDock('bottom');
-          if (panelAllowed) setPanelOpen(true);
-          else if (requestsAllowed) setRequestsOpen(true);
+          if (!frontPanel)
+            return runForVoice('toggle-panel', 'No side panel here');
+
+          if (isMobile || !canMovePanel)
+            return {
+              ok: false,
+              summary: "Can't move the side panel",
+              detail: 'Moving the side panel needs a wider window.',
+            };
+
+          setPanelDock(action === 'dock_panel_right' ? 'right' : 'bottom');
+          frontPanel.setOpen(true);
           break;
 
         case 'open_file': {
@@ -8151,6 +8222,8 @@ export function App() {
                     sourceControl={panelContents.changes}
                     toolsSheetOpen={mobileToolsOpen}
                     onToolsSheetOpenChange={setMobileToolsOpen}
+                    artifactsTab={mobileArtifactsTab}
+                    onArtifactsTabChange={setMobileArtifactsTab}
                     botPanelAllowed={requestsAllowed && Boolean(openBotOf)}
                     botPanelHeader={botPanelHeader}
                     botPanelBody={botPanelContents[activeBotPanelTab]}

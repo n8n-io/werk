@@ -85,13 +85,25 @@ export function botHandlers(
       const bot = ctx.bots.all().find(b => b.id === id);
       if (!bot) throw new Error('Bot not found.');
 
-      return botActivity(await ctx.threads.peekEvents(bot.threadId));
+      const events = await ctx.threads.peekEvents(bot.threadId).catch(err => {
+        console.warn(`[bots] couldn't read activity for bot ${bot.id}:`, err);
+
+        return [];
+      });
+
+      return botActivity(events);
     },
     botPace: async id => {
       const bot = ctx.bots.all().find(b => b.id === id);
       if (!bot) throw new Error('Bot not found.');
 
-      return botPace(await ctx.threads.peekEvents(bot.threadId));
+      const events = await ctx.threads.peekEvents(bot.threadId).catch(err => {
+        console.warn(`[bots] couldn't read pace for bot ${bot.id}:`, err);
+
+        return [];
+      });
+
+      return botPace(events);
     },
   };
 }

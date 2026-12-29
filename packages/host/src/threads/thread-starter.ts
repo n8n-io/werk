@@ -44,7 +44,8 @@ export function threadStarterHost(
   parentId: string,
 ): ThreadStarterHost {
   const {store} = ctx;
-  const {exclusive, machineFor} = worktreePlaces(ctx);
+  const {lockScope, claimWarmSlot, finishWorktreeCreate, machineFor} =
+    worktreePlaces(ctx);
 
   /** The branch a new worktree for a thread in `workspaceId` is cut from (or null for an existing branch), checked against the project's repositories. */
   async function baseFor(
@@ -97,8 +98,8 @@ export function threadStarterHost(
     return base;
   }
 
-  /** Makes the approved new worktree, under the project's git lock so handoffs side by side take turns. */
-  function makeWorktree(
+  /** Makes the approved new worktree, under the repo metadata lock so handoffs side by side take turns. */
+  async function makeWorktree(
     workspaceId: string,
     {
       branch,
@@ -108,17 +109,24 @@ export function threadStarterHost(
     placement: 'local' | 'cloud',
     source: 'agent' | 'bot',
   ) {
-    return exclusive(
+    const preM = machineFor(workspaceId, placement);
+    const preRoots = await requireRoots(preM);
+
+    if (!existing && (!base || base.startsWith('origin/'))) {
+      await wt.fetchDefaultBranches(preRoots, preM.g, {
+        ttlMs: wt.DEFAULT_FETCH_TTL_MS,
+      });
+    }
+
+    const {id, repos, roots, m} = await lockScope(
       workspaceId,
       placement,
+      {meta: true, wait: true, label: `Creating worktree ${branch}`},
       async () => {
         const m = machineFor(workspaceId, placement);
         const roots = await requireRoots(m);
         const id = randomUUID();
-
-        if (!existing && (!base || base.startsWith('origin/'))) {
-          await wt.fetchDefaultBranches(roots, m.g);
-        }
+        const claimWarm = () => claimWarmSlot(workspaceId, placement, roots);
 
         const repos = existing
           ? await wt.existingBranchWorktrees(
@@ -127,6 +135,7 @@ export function threadStarterHost(
               branch,
               m.g,
               m.copy,
+              {skipCopy: true, claimWarm},
             )
           : await wt.createWorktrees(
               roots,
@@ -135,7 +144,7 @@ export function threadStarterHost(
               base ?? undefined,
               m.g,
               m.copy,
-              {preferRemoteDefault: true},
+              {preferRemoteDefault: true, skipCopy: true, claimWarm},
             );
 
         store.addWorktree(
@@ -149,10 +158,13 @@ export function threadStarterHost(
           source,
         );
 
-        return {id, repos};
+        return {id, repos, roots, m};
       },
-      true,
     );
+
+    await finishWorktreeCreate(workspaceId, placement, repos, roots, m);
+
+    return {id, repos};
   }
 
   /** A bot's place holds its one conversation and nothing else, so no thread starts there. */
