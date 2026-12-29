@@ -81,6 +81,8 @@ export interface KeyChord {
   readonly chars?: readonly string[];
   /** Matches when the key's position (`KeyboardEvent.code`) is one of these: the same physical key on every layout. */
   readonly codes?: readonly string[];
+  /** Characters that must not match via `codes` (e.g. German `+` sits on `BracketRight`, where `Cmd++` zooms in). */
+  readonly excludeChars?: readonly string[];
   /** The key's label when its own name won't do, e.g. `'1–9'`. */
   readonly label?: string;
   /** Matched but never shown: a leniency (Ctrl as well as Cmd), not a way to press it worth listing. */
@@ -377,7 +379,14 @@ const SHORTCUT_DEFS = {
     keys: ({local}) =>
       local
         ? {
-            mac: [{mods: ['meta'], codes: ['BracketRight'], chars: [']']}],
+            mac: [
+              {
+                mods: ['meta'],
+                codes: ['BracketRight'],
+                chars: [']'],
+                excludeChars: ['+'],
+              },
+            ],
             win: [{mods: ['alt'], ...typed('ArrowRight')}],
           }
         : null,
@@ -842,6 +851,8 @@ export function chordMatches(chord: KeyChord, e: KeyPress): boolean {
       if (!held[mod]) return false;
     } else if (held[mod] && !chord.optional?.includes(mod)) return false;
   }
+
+  if (chord.excludeChars?.includes(e.key)) return false;
 
   return Boolean(
     (e.code && chord.codes?.includes(e.code)) || chord.chars?.includes(e.key),

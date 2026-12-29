@@ -380,6 +380,52 @@ test('regression: Space bindings, Shift+punctuation, UTF-8 hex, and Cmd+Shift+[]
 
   assert.equal(findWindowReservation({key: '[', mods: ['ctrl']}, false), null);
 
+  // On the web build (local: false), desktop-only Back/Forward keys are not reserved.
+  assert.equal(
+    findWindowReservation({key: '[', mods: ['meta']}, true, false),
+    null,
+  );
+
+  assert.equal(
+    findWindowReservation({key: ']', mods: ['meta']}, true, false),
+    null,
+  );
+
+  assert.equal(
+    findWindowReservation({key: 'ArrowLeft', mods: ['alt']}, false, false),
+    null,
+  );
+
+  assert.equal(
+    findWindowReservation({key: 'ArrowRight', mods: ['alt']}, false, false),
+    null,
+  );
+
+  assert.equal(
+    matchTerminalKeyBinding(
+      [
+        {
+          id: 'alt-left-web',
+          key: 'ArrowLeft',
+          mods: ['alt'],
+          action: 'escape',
+          value: 'b',
+        },
+      ],
+      {
+        key: 'ArrowLeft',
+        code: 'ArrowLeft',
+        ctrlKey: false,
+        altKey: true,
+        shiftKey: false,
+        metaKey: false,
+      },
+      false,
+      false,
+    )?.id,
+    'alt-left-web',
+  );
+
   // Saved terminal bindings on reserved Back/Forward keys are skipped at runtime.
   assert.equal(
     matchTerminalKeyBinding(

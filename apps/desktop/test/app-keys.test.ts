@@ -159,15 +159,21 @@ test('main maps Cmd+[ / ] to Back and Forward on macOS, Alt+Left / Right elsewhe
     forward,
   );
 
-  // Non-US layouts (e.g. German/AZERTY) match by physical key position; JIS matches by character.
+  // Non-US layouts (e.g. AZERTY/German) match by physical key position; JIS matches by character.
   assert.deepEqual(
     windowTabKey({...input('ü', mac), code: 'BracketLeft'}, 'darwin'),
     back,
   );
 
   assert.deepEqual(
-    windowTabKey({...input('+', mac), code: 'BracketRight'}, 'darwin'),
+    windowTabKey({...input('$', mac), code: 'BracketRight'}, 'darwin'),
     forward,
+  );
+
+  // On German Mac keyboards, + sits on BracketRight; Cmd++ must stay free for Zoom in.
+  assert.equal(
+    windowTabKey({...input('+', mac), code: 'BracketRight'}, 'darwin'),
+    null,
   );
 
   assert.deepEqual(

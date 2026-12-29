@@ -579,6 +579,7 @@ function primaryMod(mac: boolean): TerminalKeyModifier {
 export function findWindowReservation(
   combo: {key: string; mods: readonly TerminalKeyModifier[]},
   mac: boolean,
+  local = true,
 ): string | null {
   const mods = normalizeMods(combo.mods);
   const mod = primaryMod(mac);
@@ -590,8 +591,8 @@ export function findWindowReservation(
     if (lower === 't') return 'New tab';
     if (lower === ',') return 'Settings';
     if (/^[1-9]$/.test(lower)) return `Switch workspace ${lower}`;
-    if (mac && lower === '[') return 'Back';
-    if (mac && lower === ']') return 'Forward';
+    if (local && mac && lower === '[') return 'Back';
+    if (local && mac && lower === ']') return 'Forward';
   }
 
   if (
@@ -612,7 +613,7 @@ export function findWindowReservation(
     return lower === '[' || lower === '{' ? 'Previous tab' : 'Next tab';
   }
 
-  if (!mac && mods.length === 1 && mods[0] === 'alt') {
+  if (local && !mac && mods.length === 1 && mods[0] === 'alt') {
     if (lower === 'arrowleft') return 'Back';
     if (lower === 'arrowright') return 'Forward';
   }
@@ -625,8 +626,9 @@ export function findTerminalKeyConflict(
   existing: readonly TerminalKeyBinding[],
   editingId: string | null,
   mac: boolean,
+  local = true,
 ): KeyConflict | null {
-  const reserved = findWindowReservation(combo, mac);
+  const reserved = findWindowReservation(combo, mac, local);
   if (reserved) return {label: reserved, scope: 'window'};
 
   const mods = normalizeMods(combo.mods);
@@ -744,6 +746,7 @@ export function matchTerminalKeyBinding(
   bindings: readonly TerminalKeyBinding[],
   event: KeyEventLike,
   mac: boolean,
+  local = true,
 ): TerminalKeyBinding | null {
   if (bindings.length === 0) return null;
 
@@ -771,7 +774,7 @@ export function matchTerminalKeyBinding(
         codeKey === target);
 
     if (!keyMatch) continue;
-    if (findWindowReservation(binding, mac)) return null;
+    if (findWindowReservation(binding, mac, local)) return null;
 
     return binding;
   }

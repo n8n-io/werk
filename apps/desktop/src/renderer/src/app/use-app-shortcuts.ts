@@ -5,6 +5,7 @@ import {THREADS_PAGE} from '@/features/command-palette/app-commands';
 import type {PaletteHandle} from '@/features/command-palette/command-palette';
 import {dismissFocusedPopup} from '@/lib/focus';
 import {useLatest} from '@/lib/hooks';
+import {local as desktopLocal} from '@/lib/host';
 import {IS_MAC} from '@/lib/platform';
 import {type ShortcutId, isShortcut} from '@/lib/shortcuts';
 import {
@@ -75,7 +76,12 @@ function useCaptureKey(onKey: (e: KeyboardEvent) => void, enabled = true) {
 
       if (
         (e.target as Element | null)?.closest?.('.xterm') &&
-        matchTerminalKeyBinding(getTerminalSettings().keyBindings, e, IS_MAC)
+        matchTerminalKeyBinding(
+          getTerminalSettings().keyBindings,
+          e,
+          IS_MAC,
+          Boolean(desktopLocal()),
+        )
       ) {
         return;
       }
