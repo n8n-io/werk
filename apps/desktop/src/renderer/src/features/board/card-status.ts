@@ -1,3 +1,5 @@
+import type {BoardStage} from '@n8n-werk/protocol/host-api/board';
+import type {FlowCardState, FlowRoute} from '@n8n-werk/protocol/host-api/flows';
 import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 
 export interface CardStatus {
@@ -5,6 +7,35 @@ export interface CardStatus {
   tone: 'good' | 'warn' | 'bad' | 'quiet';
   /** Something is going on right now. */
   live?: boolean;
+}
+
+/**
+ * The stage a task is in and the ones around it. A tracked task keeps the route it started with, so a stage taken off
+ * the board since is still ahead of it; names are today's where the board has them.
+ */
+export function routeOf(
+  flow: FlowCardState | undefined,
+  stageId: string,
+  stages: readonly Pick<BoardStage, 'id' | 'name' | 'gate'>[],
+): FlowRoute & {name: string} {
+  const at = stages.findIndex(s => s.id === stageId);
+  const here = stages[at];
+
+  const today = (s: FlowRoute['next']) =>
+    s && {id: s.id, name: stages.find(x => x.id === s.id)?.name ?? s.name};
+
+  const {next, back, gated} = flow?.route ?? {
+    next: here && stages[at + 1],
+    back: stages[at - 1],
+    gated: here?.gate === 'you',
+  };
+
+  return {
+    name: here?.name ?? stageId,
+    next: today(next),
+    back: today(back),
+    gated,
+  };
 }
 
 /** Whether a task can't go on without the user: at a gate, or with its agent or a reviewer stopped on a question. */

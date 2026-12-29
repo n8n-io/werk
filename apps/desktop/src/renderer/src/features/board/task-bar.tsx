@@ -12,7 +12,7 @@ import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
 
-import {cardStatus} from './card-status';
+import {cardStatus, routeOf} from './card-status';
 import {FlowDecision} from './flow-decision';
 import {HandBackDialog} from './hand-back';
 
@@ -41,10 +41,10 @@ export function TaskBar({
   const [open, setOpen] = useState<'review' | 'hand-back' | null>(null);
   const {board} = thread;
   const flow = board?.flow;
-  if (!board || !flow || board.status === 'done') return null;
+  if (!board || !flow) return null;
 
   const stages = workspaceBoardStages(project.board);
-  const stage = stages.find(s => s.id === board.stageId)?.name ?? board.stageId;
+  const {name: stage} = routeOf(flow, board.stageId, stages);
   const status = cardStatus(thread);
   const {now, itemId, revision} = flow;
 
@@ -78,56 +78,61 @@ export function TaskBar({
 
   return (
     <>
-      <ComposerTab data-task-bar>
-        <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 py-1 pr-2 pl-4">
-          <span
-            className={cn(
-              'size-1.5 shrink-0 rounded-full',
-              DOT[status.tone],
-              status.live && 'animate-pulse',
-            )}
-          />
-          <span className="min-w-0 flex-1">
-            <span className="font-medium">{stage}</span>
-            <span className="text-muted-ink">
-              {' · '}
-              {flow.yours
-                ? 'You’re working on this. Nothing moves until you hand it back.'
-                : (now?.text ?? status.label)}
-            </span>
-            {error && (
-              <span role="alert" className="block text-danger">
-                {error}
-              </span>
-            )}
-          </span>
-          {flow.yours ? (
-            action('Hand back…', () => setOpen('hand-back'), true)
-          ) : (
-            <>
-              {board.status === 'waiting' &&
-                action('Review', () => setOpen('review'), true)}
-              {now?.state === 'stopped' &&
-                action(
-                  now.canSkipReview ? 'Ask again' : 'Continue',
-                  () => void run(() => host.retryFlowItem({itemId})),
-                )}
-              {now?.canSkipReview &&
-                action(
-                  'Go on without it',
-                  () =>
-                    void run(() =>
-                      host.skipFlowReview({itemId, expectedRevision: revision}),
-                    ),
-                )}
-              {action(
-                'Work on it myself',
-                () => void run(() => host.takeOverFlowItem({itemId})),
+      {board.status !== 'done' && (
+        <ComposerTab data-task-bar>
+          <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 py-1 pr-2 pl-4">
+            <span
+              className={cn(
+                'size-1.5 shrink-0 rounded-full',
+                DOT[status.tone],
+                status.live && 'animate-pulse',
               )}
-            </>
-          )}
-        </div>
-      </ComposerTab>
+            />
+            <span className="min-w-0 flex-1">
+              <span className="font-medium">{stage}</span>
+              <span className="text-muted-ink">
+                {' · '}
+                {flow.yours
+                  ? 'You’re working on this. Nothing moves until you hand it back.'
+                  : (now?.text ?? status.label)}
+              </span>
+              {error && (
+                <span role="alert" className="block text-danger">
+                  {error}
+                </span>
+              )}
+            </span>
+            {flow.yours ? (
+              action('Hand back…', () => setOpen('hand-back'), true)
+            ) : (
+              <>
+                {board.status === 'waiting' &&
+                  action('Review', () => setOpen('review'), true)}
+                {now?.state === 'stopped' &&
+                  action(
+                    now.canSkipReview ? 'Ask again' : 'Continue',
+                    () => void run(() => host.retryFlowItem({itemId})),
+                  )}
+                {now?.canSkipReview &&
+                  action(
+                    'Go on without it',
+                    () =>
+                      void run(() =>
+                        host.skipFlowReview({
+                          itemId,
+                          expectedRevision: revision,
+                        }),
+                      ),
+                  )}
+                {action(
+                  'Work on it myself',
+                  () => void run(() => host.takeOverFlowItem({itemId})),
+                )}
+              </>
+            )}
+          </div>
+        </ComposerTab>
+      )}
 
       {open === 'hand-back' && flow.yours && (
         <HandBackDialog
@@ -137,6 +142,7 @@ export function TaskBar({
           onClose={() => setOpen(null)}
         />
       )}
+      {/* Stays after the last approval, which ends the card: it goes on to show what the evaluator said. */}
       {open === 'review' && (
         <FlowDecision
           itemId={itemId}

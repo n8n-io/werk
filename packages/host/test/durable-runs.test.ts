@@ -1467,3 +1467,47 @@ for (const age of [0, 60 * 60_000])
       'the turn went on',
     );
   });
+
+test('instructions the user no longer wants are dropped while the thread gets ready, and what waits behind them goes out', async () => {
+  const working = latch();
+  const {first, id} = await computer('yolo', working.wait);
+  const {threads, flows, queue} = first.context;
+  await say(first, id, 'hello');
+  await until(() => threads.running(id), 'a turn runs');
+
+  const ready = latch();
+  const session = threads.session.bind(threads);
+  let preparing = false;
+
+  threads.session = async threadId => {
+    preparing = true;
+    await ready.wait();
+
+    return session(threadId);
+  };
+
+  let yours = false;
+  flows.stillWanted = (_id, intent) => !(yours && intent?.kind === 'board');
+  queue.add(id, {
+    text: 'next step',
+    attachments: [],
+    intent: {kind: 'board', stageId: 'build', stageName: 'Build'} as never,
+  });
+
+  queue.add(id, {text: 'mine', attachments: []});
+  working.open();
+  await until(() => preparing, 'the thread gets ready');
+  assert.equal(queue.list(id).length, 1);
+  // The user takes the card over now.
+  yours = true;
+  ready.open();
+  await until(
+    () => texts([...threads.cachedEvents(id)]).includes('mine'),
+    'their own message goes out',
+  );
+
+  await idle(first, id);
+  assert.deepEqual(texts([...threads.cachedEvents(id)]), ['hello', 'mine']);
+  assert.equal(queue.list(id).length, 0);
+  assert.deepEqual(await first.store.runs.inbox(id), []);
+});

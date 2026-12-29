@@ -282,6 +282,8 @@ function leave(
       decision,
     };
 
+  const carried = to === item.stageId ? item.attempt.approved : undefined;
+
   const attempt: FlowAttempt = {
     id: clock.id(),
     stageId: to,
@@ -294,7 +296,8 @@ function leave(
         : CAUSE[outcome],
     fromStageId: item.stageId,
     ...(reason && {reason}),
-    ...(approved && {approved}),
+    // Another go at the same stage acts on the same OK.
+    ...((approved ?? carried) && {approved: approved ?? carried}),
     startedAt: now,
   };
 

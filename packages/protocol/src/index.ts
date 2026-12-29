@@ -3,7 +3,11 @@ import {z} from 'zod';
 import {AppProposal} from './app.ts';
 import {MemoryProposalRef, RecalledEntry} from './long-term-memory.ts';
 import {McpSignInClient, McpUpdateCard} from './mcp.ts';
-import {MAX_REMEMBERED_RULES, PermissionRule} from './permissions.ts';
+import {
+  MAX_REMEMBERED_RULES,
+  PermissionRule,
+  RuleScope,
+} from './permissions.ts';
 import {MAX_QUESTIONS, Question, QuestionAnswer} from './question.ts';
 import {
   ApprovalPolicy,
@@ -761,6 +765,8 @@ export const CoreEvent = z.discriminatedUnion('type', [
     action: PendingAction,
     /** Rules the client can offer to save with an approval ("don't ask again"); absent when the action can't be remembered. */
     suggest: z.array(PermissionRule).max(MAX_REMEMBERED_RULES).optional(),
+    /** Where those rules would hold when that isn't everywhere. They are saved there, whatever happens until the answer. */
+    scope: RuleScope.optional(),
   }),
   z.object({
     ...base,

@@ -4,7 +4,7 @@ import {
   type PermissionRule,
 } from '@n8n-werk/protocol';
 import {ClockIcon} from 'lucide-react';
-import {useContext, useEffect, useRef, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 
 import {CodePre} from '@/components/code-block';
 import {
@@ -29,7 +29,6 @@ import {
   approvalReply,
   initialPicks,
 } from './approval-answers';
-import {ApprovalScopeContext} from './approval-scope';
 import type {Answer, Item} from './transcript-reducer';
 
 /**
@@ -93,9 +92,7 @@ export function ApprovalCard({
   const only = rules.length === 1 ? rules[0] : undefined;
   const {fix} = useArtifacts();
   const {action} = item;
-  const stage = useContext(ApprovalScopeContext);
-  // A folder is allowed for the workspace, whatever stage asked for it.
-  const where = stage && action.kind !== 'external' ? ` in ${stage}` : '';
+  const where = item.scope ? ` in ${item.scope.name}` : '';
   const pending = item.status === 'pending';
   // App proposals and questions have their own cards; see ProposalCard and QuestionCard.
   if (action.kind === 'app' || action.kind === 'question') return null;
@@ -387,10 +384,13 @@ function commonBatchRule(
   if (!first || first.length !== 1) return undefined;
   const candidate = first[0]!;
   const key = JSON.stringify(candidate);
+  const scope = items[0]!.scope?.id;
 
   return items.every(
     item =>
-      item.suggest?.length === 1 && JSON.stringify(item.suggest[0]) === key,
+      item.suggest?.length === 1 &&
+      JSON.stringify(item.suggest[0]) === key &&
+      item.scope?.id === scope,
   )
     ? candidate
     : undefined;
@@ -542,9 +542,8 @@ export function ApprovalBatchCard({
     reasons[0] && reasons.every(r => r === reasons[0]) ? reasons[0] : null;
 
   const commonRule = commonBatchRule(pendingItems);
-  const stage = useContext(ApprovalScopeContext);
-  const where =
-    stage && commonRule?.match.kind !== 'external' ? ` in ${stage}` : '';
+  const scope = commonRule && pendingItems[0]?.scope;
+  const where = scope ? ` in ${scope.name}` : '';
 
   const title = sameTool
     ? `${items.length} ${firstTool} calls from ${firstServer}`

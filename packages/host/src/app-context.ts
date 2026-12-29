@@ -1796,6 +1796,7 @@ export class AppContext {
       throw new Error('The agent is still working.');
 
     let started!: () => void;
+    let dropped = false;
     this.startingTurns.set(
       threadId,
       new Promise(resolve => {
@@ -1809,9 +1810,9 @@ export class AppContext {
 
       try {
         const open = this.threads.openTurn(threadId);
-        const next = waiting.find(i => !i.held && messageOf(i));
+        const first = () => waiting.find(i => !i.held && messageOf(i));
 
-        if (!open && !next) {
+        if (!open && !first()) {
           // Answers and stops for a turn that is over have nothing left to do.
           this.threads.takeIn(threadId, waiting);
 
@@ -1822,6 +1823,31 @@ export class AppContext {
         const session = await this.threads.session(threadId);
         if (canStart && !canStart())
           throw new Error('This delivery is no longer ready.');
+
+        // Getting ready takes a while, and the user may have taken the card over or moved it since.
+        let next = first();
+
+        while (
+          next &&
+          this.flows &&
+          !this.flows.stillWanted(threadId, messageOf(next)!.intent)
+        ) {
+          await this.store.runs.withdraw(
+            threadId,
+            next.messageId,
+            this.threads.runs.owner(threadId),
+          );
+
+          waiting.splice(waiting.indexOf(next), 1);
+          dropped = true;
+          next = first();
+        }
+
+        if (!open && !next) {
+          this.threads.takeIn(threadId, waiting);
+
+          return await this.threads.settle(threadId);
+        }
 
         // Picking an archived thread back up brings it back.
         const archived = next && this.store.thread(threadId)?.archivedAt;
@@ -1852,6 +1878,8 @@ export class AppContext {
       this.startingTurns.delete(threadId);
       started();
       if (this.againAfter.delete(threadId)) this.goOn(threadId);
+      // Nothing started, so nothing will end and send what waits behind it.
+      if (dropped) this.queue.resume(threadId);
     }
   }
 

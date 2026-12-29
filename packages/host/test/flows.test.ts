@@ -1539,3 +1539,73 @@ test('a note that cannot be sent holds up the card, and the card says why', asyn
   await rig.finish(id);
   assert.match(rig.turnsOf(id).at(-1)!.text, /moved to Build/);
 });
+
+test('instructions that are about to start are not wanted once the user took over or moved the card', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  const {intent} = rig.turnsOf(id).at(-1)!;
+  assert.ok(rig.ctx.flows.stillWanted(id, intent));
+  assert.ok(rig.ctx.flows.stillWanted(id, undefined));
+  await rig.takeOver(id);
+  assert.equal(rig.ctx.flows.stillWanted(id, intent), false);
+
+  await rig.handBack(id, 'prepare');
+  assert.equal(rig.ctx.flows.stillWanted(id, intent), false);
+  const again = rig.turnsOf(id).at(-1)!.intent;
+  assert.ok(rig.ctx.flows.stillWanted(id, again));
+  await rig.move(id, 'build');
+  assert.equal(rig.ctx.flows.stillWanted(id, again), false);
+});
+
+test('taking over ends a turn that waits for an answer too', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  // Put away at its question: nothing runs, and an answer would make it go on.
+  const stopped: string[] = [];
+  rig.asking.add(id);
+  rig.ctx.threads.running = () => false;
+  rig.ctx.stop = threadId => void stopped.push(threadId);
+  await rig.takeOver(id);
+  assert.deepEqual(stopped, [id]);
+});
+
+test('a step handed back to be finished still acts on what the user approved for it', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  await rig.toGate(id);
+  const {handIn} = rig.item(id).attempt;
+  assert.ok(handIn);
+  await rig.decide(id, 'continue:prepare-pr');
+  await rig.takeOver(id);
+  await rig.handBack(id, 'prepare-pr');
+  const {text} = rig.turnsOf(id).at(-1)!;
+  assert.match(text, /handed back in Prepare PR/);
+  assert.ok(text.includes(`[Approved by the user]\n${handIn}\n`));
+
+  // Back at the step before, it's a new question.
+  await rig.takeOver(id);
+  await rig.handBack(id, 'proof');
+  assert.doesNotMatch(rig.turnsOf(id).at(-1)!.text, /Approved by the user/);
+});
+
+test('a card says where its own route leads, also after the board is edited', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  const route = {next: {id: 'build', name: 'Build'}, gated: false};
+  assert.deepEqual(rig.board(id).flow!.route, route);
+  await boardService(rig.ctx).updateBoardConfig({
+    workspaceId: 'p1',
+    board: {
+      ...rig.project.board,
+      stages: rig.project.board.stages.filter((s: any) => s.id !== 'build'),
+    },
+  });
+
+  assert.deepEqual(rig.board(id).flow!.route, route);
+  await rig.move(id, 'proof');
+  assert.deepEqual(rig.board(id).flow!.route, {
+    next: {id: 'prepare-pr', name: 'Prepare PR'},
+    back: {id: 'build', name: 'Build'},
+    gated: true,
+  });
+});

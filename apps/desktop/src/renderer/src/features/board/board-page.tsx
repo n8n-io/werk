@@ -65,6 +65,7 @@ import {
   cardStatus,
   isStuck,
   needsUser,
+  routeOf,
   wantsAttention,
 } from './card-status';
 import {ExistingThreadPicker} from './existing-thread-picker';
@@ -607,8 +608,6 @@ export function BoardPage({
           {stages.map((stage, idx) => {
             const cards = byStage.get(stage.id) ?? [];
             const stageBots = botsForStage(bots, project.id, stage.id);
-            const nextStage = stages[idx + 1];
-            const prevStage = stages[idx - 1];
 
             return (
               <div
@@ -689,6 +688,12 @@ export function BoardPage({
                       const branch = worktreeBranch(
                         project.worktrees,
                         card.worktreeId,
+                      );
+
+                      const {next: nextStage, back: prevStage} = routeOf(
+                        b.flow,
+                        stage.id,
+                        stages,
                       );
 
                       const isBusy = busyIds.has(card.id);

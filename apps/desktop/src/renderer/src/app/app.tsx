@@ -249,7 +249,6 @@ import {
   useTodos,
 } from '@/features/todos';
 import {awaitingUser, BotPeersContext, JobBar} from '@/features/transcript';
-import {ApprovalScopeContext} from '@/features/transcript/approval-scope';
 import {KeyErrorCard} from '@/features/transcript/key-error-card';
 import {KeyFixContext} from '@/features/transcript/key-fix';
 import {isAuthError} from '@/features/transcript/transcript-reducer';
@@ -4262,13 +4261,6 @@ export function App() {
   const taskThread = workspace.threads.find(
     t => t.id === session.threadId && t.board,
   );
-
-  const approvalStage =
-    boardOn && taskThread?.board && currentProject
-      ? workspaceBoardStages(currentProject.board).find(
-          s => s.id === taskThread.board?.stageId,
-        )?.name
-      : undefined;
 
   const composer = (docked: boolean) =>
     conflictBlocked && conflicts.state && place ? (
@@ -8762,9 +8754,7 @@ export function App() {
         <McpIconsContext.Provider value={mcpIcons}>
           <Navigation params={navigation} historyRef={navHistoryRef}>
             <PaneDragProvider enabled={stripsShown && !isMobile}>
-              <ApprovalScopeContext.Provider value={approvalStage}>
-                {shell}
-              </ApprovalScopeContext.Provider>
+              {shell}
             </PaneDragProvider>
           </Navigation>
         </McpIconsContext.Provider>

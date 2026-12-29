@@ -199,7 +199,8 @@ test('"Always allow" in one step says nothing about another', async t => {
   await rig.tool(id, {action: 'move'});
   await rig.finish(id);
   await rig.decide(id, 'continue:send');
-  assert.ok(stageRules(rig.ctx, id)!.remember([ALWAYS]));
+  const own = stageRules(rig.ctx, id)!;
+  assert.ok(own.remember([ALWAYS], own.scope(mcp('helpdesk', 'send_reply'))));
   assert.equal(await call(mcp('helpdesk', 'send_reply')), 'went ahead');
   assert.equal(rig.project.board.flow.version, 1);
 
@@ -212,7 +213,15 @@ test('"Always allow" in one step says nothing about another', async t => {
     match: {kind: 'external', directory: '/tmp/x'},
   };
 
-  assert.equal(stageRules(rig.ctx, other)!.remember([folder]), false);
+  const there = stageRules(rig.ctx, other)!;
+  const path = {
+    kind: 'external',
+    path: '/tmp/x/a',
+    directory: '/tmp/x',
+  } as const;
+
+  assert.equal(there.scope(path), undefined);
+  assert.equal(there.remember([folder], there.scope(path)), false);
   assert.equal(stageRules(rig.ctx, 'not-on-the-board'), null);
 });
 
@@ -285,4 +294,67 @@ test('while the user works on it themselves, what the step lacks is theirs to al
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(await call(mcp('helpdesk', 'send_reply')), 'asked every time');
   assert.equal(await call(mcp('helpdesk', 'save_draft')), 'went ahead');
+});
+
+test('a step that only reads runs reading commands in the sandbox, also under Full access', async t => {
+  const {rig, id} = await open(t, {apps: {}, files: 'read'});
+  const gate = (command: string) =>
+    stageGate(rig.ctx, id).gate!({} as never, {
+      decision: 'allow',
+      action: {kind: 'exec', command, outsideSandbox: true},
+    });
+
+  assert.deepEqual(await gate('ls -la'), {
+    decision: 'allow',
+    action: {kind: 'exec', command: 'ls -la'},
+    sandboxed: true,
+  });
+
+  assert.equal((await gate('pnpm publish'))!.decision, 'deny');
+
+  // Moved on to a step without limits while the turn still runs: the first one's still hold.
+  await rig.move(id, 'send');
+  assert.equal((await gate('ls -la'))!.sandboxed, true);
+  await rig.finish(id);
+  assert.equal((await gate('ls -la'))!.sandboxed, undefined);
+});
+
+test('the question names the step its turn works for, and the answer goes there', async t => {
+  const {rig, id} = await open(t);
+  const own = stageRules(rig.ctx, id)!;
+  const send = mcp('helpdesk', 'send_reply');
+  await rig.move(id, 'send');
+  const scope = own.scope(send);
+  assert.deepEqual(scope, {id: 'draft', name: 'Draft'});
+
+  // Answered once the turn that asked is over.
+  await rig.finish(id);
+  assert.equal(own.scope(send)!.name, 'Send');
+  assert.ok(own.remember([ALWAYS], scope));
+  const rulesOf = () =>
+    rig.project.board.stages.map((s: any) => s.rules?.length ?? 0);
+
+  assert.deepEqual(rulesOf(), [1, 0]);
+
+  // For a step that is gone since, there is nothing to save, and it doesn't become a rule for everywhere.
+  assert.ok(own.remember([ALWAYS], {id: 'gone', name: 'Gone'}));
+  assert.deepEqual(rulesOf(), [1, 0]);
+});
+
+test('what was allowed for the last step ends with the card', async t => {
+  const {rig, id, call} = await open(t);
+  await rig.move(id, 'send');
+  await rig.finish(id);
+  const own = stageRules(rig.ctx, id)!;
+  const send = mcp('helpdesk', 'send_reply');
+  own.remember([ALWAYS], own.scope(send));
+  assert.equal(await call(send), 'went ahead');
+
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  assert.equal(rig.board(id).status, 'done');
+  rig.say(id, 'And tell Bo as well.');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(await call(send), 'asked');
+  assert.equal(own.scope(send), undefined);
 });

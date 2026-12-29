@@ -15,6 +15,8 @@ import {Textarea} from '@/components/ui/textarea';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
+import {routeOf} from './card-status';
+
 /** The user is done with a task they took over: where it goes on, and what the agent should know. */
 export function HandBackDialog({
   flow,
@@ -30,11 +32,7 @@ export function HandBackDialog({
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const at = stages.findIndex(s => s.id === stageId);
-  const stage = stages[at]?.name ?? stageId;
-  const next = at < 0 ? undefined : stages[at + 1];
-  // Going on skips the approval, so the button people press first brings the final text back to them.
-  const gated = stages[at]?.gate === 'you';
+  const {name: stage, next, gated} = routeOf(flow, stageId, stages);
 
   async function handBack(toStageId: string | null) {
     if (busy) return;

@@ -1,5 +1,5 @@
 import {isSafe, type Middleware} from '@n8n-werk/core';
-import type {MessageIntent} from '@n8n-werk/protocol';
+import type {MessageIntent, PendingAction, RuleScope} from '@n8n-werk/protocol';
 import {
   type BoardStage,
   type StageTools,
@@ -43,6 +43,16 @@ function stagesOfTurn(ctx: StageCtx, threadId: string): string[] {
     );
 }
 
+/** The stage a thread's card is in, until the card is done: what's said there after that is an ordinary conversation. */
+function openStage(ctx: StageCtx, threadId: string): string | undefined {
+  const board = ctx.store.thread(threadId)?.board;
+  if (!board) return undefined;
+  const item = ctx.flows?.itemOf(threadId);
+  const open = item ? isOpen(item) : board.status !== 'done';
+
+  return open ? (item?.stageId ?? board.stageId) : undefined;
+}
+
 /**
  * The stages whose limits hold for what a thread's agent does now: the one its card is in, and the one its turn was
  * started for. A card can move on while the turn runs, and an agent that was told to draft mustn't get to send because
@@ -56,9 +66,9 @@ function stagesInForce(ctx: StageCtx, threadId: string): Step[] {
   );
 
   const item = ctx.flows?.itemOf(threadId);
-  const open = item ? isOpen(item) : thread.board.status !== 'done';
+  const current = openStage(ctx, threadId);
   const ids = new Set([
-    ...(open ? [item?.stageId ?? thread.board.stageId] : []),
+    ...(current ? [current] : []),
     ...stagesOfTurn(ctx, threadId),
   ]);
 
@@ -111,13 +121,14 @@ function limit(
   if (!tools.files) return gate;
   if (action.kind === 'write')
     return refuse('You can only read files, not change them,');
-  if (
-    action.kind === 'exec' &&
-    (action.outsideSandbox || !isSafe(action.command))
-  )
+  if (action.kind !== 'exec') return gate;
+  if (!isSafe(action.command))
     return refuse('You can only run commands that read');
 
-  return gate;
+  // Reading needs nothing outside the sandbox, so Full access and saved rules don't take it there.
+  const {outsideSandbox: _outside, ...inside} = action;
+
+  return {...gate, action: inside, sandboxed: true};
 }
 
 const STRICTNESS = {allow: 0, ask: 1, deny: 2} as const;
@@ -137,52 +148,67 @@ export function stageGate(ctx: StageCtx, threadId: string): Middleware {
         s.tools ? limit(gate, {...s, tools: s.tools}, yours) : gate,
       );
 
-      return each.length === 0
-        ? gate
-        : each.reduce((worst, g) =>
-            STRICTNESS[g.decision] > STRICTNESS[worst.decision] ? g : worst,
-          );
+      if (each.length === 0) return gate;
+
+      const strictest = each.reduce((worst, g) =>
+        STRICTNESS[g.decision] > STRICTNESS[worst.decision] ? g : worst,
+      );
+
+      // One stage that keeps the command in the sandbox is enough.
+      const inside = each.find(g => g.sandboxed);
+
+      return inside && strictest.decision !== 'deny'
+        ? {...strictest, action: inside.action, sandboxed: true}
+        : strictest;
     },
   };
 }
 
 /**
- * Where "Always allow" goes for a thread on the board: it's about the stage the agent was in, so it doesn't let an
- * earlier one do the same. Folders outside the workspace are the workspace's, as everywhere.
+ * Where "Always allow" goes for a thread on the board: it's about the stage the agent works for, so it doesn't let an
+ * earlier one do the same. It ends with the card, like the stage's limits. Folders outside the workspace are the
+ * workspace's, as everywhere.
  */
 export function stageRules(ctx: StageCtx, threadId: string) {
   const {store} = ctx;
-
-  const board = () => {
-    const thread = store.thread(threadId);
-    const b = thread && store.workspace(thread.workspaceId)?.board;
-    const item = ctx.flows?.itemOf(threadId);
-    const current = item?.stageId ?? thread?.board?.stageId;
-    const id = stagesOfTurn(ctx, threadId).at(-1) ?? current;
-    if (!thread?.board || !b || !id) return undefined;
-
-    return {thread, b, id};
-  };
-
   if (!store.thread(threadId)?.board) return null;
 
-  return {
-    rules: () => {
-      const at = board();
+  const stages = () => {
+    const thread = store.thread(threadId);
 
-      return at?.b.stages.find(s => s.id === at.id)?.rules ?? [];
+    return (thread && store.workspace(thread.workspaceId)?.board?.stages) ?? [];
+  };
+
+  const current = () => {
+    const id = stagesOfTurn(ctx, threadId).at(-1) ?? openStage(ctx, threadId);
+
+    return stages().find(s => s.id === id);
+  };
+
+  return {
+    rules: () => current()?.rules ?? [],
+    /** Named when the user is asked, so the card says where the rule will hold, and it goes there. */
+    scope: (action: PendingAction): RuleScope | undefined => {
+      const stage = action.kind === 'external' ? undefined : current();
+
+      return stage && {id: stage.id, name: stage.name};
     },
-    /** Saves the rules with the stage; false for ones that aren't a stage's to keep. */
-    remember: (rules: NonNullable<BoardStage['rules']>): boolean => {
-      const at = board();
-      if (!at?.b.stages.some(s => s.id === at.id)) return false;
-      if (rules.some(rule => rule.match.kind === 'external')) return false;
+    /** Saves the rules with the stage they were offered for; false for ones that aren't a stage's to keep. */
+    remember: (
+      rules: NonNullable<BoardStage['rules']>,
+      scope?: RuleScope,
+    ): boolean => {
+      if (!scope) return false;
+      const thread = store.thread(threadId);
+      const board = thread && store.workspace(thread.workspaceId)?.board;
+      // The stage was removed since: there is nothing left to allow it for.
+      if (!board?.stages.some(s => s.id === scope.id)) return true;
       const fresh = new Set(rules.map(x => JSON.stringify(x.match)));
 
-      store.updateBoard(at.thread.workspaceId, {
-        ...at.b,
-        stages: at.b.stages.map(s =>
-          s.id === at.id
+      store.updateBoard(thread!.workspaceId, {
+        ...board,
+        stages: board.stages.map(s =>
+          s.id === scope.id
             ? {
                 ...s,
                 rules: [

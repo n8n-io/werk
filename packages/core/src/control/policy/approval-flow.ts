@@ -6,6 +6,7 @@ import type {
   CoreEventInput,
   PendingAction,
   PermissionRule,
+  RuleScope,
 } from '@n8n-werk/protocol';
 
 import type {Sandbox} from '../../execution/sandbox.ts';
@@ -59,6 +60,8 @@ export interface AskedQuestion {
   requestId: string;
   callId: string;
   action: PendingAction;
+  /** Where "Always allow" was offered for. */
+  scope?: RuleScope;
   /** Said in the transcript already, so it isn't said again. */
   resolved?: {
     approved: boolean;
@@ -211,7 +214,11 @@ export class ApprovalFlow {
   /** Questions waiting for the client, by request id. */
   private readonly waiting = new Map<
     string,
-    {resolve: (d: ApprovalDecision) => void; gate: Gate}
+    {
+      resolve: (d: ApprovalDecision) => void;
+      gate: Gate;
+      scope?: RuleScope;
+    }
   >();
   /** This session's own ask_user cards still waiting, by request id: each closes its card unanswered. */
   private readonly questions = new Map<string, () => void>();
@@ -349,6 +356,7 @@ export class ApprovalFlow {
       opts.sandbox.canEscalate &&
       gated.action.kind === 'exec' &&
       !gated.action.outsideSandbox &&
+      !gated.sandboxed &&
       ruled !== 'deny' &&
       rules.length > 0 &&
       checkRules(rules, {...gated.action, outsideSandbox: true}) === 'allow';
@@ -643,6 +651,10 @@ export class ApprovalFlow {
         ? suggestRules(gate.action)
         : [];
 
+    const scope = suggest.length
+      ? opts.permissions?.scope?.(gate.action)
+      : undefined;
+
     const emit = (event: CoreEventInput) => this.host.emit(event);
 
     if (own && opts.pauses) {
@@ -650,6 +662,7 @@ export class ApprovalFlow {
         requestId,
         callId,
         action: JSON.parse(JSON.stringify(gate.action)) as PendingAction,
+        ...(scope && {scope}),
       });
 
       emit({
@@ -658,6 +671,7 @@ export class ApprovalFlow {
         callId,
         action: gate.action,
         ...(suggest.length ? {suggest} : {}),
+        ...(scope && {scope}),
       });
 
       return Promise.reject(new PausedError());
@@ -714,11 +728,12 @@ export class ApprovalFlow {
 
       this.waiting.set(requestId, {
         gate,
+        ...(scope && {scope}),
         resolve: decision => {
           clearTimeout(timer);
           signal?.removeEventListener('abort', onAbort);
           this.questions.delete(requestId);
-          const outcome = this.decided(gate, requestId, decision);
+          const outcome = this.decided(gate, requestId, decision, scope);
           if (outcome.approved)
             this.onceSaved(outcome, signal).then(resolve, reject);
           else resolve(outcome);
@@ -731,6 +746,7 @@ export class ApprovalFlow {
         callId,
         action: gate.action,
         ...(suggest.length ? {suggest} : {}),
+        ...(scope && {scope}),
       });
     });
   }
@@ -796,7 +812,7 @@ export class ApprovalFlow {
           };
 
     if (answer) {
-      const outcome = this.decided(gate, requestId, answer);
+      const outcome = this.decided(gate, requestId, answer, known.scope);
       known.resolved = {
         approved: outcome.approved,
         ...(outcome.approved
@@ -829,6 +845,7 @@ export class ApprovalFlow {
     gate: Gate,
     requestId: string,
     {approved, note, revised, remember, expired}: ApprovalDecision,
+    scope: RuleScope | undefined,
   ): ApprovalOutcome {
     const resolved = (rest: {
       approved: boolean;
@@ -860,9 +877,9 @@ export class ApprovalFlow {
     const remembered =
       !gate.noRemember && remember?.length ? remember : undefined;
 
-    if (remembered) this.host.opts.permissions?.remember?.(remembered);
+    if (remembered) this.host.opts.permissions?.remember?.(remembered, scope);
     resolved({approved, ...(action !== gate.action && {action})});
-    if (remembered) this.cascadeRememberedRules(remembered);
+    if (remembered) this.cascadeRememberedRules(remembered, scope);
 
     return {approved, action};
   }
@@ -871,7 +888,10 @@ export class ApprovalFlow {
    * When the user saves "Always allow" rules on one card, auto-approve any sibling requests already waiting
    * whose actions are now covered by the saved rules (respecting deny rules and `noRemember` gates).
    */
-  private cascadeRememberedRules(remembered: readonly PermissionRule[]): void {
+  private cascadeRememberedRules(
+    remembered: readonly PermissionRule[],
+    scope: RuleScope | undefined,
+  ): void {
     const existing = this.host.opts.permissions?.rules() ?? [];
     const rules = [...existing, ...remembered];
     if (!rules.length) return;
@@ -879,6 +899,7 @@ export class ApprovalFlow {
     for (const [id, entry] of Array.from(this.waiting.entries())) {
       if (
         entry.gate.noRemember ||
+        entry.scope?.id !== scope?.id ||
         entry.gate.action.kind === 'question' ||
         entry.gate.action.kind === 'app'
       )

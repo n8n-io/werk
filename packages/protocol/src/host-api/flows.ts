@@ -296,8 +296,18 @@ export interface FlowCardState {
   paused?: boolean;
   yours?: boolean;
   problem?: string;
+  /** Missing on cards last saved by an older version. */
+  route?: FlowRoute;
   /** Added when the card is shown. */
   now?: FlowStanding;
+}
+
+/** The stages around the one a card is in, on the route it started with rather than on today's board. */
+export interface FlowRoute {
+  next?: {id: string; name: string};
+  back?: {id: string; name: string};
+  /** Going on needs the user's OK. */
+  gated: boolean;
 }
 
 const CommandId = z.string().min(8).max(200);

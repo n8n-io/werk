@@ -18,6 +18,7 @@ import type {
   FlowItemView,
   FlowReview,
   FlowReviewer,
+  FlowRoute,
   FlowStanding,
   FlowVerdict,
   HandBackFlowItemInput,
@@ -123,6 +124,27 @@ function attemptsReviewed(events: readonly CoreEvent[]): readonly string[] {
   return [];
 }
 
+/** Where the item's stage leads on its own route, which stays what it was when the board is edited. */
+function routeOf({flow, stageId}: FlowItem): FlowRoute {
+  const at = flow.stages.findIndex(s => s.id === stageId);
+  const on = flow.stages[at]?.transitions.find(t => t.outcome === 'continue');
+
+  const named = (id: string | null | undefined) => {
+    const stage = flow.stages.find(s => s.id === id);
+
+    return stage && {id: stage.id, name: stage.name};
+  };
+
+  const next = named(on?.to);
+  const back = named(flow.stages[at - 1]?.id);
+
+  return {
+    ...(next && {next}),
+    ...(back && {back}),
+    gated: on?.decidedBy === 'person',
+  };
+}
+
 /** What the board shows of an item. The item decides; this is only its picture on the thread. */
 function cardState(
   item: FlowItem,
@@ -180,6 +202,7 @@ function cardState(
       ...(item.paused && {paused: true}),
       ...(item.yours && {yours: true}),
       ...(item.problem && {problem: item.problem}),
+      route: routeOf(item),
     },
   };
 }
@@ -497,8 +520,27 @@ export class Flows {
       return now.yours ? change : {item: this.heldBack(change.item)};
     });
 
-    if (item.yours && this.ctx.threads.running(item.threadId))
+    // One that waits for an answer too: it would go on with the stage once it got one.
+    if (item.yours && this.ctx.threads.busy(item.threadId))
       this.ctx.stop(item.threadId);
+  }
+
+  /**
+   * Whether a message about to start a turn is still wanted. The card's own instructions aren't once the work moved on
+   * or the user took it over, which can happen while the thread gets ready.
+   */
+  stillWanted(threadId: string, intent: MessageIntent | undefined): boolean {
+    const flow = boardFlow(intent);
+    if (!flow) return true;
+    const item = this.itemOf(threadId);
+
+    return Boolean(
+      item &&
+      item.id === flow.itemId &&
+      isOpen(item) &&
+      !item.yours &&
+      item.attempt.id === flow.attemptId,
+    );
   }
 
   /** The user is done with it: the agent goes on from what they left, at this stage or the one they say. */

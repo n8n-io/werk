@@ -24,7 +24,9 @@ import {
   type CoreEvent,
   type McpUpdateCard,
   memoryMarks,
+  type PendingAction,
   type PermissionRule,
+  type RuleScope,
   rulesForWorkspace,
   type TurnStatus,
 } from '@n8n-werk/protocol';
@@ -223,14 +225,16 @@ export interface ThreadRegistryDeps {
   };
   /**
    * The rules of the owning bot, or of the board stage the thread is in, read alongside app-wide rules. "Always allow"
-   * answers stay with it, unless `remember` says they aren't its to keep.
+   * answers stay with it, unless `remember` says they aren't its to keep. `scope` names the place they stay when the
+   * card has to say so; it was named when the question was asked, and that's where the answer goes.
    */
   ownRules?(
     workspaceId: string,
     threadId: string,
   ): {
     rules(): PermissionRule[];
-    remember(rules: PermissionRule[]): void | boolean;
+    scope?(action: PendingAction): RuleScope | undefined;
+    remember(rules: PermissionRule[], scope?: RuleScope): void | boolean;
   } | null;
   /** Extra checks on the thread's tool calls, e.g. a bot's limits on its apps. */
   middleware?(workspaceId: string, threadId: string): Middleware[];
@@ -1502,10 +1506,13 @@ export class ThreadRegistry {
           ...(ownRules()?.rules() ?? []),
           ...rulesForWorkspace(this.deps.settings.rules, meta.workspaceId),
         ],
+        scope: action => ownRules()?.scope?.(action),
         // A folder outside the workspace is allowed for this workspace, not every workspace.
-        remember: rules => {
+        remember: (rules, scope) => {
           const own = ownRules();
-          if (own && own.remember(rules) !== false) return;
+          if (own && own.remember(rules, scope) !== false) return;
+          // What was allowed in one place never holds everywhere, also when that place is gone.
+          if (scope) return;
           this.deps.settings.addRules(
             rules.map(r =>
               r.match.kind === 'external'

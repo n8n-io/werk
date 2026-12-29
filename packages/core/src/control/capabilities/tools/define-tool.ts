@@ -104,6 +104,8 @@ export interface Gate {
   revise?: (revised: PendingAction) => PendingAction;
   /** A one-time approval: do not use or save an "Always allow" rule. Deny rules still apply. */
   noRemember?: boolean;
+  /** The command stays in the sandbox: no saved rule takes it outside. */
+  sandboxed?: true;
   /** The card needs something only the user can give, like an API key or a sign-in, so Full access still shows it. */
   needsUser?: boolean;
 }
