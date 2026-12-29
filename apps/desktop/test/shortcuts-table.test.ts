@@ -573,7 +573,7 @@ function vimPress(token: string): KeyPress {
 /** Plain keys Vim-style navigation shares with the app on purpose, each only where the other doesn't run. */
 const SHARED_VIM_KEYS: Record<string, string[]> = {
   // Escape closes what's open first; only an Escape nothing took leaves the composer.
-  Esc: ['dismiss', 'terminal-blur'],
+  Esc: ['dismiss', 'terminal-blur', 'stop-agent'],
   // Enter opens a sidebar row; it sends a message from the composer.
   Enter: ['send-message'],
   // Space starts the Space menu in normal mode; push to talk is Space while voice is on.

@@ -123,6 +123,18 @@ End state: `browserTabs` lists a tab per open at `https://example.com/releases/v
 `[data-pane]`, the new one holding only the browser tab. The page itself may screenshot as white (no GPU); its tab
 title "Example Domain" shows it loaded.
 
+Escape twice, within 1.5 seconds (`scripts/long-stream.json`):
+
+```sh
+pnpm werkctl model .agents/skills/verify-werk/scripts/long-stream.json --task t
+pnpm werkctl send "Write a long story" --task t
+pnpm werkctl press Escape --task t             # hint: "Press Esc again to stop"
+pnpm werkctl press "Escape Escape" --task t    # after the hint goes: stops the turn
+```
+
+A draft in the composer stays. With nothing running, Escape twice does nothing. An Escape that closes something (the
+`/` list, the focus editor, a side question) doesn't count as the first press.
+
 ask_user (`scripts/ask-user.json`):
 
 ```sh

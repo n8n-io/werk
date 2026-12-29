@@ -55,6 +55,7 @@ import {
   type PendingAttachment,
 } from './use-attachments';
 import {parseBtw} from './use-btw';
+import {useDoubleEscape} from './use-double-escape';
 
 /** The strip under the transcript that holds the composer, or an error in its place. */
 export function ComposerDock({
@@ -392,6 +393,15 @@ export function Composer({
     text.trim() || attachments.items.length || comments > 0 || pinned,
   );
 
+  const box = useRef<HTMLDivElement>(null);
+  const stopArmed = useDoubleEscape({
+    box,
+    running: running || Boolean(sending),
+    onStop,
+  });
+
+  const escapeHint = stopArmed ? 'Press Esc again to stop' : '';
+
   const queueing = running && onQueue !== undefined;
   const mode = WHILE_RUNNING[whileRunning];
   const sendKey = useSendKey();
@@ -618,7 +628,18 @@ export function Composer({
         />
         {left}
       </div>
+      <span role="status" className="sr-only">
+        {escapeHint}
+      </span>
       <div className="flex shrink-0 items-center justify-end gap-1.5">
+        {escapeHint && (
+          <span
+            aria-hidden
+            className="type-caption whitespace-nowrap text-muted-ink"
+          >
+            {escapeHint}
+          </span>
+        )}
         {right}
         {/* While the agent works, typing something brings back the send button, which queues it (or sends /btw). */}
         {(!running || ((queueing || Boolean(btwQuestion)) && canSend)) && (
@@ -650,7 +671,8 @@ export function Composer({
             size="icon-sm"
             className="rounded-full"
             onClick={onStop}
-            title="Stop"
+            title={`Stop (${shortcutHint('stop-agent')})`}
+            aria-label="Stop"
           >
             <StopIcon size={18} />
           </Button>
@@ -699,6 +721,7 @@ export function Composer({
       <Stack {...(docked ? {bot} : {className: 'flex flex-col gap-2.5'})}>
         {above}
         <div
+          ref={box}
           data-composer-box=""
           className={cn(
             // Relative so it sits over anything above that tucks under its top edge, like the changes bar.

@@ -3,7 +3,7 @@ import {useEffect, useRef, useState} from 'react';
 
 import {THREADS_PAGE} from '@/features/command-palette/app-commands';
 import type {PaletteHandle} from '@/features/command-palette/command-palette';
-import {dismissFocusedPopup} from '@/lib/focus';
+import {dismissFocusedPopup, isEscapeTaken} from '@/lib/focus';
 import {useLatest} from '@/lib/hooks';
 import {local as desktopLocal} from '@/lib/host';
 import {IS_MAC} from '@/lib/platform';
@@ -403,27 +403,7 @@ export function useAppShortcuts({
 
       if (isShortcutsCaptureActive()) return;
 
-      const target = e.target as Element | null;
-
-      if (
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLSelectElement ||
-        (target instanceof HTMLElement && target.isContentEditable) ||
-        target?.closest(
-          '.xterm, .monaco-editor, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]',
-        )
-      ) {
-        return;
-      }
-
-      if (
-        document.querySelector(
-          '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot="popover-content"], [data-slot="select-content"]',
-        )
-      ) {
-        return;
-      }
+      if (isEscapeTaken(e.target instanceof Element ? e.target : null)) return;
 
       if (escapeRef.current?.()) {
         e.preventDefault();

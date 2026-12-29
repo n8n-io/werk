@@ -7,6 +7,39 @@ export const NEW_ARTIFACT_SEARCH = '[data-new-artifact-search]';
 /** A pane's content in the thread area, marked with its id. */
 export const PANE_CONTENT = '[data-pane-content]';
 
+/**
+ * Whether an Escape pressed at `target` belongs to something else: a field, terminal or editor it was pressed in, or a
+ * dialog, menu or popover that's open. `allow` names a field whose Escape is free all the same.
+ */
+export function isEscapeTaken(
+  target: Element | null,
+  {allow}: {allow?: string} = {},
+): boolean {
+  const allowed = allow !== undefined && Boolean(target?.closest(allow));
+
+  if (
+    !allowed &&
+    (target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement ||
+      (target instanceof HTMLElement && target.isContentEditable))
+  )
+    return true;
+
+  if (
+    target?.closest(
+      '.xterm, .monaco-editor, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]',
+    )
+  )
+    return true;
+
+  return Boolean(
+    document.querySelector(
+      '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot="popover-content"], [data-slot="select-content"]',
+    ),
+  );
+}
+
 /** Open modal dialogs whose focus must not be stolen by background pane or transcript updates. */
 export const MODAL_SELECTOR =
   '[role="dialog"][aria-modal="true"], [role="alertdialog"], [data-slot="dialog-content"]';
