@@ -28,6 +28,8 @@ const SRC = join(import.meta.dirname, '..', 'src');
 
 /** Files that check modifier keys without the shortcut table, and why that's fine. Keep it short. */
 const NOT_SHORTCUTS: Record<string, string> = {
+  'renderer/src/components/mermaid-diagram.tsx':
+    'A pinch arrives as a wheel with ctrlKey; plain +, - and 0 zoom the focused diagram.',
   'renderer/src/lib/web-links.ts': 'a modified click opens a link elsewhere',
   'renderer/src/features/sidebar/pr-mark.tsx':
     'a modified click opens the PR on GitHub instead of in-app',

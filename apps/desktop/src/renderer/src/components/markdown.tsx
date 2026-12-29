@@ -49,6 +49,7 @@ import {
   markdownBlocks,
 } from './markdown-blocks';
 import {MarkdownImage} from './markdown-image';
+import {MermaidBlock} from './mermaid-block';
 import {remarkFileLinks} from './remark-file-links';
 
 /** Renders `tag` with `classes`, keeping any class react-markdown adds (task lists, footnotes). */
@@ -176,6 +177,10 @@ function renderCode(
   }
 
   const block = text.replace(/\n$/, '');
+
+  // One still being streamed stays code until its fence closes: half a diagram can't be drawn.
+  if (highlight && tag?.toLowerCase() === 'mermaid' && block.trim())
+    return <MermaidBlock code={block} className={BLOCK} />;
 
   return (
     // Its language, for a quote of code in it (features/comments). The label is drawn via CSS ::after so
