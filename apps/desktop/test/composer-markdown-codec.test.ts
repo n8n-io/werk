@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import TaskItem from '@tiptap/extension-task-item';
+import TaskList from '@tiptap/extension-task-list';
+import {getSchema, type JSONContent, Node as TiptapNode} from '@tiptap/react';
+import StarterKit from '@tiptap/starter-kit';
+
 import {
   docToSegments,
   pastedTextToDoc,
@@ -17,6 +22,45 @@ const IMAGES: ImageRef[] = [
   {key: 'img-1', preview: 'data:image/png;base64,AAA'},
   {key: 'img-2', preview: 'data:image/png;base64,BBB'},
 ];
+
+const chipNode = (name: string) =>
+  TiptapNode.create({
+    name,
+    group: 'inline',
+    inline: true,
+    atom: true,
+    addAttributes() {
+      if (name === 'imageChip') return {imageKey: {default: ''}};
+      if (name === 'linkChip') return {url: {default: ''}};
+
+      return {
+        kind: {default: 'file'},
+        target: {default: ''},
+        label: {default: ''},
+      };
+    },
+  });
+
+/** Real ProseMirror schema matching `ComposerInput`'s TipTap extensions. */
+const COMPOSER_SCHEMA = getSchema([
+  StarterKit.configure({
+    heading: {levels: [1, 2, 3]},
+    dropcursor: false,
+    gapcursor: false,
+  }),
+  TaskList,
+  TaskItem.configure({nested: true}),
+  chipNode('imageChip'),
+  chipNode('linkChip'),
+  chipNode('mentionChip'),
+]);
+
+function assertValidComposerDoc(doc: JSONContent) {
+  const pmDoc = COMPOSER_SCHEMA.nodeFromJSON(doc);
+  pmDoc.check();
+
+  return pmDoc;
+}
 
 test('empty segments round-trip cleanly', () => {
   const doc = segmentsToDoc([]);
@@ -327,7 +371,148 @@ test('image chip placed inside inline code restores to literal [Image N] using a
   ];
 
   const doc = segmentsToDoc(['See `', {image: 'img-2'}, '`'], images);
+  assertValidComposerDoc(doc);
   const text = segmentsToText(docToSegments(doc));
   assert.equal(text.includes('WERKCHIP'), false);
   assert.equal(text, 'See `[Image 2]`');
+});
+
+test('inline code combined with bold, italic, or strike produces valid ProseMirror marks without crashing', () => {
+  const cases = [
+    {input: '**`foo`**', expected: '`foo`'},
+    {input: '*`foo`*', expected: '`foo`'},
+    {input: '~~`foo`~~', expected: '`foo`'},
+    {input: '***`foo`***', expected: '`foo`'},
+    {input: '__`foo`__', expected: '`foo`'},
+    {input: '_`foo`_', expected: '`foo`'},
+    {
+      input: 'Check **`hydrateNodes`**, *`marks`*, and ~~`oldCode`~~!',
+      expected: 'Check `hydrateNodes`, `marks`, and `oldCode`!',
+    },
+    {
+      input: '**before `code` after**',
+      expected: '**before** `code` **after**',
+    },
+    {
+      input: '*before `code` after*',
+      expected: '*before* `code` *after*',
+    },
+    {
+      input: '~~before `code` after~~',
+      expected: '~~before~~ `code` ~~after~~',
+    },
+    {
+      input: '**`a` and `b`**',
+      expected: '`a` **and** `b`',
+    },
+    {
+      input: '<sub>**`foo`**</sub> and <kbd>Cmd+K</kbd>',
+      expected: '`foo` and Cmd+K',
+    },
+  ];
+
+  for (const {input, expected} of cases) {
+    const pasted = pastedTextToDoc(input);
+    assertValidComposerDoc(pasted);
+    assert.equal(segmentsToText(docToSegments(pasted)), expected);
+
+    const hydrated = segmentsToDoc([input]);
+    assertValidComposerDoc(hydrated);
+    assert.equal(segmentsToText(docToSegments(hydrated)), expected);
+
+    // Re-hydrating serialized segments also passes ProseMirror schema validation.
+    const roundTripped = segmentsToDoc(docToSegments(hydrated));
+    assertValidComposerDoc(roundTripped);
+    assert.equal(segmentsToText(docToSegments(roundTripped)), expected);
+  }
+});
+
+test('nested and duplicate emphasis marks are deduplicated for ProseMirror schema validity', () => {
+  const cases = [
+    {input: '**__foo__**', expected: '**foo**'},
+    {input: '*foo _bar_ baz*', expected: '*foo bar baz*'},
+    {input: '***bold* and italic***', expected: '***bold* and italic***'},
+    {input: '**bold **nested** bold**', expected: '**bold **nested** bold**'},
+    {input: '~~a ~~b~~ c~~', expected: '~~a ~~b~~ c~~'},
+  ];
+
+  for (const {input, expected} of cases) {
+    const doc = pastedTextToDoc(input);
+    assertValidComposerDoc(doc);
+    assert.equal(segmentsToText(docToSegments(doc)), expected);
+  }
+});
+
+test('labeled Markdown links with inline code or conflicting marks stay intact and schema-valid', () => {
+  const cases = [
+    '[`foo`](https://example.com)',
+    '[**`foo`**](https://example.com)',
+    '[see `foo` here](https://example.com)',
+    '**[`foo`](https://example.com)**',
+    '`[foo](https://example.com)`',
+    '[`foo`](https://example.com "docs")',
+  ];
+
+  for (const input of cases) {
+    const doc = pastedTextToDoc(input);
+    assertValidComposerDoc(doc);
+    const out = segmentsToText(docToSegments(doc));
+    assert.equal(out.includes('WERKCHIP'), false);
+    assert.ok(out.includes('https://example.com'));
+  }
+
+  assert.equal(
+    segmentsToText(
+      docToSegments(pastedTextToDoc('[`foo`](https://example.com)')),
+    ),
+    '[`foo`](https://example.com)',
+  );
+
+  assert.equal(
+    segmentsToText(
+      docToSegments(pastedTextToDoc('[**`foo`**](https://example.com)')),
+    ),
+    '[**`foo`**](https://example.com)',
+  );
+
+  assert.equal(
+    segmentsToText(
+      docToSegments(pastedTextToDoc('[see `foo` here](https://example.com)')),
+    ),
+    '[see `foo` here](https://example.com)',
+  );
+});
+
+test('multi-backtick inline code spans round-trip with sufficient fence length', () => {
+  const input = 'Use ```a `` b``` here';
+  const doc = pastedTextToDoc(input);
+  assertValidComposerDoc(doc);
+  assert.equal(segmentsToText(docToSegments(doc)), 'Use ```a `` b``` here');
+});
+
+test('edge-case block structures (empty comments, tables with formatted code, list items) pass ProseMirror schema check', () => {
+  const tricky = [
+    '> <!-- -->',
+    '> <!-- empty comment -->',
+    '- <!-- -->',
+    '- ### Heading in list',
+    '- > quote in list',
+    '- ```ts\nconst x = 1;\n```',
+    '| a | b |\n| --- | --- |\n| **`c`** | d |',
+    '| | |\n| --- | --- |\n| | |',
+    '> | a |\n> | --- |\n> | b |',
+    '<!-- -->',
+    '<div></div>',
+    '![alt]()',
+    '[]()',
+    '``',
+    '` `',
+  ];
+
+  for (const md of tricky) {
+    const doc = pastedTextToDoc(md);
+    assertValidComposerDoc(doc);
+    const rt = segmentsToDoc(docToSegments(doc));
+    assertValidComposerDoc(rt);
+  }
 });
