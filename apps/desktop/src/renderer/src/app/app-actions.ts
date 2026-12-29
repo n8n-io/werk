@@ -111,11 +111,14 @@ export function whyNot(id: AppActionId, f: AppActionFacts): string | null {
 
       return whyNoTabs(f) ?? (f.hasThread ? null : 'Open a thread first.');
 
-    case 'close-tab':
+    case 'close-tab': {
+      const no = whyNoThreadPage(f);
+      if (no) return no;
       if (f.frontTab === 'other') return null;
       if (f.frontTab === 'pinned') return 'This tab is pinned. Unpin it first.';
 
-      return whyNoThreadPage(f) ?? "The chat can't be closed.";
+      return "The chat can't be closed.";
+    }
 
     case 'next-tab':
     case 'prev-tab':

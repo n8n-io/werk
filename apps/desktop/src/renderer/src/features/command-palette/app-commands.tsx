@@ -49,6 +49,7 @@ import {
 } from '@/features/settings/settings-tabs';
 import {shownTabs} from '@/features/settings/shown-tabs';
 import {ThreadStatusMark} from '@/features/sidebar/thread-row';
+import {NEW_ARTIFACT_SEARCH} from '@/lib/focus';
 import {local} from '@/lib/host';
 import {capitalize} from '@/lib/model-format';
 import {shortcutHint} from '@/lib/shortcuts';
@@ -247,10 +248,13 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       run: a.toggleVoice,
     });
 
+  const focusNewArtifactSearch = () =>
+    document.querySelector<HTMLElement>(NEW_ARTIFACT_SEARCH) ?? false;
+
   /** A row for one of the app's shared actions, which says itself whether it can run now and, if not, why. */
   const action = (
     id: AppActionId,
-    row: Pick<PaletteCommand, 'label' | 'icon' | 'keywords'>,
+    row: Pick<PaletteCommand, 'label' | 'icon' | 'keywords' | 'finalFocus'>,
   ): PaletteCommand => ({
     ...row,
     id,
@@ -462,6 +466,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       label: 'New artefact tab',
       icon: <LayersIcon />,
       keywords: 'artifact open file terminal page',
+      finalFocus: focusNewArtifactSearch,
     }),
     action('new-browser', {
       label: 'New browser tab',
@@ -477,11 +482,13 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       label: 'Split right',
       icon: <SquareSplitHorizontalIcon />,
       keywords: 'pane side by side columns vertical',
+      finalFocus: focusNewArtifactSearch,
     }),
     action('split-down', {
       label: 'Split down',
       icon: <SquareSplitVerticalIcon />,
       keywords: 'pane below rows horizontal',
+      finalFocus: focusNewArtifactSearch,
     }),
     action('next-tab', {
       label: 'Next tab',

@@ -250,6 +250,11 @@ describe('whyNot', () => {
     );
 
     assert.equal(why(IN_SETTINGS), 'Go back to the workspace first.');
+    assert.equal(
+      why({...IN_SETTINGS, frontTab: 'other'}),
+      'Go back to the workspace first.',
+    );
+
     assert.equal(why(ON_OVERVIEW), 'Open a thread first.');
     assert.equal(why(NO_WORKSPACE), 'Open a workspace first.');
   });

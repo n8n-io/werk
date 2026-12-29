@@ -4239,18 +4239,13 @@ export function App() {
       dispatch({type: 'leave'});
     },
     panel: action => {
+      if (action === 'toggle') return actions['toggle-panel'].run();
       // Not in a bot's conversation, which has no files panel.
       if (!panelAllowed) return false;
-      if (
-        action !== 'toggle' &&
-        action !== 'search' &&
-        !shownPanelTabs.includes(action)
-      )
-        return false;
+      if (action !== 'search' && !shownPanelTabs.includes(action)) return false;
 
-      if (action === 'toggle') setPanelOpen(open => !open);
       // A tab's shortcut closes the panel when that tab is already in front, as in an editor.
-      else if (action !== 'search' && panelOpen && activePanelTab === action)
+      if (action !== 'search' && panelOpen && activePanelTab === action)
         setPanelOpen(false);
       else {
         setPanelOpen(true);
