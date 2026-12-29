@@ -1,5 +1,6 @@
 import {z} from 'zod';
 
+import type {TurnStatus} from '../index.ts';
 import {Id} from './inputs.ts';
 
 /**
@@ -44,11 +45,24 @@ export interface FlowDefinition {
 export interface FlowReviewer {
   botId: string;
   name: string;
-  /** `removed`: it stopped reviewing this stage before it answered. Never the same as having checked the work. */
-  status: 'pending' | 'checked' | 'failed' | 'removed';
+  /**
+   * `checked` only when it said so: a turn that ended without an answer isn't one. `removed`: it stopped reviewing this
+   * stage before it answered. `skipped`: a person went on without it. Neither is the same as having checked the work.
+   */
+  status: 'pending' | 'checked' | 'failed' | 'removed' | 'skipped';
+  /** What it found, once it `checked` the work. */
+  verdict?: 'pass' | 'changes';
   feedback?: string;
+  /** Why it has no answer, for one that `failed`. */
+  problem?: string;
+  /** It ended a turn without an answer and was asked for one again. */
+  reminded?: true;
   at?: number;
 }
+
+/** What a stage bot says about the work it was asked to look at. `unable`: it couldn't look at it properly. */
+export const FlowVerdict = z.enum(['pass', 'changes', 'unable']);
+export type FlowVerdict = z.infer<typeof FlowVerdict>;
 
 export interface FlowReview {
   phase: 'waiting' | 'checked';
@@ -68,11 +82,14 @@ export interface FlowAttempt {
   startedAt: number;
   endedAt?: number;
   review?: FlowReview;
+  /** How the agent's last turn on it ended. Missing while the first one hasn't. */
+  lastTurn?: {status: TurnStatus; at: number; error?: string};
   /** Reviews of this attempt that arrived once it was over: kept, never acted on. */
   lateReviews?: {
     botId: string;
     name: string;
     at: number;
+    verdict?: FlowVerdict;
     feedback?: string;
   }[];
 }
@@ -125,12 +142,15 @@ export interface FlowDecision {
  */
 export interface FlowAction {
   id: string;
-  kind: 'stage-prompt' | 'request-review' | 'check-in';
+  /** `nudge`: the agent stopped without finishing the stage, and the user wants it to go on. */
+  kind: 'stage-prompt' | 'request-review' | 'check-in' | 'nudge';
   attemptId: string;
   state: 'pending' | 'sent';
   tries: number;
   /** The bots to ask, for a `request-review`. */
   botIds?: string[];
+  /** They were asked before and never answered. */
+  again?: true;
 }
 
 export type FlowItemStatus = 'working' | 'waiting' | 'done' | 'cancelled';
@@ -160,6 +180,32 @@ export interface FlowItem {
   updatedAt: number;
 }
 
+/**
+ * What a tracked card is doing right now. Worked out from the threads, bots and queues each time it's shown, never
+ * saved, so it can't say that something is going on when nothing is.
+ */
+export interface FlowStanding {
+  /**
+   * `reviewing`: a stage bot is looking at it. `waiting`: something else goes first, and it goes on by itself.
+   * `needs-you`: a question is open. `stopped`: nothing happens until someone does something.
+   */
+  state:
+    | 'working'
+    | 'reviewing'
+    | 'waiting'
+    | 'needs-you'
+    | 'paused'
+    | 'stopped';
+  /** What's going on, in a sentence. Left out when the state says it all. */
+  text?: string;
+  /** The conversation it's about, when that isn't the card's own. */
+  threadId?: string;
+  /** When it goes on by itself, if it's waiting for a time. */
+  at?: number;
+  /** Its reviewers can be left out: they're why it stopped. */
+  canSkipReview?: true;
+}
+
 /** What a board card shows of the item behind it. */
 export interface FlowCardState {
   itemId: string;
@@ -168,6 +214,8 @@ export interface FlowCardState {
   request?: Pick<FlowRequest, 'id' | 'kind' | 'choices'>;
   paused?: boolean;
   problem?: string;
+  /** Added when the card is shown. */
+  now?: FlowStanding;
 }
 
 const CommandId = z.string().min(8).max(200);
@@ -207,6 +255,13 @@ export type PauseFlowItemInput = z.infer<typeof PauseFlowItemInput>;
 
 export const RetryFlowItemInput = z.object({itemId: Id});
 export type RetryFlowItemInput = z.infer<typeof RetryFlowItemInput>;
+
+/** Goes on without the reviewers that have no answer. */
+export const SkipFlowReviewInput = z.object({
+  itemId: Id,
+  expectedRevision: Revision,
+});
+export type SkipFlowReviewInput = z.infer<typeof SkipFlowReviewInput>;
 
 export interface FlowDecisionResult {
   itemId: string;

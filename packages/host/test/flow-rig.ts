@@ -57,6 +57,12 @@ export class Rig {
   ctx!: AppContext;
   /** The next message is saved for its thread, and the app is gone before the turn starts. */
   dieBeforeStart = false;
+  /** Threads whose turn stopped at a question for the user. */
+  readonly asking = new Set<string>();
+  /** When a thread wakes up by itself, as its own schedule says. */
+  readonly wakes = new Map<string, number>();
+  /** Turns a normal quit cut off: they wait for the user, where a crash's go on by themselves. */
+  private readonly left = new Set<string>();
   private readonly inbox = new Map<string, InboxItem[]>();
   private readonly running = new Set<string>();
   private readonly status = new Map<string, TurnStatus>();
@@ -92,6 +98,12 @@ export class Rig {
     this.dead = false;
     await this.boot();
     await settle();
+  }
+
+  /** The user quits the app in the middle of the running turns, and opens it again later. */
+  async quit(): Promise<void> {
+    for (const id of this.running) this.left.add(id);
+    await this.restart();
   }
 
   close(): void {
@@ -230,7 +242,21 @@ export class Rig {
       loopEvents,
       queue,
       bots,
+      threadRoutines: {
+        list: (id: string) => {
+          const at = this.wakes.get(id);
+
+          return at ? [{id: 'wake', enabled: true, nextRunAt: at}] : [];
+        },
+      },
       threads: {
+        busy: (id: string) => this.running.has(id) || this.asking.has(id),
+        status: (id: string) =>
+          this.asking.has(id)
+            ? 'waiting'
+            : this.running.has(id)
+              ? 'running'
+              : 'idle',
         lastTurnStatus: (id: string) => this.status.get(id),
         cachedEvents: events,
         events: async (id: string) => events(id),
@@ -259,23 +285,32 @@ export class Rig {
 
     await ctx.flows.start();
 
-    // A turn that was cut off has no end yet, and goes on.
+    // A turn that was cut off has no end yet, and goes on, unless it was the user who quit.
     for (const [id, events] of this.history)
       if (
         events.findLast(
           e => e.type === 'turn.started' || e.type === 'turn.finished',
         )?.type === 'turn.started'
-      )
-        this.running.add(id);
+      ) {
+        if (this.left.has(id)) this.threads.get(id).interrupted = true;
+        else this.running.add(id);
+      }
 
     for (const [id, items] of this.inbox)
       for (const item of items.filter(i => !i.held))
         // One that finds a turn running is read by that turn; either way the agent gets it.
         await this.begin(id, {...messageOf(item)!, id: item.messageId});
 
+    await ctx.flows.pickUpReviews();
+
     for (const id of queue.threadIds())
-      if ((this.status.get(id) ?? 'completed') === 'completed')
+      if (
+        !this.left.has(id) &&
+        (this.status.get(id) ?? 'completed') === 'completed'
+      )
         queue.resume(id);
+
+    this.left.clear();
   }
 
   private put(threadId: string, item: InboxItem): void {
@@ -320,6 +355,9 @@ export class Rig {
     this.take(threadId, id);
     const {text, intent} = message;
     this.running.add(threadId);
+    this.left.delete(threadId);
+    this.wakes.delete(threadId);
+    delete this.threads.get(threadId)?.interrupted;
     this.turns.push({threadId, text, ...(intent && {intent})});
     this.log(threadId, {type: 'turn.started', text, ...(intent && {intent})});
   }
@@ -346,6 +384,7 @@ export class Rig {
     assert.ok(this.running.has(threadId), `${threadId} isn't running`);
     this.log(threadId, {type: 'turn.finished', status, usage: {}});
     this.status.set(threadId, status);
+    this.asking.delete(threadId);
     void boardService(this.ctx).onTurnFinished(threadId);
     const flows = this.ctx.flows.onTurnFinished(threadId);
     // The session stops right after it reported the end; what waits in the queue goes out after that.
@@ -354,6 +393,29 @@ export class Rig {
     const next = this.ctx.queue.list(threadId).find(m => !m.botQueue);
     if (next && status === 'completed') this.ctx.queue.resume(threadId);
     await settle();
+  }
+
+  /** A stage bot gives its answer, and its turn ends. */
+  async review(
+    bot: {threadId: string},
+    threadId: string,
+    verdict: 'pass' | 'changes' | 'unable' = 'pass',
+    feedback?: string,
+  ): Promise<void> {
+    const res = await this.tool(bot.threadId, {
+      action: 'review',
+      thread_id: threadId,
+      verdict,
+      ...(feedback && {feedback}),
+    });
+
+    assert.ok(res.ok, res.output);
+    await this.finish(bot.threadId);
+  }
+
+  /** What the board says a card is doing. */
+  now(threadId: string) {
+    return this.ctx.flows.standing(threadId);
   }
 
   say(threadId: string, text: string): void {

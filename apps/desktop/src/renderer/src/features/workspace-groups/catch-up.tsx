@@ -30,6 +30,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import {Textarea} from '@/components/ui/textarea';
+import {wantsAttention} from '@/features/board/card-status';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {relativeTime, useRelativeTimeTick} from '@/lib/relative-time';
@@ -129,11 +130,7 @@ function useUpdates(
       if (activity?.question)
         asks.push({thread: t, question: activity.question});
       else attention.push(t);
-    } else if (
-      t.failed ||
-      t.interrupted ||
-      ['waiting', 'sent-back'].includes(t.board?.status ?? '')
-    )
+    } else if (t.failed || t.interrupted || (t.board && wantsAttention(t)))
       attention.push(t);
     else if (t.status === 'idle')
       updates.push({

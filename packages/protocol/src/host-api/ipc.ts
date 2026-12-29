@@ -99,6 +99,7 @@ import {
   MoveFlowItemInput,
   PauseFlowItemInput,
   RetryFlowItemInput,
+  SkipFlowReviewInput,
 } from './flows.ts';
 import {
   type ImportResult,
@@ -1753,8 +1754,10 @@ export const invokes = {
   moveFlowItem: returns<FlowDecisionResult>()(z.tuple([MoveFlowItemInput])),
   /** Holds back anything new for a tracked card, or lets it go on. */
   pauseFlowItem: returns()(z.tuple([PauseFlowItemInput])),
-  /** Sends again what didn't reach a tracked card's thread or reviewers. */
+  /** Gets a tracked card going again: sends what didn't arrive, asks its reviewers again, or tells its agent to go on. */
   retryFlowItem: returns()(z.tuple([RetryFlowItemInput])),
+  /** Goes on without the reviewers of a tracked card that have no answer. */
+  skipFlowReview: returns()(z.tuple([SkipFlowReviewInput])),
   listScratchpadPads: returns<ScratchpadPad[]>()(none),
   getScratchpadPad: returns<ScratchpadPad | null>()(z.tuple([ScratchpadPadId])),
   upsertScratchpadPad: returns<ScratchpadPad>()(

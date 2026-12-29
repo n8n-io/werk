@@ -464,7 +464,9 @@ export async function createHost({
       .then(pickUp)
       .then(() => continueAfterOlderApp(context))
       .then(() => context.sendRestored())
-      .catch(err => console.error("Couldn't send queued messages:", err));
+      .catch(err => console.error("Couldn't send queued messages:", err))
+      .then(() => context.flows.pickUpReviews())
+      .catch(err => console.error("Couldn't go on with reviews:", err));
 
     pickupTimer = setInterval(() => void pickUp(), PICKUP_EVERY_MS);
     pickupTimer.unref?.();

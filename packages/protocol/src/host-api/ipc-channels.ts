@@ -107,6 +107,7 @@ export const invokeChannels = {
   moveFlowItem: 'flow:move',
   pauseFlowItem: 'flow:pause',
   retryFlowItem: 'flow:retry',
+  skipFlowReview: 'flow:skip-review',
   listScratchpadPads: 'scratchpad:list-pads',
   getScratchpadPad: 'scratchpad:get-pad',
   upsertScratchpadPad: 'scratchpad:upsert-pad',

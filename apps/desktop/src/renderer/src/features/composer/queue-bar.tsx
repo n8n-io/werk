@@ -381,9 +381,11 @@ function QueueRow({
                 ? `Sent back to ${boardStage.stageName}`
                 : boardStage.fromStageName
                   ? `${boardStage.fromStageName} → ${boardStage.stageName}`
-                  : boardStage.userPrompt
-                    ? boardStage.stageName
-                    : `Moved to ${boardStage.stageName}`}
+                  : boardStage.goOn
+                    ? `Go on with ${boardStage.stageName}`
+                    : boardStage.userPrompt
+                      ? boardStage.stageName
+                      : `Moved to ${boardStage.stageName}`}
             </span>
             {text ? ' · ' : ''}
           </span>

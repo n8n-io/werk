@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 
-import type {CoreEvent, MessageIntent} from '@n8n-werk/protocol';
+import type {CoreEvent, MessageIntent, TurnStatus} from '@n8n-werk/protocol';
 import {
   type MoveBoardCardResult,
   workspaceBoardStages,
@@ -13,17 +13,25 @@ import type {
   FlowDecision,
   FlowDecisionResult,
   FlowItem,
+  FlowReview,
+  FlowReviewer,
+  FlowStanding,
+  FlowVerdict,
   MoveFlowItemInput,
   PauseFlowItemInput,
   RetryFlowItemInput,
+  SkipFlowReviewInput,
 } from '@n8n-werk/protocol/host-api/flows';
+import {runDigest} from '@n8n-werk/protocol/host-api/run-digest';
 
 import type {AppContext} from '../app-context';
 import {
   buildBoardStateSnapshot,
   checkInMessage,
+  goOnMessage,
   queueStagePrompt,
   resolveStage,
+  reviewAsk,
   stageBotsFor,
   stageTurnMessage,
 } from '../board/stages';
@@ -40,16 +48,41 @@ import {
   flowStage,
   isOpen,
   moveByHand,
+  nudge,
   refreshReview,
   reportOutcome,
   requestReview,
+  type ReviewAnswer,
+  reviewProblem,
+  skipReviewers,
   startItem,
+  turnEnded,
 } from './engine';
 import {type FlowRecord, FlowStore} from './store';
 
 const GONE = "That card isn't on the board anymore.";
 
 const clock: EngineClock = {id: randomUUID, now: () => Date.now()};
+
+/** Why a stage bot that didn't finish its turn has no answer. */
+const CUT_SHORT: Record<Exclude<TurnStatus, 'completed'>, string> = {
+  failed: 'it ran into an error.',
+  cancelled: 'it was stopped.',
+  'step-limit': 'it ran out of steps.',
+  interrupted: 'it was cut off.',
+  'context-full': 'its conversation is full.',
+};
+
+/** Why a card stands still when its agent does. */
+const CARD_STOPPED: Record<TurnStatus, string> = {
+  completed:
+    'Its agent stopped without finishing this step. It may be waiting for your reply.',
+  failed: 'Its agent ran into an error.',
+  cancelled: 'Its agent was stopped.',
+  'step-limit': 'Its agent ran out of steps.',
+  interrupted: 'Its agent was cut off when n8n Werk closed.',
+  'context-full': "Its agent's conversation is full.",
+};
 
 const boardFlow = (intent: MessageIntent | undefined) =>
   intent?.kind === 'board' ? intent.flow : undefined;
@@ -395,12 +428,60 @@ export class Flows {
   /** Tries again whatever didn't get through: a message that never reached the thread, a reviewer that failed. */
   async retry({itemId}: RetryFlowItemInput): Promise<void> {
     this.requireEnabled();
+    const {queue, threads} = this.ctx;
+    const sent = ({actions}: FlowItem) =>
+      actions.reduce((n, a) => n + a.tries, 0);
+
+    const before = this.need(itemId).item;
+    const {threadId} = before;
     // Before asking anyone again, so a question on its way isn't taken for one that got lost.
-    await this.recover(itemId);
+    await this.recover(itemId, true);
     await this.refresh(itemId, true);
     await this.reviewIfDone(itemId);
-    // A message that couldn't start a turn went back to waiting, for someone to try again.
-    this.ctx.queue.resume(this.need(itemId).item.threadId);
+    const {item} = this.need(itemId);
+    this.wakeReviewers(item);
+
+    // A message that couldn't start a turn, or waits behind one that was stopped, for someone to try again.
+    if (queue.list(threadId).some(m => !m.botQueue))
+      return queue.resume(threadId);
+
+    // Nothing is on its way to an agent that stopped halfway: tell it to go on.
+    if (
+      item.status === 'working' &&
+      item.attempt.review?.phase !== 'waiting' &&
+      sent(item) === sent(before) &&
+      !threads.busy(threadId) &&
+      !this.ctx.isStartingTurn(threadId)
+    )
+      await this.change(itemId, ({item: now}) =>
+        now.attempt.id === item.attempt.id && now.status === 'working'
+          ? nudge(now, clock)
+          : {item: now},
+      );
+  }
+
+  /** Goes on without the reviewers that have no answer and aren't working on one. */
+  async skipReview({
+    itemId,
+    expectedRevision,
+  }: SkipFlowReviewInput): Promise<void> {
+    this.requireEnabled();
+    await this.change(itemId, ({item}) =>
+      skipReviewers(
+        item,
+        expectedRevision,
+        new Set(
+          (item.attempt.review?.reviewers ?? [])
+            .filter(
+              r =>
+                r.status === 'pending' &&
+                this.reviewerStanding(item, r).state !== 'stopped',
+            )
+            .map(r => r.botId),
+        ),
+        clock,
+      ),
+    );
   }
 
   private async refresh(itemId: string, askFailed: boolean): Promise<void> {
@@ -486,15 +567,30 @@ export class Flows {
   /** A turn ended, by itself or stopped by the user, in a card's thread or a stage bot's. */
   async onTurnFinished(threadId: string): Promise<void> {
     if (!this.ctx.settings.featureFlag('board')) return;
-    const ok = this.ctx.threads.lastTurnStatus(threadId) === 'completed';
+    const status = this.ctx.threads.lastTurnStatus(threadId) ?? 'interrupted';
     const bot = this.ctx.bots.ofThread(threadId);
-    if (bot) return this.reviewed(bot, threadId, ok);
-    const item = this.itemOf(threadId);
-    if (!ok || !item) return;
+    const item = bot ? undefined : this.itemOf(threadId);
+    if (bot) await this.reviewed(bot, threadId, status);
+    if (!item) return;
     // The session says a turn ended just before it stops running.
     await new Promise(resolve => setImmediate(resolve));
+    await this.noteTurn(item.id, status);
+    if (status === 'completed') await this.reviewIfDone(item.id);
+  }
 
-    await this.reviewIfDone(item.id);
+  /** Keeps how the agent's turn ended, so the card can say why nothing is happening, after a restart too. */
+  private async noteTurn(itemId: string, status: TurnStatus): Promise<void> {
+    await this.change(itemId, async ({item}) => {
+      if (!isOpen(item)) return {item};
+      const events = await this.ctx.threads.events(item.threadId);
+      if (attemptInHand(events, item.id) !== item.attempt.id) return {item};
+      const error = status === 'failed' ? runDigest(events).error : undefined;
+
+      return turnEnded(item, {status, ...(error && {error})}, clock);
+    });
+
+    // Its card looks the same, but what it says it's doing doesn't.
+    this.ctx.broadcastWorkspace();
   }
 
   /** Asks the stage's bots for their review, if the agent finished a turn on the attempt and nobody was asked yet. */
@@ -526,67 +622,349 @@ export class Flows {
     });
   }
 
+  /** A stage bot's turn ended. One it didn't finish, or finished without an answer, is never taken for a pass. */
   private async reviewed(
     bot: {id: string; name: string},
     botThreadId: string,
-    ok: boolean,
+    status: TurnStatus,
   ): Promise<void> {
     const attempts = attemptsReviewed(
       await this.ctx.threads.events(botThreadId),
     );
 
     for (const attemptId of attempts) {
-      const found = this.store
-        .all()
-        .find(
-          r =>
-            r.item.attempt.id === attemptId ||
-            r.attempts.some(a => a.id === attemptId),
+      const found = this.recordOf(attemptId);
+      if (found)
+        await this.answered(found.item.id, attemptId, bot, {
+          ...(status !== 'completed' && {problem: CUT_SHORT[status]}),
+        });
+    }
+
+    if (status === 'completed') return;
+    // Other cards wait for this bot too, and one review that was stopped says nothing about theirs.
+    await new Promise(resolve => setImmediate(resolve));
+    this.wake(botThreadId);
+  }
+
+  /** A stage bot says what it found, while its turn runs. Returns what it's told back. */
+  async review(input: {
+    botThreadId: string;
+    /** The card's thread, when the bot was asked about more than one. */
+    threadId?: string;
+    verdict: FlowVerdict;
+    feedback?: string;
+  }): Promise<string> {
+    const bot = this.ctx.bots.ofThread(input.botThreadId);
+    if (!bot)
+      throw new Error('Only a bot that reviews this stage can do that.');
+    const asked = attemptsReviewed(
+      await this.ctx.threads.events(input.botThreadId),
+    );
+
+    const found = asked.flatMap(id => {
+      const record = this.recordOf(id);
+
+      return record &&
+        (!input.threadId || record.item.threadId === input.threadId)
+        ? [{id, item: record.item}]
+        : [];
+    });
+
+    const cards = new Map(found.map(f => [f.item.id, f.item]));
+    const [item] = cards.values();
+    if (!item)
+      throw new Error(
+        input.threadId
+          ? "You weren't asked to review that card in this turn."
+          : 'No card is waiting for your review in this turn.',
+      );
+
+    if (cards.size > 1)
+      throw new Error(
+        `You were asked about more than one card. Answer for each, with its thread_id: ${[...cards.values()].map(i => `${i.threadId} (${i.title})`).join(', ')}.`,
+      );
+
+    const feedback = input.feedback?.trim();
+    if (input.verdict !== 'pass' && !feedback)
+      throw new Error(
+        input.verdict === 'changes'
+          ? 'Say in feedback what has to change: it is all the agent gets to see.'
+          : "Say in feedback why you couldn't review it.",
+      );
+
+    // Asked about more than one attempt at once, what it says is for the one under way.
+    const attemptId =
+      found.find(f => f.id === f.item.attempt.id)?.id ?? found[0]!.id;
+
+    await this.answered(item.id, attemptId, bot, {
+      answer: {verdict: input.verdict, ...(feedback && {feedback})},
+    });
+
+    if (attemptId !== item.attempt.id || !isOpen(item))
+      return 'Noted, but the card has moved on since, so this changes nothing.';
+
+    return input.verdict === 'unable'
+      ? 'Noted. The card waits until the user decides what to do about it.'
+      : 'Noted. The agent gets this once every reviewer has answered.';
+  }
+
+  private recordOf(attemptId: string): FlowRecord | undefined {
+    return this.store
+      .all()
+      .find(
+        r =>
+          r.item.attempt.id === attemptId ||
+          r.attempts.some(a => a.id === attemptId),
+      );
+  }
+
+  /** Saves a stage bot's answer on an attempt, with what it told the card's thread, or that it has none. */
+  private async answered(
+    itemId: string,
+    attemptId: string,
+    bot: {id: string; name: string},
+    {answer, problem}: {answer?: ReviewAnswer; problem?: string},
+  ): Promise<void> {
+    const {threadId} = this.need(itemId).item;
+    const messages = problem
+      ? []
+      : this.feedbackOn(threadId, attemptId, bot.id);
+
+    const said = [...messages.map(m => m.text.trim()), answer?.feedback]
+      .filter(Boolean)
+      .join('\n\n');
+
+    // Messaging the card says there's something to fix, also from a bot that gives no verdict of its own.
+    const full: ReviewAnswer | undefined =
+      messages.length > 0
+        ? {
+            verdict: answer?.verdict === 'unable' ? 'unable' : 'changes',
+            feedback: said,
+          }
+        : answer;
+
+    await this.change(itemId, ({item, attempts: past}) => {
+      if (item.attempt.id === attemptId && isOpen(item))
+        return checkInReviewer(
+          item,
+          {
+            botId: bot.id,
+            ...(full && {answer: full}),
+            ...(problem && {problem}),
+          },
+          new Set(this.reviewers(item).map(b => b.id)),
+          clock,
         );
 
-      if (!found) continue;
-      const {threadId} = found.item;
-      const messages = this.feedbackOn(threadId, attemptId, bot.id);
-      const said = messages.map(m => m.text.trim()).join('\n\n');
+      // The work moved on while it was looking: worth keeping, but it says nothing about the attempt under way.
+      const old =
+        past.find(a => a.id === attemptId) ??
+        (item.attempt.id === attemptId ? item.attempt : undefined);
 
-      await this.change(found.item.id, ({item, attempts: past}) => {
-        if (item.attempt.id === attemptId && isOpen(item)) {
-          return checkInReviewer(
-            item,
-            {botId: bot.id, ok, ...(said && {feedback: said})},
-            new Set(this.reviewers(item).map(b => b.id)),
-            clock,
-          );
-        }
+      if (!full || !old) return {item};
 
-        // The work moved on while it was looking: worth keeping, but it says nothing about the attempt under way.
-        const old =
-          past.find(a => a.id === attemptId) ??
-          (item.attempt.id === attemptId ? item.attempt : undefined);
+      return {
+        item,
+        ended: {
+          ...old,
+          lateReviews: [
+            ...(old.lateReviews ?? []),
+            {
+              botId: bot.id,
+              name: bot.name,
+              at: clock.now(),
+              verdict: full.verdict,
+              ...(full.feedback && {feedback: full.feedback}),
+            },
+          ],
+        },
+      };
+    });
 
-        if (!ok || !old) return {item};
+    // Saved with the attempt it's about, so it no longer waits in the thread's queue, where a later attempt would
+    // take it for its own.
+    for (const m of messages) this.ctx.queue.remove(threadId, m.id);
+  }
 
-        return {
-          item,
-          ended: {
-            ...old,
-            lateReviews: [
-              ...(old.lateReviews ?? []),
-              {
-                botId: bot.id,
-                name: bot.name,
-                at: clock.now(),
-                ...(said && {feedback: said}),
-              },
-            ],
-          },
-        };
-      });
+  /** Sends the next card's question to a stage bot that has nothing to do, after a turn that left its queue waiting. */
+  private wake(botThreadId: string): void {
+    const {queue, threads} = this.ctx;
+    const next = queue.list(botThreadId).find(m => !m.steering)?.intent;
 
-      // Saved with the attempt it's about, so it no longer waits in the thread's queue, where a later attempt would
-      // take it for its own.
-      if (ok) for (const m of messages) this.ctx.queue.remove(threadId, m.id);
+    if (
+      next?.kind === 'trigger' &&
+      next.attemptIds?.length &&
+      threads.lastTurnStatus(botThreadId) !== 'context-full'
+    )
+      queue.resume(botThreadId);
+  }
+
+  private wakeReviewers(item: FlowItem): void {
+    for (const r of item.attempt.review?.reviewers ?? []) {
+      const bot = this.ctx.bots.all().find(b => b.id === r.botId);
+      if (bot && r.status === 'pending') this.wake(bot.threadId);
     }
+  }
+
+  /**
+   * Once cut-off turns have gone on: asks again for the reviews nobody is working on, such as one the user cut off by
+   * quitting. A bot's conversation has nobody in it to say "Continue", and every card behind it would wait.
+   */
+  async pickUpReviews(): Promise<void> {
+    for (const {item} of this.store.all()) {
+      if (
+        item.hostId !== this.hostId ||
+        !isOpen(item) ||
+        item.attempt.review?.phase !== 'waiting'
+      )
+        continue;
+
+      try {
+        await this.recover(item.id, true);
+        this.wakeReviewers(this.need(item.id).item);
+      } catch (err) {
+        console.error(
+          `[flows] could not go on reviewing "${item.title}":`,
+          err,
+        );
+      }
+    }
+  }
+
+  /** What a card is doing now, from what its agent, its reviewers and their queues are really doing. */
+  standing(threadId: string): FlowStanding | undefined {
+    const item = this.itemOf(threadId);
+    if (!item || !isOpen(item) || item.hostId !== this.hostId) return undefined;
+    const {threads, queue, store} = this.ctx;
+    const agent = threads.status(threadId);
+    if (item.status === 'waiting') return {state: 'needs-you'};
+    if (agent === 'waiting')
+      return {state: 'needs-you', text: 'Its agent has a question for you.'};
+    if (agent === 'running' || this.ctx.isStartingTurn(threadId))
+      return {state: 'working'};
+    if (this.paused(item)) return {state: 'paused'};
+    const review = item.attempt.review;
+    if (review?.phase === 'waiting') return this.reviewStanding(item, review);
+    if (item.problem) return {state: 'stopped', text: item.problem};
+    const {lastTurn} = item.attempt;
+    const ended = threads.lastTurnStatus(threadId) ?? lastTurn?.status;
+
+    if (queue.list(threadId).some(m => !m.botQueue))
+      return ended === undefined || ended === 'completed'
+        ? {state: 'waiting', text: 'Its next instructions are on their way.'}
+        : {
+            state: 'stopped',
+            text: 'Its agent was stopped, so its next instructions are waiting.',
+          };
+
+    const wakes = this.ctx.threadRoutines
+      .list(threadId)
+      .find(r => r.enabled && r.nextRunAt)?.nextRunAt;
+
+    if (wakes)
+      return {
+        state: 'waiting',
+        text: 'Its agent checks back later.',
+        at: wakes,
+      };
+    const following = this.ctx.follows?.following(threadId);
+    if (following)
+      return {state: 'waiting', text: `Waiting for news from ${following}.`};
+    if (store.thread(threadId)?.interrupted)
+      return {state: 'stopped', text: CARD_STOPPED.interrupted};
+    // Handed to the thread, which is about to start.
+    if (!lastTurn) return {state: 'working'};
+    if (lastTurn.status === 'failed' && lastTurn.error)
+      return {
+        state: 'stopped',
+        text: `Its agent ran into an error: ${lastTurn.error}`,
+      };
+
+    return {state: 'stopped', text: CARD_STOPPED[lastTurn.status]};
+  }
+
+  /** What a review is held up by: whoever needs the user first, then whoever is at it, then whoever isn't. */
+  private reviewStanding(item: FlowItem, review: FlowReview): FlowStanding {
+    const each = review.reviewers.flatMap(r =>
+      r.status === 'pending' || r.status === 'failed'
+        ? [this.reviewerStanding(item, r)]
+        : [],
+    );
+
+    for (const state of ['needs-you', 'reviewing', 'waiting'] as const) {
+      const found = each.find(s => s.state === state);
+      if (found) return found;
+    }
+
+    return {
+      state: 'stopped',
+      text: each.map(s => s.text).join(' '),
+      canSkipReview: true,
+      ...(each.length === 1 && each[0]!.threadId
+        ? {threadId: each[0]!.threadId}
+        : {}),
+    };
+  }
+
+  private reviewerStanding(item: FlowItem, r: FlowReviewer): FlowStanding {
+    const {bots, threads, queue} = this.ctx;
+    const bot = bots.all().find(b => b.id === r.botId);
+    if (!bot)
+      return {
+        state: 'stopped',
+        text: `${r.name} is gone, so it can't review this.`,
+      };
+
+    const {threadId} = bot;
+    if (r.status === 'failed')
+      return {state: 'stopped', text: reviewProblem([r]), threadId};
+    const attemptId = item.attempt.id;
+    const status = threads.status(threadId);
+    const mine = attemptsReviewed(threads.cachedEvents(threadId)).includes(
+      attemptId,
+    );
+
+    if (status === 'waiting')
+      return {
+        state: 'needs-you',
+        text: mine
+          ? `${r.name} has a question about this.`
+          : `${r.name} has a question about another task, and this one is next in line.`,
+        threadId,
+      };
+
+    if (status === 'running' || this.ctx.isStartingTurn(threadId))
+      return mine
+        ? {state: 'reviewing', text: `${r.name} is reviewing this.`, threadId}
+        : {
+            state: 'waiting',
+            text: `${r.name} is busy with something else first.`,
+            threadId,
+          };
+
+    if (
+      bot.triggers?.some(t =>
+        t.gathered?.events.some(e => e.fields.attempt === attemptId),
+      )
+    )
+      return {
+        state: 'waiting',
+        text: `${r.name} collects tasks, and looks at them together.`,
+        threadId,
+      };
+
+    // Its question goes out by itself after a turn that ended well.
+    if (
+      threads.lastTurnStatus(threadId) === 'completed' &&
+      queue.list(threadId).length > 0
+    )
+      return {state: 'waiting', text: `${r.name} is next.`, threadId};
+
+    return {
+      state: 'stopped',
+      text: `${r.name} stopped before it reviewed this.`,
+      threadId,
+    };
   }
 
   /** Which attempt at a card a bot is reviewing in its turn, to go with what it tells the card's thread. */
@@ -676,9 +1054,10 @@ export class Flows {
 
   /**
    * Works out what still has to be sent. An action handed over before a stop may wait in the thread's queue or its
-   * inbox, or be in its history. Only what is in none of them is sent again.
+   * inbox, or be in its history. Only what is in none of them is sent again. `settled`: turns that go on by themselves
+   * after a start have, so a reviewer that isn't working isn't going to.
    */
-  private async recover(itemId: string): Promise<void> {
+  private async recover(itemId: string, settled = false): Promise<void> {
     await this.store.exclusive(itemId, async () => {
       const {item} = this.need(itemId);
       this.mustOwn(item);
@@ -687,7 +1066,9 @@ export class Flows {
 
       try {
         actions = (
-          await Promise.all(item.actions.map(a => this.arrived(item, a)))
+          await Promise.all(
+            item.actions.map(a => this.arrived(item, a, settled)),
+          )
         ).flat();
       } catch (err) {
         console.error('[flows] could not read what arrived:', err);
@@ -733,6 +1114,7 @@ export class Flows {
   private async arrived(
     item: FlowItem,
     action: FlowAction,
+    settled: boolean,
   ): Promise<FlowAction | FlowAction[]> {
     if (action.state === 'pending') return action;
     const {threads, queue} = this.ctx;
@@ -762,7 +1144,7 @@ export class Flows {
       // One that was asked again is waited for on its last request only.
       const last = item.actions.findLast(a => a.botIds?.includes(r.botId));
       if (r.status !== 'pending' || last?.id !== action.id) continue;
-      if (!(await this.asked(r.botId, action))) waiting.push(r.botId);
+      if (!(await this.asked(r.botId, action, settled))) waiting.push(r.botId);
     }
 
     return askAgain(action, waiting);
@@ -782,7 +1164,11 @@ export class Flows {
   }
 
   /** Whether a reviewer still has the question: waiting in its queue, gathered by its trigger, or in a turn cut short. */
-  private async asked(botId: string, {attemptId}: FlowAction) {
+  private async asked(
+    botId: string,
+    {attemptId}: FlowAction,
+    settled: boolean,
+  ): Promise<boolean> {
     const {bots, threads, queue} = this.ctx;
     const bot = bots.all().find(b => b.id === botId);
     // A bot that's gone can't be asked; the review says it's still missing until a person moves on.
@@ -804,6 +1190,9 @@ export class Flows {
 
     const events = await threads.events(bot.threadId);
     if (!attemptsReviewed(events).includes(attemptId)) return false;
+    // At work, or stopped at a question of its own.
+    if (threads.busy(bot.threadId)) return true;
+    if (settled) return false;
     const last = events.findLast(
       e => e.type === 'turn.started' || e.type === 'turn.finished',
     );
@@ -811,10 +1200,16 @@ export class Flows {
     // Only a turn that was cut off carries on by itself: it has no end yet. One that ended without its answer being
     // saved has to be made again: what it said to the thread may be lost.
     return (
-      threads.running(bot.threadId) ||
       last?.type !== 'turn.finished' ||
       last.status === 'interrupted' ||
       last.status === 'context-full'
+    );
+  }
+
+  private paused(item: FlowItem): boolean {
+    return (
+      Boolean(item.paused) ||
+      Boolean(this.ctx.store.workspace(item.workspaceId)?.board?.flow?.paused)
     );
   }
 
@@ -824,8 +1219,7 @@ export class Flows {
 
     return (
       !isOpen(item) ||
-      Boolean(item.paused) ||
-      Boolean(store.workspace(item.workspaceId)?.board?.flow?.paused) ||
+      this.paused(item) ||
       item.hostId !== this.hostId ||
       !thread ||
       Boolean(thread.archivedAt) ||
@@ -863,6 +1257,7 @@ export class Flows {
       ctx.loopEvents.boardStageFinished(threadId, {
         attemptId: attempt.id,
         botIds: action.botIds ?? [],
+        ask: reviewAsk(threadId, Boolean(action.again)),
       });
 
       return;
@@ -870,13 +1265,15 @@ export class Flows {
 
     const stage = flowStage(item);
     const checkIn = action.kind === 'check-in';
+    const goOn = action.kind === 'nudge';
+    const starts = !checkIn && !goOn;
     const from = attempt.fromStageId
       ? flowStage(item, attempt.fromStageId).name
       : undefined;
 
     const sentBack = attempt.cause === 'sent-back';
     const userPrompt =
-      !checkIn && (attempt.cause === 'created' || !(await this.knowsTask(item)))
+      starts && (attempt.cause === 'created' || !(await this.knowsTask(item)))
         ? item.objective
         : undefined;
 
@@ -889,32 +1286,48 @@ export class Flows {
     );
 
     const next = stage.transitions.find(t => t.outcome === 'continue');
+    const reviewers = attempt.review?.reviewers ?? [];
+    const hasStageBots = this.reviewers(item).length > 0;
+    const after = {
+      ...(next?.to && {next: flowStage(item, next.to)}),
+      gated: next?.decidedBy === 'person' || this.gatedNow(item),
+      boardState,
+    };
+
     const text = checkIn
       ? checkInMessage(stage, {
-          ...(next?.to && {next: flowStage(item, next.to)}),
-          gated: next?.decidedBy === 'person' || this.gatedNow(item),
-          boardState,
-          feedback: (attempt.review?.reviewers ?? []).flatMap(r =>
-            r.feedback ? [{from: r.name, text: r.feedback}] : [],
+          ...after,
+          feedback: reviewers.flatMap(r =>
+            r.status === 'checked' && r.feedback
+              ? [{from: r.name, text: r.feedback}]
+              : [],
+          ),
+          unanswered: reviewers.flatMap(r =>
+            r.status === 'checked' ? [] : [r.name],
           ),
         })
-      : stageTurnMessage(stage, {
-          userPrompt,
-          ...(sentBack && {sentBackFrom: from}),
-          moreEvidence: attempt.cause === 'more-evidence',
-          reason: attempt.reason,
-          hasStageBots: this.reviewers(item).length > 0,
-          boardState,
-        });
+      : goOn
+        ? goOnMessage(stage, {
+            ...after,
+            toReview: hasStageBots && !attempt.review,
+          })
+        : stageTurnMessage(stage, {
+            userPrompt,
+            ...(sentBack && {sentBackFrom: from}),
+            moreEvidence: attempt.cause === 'more-evidence',
+            reason: attempt.reason,
+            hasStageBots,
+            boardState,
+          });
 
     queueStagePrompt(ctx, threadId, text, {
       kind: 'board',
       stageId: stage.id,
       stageName: stage.name,
       ...(checkIn && {checkIn: true}),
-      ...(!checkIn && from && {fromStageName: from}),
-      ...(!checkIn && sentBack && {sentBack: true}),
-      ...(!checkIn && sentBack && attempt.reason && {reason: attempt.reason}),
+      ...(starts && from && {fromStageName: from}),
+      ...(starts && sentBack && {sentBack: true}),
+      ...(starts && sentBack && attempt.reason && {reason: attempt.reason}),
       ...(userPrompt !== undefined && {userPrompt}),
       boardState,
       flow: {itemId: item.id, attemptId: attempt.id, actionId: action.id},
