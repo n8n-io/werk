@@ -151,7 +151,7 @@ if (
   app.exit(0);
 }
 
-// The dev build keeps its own user-wide folder (`~/.n8n-werk-dev`: mcp.json, the sign-in file, themes), so adding or
+// The dev build keeps its own user-wide folder (`~/.n8n-werk-dev`: mcp.json, auth, themes), so adding or
 // changing MCP servers in dev never touches the stable app's `~/.n8n-werk/mcp.json`. It starts with no servers; the
 // first launch copies only the themes. An explicit N8N_WERK_HOME / N8N_LOOP_HOME (tests, werkctl) wins.
 if (
