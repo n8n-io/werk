@@ -42,6 +42,8 @@ const ALLOWED: Record<string, string> = {
     'git and local folders: clones skill repositories and scans local skill folders on disk',
   'mods/mod-manager.ts':
     "the user's and workspace's mod folders on disk: scans, loads, and removes local mods",
+  'mods/mod-types-file.ts':
+    'writes the types for mod authors beside the mods in those folders',
   'mods/mod-bundle.ts':
     "the user's mod folders on disk: packs and inspects .werkmod archives",
   'mods/mod-icon.ts':

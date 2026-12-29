@@ -1,0 +1,233 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {randomBytes} from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {dirname, join} from 'node:path';
+import {type TestContext, test} from 'node:test';
+
+import {strFromU8, unzipSync} from 'fflate';
+import ts from 'typescript';
+
+import {generateModTypes, MOD_TYPES_FILE} from '../scripts/mod-types.ts';
+import type {HostModContext as PublishedContext} from '../skills/mod-author/werk.d.ts';
+import {fileStorage} from '../src/data/file-storage.ts';
+import {KeyCipher} from '../src/key-cipher.ts';
+import {packModBundle} from '../src/mods/mod-bundle.ts';
+import {ModManager} from '../src/mods/mod-manager.ts';
+import {ModStore} from '../src/mods/mod-store.ts';
+import type {HostModContext} from '../src/mods/types.ts';
+
+/** Checked by `tsc`: what Werk hands a mod is what the published types promise. */
+export const asPublished = (ctx: HostModContext): PublishedContext => ctx;
+
+const SKILL = readFileSync(join(dirname(MOD_TYPES_FILE), 'SKILL.md'), 'utf8');
+const EXAMPLE = SKILL.replaceAll('\r\n', '\n').match(
+  /```ts\n(import type [\s\S]*?)```/,
+)![1]!;
+
+async function harness(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), 'werk-mod-types-'));
+  const userDir = join(root, 'data', 'mods');
+  const workspace = join(root, 'repo');
+  const typesFile = join(root, 'app', 'werk.d.ts');
+  mkdirSync(userDir, {recursive: true});
+  mkdirSync(workspace);
+  mkdirSync(dirname(typesFile));
+  writeFileSync(typesFile, readFileSync(MOD_TYPES_FILE));
+
+  const storage = fileStorage(join(root, 'data'));
+  const cipher = new KeyCipher(randomBytes(32));
+  const store = await ModStore.open(storage.documents, cipher);
+
+  const manager = new ModManager(store, {
+    userDir,
+    typesFile,
+    workspaceRoots: () => [
+      {workspaceId: 'w1', workspaceName: 'Repo', dir: workspace},
+    ],
+    changed: () => {},
+    allBots: () => [],
+    getBot: () => undefined,
+    botOfThread: () => undefined,
+    deliver: () => null,
+    events: () => [],
+    running: () => false,
+    threadOwner: () => undefined,
+    respondApproval: async () => {},
+    saveAttachment: async () => {
+      throw new Error('unused');
+    },
+    workspaceDirs: () => [],
+    draftThread: () => {},
+  });
+
+  t.after(async () => {
+    await manager.stop();
+    rmSync(root, {recursive: true, force: true});
+  });
+
+  return {
+    root,
+    userDir,
+    workspace,
+    workspaceMods: join(workspace, '.n8n-werk', 'mods'),
+    typesFile,
+    manager,
+    status: (id: string) => manager.view().mods.find(m => m.id === id)?.status,
+  };
+}
+
+function writeMod(modsDir: string, id: string, host: string): string {
+  const dir = join(modsDir, id);
+  mkdirSync(dir, {recursive: true});
+  writeFileSync(join(dir, 'host.ts'), host);
+  writeFileSync(
+    join(dir, 'mod.json'),
+    JSON.stringify({
+      id,
+      name: id,
+      description: 'A typed mod.',
+      host: 'host.ts',
+      permissions: ['ui.slots'],
+    }),
+  );
+
+  return join(dir, 'host.ts');
+}
+
+/** The mistakes an editor marks in a loose `host.ts`, as `line: message`. */
+function mistakes(file: string): string[] {
+  const program = ts.createProgram([file], {
+    noEmit: true,
+    strict: true,
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    types: [],
+  });
+
+  return ts.getPreEmitDiagnostics(program).map(d => {
+    const line = d.file?.getLineAndCharacterOfPosition(d.start!).line ?? -1;
+
+    return `${line + 1}: ${ts.flattenDiagnosticMessageText(d.messageText, '\n')}`;
+  });
+}
+
+test('the types mod authors get match the real ones', async () => {
+  assert.equal(
+    readFileSync(MOD_TYPES_FILE, 'utf8').replaceAll('\r\n', '\n'),
+    await generateModTypes(),
+    'Out of date: run `pnpm --filter @n8n-werk/host mod-types` and commit the result.',
+  );
+});
+
+test("the skill's example type-checks and runs, and a mistake in it is marked where it is", async t => {
+  const h = await harness(t);
+  const good = writeMod(h.userDir, 'good', EXAMPLE);
+  const wrong = EXAMPLE.replace("tone: 'good', //", "tone: 'great', //");
+  assert.notEqual(wrong, EXAMPLE);
+  const bad = writeMod(h.userDir, 'bad', wrong);
+  await h.manager.start();
+
+  assert.deepEqual(mistakes(good), []);
+  assert.equal(h.status('good'), 'active');
+
+  const line = wrong.split('\n').findIndex(l => l.includes("'great'")) + 1;
+  assert.deepEqual(mistakes(bad), [
+    `${line}: Type '"great"' is not assignable to type 'ModUiTone | undefined'.`,
+  ]);
+});
+
+test('a mod runs without the types file', async t => {
+  const h = await harness(t);
+  rmSync(h.typesFile);
+  writeMod(h.userDir, 'good', EXAMPLE);
+  await h.manager.start();
+
+  assert.ok(!existsSync(join(h.userDir, '.types')));
+  assert.equal(h.status('good'), 'active');
+});
+
+test('the types are replaced after an update, and are neither a mod nor part of a shared one', async t => {
+  const h = await harness(t);
+  const types = join(h.userDir, '.types', 'werk.d.ts');
+  const host = writeMod(h.userDir, 'good', EXAMPLE);
+  await h.manager.start();
+  assert.equal(readFileSync(types, 'utf8'), readFileSync(h.typesFile, 'utf8'));
+
+  writeFileSync(h.typesFile, 'export type Newer = true;\n');
+  await h.manager.refresh();
+  assert.equal(readFileSync(types, 'utf8'), 'export type Newer = true;\n');
+
+  assert.deepEqual(
+    h.manager.view().mods.map(m => m.id),
+    ['good'],
+  );
+
+  const bundle = unzipSync(
+    packModBundle([
+      {id: 'good', folderPath: dirname(host), groupName: 'General'},
+    ]),
+  );
+
+  assert.deepEqual(Object.keys(bundle).sort(), [
+    'manifest.json',
+    'mods/good/host.ts',
+    'mods/good/mod.json',
+  ]);
+
+  assert.equal(strFromU8(bundle['mods/good/host.ts']!), EXAMPLE);
+});
+
+test('a workspace gets the types once it has a mod, out of sight of git, and keeps its approval', async t => {
+  const h = await harness(t);
+  const git = (...args: string[]) =>
+    execFileSync('git', args, {cwd: h.workspace, encoding: 'utf8'});
+
+  git('init', '-q');
+  mkdirSync(h.workspaceMods, {recursive: true});
+  await h.manager.start();
+  assert.deepEqual(readdirSync(h.workspaceMods), []);
+
+  const host = writeMod(h.workspaceMods, 'shared', EXAMPLE);
+  await h.manager.refresh();
+  assert.deepEqual(mistakes(host), []);
+  assert.equal(
+    git('status', '--porcelain', '-uall'),
+    '?? .n8n-werk/mods/shared/host.ts\n?? .n8n-werk/mods/shared/mod.json\n',
+  );
+
+  await h.manager.approve('shared');
+  await h.manager.setEnabled('shared', true);
+  writeFileSync(h.typesFile, 'export type Newer = true;\n');
+  await h.manager.refresh();
+  assert.equal(h.status('shared'), 'active');
+});
+
+test('a repository cannot point the types folder somewhere else', async t => {
+  const h = await harness(t);
+  const elsewhere = join(h.root, 'elsewhere');
+  mkdirSync(elsewhere);
+  writeMod(h.workspaceMods, 'shared', EXAMPLE);
+
+  try {
+    symlinkSync(elsewhere, join(h.workspaceMods, '.types'), 'dir');
+  } catch {
+    t.skip('Windows without Developer Mode has no symlinks.');
+
+    return;
+  }
+
+  await h.manager.start();
+  assert.deepEqual(readdirSync(elsewhere), []);
+});

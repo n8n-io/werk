@@ -51,13 +51,15 @@ A **mod** is a folder containing a `mod.json` manifest and a `host.ts` entrypoin
 
 ## Host entrypoint (`host.ts`)
 
-Export a default object with `onStart(ctx)` and optional `onStop()`. Always clean up timers, child processes, and subscriptions in `onStop()`. Standard Node built-ins (`node:child_process`, `node:fs`, `node:path`, `fetch`, etc.) are available.
+Export a default object with `onStart(ctx)` and optional `onStop()`, typed as below so an editor completes `ctx` and marks mistakes. Always clean up timers, child processes, and subscriptions in `onStop()`. Standard Node built-ins (`node:child_process`, `node:fs`, `node:path`, `fetch`, etc.) are available.
 
 ```ts
+import type {HostModDefinition} from '../.types/werk.d.ts';
+
 export default {
   async onStart(ctx) {
     // Persistent key-value state (scoped to this mod)
-    const saved = ctx.storage.get('count') ?? 0;
+    const saved = ctx.storage.get<number>('count') ?? 0;
     ctx.storage.set('count', saved);
 
     // RPC methods callable from ViewSpec buttons, sandboxed HTML, or werk_mods
@@ -121,8 +123,16 @@ export default {
   onStop() {
     // Clean up intervals, watchers, or child processes here
   },
-};
+} satisfies HostModDefinition;
 ```
+
+### Types
+
+- n8n Werk writes `.types/werk.d.ts` beside the mods in `<userDir>`, and in a workspace's mods folder once it holds a mod (after a `reload`). It updates them with the app. Don't edit, copy or commit them; git ignores the folder.
+- They are for editors and type checks only: a mod runs the same without them. Always write `import type`, as a plain `import` of that file stops the mod from loading.
+- `werk.d.ts` beside this skill is the same file. Look there for the exact shape of an argument, result or event.
+- What `ctx.storage` and an RPC payload hold is `unknown` until you say: `ctx.storage.get<number>('count')`.
+- Without an editor, check a mod with TypeScript when it's available: `npx -y -p typescript@5 tsc --noEmit --strict --target es2022 --module esnext --moduleResolution bundler <mod folder>/host.ts`. Errors about `node:` modules or `process` only mean Node's own types (`@types/node`) aren't installed there; the mod still runs.
 
 ## Available `ctx` API
 
@@ -153,7 +163,7 @@ export default {
 - `ctx.mcp` (needs `mcp.read`, plus `mcp.write` for approval-gated writes): `servers()`, `slot(slotId)` (resolves server names bound to a portable `mcpSlots` entry), `status(server)`, `call(server, tool, args?, {timeoutMs?, signal?})`, `listResources(server)`, `readResource(server, uri)`, `onChange(fn)`
 - `ctx.onThreadEvent(fn)`, `ctx.onTurnFinished(fn)`, `ctx.onBotEvent(fn)`, `ctx.extendBotPrompt(fn)`, `ctx.extendThreadPrompt(fn)` (needs `threads.prompt`: injects dynamic context into threads)
 - `ctx.bots`: `all()`, `get(id)`, `ofThread(threadId)`, `deliver(threadId, {text, attachments?, external?})`
-- `ctx.threads`: `events(threadId)`, `running(threadId)`, `owner(threadId)`, `respondApproval(threadId, msg)`, `saveAttachment(threadId, input)`, `workspaceDirs(threadId)`, `create({title?, workspaceId?, groupKey?, modelId?, mcpServers?, systemPrompt?})` (needs `threads.create`), `listMine(groupKey?)`, `draft({prompt, workspaceId?, threadId?, modelId?, mcpServers?})` (defaults to the most recent workspace when `workspaceId`/`threadId` are omitted; legacy `projectId` also accepted) (needs `threads.draft`: opens a new thread's page with `prompt` in its box; the user reads, edits and sends it, so it runs with their usual model and access. Pass the command/menu `context.threadId` to open it where that thread works, or a `workspaceId` for that workspace's main checkout. Only works while handling a command, menu item or RPC call. It returns nothing, as no thread exists until the user sends. Does nothing in the CLI)
+- `ctx.threads`: `events(threadId)`, `running(threadId)`, `owner(threadId)`, `respondApproval(threadId, msg)`, `saveAttachment(threadId, input)`, `workspaceDirs(threadId)`, `create({title?, workspaceId?, groupKey?, modelId?, mcpServers?, systemPrompt?})` (needs `threads.create`), `listMine(groupKey?)`, `draft({prompt, workspaceId?, threadId?})` (defaults to the most recent workspace when `workspaceId`/`threadId` are omitted; legacy `projectId` also accepted) (needs `threads.draft`: opens a new thread's page with `prompt` in its box; the user reads, edits and sends it, so it runs with their usual model and access. Pass the command/menu `context.threadId` to open it where that thread works, or a `workspaceId` for that workspace's main checkout. Only works while handling a command, menu item or RPC call. It returns nothing, as no thread exists until the user sends. Does nothing in the CLI)
 - `ctx.tasks` (needs `tasks.read`, plus `tasks.write` for mutations; linked `thread.summary` requires `threads.events`): `list(filter?)`, `get(id)`, `forThread(threadId)`, `create(input)` (`runInLoop` is rejected; use `ctx.threads.create` + `ctx.tasks.linkThread`), `update(id, patch)`, `linkThread(taskId, threadId)`, `unlinkThread(taskId)`, `onChange(fn)`
 - `ctx.log`: `info(...)`, `warn(...)`, `error(...)`
 

@@ -144,6 +144,9 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
 
   return new ModManager(store, {
     userDir,
+    ...(ctx.env.appSkillsDir
+      ? {typesFile: join(ctx.env.appSkillsDir, 'mod-author', 'werk.d.ts')}
+      : {}),
     workspaceRoots: () => {
       const botProjectIds = new Set(ctx.bots.all().map(b => b.workspaceId));
       const roots: {workspaceId: string; workspaceName: string; dir: string}[] =

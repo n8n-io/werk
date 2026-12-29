@@ -104,6 +104,7 @@ import {
   resolveModMcpSlotBindings,
 } from './mod-mcp';
 import {DEFAULT_GROUP_ID, ModStore} from './mod-store';
+import {placeModTypes} from './mod-types-file';
 import {
   cleanArtifact,
   cleanCommand,
@@ -187,6 +188,8 @@ export interface WorkspaceModRoot {
 export interface ModManagerDeps {
   /** Root folder for user-wide mods (e.g. `<dataDir>/mods`). */
   userDir: string;
+  /** The types mod authors get (`skills/mod-author/werk.d.ts`), put beside the mods. Absent for none. */
+  typesFile?: string;
   /** Workspace roots to scan for `.n8n-loop/mods/` folders. */
   workspaceRoots(): WorkspaceModRoot[];
   /** Called whenever mod list, status, groups, or pause state changes. */
@@ -1483,6 +1486,7 @@ export class ModManager {
   folderPath(modId?: string): string {
     if (!modId) {
       mkdirSync(this.deps.userDir, {recursive: true});
+      this.placeTypes(this.deps.userDir);
 
       return this.deps.userDir;
     }
@@ -3411,6 +3415,10 @@ export class ModManager {
     return {sections, hasExternalChannel};
   }
 
+  private placeTypes(modsDir: string): void {
+    if (this.deps.typesFile) placeModTypes(modsDir, this.deps.typesFile);
+  }
+
   private scan(): void {
     const next = new Map<string, DiscoveredMod>();
 
@@ -3429,12 +3437,19 @@ export class ModManager {
         return;
       }
 
-      for (const entry of entries) {
-        if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+      const folders = entries.filter(
+        entry =>
+          entry.isDirectory() &&
+          !entry.name.startsWith('.') &&
+          existsSync(join(rootDir, entry.name, 'mod.json')),
+      );
 
+      // A workspace's folder is part of a repository, so it only gets them once there is a mod to write.
+      if (scope === 'user' || folders.length > 0) this.placeTypes(rootDir);
+
+      for (const entry of folders) {
         const folderPath = join(rootDir, entry.name);
         const manifestPath = join(folderPath, 'mod.json');
-        if (!existsSync(manifestPath)) continue;
 
         const files = readModFiles(folderPath);
 
