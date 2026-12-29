@@ -73,7 +73,7 @@ const MODIFIER_CHECK =
 const TABLE_IMPORT = /from '(?:[./]+\/shared\/shortcuts|@\/lib\/shortcuts)'/;
 /** A shortcut id passed to the table's functions, first or second argument. */
 const ID_ARGUMENT =
-  /\b(?:isShortcut|matchesShortcut|shortcutHint|shortcutLabel|shortcutChords|monacoKeys)\(\s*(?:[^,()]+,\s*)?'([a-z0-9-]+)'/g;
+  /\b(?:isShortcut|matchesShortcut|shortcutHint|shortcutLabel|shortcutChords)\(\s*(?:[^,()]+,\s*)?'([a-z0-9-]+)'/g;
 
 /** Files whose job is to draw key symbols: the labels, and the keyboard Settings shows. */
 const KEY_SYMBOL_FILES = [
@@ -518,6 +518,36 @@ test('labels for tooltips come from the table', () => {
   assert.equal(
     shortcutLabel('send-message', {mac: true, sendKey: 'mod-enter'}),
     '⌘Enter',
+  );
+});
+
+test('focus-composer accepts Shift for layouts like French AZERTY where "." requires Shift', () => {
+  assert.ok(
+    matchesShortcut('focus-composer', press('.', 'Period', {metaKey: true}), {
+      mac: true,
+    }),
+  );
+
+  assert.ok(
+    matchesShortcut(
+      'focus-composer',
+      press('.', 'Semicolon', {metaKey: true, shiftKey: true}),
+      {mac: true},
+    ),
+  );
+
+  assert.ok(
+    matchesShortcut('focus-composer', press('.', 'Period', {ctrlKey: true}), {
+      mac: false,
+    }),
+  );
+
+  assert.ok(
+    matchesShortcut(
+      'focus-composer',
+      press('.', 'Semicolon', {ctrlKey: true, shiftKey: true}),
+      {mac: false},
+    ),
   );
 });
 

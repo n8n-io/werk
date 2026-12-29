@@ -589,7 +589,7 @@ const SHORTCUT_DEFS = {
     label: 'Expand composer',
     description: 'Toggle expanded editor mode for writing longer prompts.',
     icon: 'expand',
-    keys: cmdOrCtrl(typed('.')),
+    keys: cmdOrCtrl(typed('.'), [], ['shift']),
   },
   'composer-undo': {
     category: 'composer',
