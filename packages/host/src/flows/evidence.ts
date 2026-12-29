@@ -3,7 +3,11 @@ import {readdir, readFile, stat} from 'node:fs/promises';
 import {extname, join, relative} from 'node:path';
 
 import type {CoreEvent} from '@n8n-werk/protocol';
-import type {FlowEvidence, FlowItem} from '@n8n-werk/protocol/host-api/flows';
+import type {
+  FlowAttempt,
+  FlowEvidence,
+  FlowItem,
+} from '@n8n-werk/protocol/host-api/flows';
 import {runDigest} from '@n8n-werk/protocol/host-api/run-digest';
 
 import type {AppContext} from '../app-context';
@@ -12,6 +16,7 @@ import {defaultBranch} from '../git/git';
 import {type GitHost, tryGit} from '../git/git-host';
 import {pathspecs, SECRET_EXCLUDES} from '../git/snapshot';
 import {workingTree} from '../threads/turns';
+import {passedOn} from './engine';
 
 const MAX_FILES = 200;
 const MAX_PROOF = 100;
@@ -39,6 +44,49 @@ async function reposOf(ctx: AppContext, threadId: string): Promise<Repo[]> {
     })),
   );
 }
+
+/**
+ * What the working files are right now, committed or not, to tell whether they're still what was checked. Without git
+ * there is nothing to go by but the thread: once another turn starts, they may be different.
+ */
+export async function filesNow(
+  ctx: AppContext,
+  threadId: string,
+): Promise<string> {
+  const repos = await reposOf(ctx, threadId);
+
+  const trees = await Promise.all(
+    repos.map(async ({key, dir, host}) => {
+      const head = await tryGit(host, dir, [
+        'rev-parse',
+        '--verify',
+        'HEAD^{commit}',
+      ]);
+
+      return head && {key, tree: await workingTree(dir, head, [], host)};
+    }),
+  );
+
+  return stateOf(
+    trees.filter(t => t !== null && t !== ''),
+    repos.length,
+    await ctx.threads.events(threadId),
+  );
+}
+
+const stateOf = (
+  trees: readonly {key: string; tree: string}[],
+  repos: number,
+  events: readonly CoreEvent[],
+): string =>
+  sha(
+    JSON.stringify([
+      trees.map(t => [t.key, t.tree]),
+      trees.length < repos || trees.length === 0
+        ? events.findLast(e => e.type === 'turn.started')?.seq
+        : null,
+    ]),
+  );
 
 /** The project folder Canvas puts this thread's pages (and proof) in, whether or not it is a git root. */
 function proofRootOf(ctx: AppContext, threadId: string): string | undefined {
@@ -223,6 +271,8 @@ async function changedBetween(
 export async function captureEvidence(
   ctx: AppContext,
   item: FlowItem,
+  /** The card's attempts before the one under way. */
+  attempts: readonly FlowAttempt[],
   /** What the person looked at last, to say what's different now. */
   last: FlowEvidence | undefined,
 ): Promise<FlowEvidence> {
@@ -236,6 +286,9 @@ export async function captureEvidence(
   /** Something about the files is left out, so finding none doesn't mean there are none. */
   let unsure = false;
 
+  /** An email, a post or a plan: what the agent handed in is all there is to see. */
+  const onlyWords = repos.length === 0 && Boolean(item.attempt.handIn);
+
   const proofRoot = proofRootOf(ctx, threadId);
 
   if (proofRoot) {
@@ -245,7 +298,7 @@ export async function captureEvidence(
       missing.push(`${saved.left} more proof files are not listed.`);
   }
 
-  if (repos.length === 0)
+  if (repos.length === 0 && !onlyWords)
     missing.push(
       'There is no git repository, so changes to files are not shown.',
     );
@@ -267,7 +320,7 @@ export async function captureEvidence(
 
   if (found.length > 0 && files.length === 0 && !unsure)
     missing.push('No files were changed.');
-  if (proof.length === 0)
+  if (proof.length === 0 && !onlyWords)
     missing.push(
       'The agent saved no proof files (screenshots, recordings, logs).',
     );
@@ -281,6 +334,11 @@ export async function captureEvidence(
             ? `You went on without ${r.name}'s review.`
             : `${r.name} did not finish its review.`,
       );
+
+  const state = stateOf(found, repos.length, events);
+  const passed = passedOn(state, [...attempts, item.attempt]);
+  if (item.attempt.checks && item.attempt.checks.files !== state)
+    missing.push('The files changed after the checks ran.');
 
   const now = {repos: found, proof};
   const turn = events.at(-1)?.seq ?? -1;
@@ -305,6 +363,7 @@ export async function captureEvidence(
     files: files.slice(0, MAX_FILES),
     fileCount: files.length,
     ...(last && {changed: await changedBetween(repos, last, now)}),
+    ...(passed.length && {checks: passed}),
     missing,
   };
 }

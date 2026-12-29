@@ -1,6 +1,7 @@
 import {z} from 'zod';
 
 import type {TurnStatus} from '../index.ts';
+import type {StageTools} from './board.ts';
 import {Id} from './inputs.ts';
 
 /** A model that answers a gate's question too, so its judgement can be compared with the person's. */
@@ -27,8 +28,8 @@ export const WorkspaceFlowSettings = z.object({
 });
 export type WorkspaceFlowSettings = z.infer<typeof WorkspaceFlowSettings>;
 
-/** What an attempt at a stage can end in. */
-export type FlowOutcome = 'continue' | 'send-back' | 'more-evidence';
+/** What an attempt at a stage can end in. `go-on`: the user worked on it themselves, and the agent finishes the stage. */
+export type FlowOutcome = 'continue' | 'send-back' | 'more-evidence' | 'go-on';
 
 export interface FlowTransition {
   outcome: FlowOutcome;
@@ -42,6 +43,10 @@ export interface FlowStage {
   id: string;
   name: string;
   prompt: string;
+  /** What it could use when the work started; what the board says today goes first, while it still has the stage. */
+  tools?: StageTools;
+  /** The commands to run before moving on. As with `tools`, what the board says today goes first. */
+  checks?: string[];
   transitions: FlowTransition[];
   /** Attempts agents may start by themselves before a person has to say so. */
   maxAttempts: number;
@@ -80,22 +85,62 @@ export interface FlowReview {
   reviewers: FlowReviewer[];
 }
 
+/** One of a stage's commands, as n8n Werk ran it. */
+export interface FlowCheckResult {
+  command: string;
+  ok: boolean;
+  /** Null when it was stopped, at its time limit say. */
+  exitCode: number | null;
+  ms: number;
+  timedOut?: true;
+  /** The end of what it printed, for one that failed. */
+  output?: string;
+}
+
+/** How a stage's commands went on what an attempt left. n8n Werk ran them, so none of this is the agent's word. */
+export interface FlowChecks {
+  state: 'passed' | 'failed';
+  /** How often they ran without passing, this time included: the agent gets a few goes at fixing them. */
+  round: number;
+  at: number;
+  /** What the files were when they ran. A pass holds for these files only. */
+  files: string;
+  /** The turn whose work they ran on: the seq of its end. */
+  turn: number;
+  results: FlowCheckResult[];
+}
+
 /** One go at a stage. Every retry is a new attempt, so a result always belongs to the work it was about. */
 export interface FlowAttempt {
   id: string;
   stageId: string;
   /** Which attempt at this stage it is, from 1. */
   number: number;
-  cause: 'created' | 'entered' | 'sent-back' | 'more-evidence' | 'moved';
+  cause:
+    | 'created'
+    | 'entered'
+    | 'sent-back'
+    | 'more-evidence'
+    | 'moved'
+    | 'handed-back';
   fromStageId?: string;
   /** Why it was sent back, or what evidence was missing. */
   reason?: string;
   startedAt: number;
   endedAt?: number;
+  /** The user worked on this one themselves. */
+  yours?: true;
   /** What the agent asks approval for, in full, as the person gets to read it: the email, the post, or what changed. */
   handIn?: string;
   /** What a person approved for this attempt to act on: the `handIn` of the one before, word for word. */
   approved?: string;
+  /** What a person said when they let the work go on to this one. It counts over what they approved. */
+  note?: string;
+  /** The agent is done and wants to move on; it does once the stage's checks pass. */
+  moving?: {to: string | null; reason?: string};
+  checks?: FlowChecks;
+  /** The agent stopped without moving the card, and was told once that it has to. */
+  reminded?: true;
   review?: FlowReview;
   /** How the agent's last turn on it ended. Missing while the first one hasn't. */
   lastTurn?: {status: TurnStatus; at: number; error?: string};
@@ -151,6 +196,8 @@ export interface FlowEvidence {
   proof: {path: string; size: number; hash: string}[];
   /** Files that differ from what the person last looked at; missing when there's nothing to compare with. */
   changed?: string[];
+  /** The commands n8n Werk ran on the work, all of which passed. Missing when the stage has none. */
+  checks?: string[];
   /** What isn't there or couldn't be read, in plain words. */
   missing: string[];
 }
@@ -208,8 +255,18 @@ export interface FlowDecision {
  */
 export interface FlowAction {
   id: string;
-  /** `nudge`: the agent stopped without finishing the stage, and the user wants it to go on. */
-  kind: 'stage-prompt' | 'request-review' | 'check-in' | 'nudge';
+  /**
+   * `nudge`: the agent stopped without finishing the stage, and the user wants it to go on. `remind`: it stopped
+   * without moving the card, and nobody else would. `run-checks`: stays until they have an outcome.
+   */
+  kind:
+    | 'stage-prompt'
+    | 'request-review'
+    | 'check-in'
+    | 'nudge'
+    | 'remind'
+    | 'run-checks'
+    | 'checks-failed';
   attemptId: string;
   state: 'pending' | 'sent';
   tries: number;
@@ -240,6 +297,8 @@ export interface FlowItem {
   request?: FlowRequest;
   actions: FlowAction[];
   paused?: boolean;
+  /** The user is working on it themselves: nothing is sent to its thread, and its agent can't move it. */
+  yours?: boolean;
   /** Why nothing is happening although something should be. */
   problem?: string;
   createdAt: number;
@@ -252,14 +311,17 @@ export interface FlowItem {
  */
 export interface FlowStanding {
   /**
-   * `reviewing`: a stage bot is looking at it. `waiting`: something else goes first, and it goes on by itself.
-   * `needs-you`: a question is open. `stopped`: nothing happens until someone does something.
+   * `checking`: the stage's own commands are running. `reviewing`: a stage bot is looking at it. `waiting`: something else goes first, and it goes on by itself.
+   * `needs-you`: a question is open. `yours`: the user took it over. `stopped`: nothing happens until someone does
+   * something.
    */
   state:
     | 'working'
+    | 'checking'
     | 'reviewing'
     | 'waiting'
     | 'needs-you'
+    | 'yours'
     | 'paused'
     | 'stopped';
   /** What's going on, in a sentence. Left out when the state says it all. */
@@ -279,9 +341,20 @@ export interface FlowCardState {
   attempt: number;
   request?: Pick<FlowRequest, 'id' | 'kind' | 'choices' | 'evidenceId'>;
   paused?: boolean;
+  yours?: boolean;
   problem?: string;
+  /** Missing on cards last saved by an older version. */
+  route?: FlowRoute;
   /** Added when the card is shown. */
   now?: FlowStanding;
+}
+
+/** The stages around the one a card is in, on the route it started with rather than on today's board. */
+export interface FlowRoute {
+  next?: {id: string; name: string};
+  back?: {id: string; name: string};
+  /** Going on needs the user's OK. */
+  gated: boolean;
 }
 
 const CommandId = z.string().min(8).max(200);
@@ -319,6 +392,22 @@ export type MoveFlowItemInput = z.infer<typeof MoveFlowItemInput>;
 
 export const PauseFlowItemInput = z.object({itemId: Id, paused: z.boolean()});
 export type PauseFlowItemInput = z.infer<typeof PauseFlowItemInput>;
+
+/** The user works on an item themselves, in its thread. */
+export const TakeOverFlowItemInput = z.object({itemId: Id});
+export type TakeOverFlowItemInput = z.infer<typeof TakeOverFlowItemInput>;
+
+/** The user is done with an item they took over. */
+export const HandBackFlowItemInput = z.object({
+  itemId: Id,
+  expectedRevision: Revision,
+  /** Where it goes on: the stage it's in lets the agent finish that one, and null means all of it is done. */
+  toStageId: z.string().trim().min(1).max(60).nullable(),
+  /** What the agent should know. */
+  reason: Reason,
+  commandId: CommandId,
+});
+export type HandBackFlowItemInput = z.infer<typeof HandBackFlowItemInput>;
 
 export const RetryFlowItemInput = z.object({itemId: Id});
 export type RetryFlowItemInput = z.infer<typeof RetryFlowItemInput>;

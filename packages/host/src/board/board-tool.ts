@@ -380,6 +380,13 @@ export function boardToolProvider(
                   {enforceBotReview: input.action === 'move'},
                 );
 
+            if (res.checksFirst) {
+              return ok(
+                `Not moved yet. n8n Werk first runs the checks for "${res.stageId}" itself: ${res.checksFirst.map(c => `\`${c}\``).join(', ')}. They start when your turn ends, and the card moves on by itself if they pass. You get the output of any that fail. End your turn now.`,
+                'Checks run first',
+              );
+            }
+
             if (res.pausedForGate) {
               const gateNote =
                 tid === currentThreadId

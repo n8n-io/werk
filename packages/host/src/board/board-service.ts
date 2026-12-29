@@ -3,6 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {
   type ApproveBoardCardInput,
   type BoardPresetBot,
+  type BoardStage,
   DEFAULT_BOARD_BOTS,
   DEFAULT_BOARD_STAGES,
   type DeleteBoardInput,
@@ -882,9 +883,21 @@ export function boardService(ctx: AppContext) {
     }
 
     const flow = project.board?.flow;
+    // How a stage reads to people changes nothing about how the work goes. What it may use and what has to pass hold
+    // from now on for work in progress too.
+    const work = (stages: readonly BoardStage[]) =>
+      JSON.stringify(
+        stages.map(s => ({
+          ...s,
+          summary: undefined,
+          tools: undefined,
+          checks: undefined,
+          rules: undefined,
+        })),
+      );
+
     const stagesChanged =
-      JSON.stringify(input.board.stages) !==
-      JSON.stringify(workspaceBoardStages(project.board));
+      work(input.board.stages) !== work(workspaceBoardStages(project.board));
 
     const nextBoard: WorkspaceBoard = {
       ...input.board,

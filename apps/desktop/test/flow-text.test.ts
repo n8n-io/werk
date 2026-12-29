@@ -12,6 +12,8 @@ import {
   answerLabel,
   questionOf,
   timelineOf,
+  toolsText,
+  pathText,
 } from '../src/renderer/src/features/board/flow-text.ts';
 
 const stages = [
@@ -207,4 +209,123 @@ test('a finished attempt that is also the current one is told once', () => {
     timelineOf(v).map(e => e.text),
     ['Started in Build'],
   );
+});
+
+test('a path reads in order, with every time work went back', () => {
+  const go = (from: string, to: string | null) => ({from, to}) as FlowDecision;
+
+  assert.deepEqual(
+    pathText({
+      stages,
+      item: {stageId: 'pr'},
+      decisions: [
+        go('build', 'pr'),
+        go('pr', 'build'),
+        go('build', 'proof'),
+        go('proof', 'proof'),
+        go('proof', 'pr'),
+      ],
+    }),
+    [
+      'Moved from Build to Prepare PR',
+      'Sent back from Prepare PR to Build',
+      'Moved from Build to Proof',
+      'Stayed in Proof for more evidence',
+      'Moved from Proof to Prepare PR',
+      'Now in Prepare PR',
+    ],
+  );
+
+  assert.deepEqual(
+    pathText({stages, item: {stageId: 'pr'}, decisions: [go('pr', null)]})[0],
+    'Finished after Prepare PR',
+  );
+});
+
+test('the history tells what the user did themselves, and how they left it', () => {
+  const entries = timelineOf(
+    view({
+      attempts: [attempt({yours: true, endedAt: 20})],
+      decisions: [
+        decision({
+          actor: {kind: 'person'},
+          outcome: 'go-on',
+          to: 'build',
+          override: true,
+          reason: 'Add the tests.',
+        }),
+        decision({
+          id: 'z',
+          at: 60,
+          actor: {kind: 'person'},
+          to: null,
+          override: true,
+        }),
+      ],
+    }),
+  );
+
+  assert.deepEqual(
+    entries.map(e => [e.text, e.detail]),
+    [
+      ['Started in Build', undefined],
+      ['You worked on Build yourself', undefined],
+      ['You handed it back for the agent to finish Build', 'Add the tests.'],
+      ['You said it is all done', undefined],
+    ],
+  );
+});
+
+test('the history says how the checks went, and names the ones that failed', () => {
+  const ran = (state: 'passed' | 'failed', round: number, ok: boolean) =>
+    timelineOf(
+      view({
+        attempts: [
+          attempt({
+            checks: {
+              state,
+              round,
+              at: 5,
+              files: 'f',
+              turn: 1,
+              results: [
+                {command: 'pnpm lint', ok: true, exitCode: 0, ms: 1},
+                {command: 'pnpm test', ok, exitCode: ok ? 0 : 1, ms: 1},
+              ],
+            },
+          }),
+        ],
+      }),
+    ).find(e => e.key === 'a:checks');
+
+  assert.deepEqual(ran('failed', 1, false), {
+    key: 'a:checks',
+    at: 5,
+    problem: true,
+    text: '1 of 2 checks failed',
+    detail: 'pnpm test',
+  });
+
+  assert.deepEqual(ran('passed', 2, true), {
+    key: 'a:checks',
+    at: 5,
+    text: 'The checks passed on try 2',
+    detail: 'pnpm lint, pnpm test',
+  });
+});
+
+test('a step says what it may use', () => {
+  assert.equal(
+    toolsText({
+      apps: {
+        helpdesk: {access: 'ask', only: ['save_draft']},
+        crm: {access: 'read'},
+        browser: {access: 'auto'},
+      },
+      files: 'read',
+    }),
+    'May use helpdesk (only save_draft, asks first); crm (reads only); the browser. Only reads files.',
+  );
+
+  assert.equal(toolsText({apps: {}}), 'May use no apps.');
 });

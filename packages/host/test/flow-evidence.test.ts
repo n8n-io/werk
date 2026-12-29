@@ -277,6 +277,7 @@ test('what is missing is said, not passed over', async t => {
 test('a person reads what they approve, and the next stage gets exactly that', async t => {
   const ctx = await open(t);
   const {rig, view} = ctx;
+  rig.repo = undefined;
   const id = await rig.card('Refund for T-103');
   await rig.tool(id, {action: 'move'});
   await rig.finish(id);
@@ -294,6 +295,8 @@ test('a person reads what they approve, and the next stage gets exactly that', a
   await rig.tool(id, {action: 'move', for_approval: 'Hi Ana, no refund.'});
   await present(rig, id);
   assert.equal((await view(id)).item.attempt.handIn, 'Hi Ana, no refund.');
+  // No code, so nothing is said to be missing about files or proof.
+  assert.deepEqual((await view(id)).evidence!.missing, []);
 
   // The user talks it over with the agent, which changes the draft: an OK for the old one no longer counts.
   const {revision, request} = rig.item(id);
@@ -833,4 +836,190 @@ test('proof in a non-git project folder is captured, read by the evaluator, and 
   // Replacing the proof without git still invalidates approval.
   writeProof(id, 'notes.md', 'Non-git proof v2.');
   await assert.rejects(() => rig.decide(id, MOVE_ON), /proof\/notes\.md/);
+});
+
+const checkBuild = (ctx: Awaited<ReturnType<typeof open>>) => {
+  const {project} = ctx.rig;
+  project.board = {
+    ...project.board,
+    stages: project.board.stages.map((s: {id: string}) =>
+      s.id === 'build' ? {...s, checks: ['pnpm test']} : s,
+    ),
+  };
+};
+
+test('checks run again after a review only when the agent changed something', async t => {
+  const ctx = await open(t);
+  const {rig, write, git} = ctx;
+  checkBuild(ctx);
+  const bot = rig.addReviewer('Build Reviewer', 'build');
+
+  const reviewed = async (title: string) => {
+    const before = rig.checked.length;
+    const id = await rig.card(title);
+    await rig.tool(id, {action: 'move'});
+    await rig.finish(id);
+    write('export.ts', `${title}\n`);
+    await rig.finish(id);
+    await until(() => rig.isRunning(bot.threadId), 'the review');
+    assert.equal(rig.checked.length, before + 1);
+    await rig.review(bot, id, 'changes', 'Name it better.');
+
+    return id;
+  };
+
+  // Committing what passed leaves the files as they were.
+  const same = await reviewed('Same');
+  git('add', '.');
+  git('commit', '-qm', 'Same');
+  await rig.tool(same, {action: 'move'});
+  assert.equal(rig.board(same).stageId, 'proof');
+  assert.equal(rig.checked.length, 1);
+  await rig.finish(same);
+
+  const changed = await reviewed('Changed');
+  write('export.ts', 'a better name\n');
+  const res = await rig.tool(changed, {action: 'move'});
+  assert.match(res.output, /Not moved yet/);
+  await rig.finish(changed);
+  await until(() => rig.board(changed).stageId === 'proof', 'the move');
+  assert.equal(rig.checked.length, 3);
+});
+
+test('edits made while a slow check runs are checked too, also when the agent finished them first', async t => {
+  const ctx = await open(t);
+  const {rig, write} = ctx;
+  checkBuild(ctx);
+  const running: (() => void)[] = [];
+  rig.check = command =>
+    new Promise(resolve =>
+      running.push(() => resolve({command, ok: true, exitCode: 0, ms: 1})),
+    );
+
+  const id = await rig.card();
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  await until(() => running.length === 1, 'the check');
+
+  // The user asks for one more thing, and the agent does it before the check is through.
+  rig.say(id, 'Rename it as well.');
+  await settle();
+  write('export.ts', 'renamed\n');
+  await rig.finish(id);
+  running[0]!();
+  await until(() => running.length === 2, 'the check on what changed');
+  assert.equal(rig.board(id).stageId, 'build');
+  running[1]!();
+  await until(() => rig.board(id).stageId === 'proof', 'the move');
+});
+
+test('later steps know what passed on these files, and stop counting it once they change', async t => {
+  const ctx = await open(t);
+  const {rig, write, git, view} = ctx;
+  checkBuild(ctx);
+  const auditor = rig.addReviewer('Proof Auditor', 'proof');
+  const id = await rig.card();
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  write('export.ts', 'fixed\n');
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  await until(() => rig.board(id).stageId === 'proof', 'the move');
+  git('add', '.');
+  git('commit', '-qm', 'Fix it');
+  await rig.finish(id);
+  await until(() => rig.isRunning(auditor.threadId), 'the review');
+  assert.match(
+    rig.turnsOf(auditor.threadId)[0]!.text,
+    /already ran `pnpm test` on the files as they are now/,
+  );
+
+  await rig.review(auditor, id);
+  await rig.tool(id, {action: 'move'});
+  await present(rig, id);
+  assert.deepEqual((await view(id)).evidence!.checks, ['pnpm test']);
+
+  write('export.ts', 'changed again\n');
+  await assert.rejects(() => rig.decide(id, MOVE_ON), /changed since/);
+  assert.equal((await view(id)).evidence!.checks, undefined);
+});
+
+test('what a check writes itself does not make it run forever, or count as a later change', async t => {
+  const ctx = await open(t);
+  const {rig, write, view} = ctx;
+  const {project} = rig;
+  project.board = {
+    ...project.board,
+    stages: project.board.stages.map((s: {id: string}) =>
+      s.id === 'proof' ? {...s, checks: ['pnpm test']} : s,
+    ),
+  };
+
+  rig.check = async command => {
+    write('report.txt', String(Math.random()));
+
+    return {command, ok: true, exitCode: 0, ms: 1};
+  };
+
+  const id = await atGateWithChecks(rig);
+  assert.equal(rig.checked.length, 1);
+  assert.deepEqual((await view(id)).evidence!.checks, ['pnpm test']);
+  assert.ok(!(await view(id)).evidence!.missing.some(m => /checks/.test(m)));
+
+  // Someone edits the files while the question is open.
+  write('export.ts', 'edited\n');
+  await assert.rejects(() => rig.decide(id, MOVE_ON), /changed since/);
+  assert.ok(
+    (await view(id)).evidence!.missing.includes(
+      'The files changed after the checks ran.',
+    ),
+  );
+});
+
+test('something that keeps writing in the folder does not keep the checks going', async t => {
+  const ctx = await open(t);
+  const {rig, write, view} = ctx;
+  const {project} = rig;
+  project.board = {
+    ...project.board,
+    stages: project.board.stages.map((s: {id: string}) =>
+      s.id === 'proof' ? {...s, checks: ['pnpm test']} : s,
+    ),
+  };
+
+  const timer = setInterval(() => write('dev.log.txt', `${Date.now()}`), 1);
+  t.after(() => clearInterval(timer));
+  const id = await atGateWithChecks(rig);
+  assert.equal(rig.checked.length, 1);
+  assert.ok(
+    (await view(id)).evidence!.missing.includes(
+      'The files changed after the checks ran.',
+    ),
+  );
+});
+
+async function atGateWithChecks(rig: Rig): Promise<string> {
+  const id = await rig.card();
+  await rig.move(id, 'proof');
+  await rig.finish(id);
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  await until(() => rig.item(id).request?.evidenceId, 'the evidence');
+
+  return id;
+}
+
+test('the evaluator knows what the user said before, and never what they answer now', async t => {
+  const ctx = await open(t, {evaluator: true});
+  const {rig, judge} = ctx;
+  const id = await atGate(ctx);
+  await until(() => judge.asked.length === 1);
+  assert.equal(judge.asked[0]!.question.notes, '');
+  await rig.decide(id, MORE, {reason: 'Try it in UTC.'});
+  await rig.tool(id, {action: 'move'});
+  await present(rig, id);
+  await until(() => judge.asked.length === 2);
+  assert.equal(judge.asked[1]!.question.notes, '- At Proof: Try it in UTC.');
 });

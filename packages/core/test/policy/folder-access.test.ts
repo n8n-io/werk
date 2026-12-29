@@ -102,6 +102,8 @@ const refusedReason = (auth: Awaited<ReturnType<ApprovalFlow['authorize']>>) =>
 test('parallel calls into one outside folder share a card, and its approval', async () => {
   const s = setup();
   const reads = Promise.all(['a.txt', 'b.txt', 'c.txt'].map(f => s.read(f)));
+  // The first call of the run also loads what it needs, which can take longer than the rest.
+  for (let i = 0; i < 100 && s.asked().length === 0; i++) await settle();
   await settle();
   assert.equal(s.asked().length, 1);
 
@@ -318,4 +320,29 @@ test('already-aborted signal refuses without granting folder access even under y
 
   assert.ok(refusedReason(auth));
   assert.ok(sandbox.outsideFolder(path.join(outside, 'a.txt')));
+});
+
+test('a folder that may be read is read without a question, and asked about before a change', async () => {
+  const s = setup();
+  s.sandbox.allowReading(() => [s.outside]);
+  assert.equal(refusedReason(await s.read('a.txt')), undefined);
+  assert.equal(s.asked().length, 0);
+
+  const write = s.flow.authorize(
+    builtinTools.write_file!,
+    {path: path.join(s.outside, 'a.txt'), content: 'changed'},
+    {
+      sessionId: 's',
+      callId: 'write',
+      toolName: 'write_file',
+      input: {},
+      signal: s.turn.signal,
+    },
+  );
+
+  await settle();
+  assert.equal(s.asked().length, 1);
+  assert.equal(s.asked()[0]!.action.kind, 'external');
+  s.flow.respond(s.asked()[0]!.requestId, {approved: false});
+  assert.match(refusedReason(await write) ?? '', /didn't allow access/);
 });

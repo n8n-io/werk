@@ -2,6 +2,7 @@ import type {
   PendingAction,
   PermissionRule,
   RuleMatch,
+  RuleScope,
 } from '@n8n-werk/protocol';
 import {MAX_REMEMBERED_RULES} from '@n8n-werk/protocol';
 
@@ -16,8 +17,10 @@ import {shellWords} from './shell-scan.ts';
 /** Saved rules, read on every check so a rule saved in one thread applies in the others at once. */
 export interface Permissions {
   rules(): readonly PermissionRule[];
-  /** Saves rules the user chose with an approval ("don't ask again"). */
-  remember?(rules: PermissionRule[]): void;
+  /** Where rules saved with an answer about this action would hold, when that isn't everywhere, e.g. one board stage. */
+  scope?(action: PendingAction): RuleScope | undefined;
+  /** Saves rules the user chose with an approval ("don't ask again"), for the `scope` they were offered for. */
+  remember?(rules: PermissionRule[], scope?: RuleScope): void;
 }
 
 /**

@@ -15,6 +15,8 @@ type BoardHandlers = Pick<
   | 'decideFlow'
   | 'moveFlowItem'
   | 'pauseFlowItem'
+  | 'takeOverFlowItem'
+  | 'handBackFlowItem'
   | 'retryFlowItem'
   | 'getFlowItem'
   | 'getFlowComparisons'
@@ -73,6 +75,16 @@ export function boardHandlers(ctx: AppContext): BoardHandlers {
       return res;
     },
     pauseFlowItem: input => ctx.flows.pause(input),
+    takeOverFlowItem: input => ctx.flows.takeOver(input),
+    handBackFlowItem: async input => {
+      const res = await ctx.flows.handBack(input);
+      ctx.telemetry.track('board_thread_moved', {
+        to_stage: res.stageId,
+        source: 'user',
+      });
+
+      return res;
+    },
     retryFlowItem: input => ctx.flows.retry(input),
     getFlowItem: itemId => ctx.flows.view(itemId),
     getFlowComparisons: workspaceId => ctx.flows.comparisons(workspaceId),
