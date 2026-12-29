@@ -2284,9 +2284,20 @@ test('worktree and side panel tools pass on why the app says no, not a guess of 
   assert.deepEqual(await executeVoiceTool('new_worktree', {}, bridge), no);
   assert.deepEqual(await executeVoiceTool('manage_worktrees', {}, bridge), no);
 
-  for (const action of ['toggle_panel', 'open_panel', 'close_panel'])
+  for (const action of [
+    'toggle_panel',
+    'open_panel',
+    'close_panel',
+    'set_panel_tab',
+    'dock_panel_right',
+    'dock_panel_bottom',
+  ])
     assert.deepEqual(
-      await executeVoiceTool('control_ui', {action}, bridge),
+      await executeVoiceTool(
+        'control_ui',
+        {action, panel_tab: 'files'},
+        bridge,
+      ),
       no,
       action,
     );

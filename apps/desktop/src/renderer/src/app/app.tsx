@@ -362,6 +362,7 @@ import {
   usePanelWidth,
   visibleBotPanelTabs,
   visiblePanelTabs,
+  whyNoPanelTab,
 } from './panel-state';
 import {useRecentStops} from './recent-stops';
 import {BotPanelTabs, PanelAside, RightPanel} from './right-panel';
@@ -3315,34 +3316,52 @@ export function App() {
       );
   }
 
-  /** The side panel of what's in front and how to show or hide it: a sheet on a phone. Null where there's none. */
+  /** The side panel of what's in front, its tabs, and how to show or hide it: a sheet on a phone. Null where there's none. */
   const frontPanel = ((): {
     open: boolean;
     setOpen: (next: SetStateAction<boolean>) => void;
+    tabs: readonly (PanelTab | BotPanelTab)[];
   } | null => {
     if (isMobile) {
       if (panelAllowed && !readOnlyLocal)
         return {
           open: mobileToolsOpen,
           setOpen: next => setMobileSheet(false, next),
+          tabs: shownPanelTabs,
         };
 
       return requestsAllowed
         ? {
             open: mobileBotSheetOpen,
             setOpen: next => setMobileSheet(true, next),
+            tabs: shownBotPanelTabs,
           }
         : null;
     }
 
-    if (panelAllowed) return {open: panelOpen, setOpen: setPanelOpen};
-    if (requestsAllowed) return {open: requestsOpen, setOpen: setRequestsOpen};
+    if (panelAllowed)
+      return {open: panelOpen, setOpen: setPanelOpen, tabs: shownPanelTabs};
+
+    if (requestsAllowed)
+      return {
+        open: requestsOpen,
+        setOpen: setRequestsOpen,
+        tabs: shownBotPanelTabs,
+      };
 
     if (todoPanelAllowed)
-      return {open: todos.inspectorOpen, setOpen: todos.setInspectorOpen};
+      return {
+        open: todos.inspectorOpen,
+        setOpen: todos.setInspectorOpen,
+        tabs: [],
+      };
 
     return modPanelAllowed
-      ? {open: mods.inspectorOpen, setOpen: mods.setInspectorOpen}
+      ? {
+          open: mods.inspectorOpen,
+          setOpen: mods.setInspectorOpen,
+          tabs: [],
+        }
       : null;
   })();
 
@@ -6957,22 +6976,40 @@ export function App() {
           if (action === 'toggle_panel') frontPanel.setOpen(open => !open);
           else frontPanel.setOpen(action === 'open_panel');
           break;
-        case 'set_panel_tab':
-          if (nextPanelTab) {
-            setPanelTab(nextPanelTab);
-            setPanelOpen(true);
-          }
 
+        case 'set_panel_tab': {
+          if (!nextPanelTab)
+            return {
+              ok: false,
+              summary: 'Missing panel tab',
+              detail: 'Say which panel tab to open.',
+            };
+
+          if (!frontPanel)
+            return runForVoice('toggle-panel', 'No side panel here');
+
+          const detail = whyNoPanelTab(nextPanelTab, frontPanel.tabs);
+          if (detail) return {ok: false, summary: 'No such panel tab', detail};
+
+          setPanelTab(nextPanelTab);
+          frontPanel.setOpen(true);
           break;
+        }
+
         case 'dock_panel_right':
-          setPanelDock('right');
-          if (panelAllowed) setPanelOpen(true);
-          else if (requestsAllowed) setRequestsOpen(true);
-          break;
         case 'dock_panel_bottom':
-          setPanelDock('bottom');
-          if (panelAllowed) setPanelOpen(true);
-          else if (requestsAllowed) setRequestsOpen(true);
+          if (!frontPanel)
+            return runForVoice('toggle-panel', 'No side panel here');
+
+          if (isMobile || !canMovePanel)
+            return {
+              ok: false,
+              summary: "Can't move the side panel",
+              detail: 'Moving the side panel needs a wider window.',
+            };
+
+          setPanelDock(action === 'dock_panel_right' ? 'right' : 'bottom');
+          frontPanel.setOpen(true);
           break;
 
         case 'open_file': {
