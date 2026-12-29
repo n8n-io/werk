@@ -29,6 +29,7 @@ import {
   approvalReply,
   initialPicks,
 } from './approval-answers';
+import {approvalBatchTitle} from './approval-batch-title';
 import type {Answer, Item} from './transcript-reducer';
 
 /**
@@ -538,13 +539,11 @@ export function ApprovalBatchCard({
 
   const commonRule = commonBatchRule(pendingItems);
 
-  const title = sameTool
-    ? `${items.length} ${firstTool} calls from ${firstServer}`
-    : sameServer
-      ? `${items.length} actions from ${firstServer}`
-      : allExec
-        ? `${items.length} commands waiting`
-        : `${items.length} approvals waiting`;
+  const title = approvalBatchTitle(pendingItems.length, {
+    server: sameServer ? firstServer : null,
+    tool: sameTool ? firstTool : null,
+    commands: allExec,
+  });
 
   const moveFocusIfVim = () => {
     const card = cardRef.current;
@@ -645,7 +644,7 @@ export function ApprovalBatchCard({
         </span>
         {resolvedCount > 0 && (
           <span className="flex h-5 shrink-0 items-center type-caption text-muted-ink">
-            {pendingItems.length} left
+            {resolvedCount} answered
           </span>
         )}
       </div>

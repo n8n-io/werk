@@ -67,6 +67,13 @@ test('parseArgs: --show takes no value, so --fresh after it is still read', () =
   assert.equal(flags.fresh, true);
 });
 
+test('parseArgs: --sound takes no value, so --fresh after it is still read', () => {
+  const {flags} = parseArgs(['launch', '--sound', '--fresh']);
+
+  assert.equal(flags.sound, true);
+  assert.equal(flags.fresh, true);
+});
+
 test('shotLabel refuses a --shot with no label, or with the next flag taken for one', () => {
   const flagsOf = (...argv) => parseArgs(['drag', ...argv]).flags;
 

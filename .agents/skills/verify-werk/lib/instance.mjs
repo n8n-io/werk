@@ -726,7 +726,12 @@ function wipe() {
 }
 
 /** Starts the fake model and the dev build, waits for the window. Seeding is done by the caller. */
-export async function launch({fresh = false, show = false, script} = {}) {
+export async function launch({
+  fresh = false,
+  show = false,
+  sound = false,
+  script,
+} = {}) {
   const previous = readState();
 
   if (previous?.app?.pid && alive(previous.app.pid)) {
@@ -830,6 +835,8 @@ export async function launch({fresh = false, show = false, script} = {}) {
       String(debugPort),
       '--',
       `--user-data-dir=${paths.data}`,
+      // Every test thread that finishes chimes, which the user would take for their own app's.
+      ...(sound ? [] : ['--mute-audio']),
       ...ELECTRON_ARGS,
     ],
     {
