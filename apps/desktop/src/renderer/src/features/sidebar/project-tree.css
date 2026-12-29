@@ -148,65 +148,33 @@
     var(--color-canvas) padding-box;
 }
 
-/* A thread row's end stops 8px from the edge: its age, a pin 4px before it, or its mark centred in 16px. */
-.project-tree [data-row-end] {
-  padding-inline: 0 4px;
-}
-
-.project-tree [data-row-end='mark'] {
-  width: 20px;
-}
-
-.project-tree [data-row-pin] {
-  margin-right: 4px;
-}
-
-.project-tree [data-row-pin] svg {
-  width: 12px;
-  height: 12px;
-}
-
-/* Under the pointer or the keyboard the menu's 24px target takes the age's place and every row shows the pin, to pin
-   or unpin it. The room comes off the title's end; its start never moves. */
-.project-tree
-  .group\/row:is(
-    :hover,
-    :has([data-row-actions] :focus-visible),
-    :has(> [data-row-pin]:focus-visible),
-    :has([data-row-actions] [data-popup-open])
-  )
-  > [data-row-end] {
-  display: none;
-}
-
-.project-tree
-  .group\/row:is(
-    :hover,
-    :has([data-row-actions] :focus-visible),
-    :has(> [data-row-pin]:focus-visible),
-    :has([data-row-actions] [data-popup-open])
-  )
-  > [data-row-pin] {
-  display: flex;
-  overflow: visible;
-  width: auto;
-  margin-right: 4px;
-}
-
 /* An unpinned row's pin waits with no room rather than no box: focus can't move to what isn't drawn, so Shift+Tab
-   from the menu would skip it. */
-.project-tree .group\/row > [data-row-pin][aria-pressed='false'] {
-  display: flex;
+   from the menu would skip it. Under the pointer or keyboard it opens to its 20px slot beside the age/mark; the room
+   comes off the title's end, so the age/mark never shifts. */
+.project-tree .group\/row [data-row-pin][aria-pressed='false'] {
+  display: inline-flex;
   overflow: hidden;
   width: 0;
-  margin-right: 0;
+}
+
+.project-tree
+  .group\/row:is(
+    :hover,
+    :has([data-row-actions] :focus-visible),
+    :has([data-row-pin]:focus-visible),
+    :has([data-popup-open])
+  )
+  [data-row-pin][aria-pressed='false'] {
+  overflow: visible;
+  width: 20px;
 }
 
 .project-tree [data-row-actions] > span {
   margin-right: 0;
 }
 
-.project-tree [data-row-actions] button {
+/* Place headers keep a 24px action target; thread rows keep a 20px target matching the pin button beside it. */
+.project-tree [data-tree-place] > .group\/row [data-row-actions] button {
   width: 24px;
   height: 24px;
 }

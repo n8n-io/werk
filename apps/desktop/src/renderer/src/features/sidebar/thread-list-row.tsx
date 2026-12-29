@@ -353,137 +353,129 @@ export const ThreadListRow = memo(function ThreadListRow({
           )}
         </SidebarRowMain>
       )}
-      {ownIssue && (
-        <IssueChip
-          id={ownIssue}
-          issue={issues?.[thread.placement]?.issues[ownIssue]}
-          showStatus={groupBy !== 'status'}
-          className="h-5 px-0.5"
-        />
-      )}
-      {visibleOwnTaskLinks.map((link, idx) => (
-        <TaskChip
-          key={linkedTaskKey(link.source, link.id)}
-          link={link}
-          task={
-            issues?.[thread.placement]?.linkedTasks?.[
-              linkedTaskKey(link.source, link.id)
-            ]
-          }
-          iconOnly={Boolean(ownIssue) || idx > 0}
-          className="h-5 px-0.5"
-        />
-      ))}
-      {extraOwnTaskCount > 0 && (
-        <span className="shrink-0 font-mono text-[10px] text-muted-soft">
-          +{extraOwnTaskCount}
-        </span>
-      )}
-      <ModThreadBadges
-        threadId={thread.id}
-        workspaceId={thread.workspaceId}
-        max={1}
-        className="max-w-[45%] shrink"
-      />
-      {isSyncing && (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <span
-                className="flex shrink-0 items-center text-muted-soft"
-                aria-label="Syncing thread"
-                data-thread-syncing=""
-              />
-            }
-          >
-            <Loader2Icon size={11} className="animate-spin" />
-          </TooltipTrigger>
-          <TooltipContent side="right" sideOffset={6}>
-            Syncing to Cloud…
-          </TooltipContent>
-        </Tooltip>
-      )}
-      {trailing}
-      {/* The pin unpins. In a project's tree it shows on every row under the pointer, to pin one (project-tree.css). */}
-      <button
-        type="button"
-        data-row-pin=""
-        title={thread.pinned ? 'Unpin thread' : 'Pin thread'}
-        aria-label={thread.pinned ? 'Unpin thread' : 'Pin thread'}
-        aria-pressed={Boolean(thread.pinned)}
-        onClick={togglePin}
-        className={cn(
-          'shrink-0 cursor-pointer items-center rounded-(--radius-xs) text-muted-soft group-hover/row:hidden hover:text-ink group-has-[[data-row-actions]_:focus-visible]/row:hidden group-has-data-popup-open/row:hidden',
-          thread.pinned ? 'flex' : 'hidden',
+      {/* Right-side cluster: hover ⋯ reveals to the left of chips, pin and age/mark so nothing to its right shifts on hover. */}
+      <span className="flex shrink-0 items-center gap-0.5 pr-1">
+        <SidebarRowActions inline className="mr-0">
+          {menu ? (
+            <DropdownMenu
+              open={menu.open}
+              onOpenChange={open => {
+                setMenu(m =>
+                  open
+                    ? {open: true, kind: 'button'}
+                    : m
+                      ? {...m, open: false}
+                      : {open: false, kind: 'button'},
+                );
+              }}
+            >
+              <DropdownMenuTrigger
+                render={
+                  <SidebarAction
+                    title="Thread actions"
+                    aria-label={`Actions for ${thread.title}`}
+                    className="size-5"
+                  />
+                }
+              >
+                <MoreIcon size={13} />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                anchor={menu.kind === 'context' ? menu.anchor : undefined}
+                align={menu.kind === 'context' ? 'start' : 'end'}
+                side="bottom"
+                sideOffset={menu.kind === 'context' ? 0 : 6}
+                finalFocus={false}
+                className="min-w-48"
+              >
+                {menuItems()}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
+            <SidebarAction
+              title="Thread actions"
+              aria-label={`Actions for ${thread.title}`}
+              className="size-5"
+              onClick={() => setMenu({open: true, kind: 'button'})}
+            >
+              <MoreIcon size={13} />
+            </SidebarAction>
+          )}
+        </SidebarRowActions>
+        {ownIssue && (
+          <IssueChip
+            id={ownIssue}
+            issue={issues?.[thread.placement]?.issues[ownIssue]}
+            showStatus={groupBy !== 'status'}
+            className="h-5 px-0.5"
+          />
         )}
-      >
-        <PinIcon size={11} />
-      </button>
-      <SidebarRowActions inline>
-        {menu ? (
-          <DropdownMenu
-            open={menu.open}
-            onOpenChange={open => {
-              setMenu(m =>
-                open
-                  ? {open: true, kind: 'button'}
-                  : m
-                    ? {...m, open: false}
-                    : {open: false, kind: 'button'},
-              );
-            }}
-          >
-            <DropdownMenuTrigger
+        {visibleOwnTaskLinks.map((link, idx) => (
+          <TaskChip
+            key={linkedTaskKey(link.source, link.id)}
+            link={link}
+            task={
+              issues?.[thread.placement]?.linkedTasks?.[
+                linkedTaskKey(link.source, link.id)
+              ]
+            }
+            iconOnly={Boolean(ownIssue) || idx > 0}
+            className="h-5 px-0.5"
+          />
+        ))}
+        {extraOwnTaskCount > 0 && (
+          <span className="shrink-0 pr-0.5 font-mono text-[10px] text-muted-soft">
+            +{extraOwnTaskCount}
+          </span>
+        )}
+        <ModThreadBadges
+          threadId={thread.id}
+          workspaceId={thread.workspaceId}
+          max={1}
+          className="max-w-[45%] shrink"
+        />
+        {isSyncing && (
+          <Tooltip>
+            <TooltipTrigger
               render={
-                <SidebarAction
-                  title="Thread actions"
-                  aria-label={`Actions for ${thread.title}`}
+                <span
+                  className="inline-flex size-5 shrink-0 items-center justify-center text-muted-soft"
+                  aria-label="Syncing thread"
+                  data-thread-syncing=""
                 />
               }
             >
-              <MoreIcon size={14} />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              anchor={menu.kind === 'context' ? menu.anchor : undefined}
-              align={menu.kind === 'context' ? 'start' : 'end'}
-              side="bottom"
-              sideOffset={menu.kind === 'context' ? 0 : 6}
-              finalFocus={false}
-              className="min-w-48"
-            >
-              {menuItems()}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : (
-          <SidebarAction
-            title="Thread actions"
-            aria-label={`Actions for ${thread.title}`}
-            onClick={() => setMenu({open: true, kind: 'button'})}
-          >
-            <MoreIcon size={14} />
-          </SidebarAction>
+              <Loader2Icon size={11} className="animate-spin" />
+            </TooltipTrigger>
+            <TooltipContent side="top" sideOffset={6}>
+              Syncing to Cloud…
+            </TooltipContent>
+          </Tooltip>
         )}
-      </SidebarRowActions>
-      {/* After the actions, so the status mark or age stays in view on hover; a click on it opens the thread. A mark
-            sits centred in a 16px column, 4px from the actions, like the project rows' dots, so they line up down the
-            sidebar; an age, which has no column around it, keeps 8px. */}
-      <span
-        role="presentation"
-        data-row-end={mark ? 'mark' : 'age'}
-        className={cn(
-          'flex h-full shrink-0 cursor-pointer items-center pr-2',
-          mark ? 'w-6 justify-center' : 'pl-1',
-        )}
-        onClick={() => {
-          mainRef.current?.focus({preventScroll: true});
-          open();
-        }}
-      >
-        {mark ? (
-          <ThreadStatusMark thread={thread} />
-        ) : (
-          <SidebarMeta>{relativeTime(thread.updatedAt)}</SidebarMeta>
-        )}
+        {trailing}
+        <ThreadPinButton pinned={Boolean(thread.pinned)} onToggle={togglePin} />
+        {/* Stays in view on hover without shifting; a click on it opens the thread. A mark sits centred in a 20px
+            slot so status dots line up down the sidebar; an age keeps a 22px minimum width. */}
+        <span
+          role="presentation"
+          data-row-end={mark ? 'mark' : 'age'}
+          className={cn(
+            'flex h-5 shrink-0 cursor-pointer items-center justify-end pr-1',
+            mark ? 'w-5 justify-center pr-0' : 'min-w-[22px] pl-0.5',
+          )}
+          onClick={() => {
+            mainRef.current?.focus({preventScroll: true});
+            open();
+          }}
+        >
+          {mark ? (
+            <ThreadStatusMark thread={thread} />
+          ) : (
+            <SidebarMeta className="leading-none">
+              {relativeTime(thread.updatedAt)}
+            </SidebarMeta>
+          )}
+        </span>
       </span>
     </SidebarRow>
   );
@@ -524,6 +516,99 @@ export const ThreadListRow = memo(function ThreadListRow({
     </li>
   );
 });
+
+/**
+ * Pinned indicator and quick pin/unpin control:
+ * - Centered in a 20px slot so it aligns cleanly with timestamps, status marks and the hover ⋯ button.
+ * - Shows a styled tooltip on hover; clicking a pinned icon opens a compact menu with "Unpin thread" so accidental
+ *   clicks don't unpin. In a project's tree, unpinned rows also reveal the pin on hover/focus (project-tree.css).
+ */
+function ThreadPinButton({
+  pinned,
+  onToggle,
+}: {
+  pinned: boolean;
+  onToggle: () => void;
+}): React.JSX.Element {
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  if (!pinned) {
+    return (
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              data-row-pin=""
+              aria-label="Pin thread"
+              aria-pressed={false}
+              onClick={e => {
+                e.stopPropagation();
+                onToggle();
+              }}
+              className="hidden size-5 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink"
+            />
+          }
+        >
+          <PinIcon size={12} className="rotate-45" />
+        </TooltipTrigger>
+        <TooltipContent side="top" sideOffset={6}>
+          Pin thread
+        </TooltipContent>
+      </Tooltip>
+    );
+  }
+
+  return (
+    <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <DropdownMenuTrigger
+              render={
+                <button
+                  type="button"
+                  data-row-pin=""
+                  aria-label="Pinned thread"
+                  aria-pressed={true}
+                  onClick={e => e.stopPropagation()}
+                  className={cn(
+                    'inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink',
+                    menuOpen && 'bg-floor-hover text-ink',
+                  )}
+                />
+              }
+            />
+          }
+        >
+          <PinIcon size={12} className="rotate-45" />
+        </TooltipTrigger>
+        {!menuOpen && (
+          <TooltipContent side="top" sideOffset={6}>
+            Pinned · Click to unpin
+          </TooltipContent>
+        )}
+      </Tooltip>
+      <DropdownMenuContent
+        align="end"
+        side="bottom"
+        sideOffset={4}
+        finalFocus={false}
+        className="min-w-36"
+      >
+        <DropdownMenuItem
+          onClick={() => {
+            setMenuOpen(false);
+            onToggle();
+          }}
+        >
+          <PinOffIcon size={13} />
+          Unpin thread
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
 
 /** The title, editable in place: Enter or leaving it saves, Escape keeps the old one. */
 function RenameInput({
