@@ -399,12 +399,27 @@ export type CoreEvent =
       scriptTelemetry?: ScriptTelemetry;
     }
   | {
+      type: 'approval.finished';
+      /** Matches `requestId` on the preceding `approval.request` or `approval.granted`. */
+      requestId: string;
+      /** The outer tool call it ran inside. */
+      callId: string;
+      ok: boolean;
+      sessionId: string;
+      seq: number;
+      summary?: string;
+    }
+  | {
       type: 'approval.granted';
       /** The tool call it let run. */
       callId: string;
       action: PendingAction;
       sessionId: string;
       seq: number;
+      /** Unique id for this granted proposal, matched by `approval.finished` when nested. */
+      requestId?: string;
+      /** True when granted on behalf of a nested tool call (e.g. inside `run_script`), whose outcome is tracked separately from `callId`. */
+      nested?: true;
     }
   | {
       type: 'approval.request';
@@ -414,6 +429,8 @@ export type CoreEvent =
       seq: number;
       /** The tool call waiting for the answer. */
       callId?: string;
+      /** True when asked on behalf of a nested tool call (e.g. inside `run_script`), whose outcome is tracked separately from `callId`. */
+      nested?: true;
       /** Rules the client can offer to save with an approval ("don't ask again"); absent when the action can't be remembered. */
       suggest?: Array<PermissionRule>;
     }
