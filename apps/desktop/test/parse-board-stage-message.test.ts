@@ -402,6 +402,22 @@ describe('parseBoardStageMessage', () => {
     assert.equal(info?.prompt, 'Reproduce it.');
   });
 
+  it('a card the user handed back says so, with what they said', () => {
+    const info = parseBoardStageMessage(
+      '[Board: handed back in Build]\nReason: Add the tests.\nKeep what they did.',
+      {
+        kind: 'board',
+        stageId: 'build',
+        stageName: 'Build',
+        reason: 'Add the tests.',
+      },
+    );
+
+    assert.equal(info?.handedBack, true);
+    assert.equal(info?.reason, 'Add the tests.');
+    assert.equal(info?.prompt, 'Keep what they did.');
+  });
+
   it('a card that was asked to go on says so, without the plumbing', () => {
     const info = parseBoardStageMessage(
       '[Board: still in Build]\n\nYour last turn ended before Build was finished.',

@@ -1,5 +1,6 @@
 import type {MessageIntent} from '@n8n-werk/protocol';
-import type {BoardStage} from '@n8n-werk/protocol/host-api/board';
+import type {BoardStage, StageTools} from '@n8n-werk/protocol/host-api/board';
+import {BROWSER_APP} from '@n8n-werk/protocol/host-api/bots';
 import {
   type TriggerEvent,
   triggerMatches,
@@ -64,6 +65,25 @@ function formatBoardStateBlock(snapshot: BoardStateSnapshot): string {
   ].join('\n');
 }
 
+/** What an agent may use in a stage, told up front so it doesn't plan on something it will be refused. */
+function describeTools({apps, files}: StageTools): string {
+  const each = Object.entries(apps).map(([app, {access, only}]) => {
+    const name = app === BROWSER_APP ? 'the browser' : app;
+    if (access === 'read' || only?.length === 0) return `${name} (only read)`;
+    const changes = only ? `read, and ${only.join(', ')}` : 'read and change';
+
+    return `${name} (${changes}${access === 'ask' ? '; the user is asked before every change' : ''})`;
+  });
+
+  return [
+    `In this stage you may use ${each.length ? `these apps: ${each.join('; ')}` : 'no connected apps and no browser'}. Anything else is refused.`,
+    ...(files
+      ? ['You may read files and run commands that only read, nothing else.']
+      : []),
+    'If the work needs more than that, say so instead of looking for a way around it.',
+  ].join(' ');
+}
+
 /** The message that starts a stage: the user's task or how the card got here, the board, and the stage's prompt. */
 export function stageTurnMessage(
   stage: Pick<BoardStage, 'name' | 'prompt'>,
@@ -73,6 +93,12 @@ export function stageTurnMessage(
     reason?: string;
     /** The person at the gate wants more to go on before they decide. */
     moreEvidence?: boolean;
+    /** The user worked on this stage themselves, and hands it back for the agent to finish. */
+    handedBack?: boolean;
+    /** The stage before, when the user did it themselves. */
+    byUser?: string;
+    /** What the agent may use here; everything when left out. */
+    tools?: StageTools;
     /** What the user approved at the stage before, word for word. */
     approved?: string;
     /** Moving on needs the user's OK, on what the agent hands in. */
@@ -95,8 +121,18 @@ export function stageTurnMessage(
     parts.push(
       `[Board: more evidence needed in ${stage.name}]\n${opts.reason ? `What's missing: ${opts.reason}` : 'The evidence so far was not enough to decide on.'}`,
     );
+  } else if (opts.handedBack) {
+    parts.push(
+      `[Board: handed back in ${stage.name}]${opts.reason ? `\nReason: ${opts.reason}` : ''}\nThe user worked on this themselves and wants you to finish ${stage.name}. Look at what they changed in the files and said here before you go on. Keep what they did, and only do what is left.`,
+    );
   } else if (!opts.userPrompt) {
     parts.push(`[Board: moved to ${stage.name}]`);
+  }
+
+  if (opts.byUser) {
+    parts.push(
+      `The user did ${opts.byUser} themselves.${opts.reason ? ` They say: ${opts.reason}` : ''} Go on from what they left, and don't undo it.`,
+    );
   }
 
   if (opts.boardState) {
@@ -111,6 +147,10 @@ export function stageTurnMessage(
 
   if (stage.prompt.trim()) {
     parts.push(stage.prompt.trim());
+  }
+
+  if (opts.tools) {
+    parts.push(describeTools(opts.tools));
   }
 
   if (opts.handsIn) {

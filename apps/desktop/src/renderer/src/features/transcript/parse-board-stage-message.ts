@@ -18,6 +18,8 @@ export interface BoardStageMessageInfo {
   checkIn?: boolean;
   /** The agent stopped halfway, and was asked to go on with the stage. */
   goOn?: boolean;
+  /** The user worked on it themselves, and handed it back for the agent to finish. */
+  handedBack?: boolean;
   reason?: string;
   /** Snapshot of the board pipeline, bots per stage, and current position when this message was sent. */
   boardState?: BoardStageStateSnapshot;
@@ -290,10 +292,16 @@ export function parseBoardStageMessage(
     }
 
     const goOnHeader = `[Board: still in ${intent.stageName}]`;
-    exactHeaders.push(`[Board: moved to ${intent.stageName}]`, goOnHeader);
+    const handedBackHeader = `[Board: handed back in ${intent.stageName}]`;
+    exactHeaders.push(
+      `[Board: moved to ${intent.stageName}]`,
+      goOnHeader,
+      handedBackHeader,
+    );
 
     let strippedHeader = false;
     let goOn = false;
+    let handedBack = false;
 
     for (const header of exactHeaders) {
       const stripped = stripExactHeader(rest, header);
@@ -304,6 +312,7 @@ export function parseBoardStageMessage(
         }
 
         goOn = header === goOnHeader;
+        handedBack = header === handedBackHeader;
         rest = stripped;
         strippedHeader = true;
         break;
@@ -352,6 +361,7 @@ export function parseBoardStageMessage(
       sentBack,
       ...(checkIn && {checkIn: true}),
       ...(goOn && {goOn: true}),
+      ...(handedBack && {handedBack: true}),
       ...(boardState && {boardState}),
       reason: intent.reason ?? parsedReason,
       ...(userPrompt && {userPrompt}),

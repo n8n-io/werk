@@ -12,6 +12,7 @@ import {
   answerLabel,
   questionOf,
   timelineOf,
+  toolsText,
   pathText,
 } from '../src/renderer/src/features/board/flow-text.ts';
 
@@ -239,4 +240,54 @@ test('a path reads in order, with every time work went back', () => {
     pathText({stages, item: {stageId: 'pr'}, decisions: [go('pr', null)]})[0],
     'Finished after Prepare PR',
   );
+});
+
+test('the history tells what the user did themselves, and how they left it', () => {
+  const entries = timelineOf(
+    view({
+      attempts: [attempt({yours: true, endedAt: 20})],
+      decisions: [
+        decision({
+          actor: {kind: 'person'},
+          outcome: 'go-on',
+          to: 'build',
+          override: true,
+          reason: 'Add the tests.',
+        }),
+        decision({
+          id: 'z',
+          at: 60,
+          actor: {kind: 'person'},
+          to: null,
+          override: true,
+        }),
+      ],
+    }),
+  );
+
+  assert.deepEqual(
+    entries.map(e => [e.text, e.detail]),
+    [
+      ['Started in Build', undefined],
+      ['You worked on Build yourself', undefined],
+      ['You handed it back for the agent to finish Build', 'Add the tests.'],
+      ['You said it is all done', undefined],
+    ],
+  );
+});
+
+test('a step says what it may use', () => {
+  assert.equal(
+    toolsText({
+      apps: {
+        helpdesk: {access: 'ask', only: ['save_draft']},
+        crm: {access: 'read'},
+        browser: {access: 'auto'},
+      },
+      files: 'read',
+    }),
+    'May use helpdesk (only save_draft, asks first); crm (reads only); the browser. Only reads files.',
+  );
+
+  assert.equal(toolsText({apps: {}}), 'May use no apps.');
 });

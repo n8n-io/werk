@@ -1382,3 +1382,102 @@ test('describing a step for people is not a new version of the flow', async t =>
   save({prompt: 'Something else.'});
   assert.equal(rig.project.board.flow.version, 2);
 });
+
+test('the user works on a card themselves, and the flow leaves the thread alone until they hand it back', async t => {
+  const rig = await open(t);
+  const bot = rig.addReviewer('Reviewer', 'build');
+  const id = await rig.card();
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  assert.equal(rig.item(id).stageId, 'build');
+
+  await rig.takeOver(id);
+  assert.equal(rig.isRunning(id), false);
+  assert.deepEqual(rig.now(id), {state: 'yours'});
+  const turns = rig.turnsOf(id).length;
+
+  // The thread is theirs: they ask for something, the agent does it, and nobody comes to review or moves the card.
+  rig.say(id, 'Use a Map there.');
+  await settle();
+  const res = await rig.tool(id, {action: 'move'});
+  assert.match(res.output, /working on this themselves/);
+  await rig.finish(id);
+  assert.equal(rig.turnsOf(id).length, turns + 1);
+  assert.equal(rig.turnsOf(bot.threadId).length, 0);
+  await rig.restart();
+  assert.deepEqual(rig.now(id), {state: 'yours'});
+  assert.equal(rig.turnsOf(id).length, turns + 1);
+
+  // Handed back for the agent to finish: another go at the same step, which gets its review.
+  await rig.handBack(id, 'build', 'The Map is in. Add the tests.');
+  const {text} = rig.turnsOf(id).at(-1)!;
+  assert.match(text, /^\[Board: handed back in Build\]\nReason: The Map is in/);
+  assert.match(text, /Keep what they did/);
+  assert.equal(rig.item(id).attempt.number, 2);
+  await rig.finish(id);
+  await rig.review(bot, id);
+  assert.ok((await rig.tool(id, {action: 'move'})).ok);
+  assert.equal(rig.item(id).stageId, 'proof');
+  assert.deepEqual(
+    rig.record(id).attempts.map(a => Boolean(a.yours)),
+    [false, true, false],
+  );
+});
+
+test('the user finishes a step, or all of it, themselves', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  await rig.takeOver(id);
+  await rig.handBack(id, 'build', 'It only happens in UTC.');
+  const {text} = rig.turnsOf(id).at(-1)!;
+  assert.match(text, /^\[Board: moved to Build\]/);
+  assert.match(
+    text,
+    /The user did Prepare themselves\. They say: It only happens in UTC\./,
+  );
+
+  await rig.takeOver(id);
+  const turns = rig.turnsOf(id).length;
+  assert.equal((await rig.handBack(id, null)).status, 'done');
+  assert.equal(rig.board(id).status, 'done');
+  assert.equal(rig.turnsOf(id).length, turns);
+  await assert.rejects(rig.takeOver(id), /finished/);
+});
+
+test('taking over at the gate answers nothing: what was up for approval is not approved', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  await rig.toGate(id);
+  const {request, revision} = rig.item(id);
+  await rig.takeOver(id);
+  assert.equal(rig.board(id).status, 'working');
+  await assert.rejects(
+    rig.ctx.flows.decide({
+      itemId: rig.item(id).id,
+      requestId: request!.id,
+      expectedRevision: revision,
+      choiceId: 'continue:prepare-pr',
+      commandId: 'the-old-panel',
+    }),
+    /already answered/,
+  );
+
+  await rig.handBack(id, 'proof');
+  assert.doesNotMatch(rig.turnsOf(id).at(-1)!.text, /Approved by the user/);
+  await rig.tool(id, {action: 'move'});
+  assert.equal(rig.board(id).status, 'waiting');
+});
+
+test('a step that was waiting to start is not started under the user, and not started twice after', async t => {
+  const rig = await open(t);
+  const id = await rig.card();
+  await rig.tool(id, {action: 'move'});
+  // Build waits for the turn to end.
+  assert.equal(rig.ctx.queue.list(id).length, 1);
+  await rig.takeOver(id);
+  assert.equal(rig.ctx.queue.list(id).length, 0);
+  assert.equal(rig.turnsOf(id).length, 1);
+  await rig.handBack(id, 'build');
+  assert.equal(rig.turnsOf(id).length, 2);
+  await assert.rejects(rig.handBack(id, 'build'), /aren't working on this one/);
+});

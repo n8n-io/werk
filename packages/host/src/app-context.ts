@@ -51,6 +51,7 @@ import {
 import {AppStateFeed} from './app-state-feed';
 import {autoGate} from './auto-gate';
 import {boardService} from './board/board-service';
+import {stageGate, stageRules} from './board/stage-gate';
 import type {BotEvents} from './bots/bot-events';
 import {botGate} from './bots/bot-gate';
 import {isOpenRequest} from './bots/bot-handoff';
@@ -803,7 +804,7 @@ export class AppContext {
       extraTools: sessionTools(this),
       ownRules: (workspaceId, threadId) => {
         const bot = botForThread(this, workspaceId, threadId);
-        if (!bot) return null;
+        if (!bot) return stageRules(this, threadId);
 
         return {
           rules: () => bot.rules ?? [],
@@ -820,7 +821,11 @@ export class AppContext {
         if (owner()) {
           list.push(botGate(this, owner));
           if (this.botEvents) list.push(this.botEvents.guard(threadId));
-        } else if (this.follows) list.push(this.follows.replyGate(threadId));
+        } else {
+          if (this.follows) list.push(this.follows.replyGate(threadId));
+          // Last, so nothing before it can allow what the card's stage doesn't.
+          list.push(stageGate(this, threadId));
+        }
 
         return list;
       },

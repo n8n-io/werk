@@ -109,6 +109,21 @@ export function FlowDecision({
     }
   }
 
+  async function takeOver() {
+    if (!view || busy) return;
+    setBusy(true);
+    setError(null);
+
+    try {
+      await host.takeOverFlowItem({itemId});
+      onClose();
+      onOpenThread(view.item.threadId);
+    } catch (err) {
+      setError(messageOf(err));
+      setBusy(false);
+    }
+  }
+
   const comparison = view?.comparisons.find(
     c => c.decision.commandId === decided,
   );
@@ -218,6 +233,15 @@ export function FlowDecision({
               </p>
             )}
             <DialogFooter>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={busy}
+                className="sm:mr-auto"
+                onClick={() => void takeOver()}
+              >
+                Work on it myself
+              </Button>
               <Choices
                 view={view}
                 choices={request.choices}

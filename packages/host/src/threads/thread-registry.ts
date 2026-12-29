@@ -222,14 +222,15 @@ export interface ThreadRegistryDeps {
     ): void;
   };
   /**
-   * The owning bot's rules are read alongside app-wide rules. Its "always allow" answers stay with the bot.
+   * The rules of the owning bot, or of the board stage the thread is in, read alongside app-wide rules. "Always allow"
+   * answers stay with it, unless `remember` says they aren't its to keep.
    */
   ownRules?(
     workspaceId: string,
     threadId: string,
   ): {
     rules(): PermissionRule[];
-    remember(rules: PermissionRule[]): void;
+    remember(rules: PermissionRule[]): void | boolean;
   } | null;
   /** Extra checks on the thread's tool calls, e.g. a bot's limits on its apps. */
   middleware?(workspaceId: string, threadId: string): Middleware[];
@@ -1504,7 +1505,7 @@ export class ThreadRegistry {
         // A folder outside the workspace is allowed for this workspace, not every workspace.
         remember: rules => {
           const own = ownRules();
-          if (own) return own.remember(rules);
+          if (own && own.remember(rules) !== false) return;
           this.deps.settings.addRules(
             rules.map(r =>
               r.match.kind === 'external'

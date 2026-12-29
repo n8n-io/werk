@@ -1,3 +1,4 @@
+import {describeRule, type PermissionRule} from '@n8n-werk/protocol';
 import {
   type BoardStage,
   stageSummary,
@@ -21,6 +22,7 @@ import {
   CornerUpLeftIcon,
   EllipsisIcon,
   GitBranchIcon,
+  HandIcon,
   HistoryIcon,
   MessageSquareIcon,
   PauseIcon,
@@ -70,10 +72,14 @@ import {FlowCardNotes} from './flow-card';
 import {FlowDecision} from './flow-decision';
 import {FlowSettings} from './flow-settings';
 import {FlowView} from './flow-view';
+import {HandBackDialog} from './hand-back';
 import {NewTaskPopover} from './new-task-popover';
 import {botsForStage, reviewersOf} from './stage-bots';
+import {StageToolsEditor} from './stage-tools';
 
 const MAX_TASK_TITLE_LENGTH = 100;
+
+const ruleKey = (rule: PermissionRule) => JSON.stringify(rule);
 
 function splitTaskInput(raw: string): {title: string; prompt?: string} {
   const trimmed = raw.trim();
@@ -139,6 +145,7 @@ export function BoardPage({
   const [sendBackReason, setSendBackReason] = useState('');
   const [openItemId, setOpenItemId] = useState<string | null>(null);
   const [flowSettingsOpen, setFlowSettingsOpen] = useState(false);
+  const [handingBack, setHandingBack] = useState<string | null>(null);
   const [shownAs, setShownAs] = useState<'board' | 'flow'>('board');
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deletingBoard, setDeletingBoard] = useState(false);
@@ -186,6 +193,7 @@ export function BoardPage({
     [boardThreads],
   );
 
+  const handedBack = boardThreads.find(t => t.id === handingBack);
   const flow = project.board?.flow;
   const trackedCount = boardThreads.filter(t => t.board?.flow).length;
 
@@ -721,8 +729,29 @@ export function BoardPage({
                                 <HistoryIcon size={12} />
                               </button>
                             )}
+                            {b.flow && !b.flow.yours && b.status !== 'done' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleFlow(card.id, async () => {
+                                    await host.takeOverFlowItem({
+                                      itemId: b.flow!.itemId,
+                                    });
+
+                                    onOpenThread(card.id);
+                                  })
+                                }
+                                disabled={isBusy}
+                                title="Work on it myself: the agent stops, and the thread is yours"
+                                aria-label="Work on it myself"
+                                className="shrink-0 rounded p-0.5 text-muted-soft opacity-0 transition-opacity hover:bg-floor-hover hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"
+                              >
+                                <HandIcon size={12} />
+                              </button>
+                            )}
                             {b.flow &&
                               !b.flow.paused &&
+                              !b.flow.yours &&
                               b.status !== 'done' && (
                                 <button
                                   type="button"
@@ -897,7 +926,16 @@ export function BoardPage({
                             </div>
                           ) : (
                             <div className="flex items-center gap-1.5 pt-0.5">
-                              {b.flow && b.status === 'waiting' ? (
+                              {b.flow?.yours ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  className="h-6 px-2 text-[11px]"
+                                  onClick={() => setHandingBack(card.id)}
+                                >
+                                  Hand back…
+                                </Button>
+                              ) : b.flow && b.status === 'waiting' ? (
                                 <Button
                                   type="button"
                                   size="sm"
@@ -939,6 +977,7 @@ export function BoardPage({
                               )}
 
                               {prevStage &&
+                                !b.flow?.yours &&
                                 !(b.flow && b.status === 'waiting') && (
                                   <Button
                                     type="button"
@@ -977,12 +1016,22 @@ export function BoardPage({
       {editingStage && (
         <StageDrawer
           key={editingStage.id}
+          workspaceId={project.id}
           stage={editingStage}
           bots={botsForStage(bots, project.id, editingStage.id)}
           onClose={() => setEditingStageId(null)}
           onSave={handleSaveStage}
           onAddBot={(name, job) => handleAddStageBot(editingStage, name, job)}
           onOpenBotThread={onOpenThread}
+        />
+      )}
+
+      {handedBack?.board?.flow?.yours && (
+        <HandBackDialog
+          flow={handedBack.board.flow}
+          stageId={handedBack.board.stageId}
+          stages={stages}
+          onClose={() => setHandingBack(null)}
         />
       )}
 
@@ -1188,6 +1237,7 @@ function BotActivityRow({
 }
 
 function StageDrawer({
+  workspaceId,
   stage,
   bots,
   onClose,
@@ -1195,6 +1245,7 @@ function StageDrawer({
   onAddBot,
   onOpenBotThread,
 }: {
+  workspaceId: string;
   stage: BoardStage;
   bots: Bot[];
   onClose: () => void;
@@ -1204,6 +1255,10 @@ function StageDrawer({
 }) {
   const [summary, setSummary] = useState(stage.summary ?? '');
   const [prompt, setPrompt] = useState(stage.prompt);
+  const [tools, setTools] = useState(stage.tools);
+  /** Taken off the list here; one that was allowed meanwhile stays. */
+  const [dropped, setDropped] = useState<ReadonlySet<string>>(new Set());
+  const rules = (stage.rules ?? []).filter(x => !dropped.has(ruleKey(x)));
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [addingBot, setAddingBot] = useState(false);
@@ -1221,6 +1276,8 @@ function StageDrawer({
         ...stage,
         summary: summary.trim() || undefined,
         prompt,
+        tools,
+        rules: rules.length ? rules : undefined,
       });
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : String(err));
@@ -1319,6 +1376,40 @@ function StageDrawer({
             className="rounded-[8px] border border-hairline bg-surface-card p-2.5 text-[12.5px] leading-relaxed text-ink focus:border-cta focus:outline-none"
           />
         </div>
+
+        <StageToolsEditor
+          workspaceId={workspaceId}
+          value={tools}
+          onChange={setTools}
+        />
+
+        {rules.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[11.5px] font-medium text-muted-ink">
+              Always allowed in {stage.name}
+            </span>
+            {rules.map(rule => (
+              <div
+                key={ruleKey(rule)}
+                className="flex items-center gap-2 text-[12px] text-ink"
+              >
+                <span className="min-w-0 flex-1 truncate">
+                  {describeRule(rule)}
+                </span>
+                <button
+                  type="button"
+                  aria-label={`Ask again: ${describeRule(rule)}`}
+                  onClick={() =>
+                    setDropped(was => new Set(was).add(ruleKey(rule)))
+                  }
+                  className="shrink-0 rounded p-0.5 text-muted-soft hover:bg-floor-hover hover:text-ink"
+                >
+                  <XIcon size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
 
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between">
@@ -1445,7 +1536,7 @@ function StageDrawer({
           disabled={saving}
           onClick={() => void submit()}
         >
-          {saving ? 'Saving…' : 'Save instructions'}
+          {saving ? 'Saving…' : 'Save'}
         </Button>
       </div>
     </div>

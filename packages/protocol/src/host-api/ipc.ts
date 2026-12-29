@@ -98,10 +98,12 @@ import {
   type FlowComparisons,
   type FlowDecisionResult,
   type FlowItemView,
+  HandBackFlowItemInput,
   MoveFlowItemInput,
   PauseFlowItemInput,
   RetryFlowItemInput,
   SkipFlowReviewInput,
+  TakeOverFlowItemInput,
 } from './flows.ts';
 import {
   type ImportResult,
@@ -1756,6 +1758,12 @@ export const invokes = {
   moveFlowItem: returns<FlowDecisionResult>()(z.tuple([MoveFlowItemInput])),
   /** Holds back anything new for a tracked card, or lets it go on. */
   pauseFlowItem: returns()(z.tuple([PauseFlowItemInput])),
+  /** The user works on a tracked card themselves: its agent stops, and the flow leaves its thread alone. */
+  takeOverFlowItem: returns()(z.tuple([TakeOverFlowItemInput])),
+  /** The user is done with a card they took over, and says where it goes on. */
+  handBackFlowItem: returns<FlowDecisionResult>()(
+    z.tuple([HandBackFlowItemInput]),
+  ),
   /** Gets a tracked card going again: sends what didn't arrive, asks its reviewers again, or tells its agent to go on. */
   retryFlowItem: returns()(z.tuple([RetryFlowItemInput])),
   /** A tracked card's question, evidence and history. */

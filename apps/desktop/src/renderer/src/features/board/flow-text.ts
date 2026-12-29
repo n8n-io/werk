@@ -1,3 +1,5 @@
+import type {StageTools} from '@n8n-werk/protocol/host-api/board';
+import {BROWSER_APP} from '@n8n-werk/protocol/host-api/bots';
 import type {
   FlowAttempt,
   FlowChoice,
@@ -28,6 +30,7 @@ export function choiceLabel(
 ): string {
   if (outcome === 'more-evidence') return 'Ask for more evidence';
   if (outcome === 'send-back') return `Send back to ${nameOf(stages, to)}`;
+  if (outcome === 'go-on') return `Finish ${nameOf(stages, to)}`;
 
   return to ? `Continue to ${nameOf(stages, to)}` : 'Mark as done';
 }
@@ -48,6 +51,24 @@ export function answerLabel(
   );
 }
 
+/** What a stage's agent may use, in a line. */
+export function toolsText({apps, files}: StageTools): string {
+  const each = Object.entries(apps).map(([app, {access, only}]) => {
+    const name = app === BROWSER_APP ? 'the browser' : app;
+    if (access === 'read' || only?.length === 0) return `${name} (reads only)`;
+    const what = only ? `only ${only.join(', ')}` : undefined;
+    const how = access === 'ask' ? 'asks first' : undefined;
+    const limits = [what, how].filter(Boolean).join(', ');
+
+    return limits ? `${name} (${limits})` : name;
+  });
+
+  return [
+    each.length ? `May use ${each.join('; ')}.` : 'May use no apps.',
+    ...(files ? ['Only reads files.'] : []),
+  ].join(' ');
+}
+
 export interface TimelineEntry {
   key: string;
   at: number;
@@ -61,6 +82,9 @@ function decisionText(d: FlowDecision, stages: Stages): string {
   const you = d.actor.kind === 'person';
   const to = nameOf(stages, d.to);
   if (d.outcome === 'more-evidence') return 'You asked for more evidence';
+  if (d.outcome === 'go-on')
+    return `You handed it back for the agent to finish ${to}`;
+  if (d.override && d.to === null) return 'You said it is all done';
   if (d.override) return `You moved it to ${to} by hand`;
   if (d.outcome === 'send-back')
     return `${you ? 'You' : 'The agent'} sent it back to ${to}`;
@@ -109,6 +133,16 @@ function attemptEntries(a: FlowAttempt, stages: Stages): TimelineEntry[] {
         },
       ];
     }),
+    ...(a.yours
+      ? [
+          {
+            key: `${a.id}:yours`,
+            // Just before it ended: when it was taken over isn't what matters.
+            at: (a.endedAt ?? a.startedAt) - (a.endedAt ? 1 : 0),
+            text: `You worked on ${stage} yourself`,
+          },
+        ]
+      : []),
     ...(a.lateReviews ?? []).map(r => ({
       key: `${a.id}:${r.botId}:late`,
       at: r.at,
@@ -164,10 +198,13 @@ export function pathText({
   const at = (id: string) => stages.findIndex(s => s.id === id);
 
   return [
-    ...decisions.map(({from, to}) => {
+    ...decisions.map(({from, to, outcome}) => {
       const name = nameOf(stages, from);
       if (to === null) return `Finished after ${name}`;
-      if (to === from) return `Stayed in ${name} for more evidence`;
+      if (to === from)
+        return outcome === 'go-on'
+          ? `Stayed in ${name} after you worked on it`
+          : `Stayed in ${name} for more evidence`;
 
       return at(to) < at(from)
         ? `Sent back from ${name} to ${nameOf(stages, to)}`

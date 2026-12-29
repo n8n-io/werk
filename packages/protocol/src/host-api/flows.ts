@@ -1,6 +1,7 @@
 import {z} from 'zod';
 
 import type {TurnStatus} from '../index.ts';
+import type {StageTools} from './board.ts';
 import {Id} from './inputs.ts';
 
 /** A model that answers a gate's question too, so its judgement can be compared with the person's. */
@@ -27,8 +28,8 @@ export const WorkspaceFlowSettings = z.object({
 });
 export type WorkspaceFlowSettings = z.infer<typeof WorkspaceFlowSettings>;
 
-/** What an attempt at a stage can end in. */
-export type FlowOutcome = 'continue' | 'send-back' | 'more-evidence';
+/** What an attempt at a stage can end in. `go-on`: the user worked on it themselves, and the agent finishes the stage. */
+export type FlowOutcome = 'continue' | 'send-back' | 'more-evidence' | 'go-on';
 
 export interface FlowTransition {
   outcome: FlowOutcome;
@@ -42,6 +43,8 @@ export interface FlowStage {
   id: string;
   name: string;
   prompt: string;
+  /** What it could use when the work started; what the board says today goes first, while it still has the stage. */
+  tools?: StageTools;
   transitions: FlowTransition[];
   /** Attempts agents may start by themselves before a person has to say so. */
   maxAttempts: number;
@@ -86,12 +89,20 @@ export interface FlowAttempt {
   stageId: string;
   /** Which attempt at this stage it is, from 1. */
   number: number;
-  cause: 'created' | 'entered' | 'sent-back' | 'more-evidence' | 'moved';
+  cause:
+    | 'created'
+    | 'entered'
+    | 'sent-back'
+    | 'more-evidence'
+    | 'moved'
+    | 'handed-back';
   fromStageId?: string;
   /** Why it was sent back, or what evidence was missing. */
   reason?: string;
   startedAt: number;
   endedAt?: number;
+  /** The user worked on this one themselves. */
+  yours?: true;
   /** What the agent asks approval for, in full, as the person gets to read it: the email, the post, or what changed. */
   handIn?: string;
   /** What a person approved for this attempt to act on: the `handIn` of the one before, word for word. */
@@ -240,6 +251,8 @@ export interface FlowItem {
   request?: FlowRequest;
   actions: FlowAction[];
   paused?: boolean;
+  /** The user is working on it themselves: nothing is sent to its thread, and its agent can't move it. */
+  yours?: boolean;
   /** Why nothing is happening although something should be. */
   problem?: string;
   createdAt: number;
@@ -253,13 +266,15 @@ export interface FlowItem {
 export interface FlowStanding {
   /**
    * `reviewing`: a stage bot is looking at it. `waiting`: something else goes first, and it goes on by itself.
-   * `needs-you`: a question is open. `stopped`: nothing happens until someone does something.
+   * `needs-you`: a question is open. `yours`: the user took it over. `stopped`: nothing happens until someone does
+   * something.
    */
   state:
     | 'working'
     | 'reviewing'
     | 'waiting'
     | 'needs-you'
+    | 'yours'
     | 'paused'
     | 'stopped';
   /** What's going on, in a sentence. Left out when the state says it all. */
@@ -279,6 +294,7 @@ export interface FlowCardState {
   attempt: number;
   request?: Pick<FlowRequest, 'id' | 'kind' | 'choices' | 'evidenceId'>;
   paused?: boolean;
+  yours?: boolean;
   problem?: string;
   /** Added when the card is shown. */
   now?: FlowStanding;
@@ -319,6 +335,22 @@ export type MoveFlowItemInput = z.infer<typeof MoveFlowItemInput>;
 
 export const PauseFlowItemInput = z.object({itemId: Id, paused: z.boolean()});
 export type PauseFlowItemInput = z.infer<typeof PauseFlowItemInput>;
+
+/** The user works on an item themselves, in its thread. */
+export const TakeOverFlowItemInput = z.object({itemId: Id});
+export type TakeOverFlowItemInput = z.infer<typeof TakeOverFlowItemInput>;
+
+/** The user is done with an item they took over. */
+export const HandBackFlowItemInput = z.object({
+  itemId: Id,
+  expectedRevision: Revision,
+  /** Where it goes on: the stage it's in lets the agent finish that one, and null means all of it is done. */
+  toStageId: z.string().trim().min(1).max(60).nullable(),
+  /** What the agent should know. */
+  reason: Reason,
+  commandId: CommandId,
+});
+export type HandBackFlowItemInput = z.infer<typeof HandBackFlowItemInput>;
 
 export const RetryFlowItemInput = z.object({itemId: Id});
 export type RetryFlowItemInput = z.infer<typeof RetryFlowItemInput>;

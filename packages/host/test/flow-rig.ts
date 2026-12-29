@@ -264,6 +264,7 @@ export class Rig {
       placements: () => ['local'],
       broadcastWorkspace: () => {},
       isStartingTurn: () => false,
+      stop: (id: string) => void this.finish(id, 'cancelled'),
       loopEvents,
       queue,
       bots,
@@ -563,6 +564,27 @@ export class Rig {
       choiceId,
       ...(opts.reason && {reason: opts.reason}),
       commandId: opts.commandId ?? `cmd-${Math.random()}`,
+    });
+
+    await settle();
+
+    return res;
+  }
+
+  /** The user takes a card over, and later says where it goes on from what they did. */
+  async takeOver(threadId: string): Promise<void> {
+    await this.ctx.flows.takeOver({itemId: this.item(threadId).id});
+    await settle();
+  }
+
+  async handBack(threadId: string, toStageId: string | null, reason?: string) {
+    const item = this.item(threadId);
+    const res = await this.ctx.flows.handBack({
+      itemId: item.id,
+      expectedRevision: item.revision,
+      toStageId,
+      ...(reason && {reason}),
+      commandId: `cmd-${Math.random()}`,
     });
 
     await settle();

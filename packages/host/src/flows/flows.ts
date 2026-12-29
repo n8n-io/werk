@@ -20,10 +20,12 @@ import type {
   FlowReviewer,
   FlowStanding,
   FlowVerdict,
+  HandBackFlowItemInput,
   MoveFlowItemInput,
   PauseFlowItemInput,
   RetryFlowItemInput,
   SkipFlowReviewInput,
+  TakeOverFlowItemInput,
 } from '@n8n-werk/protocol/host-api/flows';
 import {runDigest} from '@n8n-werk/protocol/host-api/run-digest';
 
@@ -44,6 +46,7 @@ import {comparisonsOf, summarize} from './comparisons';
 import {
   cancelItem,
   checkInReviewer,
+  handBack,
   decideRequest,
   type EngineClock,
   type FlowChange,
@@ -61,6 +64,7 @@ import {
   reviewProblem,
   skipReviewers,
   startItem,
+  takeOver,
   turnEnded,
 } from './engine';
 import {captureEvidence, saidThen} from './evidence';
@@ -174,6 +178,7 @@ function cardState(
         },
       }),
       ...(item.paused && {paused: true}),
+      ...(item.yours && {yours: true}),
       ...(item.problem && {problem: item.problem}),
     },
   };
@@ -476,6 +481,39 @@ export class Flows {
     );
   }
 
+  /**
+   * The user works on a card themselves, in its thread. Its agent stops and gets nothing more from the flow, so the
+   * thread is theirs, as any other one is.
+   */
+  async takeOver({itemId}: TakeOverFlowItemInput): Promise<void> {
+    this.requireEnabled();
+    const {item} = await this.change(itemId, ({item: now}) => {
+      this.mustBeOnBoard(now);
+      const change = takeOver(now, clock);
+
+      return now.yours ? change : {item: this.heldBack(change.item)};
+    });
+
+    if (item.yours && this.ctx.threads.running(item.threadId))
+      this.ctx.stop(item.threadId);
+  }
+
+  /** The user is done with it: the agent goes on from what they left, at this stage or the one they say. */
+  handBack(input: HandBackFlowItemInput): Promise<FlowDecisionResult> {
+    return this.command(input, record =>
+      handBack(record.item, input, record.attempts, clock),
+    );
+  }
+
+  private mustBeOnBoard(item: FlowItem): void {
+    const thread = this.ctx.store.thread(item.threadId);
+    if (thread?.archivedAt)
+      throw new Error('Archived threads cannot be moved on the board.');
+
+    if (thread?.board?.flow?.itemId !== item.id)
+      throw new FlowRefused('closed', GONE);
+  }
+
   private async command(
     input: {itemId: string; commandId: string},
     run: (record: FlowRecord) => FlowChange | Promise<FlowChange>,
@@ -486,12 +524,7 @@ export class Flows {
       if (record.decisions.some(d => d.commandId === input.commandId))
         return {item: record.item};
 
-      const thread = this.ctx.store.thread(record.item.threadId);
-      if (thread?.archivedAt)
-        throw new Error('Archived threads cannot be moved on the board.');
-
-      if (thread?.board?.flow?.itemId !== record.item.id)
-        throw new FlowRefused('closed', GONE);
+      this.mustBeOnBoard(record.item);
 
       return run(record);
     });
@@ -740,7 +773,8 @@ export class Flows {
     await this.change(itemId, async record => {
       const {item} = record;
       const {threadId, attempt} = item;
-      if (item.status !== 'working' || attempt.review) return {item};
+      if (item.status !== 'working' || item.yours || attempt.review)
+        return {item};
       const events = await this.ctx.threads.events(threadId);
 
       // A turn that was already running when the card moved says nothing about the attempt that follows it.
@@ -982,6 +1016,7 @@ export class Flows {
     if (item.status === 'waiting') return {state: 'needs-you'};
     if (agent === 'waiting')
       return {state: 'needs-you', text: 'Its agent has a question for you.'};
+    if (item.yours) return {state: 'yours'};
     if (agent === 'running' || this.ctx.isStartingTurn(threadId))
       return {state: 'working'};
     if (this.paused(item)) return {state: 'paused'};
@@ -1366,6 +1401,7 @@ export class Flows {
 
     return (
       !isOpen(item) ||
+      Boolean(item.yours) ||
       this.paused(item) ||
       item.hostId !== this.hostId ||
       !thread ||
@@ -1464,6 +1500,9 @@ export class Flows {
             ...(sentBack && {sentBackFrom: from}),
             moreEvidence: attempt.cause === 'more-evidence',
             approved: attempt.approved,
+            ...(attempt.cause === 'handed-back' && {handedBack: true}),
+            ...(await this.byUser(item)),
+            tools: this.toolsAt(item),
             handsIn: after.gated,
             reason: attempt.reason,
             hasStageBots,
@@ -1475,13 +1514,34 @@ export class Flows {
       stageId: stage.id,
       stageName: stage.name,
       ...(checkIn && {checkIn: true}),
-      ...(starts && from && {fromStageName: from}),
+      ...(starts && from && from !== stage.name && {fromStageName: from}),
       ...(starts && sentBack && {sentBack: true}),
-      ...(starts && sentBack && attempt.reason && {reason: attempt.reason}),
+      ...(starts &&
+        (sentBack || attempt.cause === 'handed-back') &&
+        attempt.reason && {reason: attempt.reason}),
       ...(userPrompt !== undefined && {userPrompt}),
       boardState,
       flow: {itemId: item.id, attemptId: attempt.id, actionId: action.id},
     });
+  }
+
+  /** The stage the user did themselves, when that's the one the card just left. */
+  private async byUser(item: FlowItem): Promise<{byUser?: string}> {
+    const {attempt} = item;
+    if (attempt.cause !== 'moved') return {};
+    const before = this.need(item.id).attempts.at(-1);
+
+    return before?.yours && before.stageId === attempt.fromStageId
+      ? {byUser: flowStage(item, before.stageId).name}
+      : {};
+  }
+
+  /** What the agent may use at the item's stage: what the board says today, or what it said when the work started. */
+  private toolsAt(item: FlowItem) {
+    const board = this.ctx.store.workspace(item.workspaceId)?.board;
+    const today = workspaceBoardStages(board).find(s => s.id === item.stageId);
+
+    return (today ?? flowStage(item)).tools;
   }
 
   /** Whether the agent was told what the task is: the first step says so, but the card can move on before it goes out. */

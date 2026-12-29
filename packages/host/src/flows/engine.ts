@@ -61,6 +61,7 @@ export function flowFromStages(
       id: stage.id,
       name: stage.name,
       prompt: stage.prompt,
+      ...(stage.tools && {tools: stage.tools}),
       maxAttempts: MAX_AGENT_ATTEMPTS,
       transitions: [
         {
@@ -199,6 +200,13 @@ export function startItem(
   return {item};
 }
 
+/** Why an attempt starts, for every way but on. */
+const CAUSE: Record<Exclude<FlowOutcome, 'continue'>, FlowAttempt['cause']> = {
+  'send-back': 'sent-back',
+  'more-evidence': 'more-evidence',
+  'go-on': 'handed-back',
+};
+
 interface Leave {
   transition: FlowTransition;
   actor: FlowActor;
@@ -263,7 +271,8 @@ function leave(
     endedAt: item.attempt.endedAt ?? now,
   };
 
-  const {request: _asked, problem: _was, ...rest} = item;
+  // Wherever it goes, it's no longer in the user's hands.
+  const {request: _asked, problem: _was, yours: _yours, ...rest} = item;
   const next = {...rest, revision: item.revision + 1, updatedAt: now};
 
   if (to === null)
@@ -278,13 +287,11 @@ function leave(
     stageId: to,
     number: attemptsAt(item, to, history) + 1,
     cause:
-      outcome === 'send-back'
-        ? 'sent-back'
-        : outcome === 'more-evidence'
-          ? 'more-evidence'
-          : override
-            ? 'moved'
-            : 'entered',
+      outcome === 'continue'
+        ? override
+          ? 'moved'
+          : 'entered'
+        : CAUSE[outcome],
     fromStageId: item.stageId,
     ...(reason && {reason}),
     ...(approved && {approved}),
@@ -398,6 +405,12 @@ export function reportOutcome(
     throw new FlowRefused(
       'not-allowed',
       'Only the thread doing this work can report on it. The user can move the card from the Board.',
+    );
+
+  if (item.yours)
+    throw new FlowRefused(
+      'not-allowed',
+      "The user is working on this themselves, so leave the card where it is. They hand it back when they're done.",
     );
 
   const stage = flowStage(item);
@@ -598,6 +611,62 @@ export function moveByHand(
     item,
     {
       transition: {outcome, to: target.id, decidedBy: 'person'},
+      actor: {kind: 'person'},
+      reason: input.reason,
+      commandId: input.commandId,
+      override: true,
+    },
+    history,
+    clock,
+  );
+}
+
+/** The user takes the work over. A question that was open goes: they aren't deciding on it anymore, they're doing it. */
+export function takeOver(item: FlowItem, clock: EngineClock): FlowChange {
+  mustBeOpen(item);
+  if (item.yours) return {item};
+  const {request: _asked, problem: _was, ...rest} = item;
+
+  return {
+    item: {
+      ...rest,
+      status: 'working',
+      yours: true,
+      revision: item.revision + 1,
+      attempt: {...item.attempt, yours: true},
+      updatedAt: clock.now(),
+    },
+  };
+}
+
+/** The user hands the work back: for the agent to finish this stage, to go on to another one, or because it's done. */
+export function handBack(
+  item: FlowItem,
+  input: PersonCommand & {toStageId: string | null},
+  history: readonly FlowAttempt[],
+  clock: EngineClock,
+): FlowChange {
+  mustBeOpen(item);
+  if (!item.yours)
+    throw new FlowRefused('stale', "You aren't working on this one anymore.");
+
+  mustBeCurrent(item, input.expectedRevision);
+  if (input.toStageId !== null && input.toStageId !== item.stageId)
+    return moveByHand(
+      item,
+      {...input, toStageId: input.toStageId},
+      history,
+      clock,
+    );
+
+  return leave(
+    item,
+    {
+      transition: {
+        outcome: input.toStageId === null ? 'continue' : 'go-on',
+        to: input.toStageId,
+        decidedBy: 'person',
+      },
       actor: {kind: 'person'},
       reason: input.reason,
       commandId: input.commandId,

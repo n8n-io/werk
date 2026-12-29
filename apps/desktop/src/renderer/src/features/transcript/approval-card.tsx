@@ -4,7 +4,7 @@ import {
   type PermissionRule,
 } from '@n8n-werk/protocol';
 import {ClockIcon} from 'lucide-react';
-import {useEffect, useRef, useState} from 'react';
+import {useContext, useEffect, useRef, useState} from 'react';
 
 import {CodePre} from '@/components/code-block';
 import {
@@ -29,6 +29,7 @@ import {
   approvalReply,
   initialPicks,
 } from './approval-answers';
+import {ApprovalScopeContext} from './approval-scope';
 import type {Answer, Item} from './transcript-reducer';
 
 /**
@@ -92,6 +93,9 @@ export function ApprovalCard({
   const only = rules.length === 1 ? rules[0] : undefined;
   const {fix} = useArtifacts();
   const {action} = item;
+  const stage = useContext(ApprovalScopeContext);
+  // A folder is allowed for the workspace, whatever stage asked for it.
+  const where = stage && action.kind !== 'external' ? ` in ${stage}` : '';
   const pending = item.status === 'pending';
   // App proposals and questions have their own cards; see ProposalCard and QuestionCard.
   if (action.kind === 'app' || action.kind === 'question') return null;
@@ -347,7 +351,7 @@ export function ApprovalCard({
               // One rule needs no telling apart: the card already shows what it covers.
               title={
                 only
-                  ? `Don't ask again: ${describeRule(only)}`
+                  ? `Don't ask again${where}: ${describeRule(only)}`
                   : choosing
                     ? 'Save the ticked rules and allow this'
                     : 'Choose what to stop asking about'
@@ -356,6 +360,7 @@ export function ApprovalCard({
               onClick={always}
             >
               {choosing ? 'Always allow these' : 'Always allow'}
+              {where}
               <VimKeyHint command="card.always" />
             </Button>
           )}
@@ -537,6 +542,9 @@ export function ApprovalBatchCard({
     reasons[0] && reasons.every(r => r === reasons[0]) ? reasons[0] : null;
 
   const commonRule = commonBatchRule(pendingItems);
+  const stage = useContext(ApprovalScopeContext);
+  const where =
+    stage && commonRule?.match.kind !== 'external' ? ` in ${stage}` : '';
 
   const title = sameTool
     ? `${items.length} ${firstTool} calls from ${firstServer}`
@@ -814,11 +822,11 @@ export function ApprovalBatchCard({
             variant="outline"
             size="sm"
             disabled={!batchArmed}
-            title={`Don't ask again: ${describeRule(commonRule)}`}
+            title={`Don't ask again${where}: ${describeRule(commonRule)}`}
             {...cardAnswerTarget('always')}
             onClick={alwaysAllowAll}
           >
-            Always allow
+            Always allow{where}
             <VimKeyHint command="card.always" />
           </Button>
         )}
