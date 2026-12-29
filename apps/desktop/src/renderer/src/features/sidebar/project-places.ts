@@ -54,6 +54,24 @@ export function groupPlaces(
 }
 
 /**
+ * The folders without the worktrees in `gone` or their threads: the ones listed elsewhere, in the shared Closed
+ * section. What a folder counts, marks unread, reveals and steps through then matches what it shows.
+ */
+export function withoutWorktrees<
+  T extends {visibleWorktrees: Worktree[]; visibleThreads: ThreadSummary[]},
+>(sections: T[], gone: ReadonlySet<string>): T[] {
+  if (!gone.size) return sections;
+
+  return sections.map(section => ({
+    ...section,
+    visibleWorktrees: section.visibleWorktrees.filter(w => !gone.has(w.id)),
+    visibleThreads: section.visibleThreads.filter(
+      t => t.worktreeId === null || !gone.has(t.worktreeId),
+    ),
+  }));
+}
+
+/**
  * The place a project lights for the open new thread page. A worktree is in one project. The main checkout is shared:
  * its page belongs to the project the thread was started in, Default when none.
  */

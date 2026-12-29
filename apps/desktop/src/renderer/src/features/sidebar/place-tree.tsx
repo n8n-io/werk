@@ -168,6 +168,8 @@ export interface PlaceShared {
   onManageHidden?: () => void;
   /** Hides a worktree from the sidebar without deleting it from disk. */
   onHideWorktree?: (worktreeId: string) => void;
+  /** The project each worktree is in, where one tree lists several projects' worktrees. */
+  groupOf?: (worktreeId: string) => string;
   /** The named project of each worktree in one, to say so on its row in the shared Closed section. */
   projectNames?: ReadonlyMap<string, string>;
 }
@@ -222,7 +224,7 @@ export function PlaceTree({
   group,
   listed,
   hideClosedSection,
-  closedSection,
+  closedOnly = false,
 }: {
   shared: PlaceShared;
   placement: Placement;
@@ -252,10 +254,10 @@ export function PlaceTree({
   /** Keep finished worktrees inline instead of splitting out a nested Closed section (when the caller already groups by PR state). */
   hideClosedSection?: boolean;
   /**
-   * In project folders with closed threads hidden, one Closed section serves them all: a folder's tree leaves its
-   * finished worktrees to it ('elsewhere'), and the tree that is that section draws nothing else ('only').
+   * Draw the Closed section and nothing else: the one that serves every project folder while closed threads are
+   * hidden. The folders are then given no finished worktrees.
    */
-  closedSection?: 'elsewhere' | 'only';
+  closedOnly?: boolean;
 }): ReactNode {
   const {project, threads, git, placeOf, openConflicts, openPr} = shared;
   /** Drawn as part of a status group, or a folded No issue: only some places, no new or outside worktrees. */
@@ -278,9 +280,7 @@ export function PlaceTree({
   // Without project folders, finished work moves to a Closed section, folded to its one line until opened. Folders
   // keep it in place, where a merge changes only the icon, unless the user hid closed threads.
   const separatesClosed =
-    (!projectsOn || closedSection !== undefined) &&
-    !inStatus &&
-    !hideClosedSection;
+    (!projectsOn || closedOnly) && !inStatus && !hideClosedSection;
 
   const finishedKey = `${pl}:closed-open`;
   const finishedOpen = folds.has(finishedKey);
@@ -712,7 +712,7 @@ export function PlaceTree({
         activeThreadId={shared.activeThreadId}
         drafting={shared.draftPlace === w.id}
         draftParentId={shared.draftParentId ?? null}
-        defaultFolded={separatesClosed && finished !== null}
+        defaultFolded={(!projectsOn || closedOnly) && finished !== null}
         forceFolded={sortable?.dragging ?? false}
         onOpenThread={shared.onOpenThread}
         header={fold => (
@@ -854,7 +854,12 @@ export function PlaceTree({
                   ? e => {
                       // Option-drag and the keyboard shortcuts still sort within this folder.
                       if (e.altKey) sortable?.onPointerDown?.(e);
-                      else dragProject(e, w, shared.groupId);
+                      else
+                        dragProject(
+                          e,
+                          w,
+                          shared.groupOf?.(w.id) ?? shared.groupId,
+                        );
                     }
                   : sortable?.onPointerDown
               }
@@ -1296,20 +1301,17 @@ export function PlaceTree({
     </div>
   ));
 
-  const closed = closedSection !== 'elsewhere' && finishedEntries.length > 0;
-  const only = closedSection === 'only';
-
   return (
     <>
       {/* Threads assigned before git was initialized stay in their folder. Only Default owns the checkout. */}
-      {!only &&
+      {!closedOnly &&
         (mainThreads.length > 0 ||
           mainDrafting ||
           (!inStatus && (isDefault || hasMainDraft))) &&
         (isDefault ? localGroup : threadsGroup)}
-      {!only && activeWorktreeGroups}
-      {!only && pending}
-      {!only &&
+      {!closedOnly && activeWorktreeGroups}
+      {!closedOnly && pending}
+      {!closedOnly &&
       pl === 'local' &&
       !inStatus &&
       shared.outsideCount &&
@@ -1334,7 +1336,10 @@ export function PlaceTree({
           </span>
         </button>
       ) : null}
-      {!only && !inStatus && shared.hiddenCount && shared.onManageHidden ? (
+      {!closedOnly &&
+      !inStatus &&
+      shared.hiddenCount &&
+      shared.onManageHidden ? (
         <button
           type="button"
           onClick={shared.onManageHidden}
@@ -1354,7 +1359,7 @@ export function PlaceTree({
           </span>
         </button>
       ) : null}
-      {closed && (
+      {finishedEntries.length > 0 && (
         // The hairline stays at full strength; only what's under it fades, so it matches the sidebar's other dividers. It
         // runs out to the column's left edge like theirs, but stops at the list's scrollbar lane on the right.
         <div className="mt-2 -ml-2 border-t border-hairline-soft pt-1 pl-2">
@@ -1366,7 +1371,7 @@ export function PlaceTree({
                 'has-[[data-need]]:opacity-100 dark:has-[[data-need]]:opacity-100',
             )}
           >
-            <ContextMenu disabled={!only}>
+            <ContextMenu disabled={!closedOnly}>
               <ContextMenuTrigger>
                 <SidebarFoldRow>
                   <SidebarFold
@@ -1398,7 +1403,9 @@ export function PlaceTree({
                       sideOffset={6}
                       className="min-w-44"
                     >
-                      {only && <HideClosedItem workspaceId={project.id} />}
+                      {closedOnly && (
+                        <HideClosedItem workspaceId={project.id} />
+                      )}
                       <DropdownMenuItem
                         variant="destructive"
                         onClick={cleanupAllFinished}

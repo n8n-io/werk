@@ -115,6 +115,7 @@ import {
   isPlainProject,
   placesSignature,
   sidebarThreads,
+  withoutWorktrees,
 } from './project-places';
 import {MenuShortcut, ProjectMenu} from './project-section';
 import {ProjectThreads} from './project-threads';
@@ -419,22 +420,46 @@ export const ProjectColumn = memo(function ProjectColumn({
   const activePlacement: Placement =
     !plain && cloudOn && switchable ? side : home;
 
-  const order = useMemo(() => {
-    return sections.flatMap(({group, visibleThreads, visibleWorktrees}) => {
-      if (projectsOn && folds.has('group:' + group.id)) return [];
-      const sorted = [...visibleThreads].sort(pinnedThenRecent);
-      if (plain) return sorted;
-      const shownWorktrees = visibleWorktrees.filter(w => !hiddenIds.has(w.id));
-      if (home !== 'cloud')
-        return byPlace(shownWorktrees, sorted, activePlacement);
-      if (project.cloud?.state !== 'ready') return sorted;
+  // The worktrees the shared Closed section took from the folders, as the places below report them.
+  const [closedIds, setClosedIds] = useState<ReadonlySet<string>>(new Set());
+  const activeWorktreeId = threads.find(
+    t => t.id === workspace.activeThreadId,
+  )?.worktreeId;
 
-      return [
-        ...byPlace(shownWorktrees, sorted, 'cloud'),
-        ...cloudFallbackThreads(project, sorted, true),
-      ];
-    });
+  const order = useMemo(() => {
+    const listed = withoutWorktrees(sections, closedIds).flatMap(
+      ({group, visibleThreads, visibleWorktrees}) => {
+        if (projectsOn && folds.has('group:' + group.id)) return [];
+        const sorted = [...visibleThreads].sort(pinnedThenRecent);
+        if (plain) return sorted;
+        const shownWorktrees = visibleWorktrees.filter(
+          w => !hiddenIds.has(w.id),
+        );
+
+        if (home !== 'cloud')
+          return byPlace(shownWorktrees, sorted, activePlacement);
+        if (project.cloud?.state !== 'ready') return sorted;
+
+        return [
+          ...byPlace(shownWorktrees, sorted, 'cloud'),
+          ...cloudFallbackThreads(project, sorted, true),
+        ];
+      },
+    );
+
+    // Closed rows are folded, so only the one holding the open thread is in view, under the folders.
+    if (!activeWorktreeId || !closedIds.has(activeWorktreeId)) return listed;
+
+    return [
+      ...listed,
+      ...threads
+        .filter(t => t.worktreeId === activeWorktreeId)
+        .sort(pinnedThenRecent),
+    ];
   }, [
+    closedIds,
+    activeWorktreeId,
+    threads,
     plain,
     home,
     project,
@@ -912,6 +937,7 @@ export const ProjectColumn = memo(function ProjectColumn({
             onOpenConflicts={onOpenConflicts}
             onOpenPr={onOpenPr}
             onOpenCloudSettings={onOpenCloudSettings}
+            onClosedChange={setClosedIds}
           />
         )}
         {plain && (

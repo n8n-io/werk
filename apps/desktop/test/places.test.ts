@@ -4,6 +4,7 @@ import {test} from 'node:test';
 import type {
   Workspace,
   ThreadSummary,
+  Worktree,
   WorktreeStatus,
 } from '@n8n-werk/protocol/host-api/types';
 
@@ -19,6 +20,7 @@ import {
   placesSignature,
   reposOpenKey,
   showMainPlaceHeader,
+  withoutWorktrees,
 } from '../src/renderer/src/features/sidebar/project-places.ts';
 import {
   usesLocalCheckout,
@@ -690,4 +692,31 @@ test('mainRepoView handles single-repo, shared-branch multi-repo expansion, and 
   // Persistent fold keys are distinct per placement.
   assert.equal(reposOpenKey('local'), 'local:repos-open');
   assert.equal(reposOpenKey('cloud'), 'cloud:repos-open');
+});
+
+test('worktrees listed in the shared Closed section leave their folder, with their threads', () => {
+  const sections = [
+    {
+      visibleWorktrees: [{id: 'open'}, {id: 'merged'}] as Worktree[],
+      visibleThreads: [
+        {id: 'main', worktreeId: null},
+        {id: 'a', worktreeId: 'open'},
+        {id: 'b', worktreeId: 'merged', unread: true},
+      ] as ThreadSummary[],
+    },
+  ];
+
+  const [folder] = withoutWorktrees(sections, new Set(['merged']));
+
+  assert.deepEqual(
+    folder?.visibleWorktrees.map(w => w.id),
+    ['open'],
+  );
+
+  assert.deepEqual(
+    folder?.visibleThreads.map(t => t.id),
+    ['main', 'a'],
+  );
+
+  assert.equal(withoutWorktrees(sections, new Set()), sections);
 });
