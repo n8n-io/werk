@@ -102,6 +102,8 @@ const refusedReason = (auth: Awaited<ReturnType<ApprovalFlow['authorize']>>) =>
 test('parallel calls into one outside folder share a card, and its approval', async () => {
   const s = setup();
   const reads = Promise.all(['a.txt', 'b.txt', 'c.txt'].map(f => s.read(f)));
+  // The first call of the run also loads what it needs, which can take longer than the rest.
+  for (let i = 0; i < 100 && s.asked().length === 0; i++) await settle();
   await settle();
   assert.equal(s.asked().length, 1);
 
