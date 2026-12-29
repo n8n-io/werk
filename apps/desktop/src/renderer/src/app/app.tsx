@@ -440,6 +440,8 @@ export function App() {
   const terminalCwds = useTerminalCwds();
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [mobileBotSheetOpen, setMobileBotSheetOpen] = useState(false);
+  // On a phone, the tools sheet shows the thread's artefacts in place of the panel's own tab.
+  const [mobileArtifactsTab, setMobileArtifactsTab] = useState(false);
 
   // Where the user is: the thread's page, the pages over it and the tab in front. It survives a refresh, and so do
   // the settings tab, provider page and memory view below, which say where in those pages.
@@ -3321,13 +3323,28 @@ export function App() {
     open: boolean;
     setOpen: (next: SetStateAction<boolean>) => void;
     tabs: readonly (PanelTab | BotPanelTab)[];
+    /** Brings one of `tabs` to the front. */
+    showTab: (tab: string) => void;
   } | null => {
+    const showThreadTab = (tab: string) => {
+      const found = shownPanelTabs.find(t => t === tab);
+      if (!found) return;
+      setPanelTab(found);
+      setMobileArtifactsTab(false);
+    };
+
+    const showBotTab = (tab: string) => {
+      const found = shownBotPanelTabs.find(t => t === tab);
+      if (found) setBotPanelTab(found);
+    };
+
     if (isMobile) {
       if (panelAllowed && !readOnlyLocal)
         return {
           open: mobileToolsOpen,
           setOpen: next => setMobileSheet(false, next),
           tabs: shownPanelTabs,
+          showTab: showThreadTab,
         };
 
       return requestsAllowed
@@ -3335,18 +3352,25 @@ export function App() {
             open: mobileBotSheetOpen,
             setOpen: next => setMobileSheet(true, next),
             tabs: shownBotPanelTabs,
+            showTab: showBotTab,
           }
         : null;
     }
 
     if (panelAllowed)
-      return {open: panelOpen, setOpen: setPanelOpen, tabs: shownPanelTabs};
+      return {
+        open: panelOpen,
+        setOpen: setPanelOpen,
+        tabs: shownPanelTabs,
+        showTab: showThreadTab,
+      };
 
     if (requestsAllowed)
       return {
         open: requestsOpen,
         setOpen: setRequestsOpen,
         tabs: shownBotPanelTabs,
+        showTab: showBotTab,
       };
 
     if (todoPanelAllowed)
@@ -3354,6 +3378,7 @@ export function App() {
         open: todos.inspectorOpen,
         setOpen: todos.setInspectorOpen,
         tabs: [],
+        showTab: () => {},
       };
 
     return modPanelAllowed
@@ -3361,6 +3386,7 @@ export function App() {
           open: mods.inspectorOpen,
           setOpen: mods.setInspectorOpen,
           tabs: [],
+          showTab: () => {},
         }
       : null;
   })();
@@ -6991,7 +7017,7 @@ export function App() {
           const detail = whyNoPanelTab(nextPanelTab, frontPanel.tabs);
           if (detail) return {ok: false, summary: 'No such panel tab', detail};
 
-          setPanelTab(nextPanelTab);
+          frontPanel.showTab(nextPanelTab);
           frontPanel.setOpen(true);
           break;
         }
@@ -8188,6 +8214,8 @@ export function App() {
                     sourceControl={panelContents.changes}
                     toolsSheetOpen={mobileToolsOpen}
                     onToolsSheetOpenChange={setMobileToolsOpen}
+                    artifactsTab={mobileArtifactsTab}
+                    onArtifactsTabChange={setMobileArtifactsTab}
                     botPanelAllowed={requestsAllowed && Boolean(openBotOf)}
                     botPanelHeader={botPanelHeader}
                     botPanelBody={botPanelContents[activeBotPanelTab]}
