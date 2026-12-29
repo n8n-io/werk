@@ -111,6 +111,37 @@ export function foldThread(
   };
 }
 
+/**
+ * Whether `saved` already holds every event carried by `entries` (for example, after a crash between
+ * writing the folded thread file and updating the run state).
+ */
+export function alreadyFolded(
+  saved: ThreadData,
+  entries: readonly LogEntry[],
+): boolean {
+  const seqs = entries.flatMap(e => (e.events ?? []).map(x => x.seq));
+  if (seqs.length === 0) return false;
+  const lastSaved = saved.events.at(-1)?.seq ?? -1;
+
+  return seqs.every(s => s <= lastSaved);
+}
+
+/**
+ * Folds `entries` onto `saved` for a durable write. Allows an incomplete replay only when `saved`
+ * already holds every event in `entries` (crash recovery after the thread file was written);
+ * otherwise throws so the caller refuses to advance the run or discard unapplied log entries.
+ */
+export function foldForSave(
+  saved: ThreadData,
+  entries: readonly LogEntry[],
+): FoldedThread {
+  const folded = foldThread(saved, entries);
+  if (!folded.incomplete) return folded;
+  if (alreadyFolded(saved, entries)) return saved;
+
+  throw new Error("A checkpoint is missing; the history can't be rebuilt.");
+}
+
 function openTurn(
   {history, events}: ThreadData,
   pending: Checkpoint['pending'],

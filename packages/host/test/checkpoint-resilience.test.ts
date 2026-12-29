@@ -12,7 +12,12 @@ import {test} from 'node:test';
 
 import type {CoreEvent} from '@n8n-werk/protocol';
 
-import {foldThread, type LogEntry} from '../src/data/runs/log-entry.ts';
+import {
+  alreadyFolded,
+  foldForSave,
+  foldThread,
+  type LogEntry,
+} from '../src/data/runs/log-entry.ts';
 import {ThreadFiles} from '../src/stores/workspace/thread-files.ts';
 import {
   FileThreadLog,
@@ -180,7 +185,7 @@ test('ThreadFiles.load and peekHistory retry once when a concurrent fold shrinks
 
     assert.equal(stepsCount, 2);
     assert.equal(readCount, 2);
-    assert.equal('incomplete' in loaded, false);
+    assert.equal(loaded.incomplete, undefined);
     assert.equal(loaded.history.length, 2);
     assert.deepEqual(loaded.events, compactedEvents);
 
@@ -227,6 +232,9 @@ test('ThreadFiles.peekEvents degrades gracefully when saved file is missing behi
     rmSync(join(dir, 't1.json'));
 
     const files = new ThreadFiles(dir, log);
+    const loaded = await files.load('t1');
+    assert.equal(loaded.incomplete, true);
+    assert.deepEqual(loaded.events, []);
     const events = await files.peekEvents('t1');
     assert.deepEqual(events, []);
   } finally {
@@ -380,6 +388,81 @@ test('FileThreadLog.write replacing an open turn removes leftover step log file'
     });
 
     assert.equal(existsSync(join(dir, 'runs', 't1.log.jsonl')), false);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('foldForSave throws on incomplete fold unless saved already holds all entry events', () => {
+  const missingSaved = {history: [], events: []};
+  const entries: LogEntry[] = [
+    {
+      kind: 'reply',
+      checkpoint: {at: 4, messages: [user('five')], pending: []},
+      events: [started(3, 'five')],
+    },
+    {
+      kind: 'end',
+      events: [delta(4, 'answer'), finished(5)],
+    },
+  ];
+
+  assert.equal(alreadyFolded(missingSaved, entries), false);
+  assert.throws(
+    () => foldForSave(missingSaved, entries),
+    /A checkpoint is missing/,
+  );
+
+  // When saved already holds every event in the entries (e.g. crash right after writing the folded file),
+  // foldForSave preserves saved without throwing.
+  const alreadySaved = {
+    history: [user('summary'), assistant('answer')],
+    events: [started(3, 'five'), delta(4, 'answer'), finished(5)],
+  };
+
+  assert.equal(alreadyFolded(alreadySaved, entries), true);
+  assert.equal(foldForSave(alreadySaved, entries), alreadySaved);
+});
+
+test('FileThreadLog durable fold refuses to discard unapplied step log when saved file is missing', async () => {
+  const dir = tempDir();
+
+  try {
+    const log = new FileThreadLog(dir);
+    await log.write('t1', {
+      history: [user('1'), assistant('2'), user('3'), assistant('4')],
+      events: [started(0, '1'), delta(1, '2'), finished(2)],
+    });
+
+    await log.runs.put('t1', {messageId: 'm1', body: {text: 'five'}}, 'host');
+    const taken = await log.runs.take('t1', 'host/p/1', 'host');
+    assert.ok(taken);
+
+    await log.runs.append('t1', 'host/p/1', taken.seq, {
+      entries: [
+        {
+          kind: 'message',
+          messageId: 'm1',
+          checkpoint: {at: 4, messages: [user('five')], pending: []},
+          events: [started(3, 'five')],
+        },
+      ],
+    });
+
+    // Remove the saved thread file before the finishing fold runs.
+    rmSync(join(dir, 't1.json'));
+
+    await assert.rejects(
+      () =>
+        log.runs.append('t1', 'host/p/1', taken.seq + 1, {
+          entries: [{kind: 'end', events: [delta(4, 'done'), finished(5)]}],
+          release: 'finish',
+        }),
+      /A checkpoint is missing/,
+    );
+
+    // The step log must still exist on disk so unapplied entries are not discarded.
+    assert.equal(existsSync(join(dir, 'runs', 't1.log.jsonl')), true);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

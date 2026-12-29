@@ -21,7 +21,7 @@ import {
   type LocalRunStore,
   LocalThreadRuns,
 } from '../../data/runs/local-thread-runs';
-import {foldThread, type LogEntry} from '../../data/runs/log-entry';
+import {foldForSave, type LogEntry} from '../../data/runs/log-entry';
 import {onReplaced} from '../../data/runs/run-rules';
 import {
   isRunning,
@@ -278,14 +278,8 @@ export class FileThreadLog implements ThreadLog {
   /** Takes log entries into the saved conversation. */
   async fold(id: string, entries: readonly LogEntry[]): Promise<void> {
     const saved = await this.read(id);
-    const folded = foldThread(saved, entries);
-
-    if (folded.incomplete) {
-      console.warn(
-        `Thread ${id} had an out-of-range checkpoint while folding its log (saved history length ${saved.history.length}); keeping the valid prefix.`,
-      );
-    }
-
+    const folded = foldForSave(saved, entries);
+    if (folded === saved) return;
     await this.replace(id, folded);
   }
 
@@ -502,6 +496,7 @@ class FileRunStore implements LocalRunStore {
       if (!isMissing(err) && !(err instanceof SyntaxError)) throw err;
     }
 
+    const previous = kept;
     const foldedSeq = kept?.run.foldedSeq ?? 0;
     const last = (await this.steps(id)).at(-1)?.kept;
     // A step that couldn't be saved whole is behind whatever was saved after it.
@@ -514,7 +509,13 @@ class FileRunStore implements LocalRunStore {
         await writeFileAtomicAsync(this.file(id), JSON.stringify(kept));
         this.setAside(id);
       } else if (ahead && kept.run.foldedSeq === kept.run.nextSeq) {
-        await this.fold(id, kept, foldedSeq);
+        try {
+          await this.fold(id, kept, foldedSeq);
+        } catch (err) {
+          // Keep the pre-fold state and step log intact rather than discarding unapplied entries.
+          console.error(`Couldn't finish folding thread ${id} on load:`, err);
+          kept = previous ?? {...kept, run: {...kept.run, foldedSeq}};
+        }
       }
     }
 

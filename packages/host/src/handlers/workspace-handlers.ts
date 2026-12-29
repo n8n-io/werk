@@ -175,13 +175,25 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
         !t.worktreeId &&
         ctx.threads.status(t.id) === 'idle' &&
         !ctx.isStartingTurn(t.id) &&
-        ctx.queue.list(t.id).length === 0 &&
-        !(await ctx.threads
-          .peekEvents(t.id)
-          .then(events => events.some(e => e.type === 'turn.started'))
-          .catch(() => true))
-      )
+        ctx.queue.list(t.id).length === 0
+      ) {
+        const liveEvents = await ctx.threads.peekEvents(t.id).catch(() => null);
+        if (
+          liveEvents === null ||
+          liveEvents.some(e => e.type === 'turn.started')
+        )
+          continue;
+
+        const loaded = await store.openThread?.(t.id).catch(() => null);
+        if (
+          loaded === null ||
+          loaded?.incomplete ||
+          loaded?.events.some(e => e.type === 'turn.started')
+        )
+          continue;
+
         unused.push(t.id);
+      }
     }
 
     return unused;

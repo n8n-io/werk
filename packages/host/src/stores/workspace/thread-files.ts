@@ -194,10 +194,8 @@ export class ThreadFiles {
       );
     }
 
-    const {incomplete: _, ...folded} = attempt.folded;
-
     return {
-      ...folded,
+      ...attempt.folded,
       run: attempt.run,
       version: attempt.version,
       size: attempt.size,
