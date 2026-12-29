@@ -1204,14 +1204,22 @@ export function TranscriptView({
       const anchor = liveAnchor.current;
 
       if (anchor) {
-        // On a host prepend, match strictly by key so an anchor whose own leading turn was split
-        // doesn't match the expanded turn's unchanged top edge; otherwise preserve the visible turn's
-        // exact position, immune to content streamed below while the fetch was in flight.
+        // On a host prepend, match strictly by key and skip the leading turn itself: earlier
+        // activity prepended into a split leading turn (e.g. an expanded Worked block whose key
+        // comes from its turn-end) grows that turn below its unchanged top edge, so it must fall
+        // through to the live scrollHeight delta below. For any turn below the leading one, its
+        // top edge reflects the exact height inserted above it, immune to content added below.
         const el = prepended
           ? turnElByKey(end.current, anchor.key)
           : turnEl(end.current, anchor.turn, anchor.key);
 
-        if (el) {
+        const firstTurn = prepended
+          ? (end.current?.parentElement?.querySelector<HTMLElement>(
+              ':scope > [data-turn]',
+            ) ?? null)
+          : null;
+
+        if (el && (!prepended || el !== firstTurn)) {
           scroller.scrollTop +=
             el.getBoundingClientRect().top - viewTop(scroller) - anchor.offset;
 
