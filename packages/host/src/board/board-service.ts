@@ -308,7 +308,7 @@ async function createBoardWorktree(
       );
 
       const id = randomUUID();
-      const warmPaths = claimWarmSlot(project.id, placement, roots);
+      const claimWarm = () => claimWarmSlot(project.id, placement, roots);
 
       const repos = await wt.createWorktrees(
         roots,
@@ -317,7 +317,7 @@ async function createBoardWorktree(
         undefined,
         m.g,
         m.copy,
-        {preferRemoteDefault: true, skipCopy: true, warmPaths},
+        {preferRemoteDefault: true, skipCopy: true, claimWarm},
       );
 
       const stored: StoredWorktree = {

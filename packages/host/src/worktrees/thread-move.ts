@@ -414,8 +414,10 @@ export function threadWorktreeHost(
               label: `Creating worktree ${proposal.branch}`,
             }
           : {
+              // Always lock main when main is the destination (even without carry) so a thread never enters
+              // main while a pull, checkout, or merge is actively mutating it.
               main:
-                Boolean(proposal.carry) && (!preFromW || !proposal.worktreeId),
+                !proposal.worktreeId || (Boolean(proposal.carry) && !preFromW),
               worktreeIds: [
                 ...(proposal.carry && preFromW ? [preFromW.id] : []),
                 ...(proposal.worktreeId ? [proposal.worktreeId] : []),
@@ -436,11 +438,8 @@ export function threadWorktreeHost(
           }
         | undefined;
 
-      const reply = await lockScope(
-        t.workspaceId,
-        t.placement,
-        scope,
-        async () => {
+      try {
+        return await lockScope(t.workspaceId, t.placement, scope, async () => {
           const {p: proj, w: fromW, placement, mainLabel, label} = here();
           const m = machineFor(proj.id, placement);
           let target: StoredWorktree | undefined;
@@ -449,7 +448,7 @@ export function threadWorktreeHost(
           if (proposal.action === 'create') {
             const roots = await requireRoots(m);
             const id = randomUUID();
-            const warmPaths = claimWarmSlot(proj.id, placement, roots);
+            const claimWarm = () => claimWarmSlot(proj.id, placement, roots);
 
             const repos = proposal.existing
               ? await wt.existingBranchWorktrees(
@@ -458,7 +457,7 @@ export function threadWorktreeHost(
                   proposal.branch,
                   m.g,
                   m.copy,
-                  {skipCopy: true, warmPaths},
+                  {skipCopy: true, claimWarm},
                 )
               : await wt.createWorktrees(
                   roots,
@@ -467,7 +466,7 @@ export function threadWorktreeHost(
                   proposal.base ?? undefined,
                   m.g,
                   m.copy,
-                  {preferRemoteDefault: true, skipCopy: true, warmPaths},
+                  {preferRemoteDefault: true, skipCopy: true, claimWarm},
                 );
 
             createdInfo = {workspaceId: proj.id, placement, repos, roots, m};
@@ -562,21 +561,20 @@ export function threadWorktreeHost(
             ...notes,
             `Every path and command from here on is in this folder. Paths into ${label} are refused now; use the ones above. Background commands already running stay where they started.`,
           ].join('\n');
-        },
-      );
-
-      // Copy ignored files outside the metadata lock (holding only the new checkout's lock) before returning to the agent.
-      if (createdInfo) {
-        await finishWorktreeCreate(
-          createdInfo.workspaceId,
-          createdInfo.placement,
-          createdInfo.repos,
-          createdInfo.roots,
-          createdInfo.m,
-        );
+        });
+      } finally {
+        // Always finish copying ignored files and replenishing the pool for any retained worktree,
+        // even if retarget() threw after the worktree was created and kept.
+        if (createdInfo) {
+          await finishWorktreeCreate(
+            createdInfo.workspaceId,
+            createdInfo.placement,
+            createdInfo.repos,
+            createdInfo.roots,
+            createdInfo.m,
+          );
+        }
       }
-
-      return reply;
     },
   };
 }

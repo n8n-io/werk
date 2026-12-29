@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {existsSync} from 'node:fs';
-import {readdir} from 'node:fs/promises';
-import {basename, join} from 'node:path';
+import {readdir, readFile} from 'node:fs/promises';
+import {basename, dirname, join, resolve} from 'node:path';
 
 import {type Git, localRepos} from '../git/git';
 import {withGitPriority} from '../git/git-host';
@@ -330,20 +330,73 @@ export class WorktreePool {
   }
 }
 
-/** Best-effort startup sweep of leftover `.pool` folders under `<dataDir>/worktrees`. */
-export async function sweepStalePools(worktreesRoot: string): Promise<void> {
+/** Resolves the owning repository root from a linked worktree's `.git` file (`gitdir: <repo>/.git/worktrees/<name>`). */
+async function repoRootFromPoolCheckout(
+  checkoutDir: string,
+): Promise<string | null> {
+  try {
+    const raw = await readFile(join(checkoutDir, '.git'), 'utf8');
+    const match = /^gitdir:\s*(.+)$/m.exec(raw);
+    if (!match?.[1]) return null;
+    const gitDir = resolve(checkoutDir, match[1].trim());
+    // <repo>/.git/worktrees/<name> -> <repo>
+    const worktreesDir = dirname(gitDir);
+    if (basename(worktreesDir) !== 'worktrees') return null;
+    const commonGitDir = dirname(worktreesDir);
+
+    return basename(commonGitDir) === '.git'
+      ? dirname(commonGitDir)
+      : commonGitDir;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Best-effort startup sweep of leftover `.pool` folders under `<dataDir>/worktrees`.
+ * Prunes Git worktree registrations on each owning repository so crashed pool slots never leave stale entries.
+ */
+export async function sweepStalePools(
+  worktreesRoot: string,
+  g: Git = localRepos,
+): Promise<void> {
   try {
     const workspaces = await readdir(worktreesRoot);
+    const repoRootsToPrune = new Set<string>();
 
     await Promise.all(
       workspaces.map(async ws => {
         if (ws === '.trash' || ws.startsWith(TRASH_PREFIX)) return;
         const poolDir = join(worktreesRoot, ws, POOL_DIR_NAME);
         if (!existsSync(poolDir)) return;
+
+        try {
+          const slots = await readdir(poolDir);
+
+          for (const slot of slots) {
+            const slotPath = join(poolDir, slot);
+            const checkouts = await readdir(slotPath).catch(() => []);
+
+            for (const checkout of checkouts) {
+              const owner = await repoRootFromPoolCheckout(
+                join(slotPath, checkout),
+              );
+
+              if (owner) repoRootsToPrune.add(owner);
+            }
+          }
+        } catch {}
+
         await osPlatform
           .rm(poolDir, {recursive: true, force: true})
           .catch(() => {});
       }),
+    );
+
+    await Promise.all(
+      [...repoRootsToPrune].map(root =>
+        g.git(root, ['worktree', 'prune']).catch(() => {}),
+      ),
     );
   } catch {
     // No worktrees folder yet.

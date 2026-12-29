@@ -31,6 +31,8 @@ export interface CreateWorktreeOptions {
   skipCopy?: boolean;
   /** Optional pre-warmed detached worktree paths keyed by repoRoot to move + checkout instead of `git worktree add`. */
   warmPaths?: ReadonlyMap<string, string>;
+  /** Lazy claimer invoked only after branch/plan validation succeeds so failed validation never consumes a warm slot. */
+  claimWarm?: () => ReadonlyMap<string, string> | undefined;
 }
 
 const name = (root: string) => basename(root);
@@ -250,6 +252,7 @@ export async function createWorktrees(
       };
     },
     options?.warmPaths,
+    options?.claimWarm,
   );
 }
 
@@ -264,7 +267,7 @@ export async function existingBranchWorktrees(
   existing: string,
   g: Git = localRepos,
   copy: readonly string[] = [],
-  options?: Pick<CreateWorktreeOptions, 'skipCopy' | 'warmPaths'>,
+  options?: Pick<CreateWorktreeOptions, 'skipCopy' | 'warmPaths' | 'claimWarm'>,
 ): Promise<WorktreeRepo[]> {
   const first = roots[0];
   if (!first)
@@ -342,6 +345,7 @@ export async function existingBranchWorktrees(
       };
     },
     options?.warmPaths,
+    options?.claimWarm,
   );
 }
 
@@ -366,18 +370,32 @@ async function addWorktrees(
   dir: WorktreeDir,
   copy: readonly string[],
   plan: (root: string) => Promise<WorktreePlan>,
-  warmPaths?: ReadonlyMap<string, string>,
+  providedWarmPaths?: ReadonlyMap<string, string>,
+  claimWarm?: () => ReadonlyMap<string, string> | undefined,
 ): Promise<WorktreeRepo[]> {
   const done: {repo: WorktreeRepo; created: boolean}[] = [];
   const consumedWarm = new Set<string>();
   const emptyWarmParents = new Set<string>();
-  if (typeof dir === 'string') await g.host.mkdir(dir);
+  let warmPaths = providedWarmPaths;
+
+  // Validate and compute plans for every repo first so invalid branches never claim or consume a warm slot.
+  const plans = new Map<string, WorktreePlan>();
 
   try {
+    for (const root of roots) {
+      plans.set(root, await plan(root));
+    }
+
+    if (!warmPaths && claimWarm) {
+      warmPaths = claimWarm();
+    }
+
+    if (typeof dir === 'string') await g.host.mkdir(dir);
+
     const used = new Set<string>();
 
     for (const root of roots) {
-      const p = await plan(root);
+      const p = plans.get(root)!;
       const path =
         typeof dir === 'string'
           ? join(dir, uniqueName(name(root), used))
@@ -517,12 +535,24 @@ export async function copyIgnored(
     .filter(f => f && !f.endsWith('/'))
     .filter(f => rules.reduce((on, r) => (r.match(f) ? r.take : on), false));
 
+  let firstErr: unknown;
+
   for (let i = 0; i < files.length; i += COPY_CONCURRENCY) {
     const batch = files.slice(i, i + COPY_CONCURRENCY);
-    await Promise.all(
+    const settled = await Promise.allSettled(
       batch.map(f => g.host.copyFile(join(root, f), join(path, f))),
     );
+
+    if (firstErr === undefined) {
+      const rejected = settled.find(
+        (r): r is PromiseRejectedResult => r.status === 'rejected',
+      );
+
+      if (rejected) firstErr = rejected.reason;
+    }
   }
+
+  if (firstErr !== undefined) throw firstErr;
 
   return files;
 }
@@ -1153,13 +1183,126 @@ async function removeEmptyWorktreeParent(
   }
 }
 
+function sameWorktreePath(a: string, b: string): boolean {
+  if (a === b) return true;
+
+  if (
+    process.platform === 'win32' &&
+    !a.startsWith('/') &&
+    !b.startsWith('/')
+  ) {
+    return a.toLowerCase() === b.toLowerCase();
+  }
+
+  return false;
+}
+
+/**
+ * Verifies via `git worktree list --porcelain` that `targetPath` is a registered linked worktree of `repoRoot`
+ * (never the main checkout, and never an unrelated repository cloned into a stale path) and checks whether Git
+ * has marked it locked.
+ */
+async function inspectRegisteredWorktree(
+  g: Git,
+  repoRoot: string,
+  targetPath: string,
+): Promise<{registered: boolean; locked: boolean; isMain: boolean}> {
+  const realTarget = await g.host.realpath(targetPath).catch(() => targetPath);
+  const out = await g.git(repoRoot, ['worktree', 'list', '--porcelain']);
+  const blocks = out.split('\n\n').filter(b => b.trim());
+
+  for (let i = 0; i < blocks.length; i++) {
+    const lines = blocks[i]!.split('\n');
+    const wtPath = lines.find(l => l.startsWith('worktree '))?.slice(9) ?? '';
+    if (!wtPath) continue;
+    const realWt = await g.host.realpath(wtPath).catch(() => wtPath);
+
+    if (
+      sameWorktreePath(realWt, realTarget) ||
+      sameWorktreePath(wtPath, targetPath)
+    ) {
+      const locked = lines.some(l => l === 'locked' || l.startsWith('locked '));
+
+      return {registered: true, locked, isMain: i === 0};
+    }
+  }
+
+  return {registered: false, locked: false, isMain: false};
+}
+
+/**
+ * Verifies that `targetPath`'s `.git` pointer actually points back into `repoRoot`'s common git directory,
+ * preventing deletion of an unrelated repository cloned at a stale path.
+ */
+async function isLinkedCheckoutOf(
+  g: Git,
+  repoRoot: string,
+  targetPath: string,
+): Promise<boolean> {
+  try {
+    const [repoCommon, targetCommon, targetGitDir] = await Promise.all([
+      g.git(repoRoot, [
+        'rev-parse',
+        '--path-format=absolute',
+        '--git-common-dir',
+      ]),
+      g.git(targetPath, [
+        'rev-parse',
+        '--path-format=absolute',
+        '--git-common-dir',
+      ]),
+      g.git(targetPath, ['rev-parse', '--path-format=absolute', '--git-dir']),
+    ]);
+
+    const realRepoCommon = await g.host
+      .realpath(repoCommon.trim())
+      .catch(() => repoCommon.trim());
+
+    const realTargetCommon = await g.host
+      .realpath(targetCommon.trim())
+      .catch(() => targetCommon.trim());
+
+    const realTargetGitDir = await g.host
+      .realpath(targetGitDir.trim())
+      .catch(() => targetGitDir.trim());
+
+    // A linked worktree shares repoCommon and has its own git-dir under <common>/worktrees/<name>.
+    return (
+      sameWorktreePath(realRepoCommon, realTargetCommon) &&
+      !sameWorktreePath(realTargetGitDir, realRepoCommon)
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function detachWorktree(
   g: Git,
   repoRoot: string,
   targetPath: string,
   trashRoot?: string,
 ): Promise<string | null> {
-  if (g.host.rename && (await g.exists(targetPath))) {
+  const info = await inspectRegisteredWorktree(g, repoRoot, targetPath);
+
+  if (info.locked) {
+    throw new Error(
+      `${name(repoRoot)}'s worktree is locked in git. Unlock it first with git worktree unlock.`,
+    );
+  }
+
+  // If the folder is not a registered linked worktree of this repo, never touch the folder on disk:
+  // an unrelated repository may now live at that stale path. Just prune stale git registrations.
+  if (!info.registered || info.isMain) {
+    await g.git(repoRoot, ['worktree', 'prune']).catch(() => {});
+
+    return null;
+  }
+
+  if (
+    g.host.rename &&
+    (await g.exists(targetPath)) &&
+    (await isLinkedCheckoutOf(g, repoRoot, targetPath))
+  ) {
     const trash = trashPathFor(targetPath, trashRoot);
     let renamed = false;
 
@@ -1176,25 +1319,23 @@ async function detachWorktree(
     }
 
     if (renamed) {
-      try {
-        await g.git(repoRoot, ['worktree', 'prune']);
-      } catch {
-        // Retry once after unlocking in case the worktree was marked locked in git.
-        await g
-          .git(repoRoot, ['worktree', 'unlock', targetPath])
-          .catch(() => {});
-
-        await g.git(repoRoot, ['worktree', 'prune']).catch(() => {});
-      }
-
+      await g.git(repoRoot, ['worktree', 'prune']).catch(() => {});
       await removeEmptyWorktreeParent(g, targetPath, trashRoot);
 
       return trash;
     }
   }
 
-  await g.removeWorktree(repoRoot, targetPath);
-  await removeEmptyWorktreeParent(g, targetPath, trashRoot);
+  if (
+    !(await g.exists(targetPath)) ||
+    (await isLinkedCheckoutOf(g, repoRoot, targetPath))
+  ) {
+    await g.removeWorktree(repoRoot, targetPath);
+    await removeEmptyWorktreeParent(g, targetPath, trashRoot);
+  } else {
+    // Something else now occupies targetPath: prune any stale git metadata without deleting the unrelated folder.
+    await g.git(repoRoot, ['worktree', 'prune']).catch(() => {});
+  }
 
   return null;
 }
@@ -1259,6 +1400,8 @@ export async function removeWorktrees(
     deleteBranch: boolean;
     force: boolean;
     trashRoot?: string;
+    /** Called after pre-removal validation succeeds and right before detaching folders (e.g. to close Windows terminal handles). */
+    onBeforeDetach?: () => void;
     /** When provided, trashed directories are handed to this callback instead of deleted immediately so callers can delete them outside the lock. */
     onTrash?: (paths: string[]) => void;
   },
@@ -1280,6 +1423,23 @@ export async function removeWorktrees(
       }
     }
   }
+
+  // Verify no target worktree is locked in git before closing terminals or detaching any repo.
+  for (const r of repos) {
+    if (!r.repoRoot || !r.path || (await isRepoMissing(g, r.repoRoot))) {
+      continue;
+    }
+
+    const info = await inspectRegisteredWorktree(g, r.repoRoot, r.path);
+
+    if (info.locked) {
+      throw new Error(
+        `${name(r.repoRoot)}'s worktree is locked in git. Unlock it first with git worktree unlock.`,
+      );
+    }
+  }
+
+  options.onBeforeDetach?.();
 
   for (const r of repos) {
     // A worktree synced from another computer has no local paths here, and a moved or deleted repo has nothing left

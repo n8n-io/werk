@@ -649,16 +649,17 @@ export function worktreeService(ctx: AppContext) {
     if (w.adopted)
       ctx.scripts.stopPlace({workspaceId, worktreeId, placement: 'local'});
 
-    // Close shells/terminals holding the worktree folder before removing it so Windows directory handles are released.
-    if (!w.adopted) {
+    const closeTerminals = () => {
       if (m.placement === 'local')
         ctx.places?.closePlace({workspaceId, worktreeId});
       else ctx.terminals.closePlace({workspaceId, worktreeId});
-    }
+    };
 
     const trashPaths: string[] = [];
 
     // One added from disk isn't n8n Werk's to delete: it only leaves the sidebar, its folder and branch stay.
+    // For managed worktrees, terminals close inside onBeforeDetach (after uncommitted-change & lock checks pass)
+    // so a refused removal never kills running terminals, while Windows directory handles are still released before rename.
     const removed = w.adopted
       ? {warnings: [], conflicts: []}
       : await wt.removeWorktrees(
@@ -667,16 +668,13 @@ export function worktreeService(ctx: AppContext) {
             deleteBranch: true,
             force: input.force,
             trashRoot: trashRootFor(m.placement),
+            onBeforeDetach: closeTerminals,
             onTrash: paths => trashPaths.push(...paths),
           },
           m.g,
         );
 
-    if (w.adopted) {
-      if (m.placement === 'local')
-        ctx.places?.closePlace({workspaceId, worktreeId});
-      else ctx.terminals.closePlace({workspaceId, worktreeId});
-    }
+    if (w.adopted) closeTerminals();
 
     const threads = threadsIn(workspaceId, worktreeId);
     const activeThread = store.activeThreadId;
@@ -1256,9 +1254,9 @@ export function worktreeService(ctx: AppContext) {
             prBranch = target;
           }
 
-          const warmPaths = input.adopt
+          const claimWarm = input.adopt
             ? undefined
-            : claimWarmSlot(workspaceId, placement, roots);
+            : () => claimWarmSlot(workspaceId, placement, roots);
 
           const existingRef = prBranch ?? input.existing;
           repos ??= existingRef
@@ -1268,7 +1266,7 @@ export function worktreeService(ctx: AppContext) {
                 existingRef,
                 m.g,
                 m.copy,
-                {skipCopy: true, warmPaths},
+                {skipCopy: true, claimWarm},
               )
             : await wt.createWorktrees(
                 roots,
@@ -1277,7 +1275,7 @@ export function worktreeService(ctx: AppContext) {
                 input.from,
                 m.g,
                 m.copy,
-                {preferRemoteDefault: true, skipCopy: true, warmPaths},
+                {preferRemoteDefault: true, skipCopy: true, claimWarm},
               );
         } catch (err) {
           throw placement === 'cloud' ? classifyCloudGitError(err) : err;
@@ -1542,7 +1540,7 @@ export function worktreeService(ctx: AppContext) {
 
           const branch = await pickBranch(roots, m.g, slug, id);
 
-          const warmPaths = claimWarmSlot(workspaceId, placement, roots);
+          const claimWarm = () => claimWarmSlot(workspaceId, placement, roots);
 
           let repos: WorktreeRepo[];
 
@@ -1554,7 +1552,7 @@ export function worktreeService(ctx: AppContext) {
               undefined,
               m.g,
               m.copy,
-              {preferRemoteDefault: true, skipCopy: true, warmPaths},
+              {preferRemoteDefault: true, skipCopy: true, claimWarm},
             );
           } catch (err) {
             throw placement === 'cloud' ? classifyCloudGitError(err) : err;

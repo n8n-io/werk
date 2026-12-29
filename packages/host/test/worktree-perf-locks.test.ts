@@ -659,3 +659,229 @@ test('GitLocks: identical concurrent labels release their exact entry without co
   assert.equal(locks.holderOf(['meta:/r']), undefined);
   assert.equal(locks.anyBusy(), false);
 });
+
+test('removeWorktrees refuses to delete an unrelated git repo cloned at a stale worktree path', async () => {
+  const {root, base} = makeTempRepo();
+
+  try {
+    const wtDir = join(base, 'worktrees', 'ws1', 'stale');
+    const repos = await wt.createWorktrees(
+      [root],
+      wtDir,
+      'feat/stale-path',
+      undefined,
+      localRepos,
+    );
+
+    const oldPath = repos[0]!.path;
+    // User removes/moves the worktree outside Werk and clones an unrelated repo into the old path.
+    rmSync(oldPath, {recursive: true, force: true});
+    mkdirSync(oldPath, {recursive: true});
+    git(oldPath, 'init', '-b', 'main');
+    git(oldPath, 'config', 'user.email', 'other@test.local');
+    git(oldPath, 'config', 'user.name', 'Other');
+    writeFileSync(join(oldPath, 'precious.txt'), 'do not delete\n');
+    git(oldPath, 'add', '.');
+    git(oldPath, 'commit', '-m', 'unrelated');
+
+    await wt.removeWorktrees(
+      repos,
+      {
+        deleteBranch: false,
+        force: true,
+        trashRoot: join(base, 'worktrees', '.trash'),
+      },
+      localRepos,
+    );
+
+    await wt.drainPendingTrash();
+
+    // Unrelated repo must still be intact!
+    assert.equal(existsSync(join(oldPath, 'precious.txt')), true);
+    assert.equal(
+      readFileSync(join(oldPath, 'precious.txt'), 'utf8'),
+      'do not delete\n',
+    );
+  } finally {
+    await wt.drainPendingTrash();
+    rmSync(base, {recursive: true, force: true});
+  }
+});
+
+test('removeWorktrees refuses git-locked worktrees and does not run onBeforeDetach on refused removal', async () => {
+  const {root, base} = makeTempRepo();
+
+  try {
+    const repos = await wt.createWorktrees(
+      [root],
+      join(base, 'worktrees', 'ws1', 'locked'),
+      'feat/locked',
+      undefined,
+      localRepos,
+    );
+
+    // 1. Uncommitted changes without force: refused, onBeforeDetach not called.
+    writeFileSync(join(repos[0]!.path, 'dirty.txt'), 'wip\n');
+    let detached = false;
+    await assert.rejects(
+      wt.removeWorktrees(
+        repos,
+        {
+          deleteBranch: true,
+          force: false,
+          onBeforeDetach: () => {
+            detached = true;
+          },
+        },
+        localRepos,
+      ),
+      /uncommitted changes/,
+    );
+
+    assert.equal(detached, false);
+    assert.equal(existsSync(repos[0]!.path), true);
+
+    // 2. Git-locked worktree even with force=true: refused, folder preserved, onBeforeDetach not called.
+    git(root, 'worktree', 'lock', repos[0]!.path);
+    await assert.rejects(
+      wt.removeWorktrees(
+        repos,
+        {
+          deleteBranch: true,
+          force: true,
+          onBeforeDetach: () => {
+            detached = true;
+          },
+        },
+        localRepos,
+      ),
+      /locked in git/,
+    );
+
+    assert.equal(detached, false);
+    assert.equal(existsSync(repos[0]!.path), true);
+
+    // Unlock and remove cleanly.
+    git(root, 'worktree', 'unlock', repos[0]!.path);
+    await wt.removeWorktrees(
+      repos,
+      {
+        deleteBranch: true,
+        force: true,
+        onBeforeDetach: () => {
+          detached = true;
+        },
+      },
+      localRepos,
+    );
+
+    assert.equal(detached, true);
+    await wt.drainPendingTrash();
+  } finally {
+    await wt.drainPendingTrash();
+    rmSync(base, {recursive: true, force: true});
+  }
+});
+
+test('Git stash and stashDrop serialize per repository across concurrent worktrees', async () => {
+  const {root, base} = makeTempRepo();
+
+  try {
+    const [w1] = await wt.createWorktrees(
+      [root],
+      join(base, 'w1'),
+      'feat/s1',
+      undefined,
+      localRepos,
+    );
+
+    const [w2] = await wt.createWorktrees(
+      [root],
+      join(base, 'w2'),
+      'feat/s2',
+      undefined,
+      localRepos,
+    );
+
+    writeFileSync(join(w1!.path, 'a.txt'), 'from w1\n');
+    writeFileSync(join(w2!.path, 'b.txt'), 'from w2\n');
+
+    const [sha1, sha2] = await Promise.all([
+      localRepos.stash(w1!.path, 'stash-1'),
+      localRepos.stash(w2!.path, 'stash-2'),
+    ]);
+
+    assert.ok(sha1);
+    assert.ok(sha2);
+    assert.notEqual(sha1, sha2);
+
+    // Drop both concurrently: neither should drop the other's entry prematurely.
+    await Promise.all([
+      localRepos.stashDrop(w1!.path, sha1),
+      localRepos.stashDrop(w2!.path, sha2),
+    ]);
+
+    const remaining = git(root, 'stash', 'list');
+    assert.equal(remaining, '');
+
+    await wt.removeWorktrees(
+      [w1!, w2!],
+      {deleteBranch: true, force: true},
+      localRepos,
+    );
+
+    await wt.drainPendingTrash();
+  } finally {
+    await wt.drainPendingTrash();
+    rmSync(base, {recursive: true, force: true});
+  }
+});
+
+test('sweepStalePools prunes stale Git worktree registrations from crashed pool slots', async () => {
+  const {root, base} = makeTempRepo();
+
+  try {
+    const dataDir = join(base, 'data');
+    const locks = new GitLocks();
+    const pool = new WorktreePool(dataDir, locks, localRepos);
+
+    pool.scheduleWarm('ws1', [root], 0);
+    await pool.waitForWarm('ws1');
+    assert.equal((await localRepos.listWorktrees(root)).length, 2);
+
+    // Simulate crash: sweepStalePools runs on next startup without dispose() having run.
+    await sweepStalePools(join(dataDir, 'worktrees'), localRepos);
+    assert.equal((await localRepos.listWorktrees(root)).length, 1);
+  } finally {
+    rmSync(base, {recursive: true, force: true});
+  }
+});
+
+test('claimWarm is not invoked when branch validation fails', async () => {
+  const {root, base} = makeTempRepo();
+
+  try {
+    let claimed = false;
+    await assert.rejects(
+      wt.existingBranchWorktrees(
+        [root],
+        join(base, 'wt-missing'),
+        'nonexistent-branch',
+        localRepos,
+        [],
+        {
+          claimWarm: () => {
+            claimed = true;
+
+            return undefined;
+          },
+        },
+      ),
+      /no branch called nonexistent-branch/,
+    );
+
+    assert.equal(claimed, false);
+  } finally {
+    rmSync(base, {recursive: true, force: true});
+  }
+});

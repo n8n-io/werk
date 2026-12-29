@@ -126,7 +126,7 @@ export function threadStarterHost(
         const m = machineFor(workspaceId, placement);
         const roots = await requireRoots(m);
         const id = randomUUID();
-        const warmPaths = claimWarmSlot(workspaceId, placement, roots);
+        const claimWarm = () => claimWarmSlot(workspaceId, placement, roots);
 
         const repos = existing
           ? await wt.existingBranchWorktrees(
@@ -135,7 +135,7 @@ export function threadStarterHost(
               branch,
               m.g,
               m.copy,
-              {skipCopy: true, warmPaths},
+              {skipCopy: true, claimWarm},
             )
           : await wt.createWorktrees(
               roots,
@@ -144,7 +144,7 @@ export function threadStarterHost(
               base ?? undefined,
               m.g,
               m.copy,
-              {preferRemoteDefault: true, skipCopy: true, warmPaths},
+              {preferRemoteDefault: true, skipCopy: true, claimWarm},
             );
 
         store.addWorktree(

@@ -75,7 +75,38 @@ const REF_LOCK_RETRY_DELAYS_MS = [200, 600];
  * a `Git` made from a cloud machine's `GitHost`. Every call is the same either way.
  */
 export class Git {
+  /** Per-repository (`--git-common-dir`) mutex serializing mutations to shared `refs/stash`. */
+  private readonly stashTails = new Map<string, Promise<void>>();
+
   constructor(readonly host: GitHost) {}
+
+  private async withStashLock<T>(
+    cwd: string,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    const common = await this.git(cwd, [
+      'rev-parse',
+      '--path-format=absolute',
+      '--git-common-dir',
+    ])
+      .then(out => out.trim())
+      .catch(() => cwd);
+
+    const key = process.platform === 'win32' ? common.toLowerCase() : common;
+    const prev = this.stashTails.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const done = new Promise<void>(r => (release = r));
+    this.stashTails.set(key, done);
+
+    await prev;
+
+    try {
+      return await work();
+    } finally {
+      if (this.stashTails.get(key) === done) this.stashTails.delete(key);
+      release();
+    }
+  }
 
   /** git in a folder, with failures carrying git's own message. `env` adds to the environment, e.g. GIT_INDEX_FILE. */
   async git(
@@ -395,31 +426,33 @@ export class Git {
    * Stashes are shared by a repository's worktrees, so the commit is how it is found again.
    */
   async stash(cwd: string, message: string): Promise<string | null> {
-    const before = await this.stashTip(cwd);
+    return this.withStashLock(cwd, async () => {
+      const before = await this.stashTip(cwd);
 
-    try {
-      await this.git(cwd, [
-        'stash',
-        'push',
-        '--include-untracked',
-        '-m',
-        message,
-      ]);
-    } catch {
-      // Another git process, such as an editor refreshing its status, can hold the index for a moment.
-      await new Promise(resolve => setTimeout(resolve, 400));
-      await this.git(cwd, [
-        'stash',
-        'push',
-        '--include-untracked',
-        '-m',
-        message,
-      ]);
-    }
+      try {
+        await this.git(cwd, [
+          'stash',
+          'push',
+          '--include-untracked',
+          '-m',
+          message,
+        ]);
+      } catch {
+        // Another git process, such as an editor refreshing its status, can hold the index for a moment.
+        await new Promise(resolve => setTimeout(resolve, 400));
+        await this.git(cwd, [
+          'stash',
+          'push',
+          '--include-untracked',
+          '-m',
+          message,
+        ]);
+      }
 
-    const after = await this.stashTip(cwd);
+      const after = await this.stashTip(cwd);
 
-    return after && after !== before ? after : null;
+      return after && after !== before ? after : null;
+    });
   }
 
   /** Applies a stash made by `stash`; false when it conflicts, in which case the stash is kept either way. */
@@ -483,12 +516,15 @@ export class Git {
   }
 
   async stashDrop(cwd: string, sha: string): Promise<void> {
-    const list = (await this.git(cwd, ['stash', 'list', '--format=%H'])).split(
-      '\n',
-    );
+    return this.withStashLock(cwd, async () => {
+      const list = (
+        await this.git(cwd, ['stash', 'list', '--format=%H'])
+      ).split('\n');
 
-    const index = list.indexOf(sha);
-    if (index >= 0) await this.git(cwd, ['stash', 'drop', `stash@{${index}}`]);
+      const index = list.indexOf(sha);
+      if (index >= 0)
+        await this.git(cwd, ['stash', 'drop', `stash@{${index}}`]);
+    });
   }
 
   /** Local branches, the most recently committed to first. */
