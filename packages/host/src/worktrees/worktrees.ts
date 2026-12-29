@@ -9,6 +9,7 @@ import type {
 } from '@n8n-werk/protocol/host-api/types';
 
 import {type Git, localRepos, type Strategy} from '../git/git';
+import type {GitHost} from '../git/git-host';
 import {logger} from '../log';
 import {osPlatform} from '../platform';
 
@@ -106,14 +107,14 @@ export async function fetchRemoteBranches(
   );
 }
 
-/** Fetches under way, per machine, by repository (its shared git folder) and branch. */
-const fetching = new WeakMap<Git, Map<string, Promise<void>>>();
-/** Timestamps of last successful fetch, per machine, by repository and branch. */
-const fetchedAt = new WeakMap<Git, Map<string, number>>();
+/** Fetches under way, per machine (`GitHost`), by repository (its shared git folder) and branch. */
+const fetching = new WeakMap<GitHost, Map<string, Promise<void>>>();
+/** Timestamps of last successful fetch, per machine (`GitHost`), by repository and branch. */
+const fetchedAt = new WeakMap<GitHost, Map<string, number>>();
 
 /** Clears the recent-fetch TTL cache for `g` (defaults to `localRepos`). */
 export function clearFetchCache(g: Git = localRepos): void {
-  fetchedAt.delete(g);
+  fetchedAt.delete(g.host);
 }
 
 /**
@@ -134,14 +135,14 @@ async function sharedFetch(
     .catch(() => root);
 
   const key = `${repo}\0${branch}`;
-  let inFlight = fetching.get(g);
-  if (!inFlight) fetching.set(g, (inFlight = new Map()));
+  let inFlight = fetching.get(g.host);
+  if (!inFlight) fetching.set(g.host, (inFlight = new Map()));
 
   const running = inFlight.get(key);
   if (running) return running;
 
   if (ttlMs > 0) {
-    const last = fetchedAt.get(g)?.get(key);
+    const last = fetchedAt.get(g.host)?.get(key);
     if (last !== undefined && Date.now() - last < ttlMs) return;
   }
 
@@ -150,8 +151,8 @@ async function sharedFetch(
     // Offline or no `origin`: nothing to do, as before; only cache timestamps on success so recovery is immediate.
     .then(
       () => {
-        let stamps = fetchedAt.get(g);
-        if (!stamps) fetchedAt.set(g, (stamps = new Map()));
+        let stamps = fetchedAt.get(g.host);
+        if (!stamps) fetchedAt.set(g.host, (stamps = new Map()));
         stamps.set(key, Date.now());
       },
       () => {},

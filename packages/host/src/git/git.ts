@@ -38,6 +38,8 @@ export function cachesUntracked(version: string): boolean {
 }
 
 const untrackedCacheOk = new WeakMap<GitHost, Promise<boolean>>();
+/** Per-machine (`GitHost`) and per-repository (`--git-common-dir`) mutex serializing shared `refs/stash` mutations across all `Git` instances (Local and Cloud). */
+const stashTailsByHost = new WeakMap<GitHost, Map<string, Promise<void>>>();
 
 /**
  * Whether a git failure was another process holding a lock on a remote-tracking ref (or the packed refs) for a moment:
@@ -75,9 +77,6 @@ const REF_LOCK_RETRY_DELAYS_MS = [200, 600];
  * a `Git` made from a cloud machine's `GitHost`. Every call is the same either way.
  */
 export class Git {
-  /** Per-repository (`--git-common-dir`) mutex serializing mutations to shared `refs/stash`. */
-  private readonly stashTails = new Map<string, Promise<void>>();
-
   constructor(readonly host: GitHost) {}
 
   private async withStashLock<T>(
@@ -92,18 +91,25 @@ export class Git {
       .then(out => out.trim())
       .catch(() => cwd);
 
-    const key = process.platform === 'win32' ? common.toLowerCase() : common;
-    const prev = this.stashTails.get(key) ?? Promise.resolve();
+    const key =
+      process.platform === 'win32' && !common.startsWith('/')
+        ? common.toLowerCase()
+        : common;
+
+    let tails = stashTailsByHost.get(this.host);
+    if (!tails) stashTailsByHost.set(this.host, (tails = new Map()));
+
+    const prev = tails.get(key) ?? Promise.resolve();
     let release!: () => void;
     const done = new Promise<void>(r => (release = r));
-    this.stashTails.set(key, done);
+    tails.set(key, done);
 
     await prev;
 
     try {
       return await work();
     } finally {
-      if (this.stashTails.get(key) === done) this.stashTails.delete(key);
+      if (tails.get(key) === done) tails.delete(key);
       release();
     }
   }

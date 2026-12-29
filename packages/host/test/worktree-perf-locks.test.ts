@@ -806,19 +806,23 @@ test('Git stash and stashDrop serialize per repository across concurrent worktre
     writeFileSync(join(w1!.path, 'a.txt'), 'from w1\n');
     writeFileSync(join(w2!.path, 'b.txt'), 'from w2\n');
 
+    // Use two distinct Git wrappers over the same GitHost (matching Cloud's `new Git(machine.git)` per call).
+    const g1 = new Git(localGit);
+    const g2 = new Git(localGit);
+
     const [sha1, sha2] = await Promise.all([
-      localRepos.stash(w1!.path, 'stash-1'),
-      localRepos.stash(w2!.path, 'stash-2'),
+      g1.stash(w1!.path, 'stash-1'),
+      g2.stash(w2!.path, 'stash-2'),
     ]);
 
     assert.ok(sha1);
     assert.ok(sha2);
     assert.notEqual(sha1, sha2);
 
-    // Drop both concurrently: neither should drop the other's entry prematurely.
+    // Drop both concurrently via separate Git wrappers: neither should drop the other's entry prematurely.
     await Promise.all([
-      localRepos.stashDrop(w1!.path, sha1),
-      localRepos.stashDrop(w2!.path, sha2),
+      g1.stashDrop(w1!.path, sha1),
+      g2.stashDrop(w2!.path, sha2),
     ]);
 
     const remaining = git(root, 'stash', 'list');
