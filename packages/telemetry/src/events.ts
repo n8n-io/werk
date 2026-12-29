@@ -74,6 +74,8 @@ export interface TelemetryErrorContext {
   exit_code?: number;
 }
 
+type ScriptLanguage = 'javascript' | 'python' | 'luau';
+
 export interface TelemetryEventMap {
   // Activation & account
   app_opened: {
@@ -174,6 +176,20 @@ export interface TelemetryEventMap {
       | 'mod';
   };
   turn_completed: {
+    script_runtime_selected?: ScriptLanguage;
+    script_runtime_offered?: ScriptLanguage;
+    javascript_calls?: number;
+    python_calls?: number;
+    luau_calls?: number;
+    script_error_count?: number;
+    script_deadline_count?: number;
+    script_lookup_count?: number;
+    script_bytes?: number;
+    model_call_count?: number;
+    first_tool_ms?: number;
+    approval_wait_ms?: number;
+    active_duration_ms?: number;
+    effort?: string;
     provider: string;
     model: string;
     outcome: 'completed' | 'cancelled' | 'error';
@@ -223,6 +239,20 @@ export interface TelemetryEventMap {
     mode: 'steer' | 'interrupt' | 'cancel';
   };
   tool_called: {
+    script_runtime_selected?: ScriptLanguage;
+    script_runtime?: ScriptLanguage;
+    script_deadline_exceeded?: boolean;
+    script_output_bytes?: number;
+    script_bytes?: number;
+    script_read_count?: number;
+    script_list_count?: number;
+    script_search_count?: number;
+    /** Cumulative lookup time, including waits. Concurrent calls may overlap. */
+    script_host_lookup_ms?: number;
+    script_init_ms?: number;
+    script_cold_start?: boolean;
+    script_state_restored?: boolean;
+    script_state_bytes?: number;
     /** Allowlisted built-in tool name, `'mcp_tool'`, `'mod_tool'`, or `'unknown'`. Never raw custom/private names. */
     tool_name: string;
     tool_category: 'builtin' | 'mcp' | 'mod' | 'unknown';

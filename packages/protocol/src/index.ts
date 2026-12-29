@@ -9,6 +9,7 @@ import {
   ApprovalPolicy,
   MessageWhileRunning,
   NetworkAccess,
+  ScriptRuntime,
 } from './settings.ts';
 
 export * from './app.ts';
@@ -474,6 +475,7 @@ const agentBase = {
  * the settings change. Never holds keys or endpoints.
  */
 export const TurnRuntime = z.object({
+  scriptRuntimeSelected: ScriptRuntime.optional(),
   model: z.object({
     /** The app's id for the model, e.g. "anthropic/claude-sonnet-4-5". */
     id: z.string(),
@@ -536,6 +538,18 @@ export type ScriptCatalogCall = z.infer<typeof ScriptCatalogCall>;
 export const ScriptTelemetry = z.object({
   stepCount: z.number().int().nonnegative(),
   catalogCalls: z.array(ScriptCatalogCall),
+  runtime: ScriptRuntime.optional(),
+  deadlineExceeded: z.boolean().optional(),
+  outputBytes: z.number().int().nonnegative().optional(),
+  scriptBytes: z.number().int().nonnegative().optional(),
+  readCount: z.number().int().nonnegative().optional(),
+  listCount: z.number().int().nonnegative().optional(),
+  searchCount: z.number().int().nonnegative().optional(),
+  hostLookupMs: z.number().int().nonnegative().optional(),
+  initMs: z.number().int().nonnegative().optional(),
+  coldStart: z.boolean().optional(),
+  stateRestored: z.boolean().optional(),
+  stateBytes: z.number().int().nonnegative().optional(),
 });
 export type ScriptTelemetry = z.infer<typeof ScriptTelemetry>;
 
@@ -787,6 +801,10 @@ export const CoreEvent = z.discriminatedUnion('type', [
   z.object({
     ...base,
     type: z.literal('turn.finished'),
+    /** Main loop requests including retries, excluding subagents and auxiliary calls. */
+    modelCallCount: z.number().int().nonnegative().optional(),
+    /** Preferred script language actually offered to the model after loading tools. */
+    scriptRuntimeOffered: ScriptRuntime.optional(),
     status: TurnStatus,
     error: z.string().optional(),
     /**

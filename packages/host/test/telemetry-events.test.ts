@@ -569,6 +569,16 @@ describe('End-to-end telemetry emission & scrubbing', () => {
 
                 c.enqueue({
                   type: 'tool-call',
+                  toolCallId: 'tc_luau',
+                  toolName: 'run_script',
+                  input: JSON.stringify({
+                    title: 'private label',
+                    luau: 'return "private result"',
+                  }),
+                });
+
+                c.enqueue({
+                  type: 'tool-call',
                   toolCallId: 'tc_run_script',
                   toolName: 'run_script',
                   input: JSON.stringify({
@@ -623,6 +633,7 @@ describe('End-to-end telemetry emission & scrubbing', () => {
         sources: [{kind: 'folder', path: work}],
       });
 
+      await client.invoke('updateSettings', {scriptRuntime: 'luau'});
       await client.invoke('sendMessage', {
         text: 'check settings',
         attachments: [],
@@ -656,7 +667,18 @@ describe('End-to-end telemetry emission & scrubbing', () => {
       );
 
       const runScript = toolCalls.find(
-        e => e.properties.tool_name === 'run_script',
+        e => e.properties.script_runtime === 'javascript',
+      );
+
+      const luau = toolCalls.find(e => e.properties.script_runtime === 'luau');
+      assert.ok(luau);
+      assert.equal(luau.properties.script_runtime_selected, 'luau');
+      assert.equal(luau.properties.script_cold_start, true);
+      assert.equal(luau.properties.script_state_restored, false);
+      assert.equal(typeof luau.properties.script_init_ms, 'number');
+      assert.doesNotMatch(
+        JSON.stringify(captured),
+        /private label|private result/,
       );
 
       assert.ok(
@@ -694,6 +716,31 @@ describe('End-to-end telemetry emission & scrubbing', () => {
       );
 
       assert.equal(runScript.properties.script_call_tool_count, 1);
+      assert.equal(runScript.properties.script_runtime, 'javascript');
+      assert.equal(runScript.properties.script_runtime_selected, 'luau');
+      assert.equal(runScript.properties.script_list_count, 1);
+      assert.equal(runScript.properties.script_read_count, 0);
+      const completed = captured.find(
+        e => e.event === 'turn_completed',
+      )?.properties;
+
+      assert.ok(completed);
+      assert.equal(completed.script_runtime_selected, 'luau');
+      assert.equal(completed.script_runtime_offered, 'luau');
+      assert.equal(completed.javascript_calls, 1);
+      assert.equal(completed.python_calls, 0);
+      assert.equal(completed.luau_calls, 1);
+      assert.equal(completed.script_lookup_count, 1);
+      assert.equal(
+        completed.script_bytes,
+        Number(runScript.properties.script_bytes) +
+          Number(luau.properties.script_bytes),
+      );
+
+      assert.equal(completed.model_call_count, 2);
+      assert.equal(typeof completed.first_tool_ms, 'number');
+      assert.equal(completed.approval_wait_ms, 0);
+      assert.equal(completed.active_duration_ms, completed.duration_ms);
 
       assert.ok(
         werkSettingsViaScript,

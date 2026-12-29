@@ -2,7 +2,7 @@ import {createRequire} from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {Worker} from 'node:worker_threads';
 
-import {lookup, type Reads} from './repl-reads.ts';
+import {lookup, type Reads, type ReplMetrics} from './repl-reads.ts';
 
 const snapshots = new WeakMap<object, string>();
 
@@ -161,6 +161,7 @@ function encode(value) {
   const init = vm.loadstring(workerData.driver, 'driver', true);
   const guest = vm.loadstring(workerData.code, 'script', true);
   const [resume] = await init(guest, encode(JSON.parse(workerData.previous)));
+  parentPort.postMessage({name:'ready'});
   let result = await resume();
   for (let i=0; i<=256; i++) {
     const [name,...args] = result;
@@ -184,10 +185,14 @@ export async function runLuau(
   fs: Reads,
   signal: AbortSignal,
   log: (text: string) => void,
+  metrics: ReplMetrics = {},
 ): Promise<unknown> {
   signal.throwIfAborted();
   if (Buffer.byteLength(code) > 256 * 1024)
     throw new Error('Luau script too large');
+  const initStart = performance.now();
+  metrics.coldStart = true; // Each call starts a new worker and VM.
+  const previous = snapshots.get(state);
   const worker = new Worker(workerSource, {
     eval: true,
     execArgv: [],
@@ -199,7 +204,7 @@ export async function runLuau(
       runtime: runtime(),
       driver,
       code,
-      previous: snapshots.get(state) ?? '{}',
+      previous: previous ?? '{}',
     },
   });
 
@@ -235,8 +240,16 @@ export async function runLuau(
           signal.throwIfAborted();
           if (name === 'error') throw new Error(message);
 
+          if (name === 'ready') {
+            metrics.initMs = Math.round(performance.now() - initStart);
+            metrics.stateRestored = previous !== undefined;
+
+            return;
+          }
+
           if (name === 'done') {
             snapshots.set(state, snapshot);
+            metrics.stateBytes = Buffer.byteLength(snapshot);
             resolve(value);
 
             return;

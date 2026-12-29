@@ -34,6 +34,7 @@ export function turnRuntime(
     smallModel: settings.smallModel?.id ?? null,
     memoryWatch: settings.memoryWatch,
     messageWhileRunning: settings.messageWhileRunning,
+    scriptRuntimeSelected: settings.selectedScriptRuntime,
   };
 }
 

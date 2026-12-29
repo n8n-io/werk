@@ -1,3 +1,10 @@
+import type {ScriptTelemetry} from '@n8n-werk/protocol';
+
+export type ReplMetrics = Pick<
+  ScriptTelemetry,
+  'initMs' | 'coldStart' | 'stateRestored' | 'stateBytes'
+>;
+
 export interface Reads {
   read(path: string): Promise<string | null>;
   list(dir?: string): Promise<string[] | null>;

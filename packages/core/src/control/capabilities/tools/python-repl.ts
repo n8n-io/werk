@@ -1,6 +1,6 @@
 import {createRequire} from 'node:module';
 
-import {lookup, type Reads} from './repl-reads.ts';
+import {lookup, type Reads, type ReplMetrics} from './repl-reads.ts';
 
 // Only trust snapshots produced here. Never put interpreter bytes in JS-visible state.
 const snapshots = new WeakMap<object, Uint8Array>();
@@ -66,7 +66,11 @@ export async function runPython(
   fs: Reads,
   signal: AbortSignal,
   log: (text: string) => void,
+  metrics: ReplMetrics = {},
 ): Promise<unknown> {
+  const initStart = performance.now();
+  // Cold means creating the shared pool, not an individual worker process.
+  metrics.coldStart = !poolPromise;
   const {
     monty: {Monty, FunctionSnapshot, MontyComplete},
     binaryPath,
@@ -100,6 +104,8 @@ export async function runPython(
     try {
       const previous = snapshots.get(state);
       if (previous) await session.loadSession(previous);
+      metrics.stateRestored = previous !== undefined;
+      metrics.initMs = Math.round(performance.now() - initStart);
       signal.throwIfAborted();
       let remaining = 16_384;
       let step = await session.feedStart(code, {
@@ -133,6 +139,7 @@ export async function runPython(
       if (snapshot.byteLength > 2 * 1024 * 1024)
         throw new Error('Python state exceeds 2 MiB. Keep smaller variables.');
       snapshots.set(state, snapshot);
+      metrics.stateBytes = snapshot.byteLength;
 
       return step.output;
     } finally {

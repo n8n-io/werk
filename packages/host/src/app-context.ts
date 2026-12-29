@@ -139,6 +139,7 @@ import {
 } from './threads/message-telemetry';
 import type {ProcessSocket} from './threads/process-socket';
 import {PromptSuggestions} from './threads/prompt-suggestions';
+import {scriptProperties, TurnMetrics} from './threads/script-telemetry';
 import {ThreadAttention} from './threads/thread-attention';
 import type {ThreadFollows} from './threads/thread-follows';
 import {ThreadRegistry} from './threads/thread-registry';
@@ -305,6 +306,7 @@ export class AppContext {
       turnToken: number;
       startedAt: number;
       firstTokenAt?: number;
+      metrics: TurnMetrics;
       toolCalls: number;
       costUsd: number;
       modelId?: string;
@@ -877,7 +879,10 @@ export class AppContext {
           const existing = this.activeToolCalls.get(event.callId);
 
           if (!existing) {
-            if (active) active.toolCalls += 1;
+            if (active) {
+              active.toolCalls += 1;
+              active.metrics.toolStarted(Date.now());
+            }
           }
 
           const via =
@@ -897,6 +902,10 @@ export class AppContext {
         }
 
         if (event.type === 'approval.request') {
+          this.activeTurns
+            .get(threadId)
+            ?.metrics.approvalRequested(event.requestId, Date.now());
+
           const toolName =
             (event.callId
               ? this.activeToolCalls.get(event.callId)?.tool
@@ -909,6 +918,10 @@ export class AppContext {
         }
 
         if (event.type === 'approval.resolved') {
+          this.activeTurns
+            .get(threadId)
+            ?.metrics.approvalResolved(event.requestId, Date.now());
+
           this.pendingApprovals.delete(event.requestId);
         }
 
@@ -968,8 +981,17 @@ export class AppContext {
             : 0;
 
           const scriptCallToolCount = scriptCatalogCalls.length;
+          const metrics =
+            active?.turnToken === toolEntry?.turnToken
+              ? active?.metrics
+              : undefined;
+
+          if (isRunScript)
+            metrics?.script(event.scriptTelemetry, outcome === 'error');
 
           this.telemetry.track('tool_called', {
+            ...(isRunScript &&
+              scriptProperties(event.scriptTelemetry, metrics?.selected)),
             tool_name: classified.tool_name,
             tool_category: classified.tool_category,
             invocation: classified.invocation,
@@ -1093,6 +1115,7 @@ export class AppContext {
               ...(durationMs !== undefined ? {duration_ms: durationMs} : {}),
               is_bot: isBot,
               is_subagent: true,
+              ...(isRunScript && scriptProperties(event.scriptTelemetry)),
               ...(scriptStepCount > 0
                 ? {script_step_count: scriptStepCount}
                 : {}),
@@ -1143,6 +1166,9 @@ export class AppContext {
 
             const durationMs = Math.max(0, Date.now() - activeTurn.startedAt);
             this.telemetry.track('turn_completed', {
+              ...activeTurn.metrics.summary(activeTurn.startedAt, durationMs),
+              model_call_count: event.modelCallCount,
+              script_runtime_offered: event.scriptRuntimeOffered,
               provider: modelCfg?.providerId ?? 'unknown',
               model: modelCfg?.modelId ?? modelCfg?.id ?? 'unknown',
               outcome,
@@ -1191,6 +1217,10 @@ export class AppContext {
             turnToken,
             startedAt: Date.now(),
             toolCalls: 0,
+            metrics: new TurnMetrics(
+              settings.selectedScriptRuntime,
+              meta?.effort ?? modelCfg?.effort ?? undefined,
+            ),
             costUsd: 0,
             modelId: modelCfg?.id ?? meta?.modelId,
             isBot,

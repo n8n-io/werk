@@ -710,6 +710,13 @@ export class SettingsStore {
     return this.data.pushSnapshots ?? false;
   }
 
+  get selectedScriptRuntime(): ScriptRuntime {
+    return (
+      this.scriptRuntime ??
+      (process.env.N8N_WERK_PYTHON_REPL === '1' ? 'python' : 'javascript')
+    );
+  }
+
   get scriptRuntime(): ScriptRuntime | undefined {
     return this.data.scriptRuntime;
   }
@@ -2562,9 +2569,7 @@ export class SettingsStore {
       favoriteModels: this.favoriteModels,
       smallModelId: this.smallModel?.id ?? null,
       subagentModelId: this.subagentModel?.id ?? null,
-      scriptRuntime:
-        this.scriptRuntime ??
-        (process.env.N8N_WERK_PYTHON_REPL === '1' ? 'python' : 'javascript'),
+      scriptRuntime: this.selectedScriptRuntime,
       subagentAccess: this.subagentAccess,
       subagentMaxSteps: this.subagentMaxSteps,
       subagentTimeoutMinutes: this.subagentTimeoutMinutes,
