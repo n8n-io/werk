@@ -364,6 +364,56 @@ describe('Plain adapter safety & parsing', () => {
     assert.equal(calls.filter(c => c.tool === 'list_threads').length, 2);
   });
 
+  it('preserves custom scope query when retrying after unsupported paging args', async () => {
+    const calls: Array<{tool: string; args: Record<string, unknown>}> = [];
+    const strictQueryMcp = {
+      server: () => ({
+        tools: [{name: 'list_threads'}],
+      }),
+      callToolRaw: async (
+        _srv: string,
+        tool: string,
+        args: Record<string, unknown>,
+      ) => {
+        calls.push({tool, args});
+
+        if ('first' in args || 'limit' in args) {
+          return {
+            ok: false,
+            error: 'Invalid arguments: unrecognized keys first, limit',
+          };
+        }
+
+        return {
+          ok: true,
+          text: JSON.stringify({
+            threads: [
+              {
+                id: 'th_urgent',
+                title: 'Urgent escalation',
+                status: 'TODO',
+              },
+            ],
+          }),
+        };
+      },
+    } as never;
+
+    const synced = await TODO_ADAPTERS.plain.sync(strictQueryMcp, {
+      ...SOURCE_META.plain.defaultConfig,
+      scope: 'priority:urgent',
+    });
+
+    assert.equal(synced.connectionState, 'connected');
+    assert.deepEqual(
+      synced.items.map(i => i.externalId),
+      ['th_urgent'],
+    );
+
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[1]?.args, {query: 'priority:urgent'});
+  });
+
   it('returns error or needs-auth when list_threads fails', async () => {
     const failingMcp = {
       server: () => ({tools: [{name: 'list_threads'}]}),

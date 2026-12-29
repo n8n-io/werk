@@ -1198,7 +1198,7 @@ const plainAdapter: TodoAdapter = {
 
     let res = await mcp.callToolRaw(server, tool, args);
 
-    // Retry once with empty arguments if a strict MCP server rejects unknown parameter aliases.
+    // Retry once without paging/filter alias arguments if a strict MCP server rejects unknown parameter aliases.
     if (
       !res.ok &&
       !res.needsAuth &&
@@ -1206,7 +1206,10 @@ const plainAdapter: TodoAdapter = {
         res.error ?? '',
       )
     ) {
-      res = await mcp.callToolRaw(server, tool, {});
+      const retryArgs: Record<string, unknown> =
+        scope !== 'all' && scope !== 'assigned-to-me' ? {query: scope} : {};
+
+      res = await mcp.callToolRaw(server, tool, retryArgs);
     }
 
     if (!res.ok) {

@@ -920,4 +920,181 @@ describe('TodoService', () => {
     assert.equal(disabled.error, undefined);
     assert.equal(disabled.connectionState, 'connected');
   });
+
+  it('discards stale sync results and re-syncs latest scope on rapid scope changes', async () => {
+    const {ctx} = makeMockCtx();
+    let releaseFirstSync: (() => void) | null = null;
+    const firstSyncBlocked = new Promise<void>(resolve => {
+      releaseFirstSync = resolve;
+    });
+
+    let listCalls = 0;
+
+    const origServer = ctx.mcpService!.server.bind(ctx.mcpService);
+    const origCall = ctx.mcpService!.callToolRaw.bind(ctx.mcpService);
+
+    ctx.mcpService!.server = (name: string) => {
+      if (name === 'plain') {
+        return {
+          name: 'plain',
+          state: 'connected',
+          signedIn: true,
+          tools: [{name: 'get_current_user'}, {name: 'list_threads'}],
+        } as never;
+      }
+
+      return origServer(name);
+    };
+
+    ctx.mcpService!.callToolRaw = async (
+      server: string,
+      tool: string,
+      args: Record<string, unknown>,
+    ) => {
+      if (server === 'plain') {
+        if (tool === 'get_current_user') {
+          return {
+            ok: true,
+            text: JSON.stringify({user: {id: 'u_me', fullName: 'Sam'}}),
+          };
+        }
+
+        listCalls += 1;
+
+        if (listCalls === 1) {
+          await firstSyncBlocked;
+
+          return {
+            ok: true,
+            text: JSON.stringify({
+              threads: [
+                {
+                  id: 'th_other',
+                  title: 'Someone else thread',
+                  status: 'TODO',
+                  assignedTo: {id: 'u_other'},
+                },
+                {
+                  id: 'th_mine',
+                  title: 'My thread',
+                  status: 'TODO',
+                  assignedTo: {id: 'u_me'},
+                },
+              ],
+            }),
+          };
+        }
+
+        return {
+          ok: true,
+          text: JSON.stringify({
+            threads: [
+              {
+                id: 'th_mine',
+                title: 'My thread',
+                status: 'TODO',
+                assignedTo: {id: 'u_me'},
+              },
+            ],
+          }),
+        };
+      }
+
+      return origCall(server, tool, args);
+    };
+
+    const svc = new TodoService(ctx);
+    await svc.open();
+
+    // Start an initial 'all' sync that stays in flight.
+    const firstSync = svc.sync('plain');
+    await new Promise(resolve => setTimeout(resolve, 10));
+
+    // Rapidly switch scope to 'assigned-to-me' before the first sync finishes.
+    await svc.updateSource({id: 'plain', scope: 'assigned-to-me'});
+
+    // Finish the stale 'all' sync and let the queued 'assigned-to-me' sync complete.
+    releaseFirstSync!();
+    await firstSync;
+    await new Promise(resolve => setTimeout(resolve, 30));
+
+    assert.equal(listCalls, 2);
+    const plainIds = svc
+      .snapshot()
+      .tasks.filter(t => t.source === 'plain')
+      .map(t => t.id);
+
+    assert.deepEqual(plainIds, ['plain:th_mine']);
+  });
+
+  it('skips queued automatic sync when source is disabled before it starts', async () => {
+    const {ctx} = makeMockCtx();
+    let releaseBgSync: (() => void) | null = null;
+    const bgBlocked = new Promise<void>(resolve => {
+      releaseBgSync = resolve;
+    });
+
+    let plainCalls = 0;
+
+    const origServer = ctx.mcpService!.server.bind(ctx.mcpService);
+    const origCall = ctx.mcpService!.callToolRaw.bind(ctx.mcpService);
+
+    ctx.mcpService!.server = (name: string) => {
+      if (name === 'plain') {
+        return {
+          name: 'plain',
+          state: 'connected',
+          signedIn: true,
+          tools: [{name: 'list_threads'}],
+        } as never;
+      }
+
+      return origServer(name);
+    };
+
+    ctx.mcpService!.callToolRaw = async (
+      server: string,
+      tool: string,
+      args: Record<string, unknown>,
+    ) => {
+      if (server === 'plain') {
+        plainCalls += 1;
+
+        return {
+          ok: false,
+          text: '',
+          error: 'Plain should not have been called',
+        };
+      }
+
+      if (server === 'linear') {
+        await bgBlocked;
+
+        return {ok: true, text: JSON.stringify({issues: []})};
+      }
+
+      return origCall(server, tool, args);
+    };
+
+    const svc = new TodoService(ctx);
+    await svc.open();
+
+    // Start with Plain disabled so the background sync targets Linear only.
+    await svc.updateSource({id: 'plain', enabled: false});
+    const bgSync = svc.sync();
+    await new Promise(resolve => setTimeout(resolve, 10));
+
+    // Enable Plain during the background sync (queues an auto sync), then disable it before bg finishes.
+    await svc.updateSource({id: 'plain', enabled: true});
+    await svc.updateSource({id: 'plain', enabled: false});
+
+    releaseBgSync!();
+    await bgSync;
+    await new Promise(resolve => setTimeout(resolve, 30));
+
+    assert.equal(plainCalls, 0);
+    const plainStatus = svc.snapshot().sources.find(s => s.id === 'plain');
+    assert.equal(plainStatus?.config.enabled, false);
+    assert.equal(plainStatus?.error, undefined);
+  });
 });

@@ -106,6 +106,8 @@ export class TodoService {
   private syncing = false;
   private syncPromise: Promise<TodosSnapshot> | null = null;
   private syncTargets: Set<TodoSourceId> | null = null;
+  private syncTargetRevisions = new Map<TodoSourceId, number>();
+  private readonly sourceRevisions = new Map<TodoSourceId, number>();
   private syncTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(private readonly ctx: AppContext) {
@@ -787,14 +789,58 @@ export class TodoService {
     await this.sync();
   }
 
-  async sync(onlySource?: TodoSourceId): Promise<TodosSnapshot> {
+  private sourceRevision(id: TodoSourceId): number {
+    return this.sourceRevisions.get(id) ?? 0;
+  }
+
+  private bumpSourceRevision(id: TodoSourceId): number {
+    const next = this.sourceRevision(id) + 1;
+    this.sourceRevisions.set(id, next);
+
+    return next;
+  }
+
+  async sync(
+    onlySource?: TodoSourceId,
+    options?: {auto?: boolean},
+  ): Promise<TodosSnapshot> {
+    const requestedRevision = onlySource
+      ? this.sourceRevision(onlySource)
+      : undefined;
+
     while (this.syncPromise) {
+      if (
+        onlySource &&
+        options?.auto &&
+        (!this.sourceConfig(onlySource).enabled ||
+          this.sourceRevision(onlySource) !== requestedRevision)
+      ) {
+        return this.snapshot();
+      }
+
       const coversRequest = onlySource
-        ? (this.syncTargets?.has(onlySource) ?? false)
-        : !this.syncTargets;
+        ? (this.syncTargets === null || this.syncTargets.has(onlySource)) &&
+          this.syncTargetRevisions.get(onlySource) ===
+            this.sourceRevision(onlySource)
+        : !this.syncTargets &&
+          ALL_SOURCE_IDS.every(
+            id =>
+              id === 'local' ||
+              !this.sourceConfig(id).enabled ||
+              this.syncTargetRevisions.get(id) === this.sourceRevision(id),
+          );
 
       if (coversRequest) return this.syncPromise;
       await this.syncPromise;
+    }
+
+    if (
+      onlySource &&
+      options?.auto &&
+      (!this.sourceConfig(onlySource).enabled ||
+        this.sourceRevision(onlySource) !== requestedRevision)
+    ) {
+      return this.snapshot();
     }
 
     const targets = onlySource
@@ -803,8 +849,13 @@ export class TodoService {
           id => id !== 'local' && this.sourceConfig(id).enabled,
         );
 
+    const startRevisions = new Map<TodoSourceId, number>(
+      targets.map(id => [id, this.sourceRevision(id)]),
+    );
+
     this.syncing = true;
     this.syncTargets = onlySource ? new Set(targets) : null;
+    this.syncTargetRevisions = startRevisions;
     this.emitChanged();
 
     const run = (async (): Promise<TodosSnapshot> => {
@@ -812,7 +863,16 @@ export class TodoService {
         await Promise.all(
           targets.map(async id => {
             if (id === 'local') return;
+            const startRevision = startRevisions.get(id) ?? 0;
             const config = this.sourceConfig(id);
+
+            if (
+              this.sourceRevision(id) !== startRevision ||
+              (options?.auto && !config.enabled)
+            ) {
+              return;
+            }
+
             const adapter = TODO_ADAPTERS[id];
             const liveState = this.ctx.mcpService
               ? adapter.connectionState(this.ctx.mcpService, config)
@@ -828,6 +888,15 @@ export class TodoService {
             }
 
             const res = await adapter.sync(this.requireMcp(), config);
+
+            // Discard stale results if settings changed or the source was disabled mid-sync.
+            if (
+              this.sourceRevision(id) !== startRevision ||
+              !this.sourceConfig(id).enabled
+            ) {
+              return;
+            }
+
             const now = Date.now();
             this.runtime.set(id, {
               connectionState: res.connectionState,
@@ -857,6 +926,7 @@ export class TodoService {
         this.syncing = false;
         this.syncPromise = null;
         this.syncTargets = null;
+        this.syncTargetRevisions = new Map();
         this.emitChanged();
       }
 
@@ -1433,10 +1503,17 @@ export class TodoService {
       input.defaultList !== undefined &&
       input.defaultList !== current.defaultList;
 
+    const enabledChanged =
+      input.enabled !== undefined && input.enabled !== current.enabled;
+
     const shouldResync =
       next.enabled &&
       input.id !== 'local' &&
       (input.enabled === true || scopeChanged || defaultListChanged);
+
+    if (enabledChanged || scopeChanged || defaultListChanged) {
+      this.bumpSourceRevision(input.id);
+    }
 
     if (input.enabled === false || shouldResync) {
       const rt = this.runtime.get(input.id);
@@ -1455,7 +1532,7 @@ export class TodoService {
     this.emitChanged();
 
     if (shouldResync) {
-      void this.sync(input.id);
+      void this.sync(input.id, {auto: true});
     }
 
     return this.buildSourceStatuses().find(s => s.id === input.id)!;
