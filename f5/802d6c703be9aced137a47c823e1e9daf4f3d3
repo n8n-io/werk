@@ -1,0 +1,34 @@
+apps/desktop/src/preload/index.ts
+  h_8a472ace01776f 280-281,285-288,290-291,293-295,297-299,301-302,304-305,309
+spike/window-mods/README.md
+  h_8a472ace01776f 9,11-13
+spike/window-mods/mods/vim/kit.ts
+  h_8a472ace01776f 5,11
+spike/window-mods/mods/vim/window.ts
+  h_8a472ace01776f 12,43,62,84,92-93
+spike/window-mods/policy/main.js
+  h_8a472ace01776f 1-102
+spike/window-mods/policy/mods/vim/leak.js
+  h_8a472ace01776f 1-2
+spike/window-mods/policy/package.json
+  h_8a472ace01776f 1-4
+spike/window-mods/policy/page/app.js
+  h_8a472ace01776f 1-13
+spike/window-mods/policy/page/today.html
+  h_8a472ace01776f 1-17
+spike/window-mods/policy/preload.js
+  h_8a472ace01776f 1-26
+spike/window-mods/run.sh
+  h_8a472ace01776f 1-10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f5802d6c703be9aced137a47c823e1e9daf4f3d3",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

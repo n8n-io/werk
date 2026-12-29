@@ -1,0 +1,28 @@
+apps/desktop/src/renderer/src/components/markdown-blocks.ts
+  h_8fb27e0cdf6d1e 162-180,182,184-198,200-207
+apps/desktop/src/renderer/src/components/markdown.tsx
+  h_8fb27e0cdf6d1e 355-362
+apps/desktop/src/renderer/src/components/mermaid-block.tsx
+  h_8fb27e0cdf6d1e 2-9,20,36,41-42,49,121-134,137
+apps/desktop/src/renderer/src/features/comments/highlights.ts
+  h_8fb27e0cdf6d1e 9,156-164
+apps/desktop/src/renderer/src/features/comments/reply-copy.ts
+  h_8fb27e0cdf6d1e 79,99,104-111,174,210-211,259-267,423
+apps/desktop/src/renderer/src/lib/mermaid-source.ts
+  h_8fb27e0cdf6d1e 1-10
+apps/desktop/src/renderer/src/lib/mermaid.ts
+  h_8fb27e0cdf6d1e 227-230,234-239
+apps/desktop/test/perf-paths.test.ts
+  h_8fb27e0cdf6d1e 218-232
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d1f5f7cb3f7430aeeabfc31651bfab75e4b5fd20",
+  "prompts": {},
+  "humans": {
+    "h_8fb27e0cdf6d1e": {
+      "author": "Tomi Turtiainen <10324676+tomi@users.noreply.github.com>"
+    }
+  }
+}

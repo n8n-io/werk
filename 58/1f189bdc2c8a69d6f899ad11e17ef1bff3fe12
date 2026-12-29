@@ -1,0 +1,56 @@
+apps/desktop/src/main/preview-scheme.ts
+  h_8a472ace01776f 1-2,25-33,63-79
+apps/desktop/src/preload/index.ts
+  h_8a472ace01776f 20,279-310
+apps/desktop/src/renderer/src/app/app.tsx
+  h_8a472ace01776f 4707-4726
+spike/window-mods/README.md
+  h_8a472ace01776f 1-17
+spike/window-mods/electron/main.js
+  h_8a472ace01776f 1-146
+spike/window-mods/electron/mods/vim/keys.ts
+  h_8a472ace01776f 1-4
+spike/window-mods/electron/mods/vim/page.ts
+  h_8a472ace01776f 1-51
+spike/window-mods/electron/package.json
+  h_8a472ace01776f 1-4
+spike/window-mods/electron/page/app.js
+  h_8a472ace01776f 1-28
+spike/window-mods/electron/page/today.html
+  h_8a472ace01776f 1-17
+spike/window-mods/electron/preload.js
+  h_8a472ace01776f 1-31
+spike/window-mods/mods/vim/LICENSE
+  h_8a472ace01776f 1-21
+spike/window-mods/mods/vim/block.ts
+  h_8a472ace01776f 1-136
+spike/window-mods/mods/vim/config.ts
+  h_8a472ace01776f 1-472
+spike/window-mods/mods/vim/cursor.ts
+  h_8a472ace01776f 1-821
+spike/window-mods/mods/vim/dom.ts
+  h_8a472ace01776f 1-493
+spike/window-mods/mods/vim/engine.ts
+  h_8a472ace01776f 1-1174
+spike/window-mods/mods/vim/hints.ts
+  h_8a472ace01776f 1-48
+spike/window-mods/mods/vim/keymap.ts
+  h_8a472ace01776f 1-305
+spike/window-mods/mods/vim/keys.ts
+  h_8a472ace01776f 1-142
+spike/window-mods/mods/vim/kit.ts
+  h_8a472ace01776f 1-38
+spike/window-mods/mods/vim/window.ts
+  h_8a472ace01776f 1-88
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "581f189bdc2c8a69d6f899ad11e17ef1bff3fe12",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
