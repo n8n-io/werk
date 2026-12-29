@@ -10,6 +10,7 @@ import {BotFace} from '@/features/bots/bot-face';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
+import {cardStatus, wantsAttention} from './card-status';
 import {
   HEAD_HEIGHT,
   layoutSteps,
@@ -19,7 +20,7 @@ import {
   STEP_GAP,
   STEP_WIDTH,
 } from './flow-layout';
-import {needsUser, pathText} from './flow-text';
+import {pathText} from './flow-text';
 
 export interface FlowStepView {
   stage: BoardStage;
@@ -29,12 +30,18 @@ export interface FlowStepView {
   cards: ThreadSummary[];
 }
 
-const CARD_TONE = {
-  working: 'bg-success-ink',
-  waiting: 'bg-warning-ink',
-  'sent-back': 'bg-danger',
-  done: 'bg-muted-soft',
+const TONE = {
+  good: ['bg-success-ink', 'text-muted-ink'],
+  warn: ['bg-warning-ink', 'text-warning-ink'],
+  bad: ['bg-danger', 'text-danger'],
+  quiet: ['bg-muted-soft', 'text-muted-ink'],
 } as const;
+
+/** The tasks of a step, the ones that wait for someone first: they shouldn't hide behind "Show more". */
+const inOrder = (cards: ThreadSummary[]) =>
+  cards.toSorted(
+    (a, b) => Number(wantsAttention(b)) - Number(wantsAttention(a)),
+  );
 
 /** The steps a task goes through, with what the board knows of each. One the board no longer has is only a name. */
 const stepsOf = (
@@ -58,7 +65,6 @@ const stepsOf = (
 export function FlowView({
   steps,
   evaluatorName,
-  runningThreadIds,
   openStepId,
   onOpenStep,
   onOpenThread,
@@ -67,7 +73,6 @@ export function FlowView({
   steps: FlowStepView[];
   /** The model that answers each gate too, when one is on. */
   evaluatorName?: string;
-  runningThreadIds?: ReadonlySet<string>;
   openStepId: string | null;
   onOpenStep: (stageId: string) => void;
   onOpenThread: (threadId: string) => void;
@@ -156,7 +161,10 @@ export function FlowView({
         {traced ? (
           <>
             <span className="min-w-0 truncate">
-              The path of <span className="text-ink">{traced.title}</span>
+              {failed && !view
+                ? 'The whole flow, not the path of'
+                : 'The path of'}{' '}
+              <span className="text-ink">{traced.title}</span>
             </span>
             {traced.board?.status === 'waiting' && itemId && (
               <Button type="button" size="sm" onClick={() => onReview(itemId)}>
@@ -290,7 +298,8 @@ export function FlowView({
 
         {shown.map((step, i) => {
           const box = boxes[i]!;
-          const {stage, removed, reviewers, cards} = step;
+          const {stage, removed, reviewers} = step;
+          const cards = inOrder(step.cards);
           const all = listed.has(stage.id);
           const next = boxes[i + 1];
           const visited =
@@ -324,47 +333,49 @@ export function FlowView({
                     {removed ? 'No longer on the board.' : stageSummary(stage)}
                   </span>
                 </button>
-                {(all ? cards : cards.slice(0, SHOWN_CARDS)).map(card => (
-                  <button
-                    key={card.id}
-                    type="button"
-                    aria-pressed={traced?.id === card.id}
-                    onClick={() => {
-                      // Only a tracked task has a path to show.
-                      const id = card.board?.flow?.itemId;
-                      if (!id) return onOpenThread(card.id);
-                      setFailed(false);
-                      setItemId(id === itemId ? null : id);
-                    }}
-                    className={cn(
-                      'mx-2 mb-1 flex h-[30px] shrink-0 items-center gap-2 rounded-(--radius-xs) px-2 text-left type-caption text-ink hover:bg-floor-hover',
-                      traced?.id === card.id && 'bg-surface',
-                    )}
-                  >
-                    <span
+                {(all ? cards : cards.slice(0, SHOWN_CARDS)).map(card => {
+                  const status = cardStatus(card);
+                  const [dot, ink] = TONE[status.tone];
+
+                  return (
+                    <button
+                      key={card.id}
+                      type="button"
+                      aria-pressed={traced?.id === card.id}
+                      title={card.board?.flow?.now?.text}
+                      onClick={() => {
+                        // Only a tracked task has a path to show.
+                        const id = card.board?.flow?.itemId;
+                        if (!id) return onOpenThread(card.id);
+                        setFailed(false);
+                        setItemId(id === itemId ? null : id);
+                      }}
                       className={cn(
-                        'size-1.5 shrink-0 rounded-full',
-                        CARD_TONE[
-                          needsUser(card) ? 'waiting' : card.board!.status
-                        ],
-                        runningThreadIds?.has(card.id) && 'animate-pulse',
+                        'mx-2 mb-1 flex h-[30px] shrink-0 items-center gap-2 rounded-(--radius-xs) px-2 text-left type-caption text-ink hover:bg-floor-hover',
+                        traced?.id === card.id && 'bg-surface',
                       )}
-                    />
-                    <span className="min-w-0 flex-1 truncate">
-                      {card.title}
-                    </span>
-                    {needsUser(card) && (
-                      <span className="shrink-0 text-warning-ink">
-                        needs you
+                    >
+                      <span
+                        className={cn(
+                          'size-1.5 shrink-0 rounded-full',
+                          dot,
+                          status.live && 'animate-pulse',
+                        )}
+                      />
+                      <span className="min-w-0 flex-1 truncate">
+                        {card.title}
                       </span>
-                    )}
-                    {(card.board!.flow?.attempt ?? 1) > 1 && (
-                      <span className="shrink-0 text-muted-ink">
-                        attempt {card.board!.flow!.attempt}
+                      <span className={cn('shrink-0', ink)}>
+                        {status.label}
                       </span>
-                    )}
-                  </button>
-                ))}
+                      {(card.board!.flow?.attempt ?? 1) > 1 && (
+                        <span className="shrink-0 text-muted-ink">
+                          attempt {card.board!.flow!.attempt}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
                 {cards.length > SHOWN_CARDS && (
                   <button
                     type="button"

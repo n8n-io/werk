@@ -263,7 +263,7 @@ test('what is missing is said, not passed over', async t => {
   await rig.finish(id);
   await rig.finish(id);
   rig.ctx.bots.delete(gone.id);
-  await rig.finish(bot.threadId);
+  await rig.review(bot, id);
   await rig.tool(id, {action: 'move'});
   await present(rig, id);
   const {evidence} = await view(id);
@@ -272,6 +272,58 @@ test('what is missing is said, not passed over', async t => {
     'The agent saved no proof files (screenshots, recordings, logs).',
     'Leaver stopped reviewing this stage before it answered.',
   ]);
+});
+
+test('a person reads what they approve, and the next stage gets exactly that', async t => {
+  const ctx = await open(t);
+  const {rig, view} = ctx;
+  const id = await rig.card('Refund for T-103');
+  await rig.tool(id, {action: 'move'});
+  await rig.finish(id);
+  await rig.tool(id, {action: 'move'});
+  assert.doesNotMatch(rig.turnsOf(id)[1]!.text, /for_approval/);
+  await rig.finish(id);
+  assert.match(rig.turnsOf(id)[2]!.text, /needs the user's approval/);
+
+  // Asking for an OK without saying on what doesn't open a question.
+  const bare = await rig.tool(id, {action: 'move', for_approval: undefined});
+  assert.equal(bare.ok, false);
+  assert.match(bare.output, /exactly what they would approve/);
+  assert.equal(rig.board(id).status, 'working');
+
+  await rig.tool(id, {action: 'move', for_approval: 'Hi Ana, no refund.'});
+  await present(rig, id);
+  assert.equal((await view(id)).item.attempt.handIn, 'Hi Ana, no refund.');
+
+  // The user talks it over with the agent, which changes the draft: an OK for the old one no longer counts.
+  const {revision, request} = rig.item(id);
+  rig.say(id, 'Give her the refund.');
+  await settle();
+  await rig.tool(id, {action: 'move', for_approval: 'Hi Ana, here it is.'});
+  await present(rig, id);
+  assert.equal((await view(id)).item.attempt.handIn, 'Hi Ana, here it is.');
+  assert.notEqual(rig.item(id).request!.evidenceId, request!.evidenceId);
+  await assert.rejects(rig.decide(id, MOVE_ON, {revision}), /changed since/);
+
+  await rig.decide(id, MOVE_ON);
+  const {text} = rig.turnsOf(id).at(-1)!;
+  assert.match(
+    text,
+    /\[Approved by the user\]\nHi Ana, here it is\.\n\[\/Approved\]/,
+  );
+
+  assert.doesNotMatch(text, /no refund/);
+});
+
+test('work that was not approved is never passed on as approved', async t => {
+  const ctx = await open(t);
+  const {rig} = ctx;
+  const id = await atGate(ctx);
+  await rig.decide(id, MORE, {reason: 'Show it.'});
+  assert.doesNotMatch(rig.turnsOf(id).at(-1)!.text, /Approved by the user/);
+  await rig.move(id, 'prepare-pr');
+  await rig.finish(id);
+  assert.doesNotMatch(rig.turnsOf(id).at(-1)!.text, /Approved by the user/);
 });
 
 test('files that cannot be read leave a note, and the person can still decide', async t => {

@@ -1,6 +1,7 @@
 import {appTool, type ToolProvider} from '@n8n-werk/core';
 import type {AppProposal} from '@n8n-werk/protocol';
 import {workspaceBoardStages} from '@n8n-werk/protocol/host-api/board';
+import {FlowVerdict} from '@n8n-werk/protocol/host-api/flows';
 import {z} from 'zod';
 
 import type {AppContext} from '../app-context';
@@ -11,9 +12,9 @@ type BoardProposal = Extract<AppProposal, {domain: 'board'}>;
 
 const Input = z.object({
   action: z
-    .enum(['status', 'send', 'move', 'send_back', 'remove'])
+    .enum(['status', 'send', 'move', 'send_back', 'remove', 'review'])
     .describe(
-      'status: list board stages and cards for a workspace. send: place this thread (or thread_id, or a new worktree thread with title) onto the board. move: advance a board thread to another stage (respects stage gates). send_back: send a board thread back to an earlier stage with a reason. remove: remove a thread from the board.',
+      'status: list board stages and cards for a workspace. send: place this thread (or thread_id, or a new worktree thread with title) onto the board. move: advance a board thread to another stage (respects stage gates). send_back: send a board thread back to an earlier stage with a reason. remove: remove a thread from the board. review: only for a stage bot asked to review a card, its answer on the work.',
     ),
   workspace: z
     .string()
@@ -54,9 +55,32 @@ const Input = z.object({
     .max(2000)
     .optional()
     .describe('send_back: why the thread is being sent back.'),
+  for_approval: z
+    .string()
+    .max(40_000)
+    .optional()
+    .describe(
+      "move, when moving on needs the user's approval: exactly what they would approve, in full and in Markdown: the whole email, message, post or plan, or for code what changed and how you checked it. They read this rather than the conversation, and the next stage gets it word for word. Call move again with a new one when it changes while you wait.",
+    ),
+  verdict: FlowVerdict.optional().describe(
+    'review: "pass" when you checked the work and it is good, "changes" when something has to be fixed first, "unable" when you could not check it.',
+  ),
+  feedback: z
+    .string()
+    .max(20_000)
+    .optional()
+    .describe(
+      'review: what has to be fixed ("changes") or why you could not check it ("unable"). The agent doing the work reads it.',
+    ),
 });
 
 type BoardToolInput = z.infer<typeof Input>;
+
+const REVIEWED: Record<FlowVerdict, string> = {
+  pass: 'Reviewed: no gaps',
+  changes: 'Reviewed: needs changes',
+  unable: 'Could not review',
+};
 
 const ok = (output: string, summary: string) => ({ok: true, output, summary});
 const fail = (error: string) => ({ok: false, output: error, summary: error});
@@ -109,7 +133,7 @@ export function boardToolProvider(
   }
 
   function propose(input: BoardToolInput): BoardProposal | null {
-    if (input.action === 'status') return null;
+    if (input.action === 'status' || input.action === 'review') return null;
 
     if (input.action === 'send') {
       if (input.title) {
@@ -202,6 +226,21 @@ export function boardToolProvider(
                   2,
                 ),
                 `Board status for ${p.name}`,
+              );
+            }
+
+            if (input.action === 'review') {
+              if (!input.verdict)
+                return fail('Say your verdict: pass, changes or unable.');
+
+              return ok(
+                await ctx.flows.review({
+                  botThreadId: currentThreadId,
+                  ...(input.thread_id && {threadId: input.thread_id}),
+                  verdict: input.verdict,
+                  ...(input.feedback && {feedback: input.feedback}),
+                }),
+                REVIEWED[input.verdict],
               );
             }
 
@@ -330,6 +369,7 @@ export function boardToolProvider(
                   stage: targetStageId,
                   back: input.action === 'send_back',
                   ...(input.reason && {reason: input.reason}),
+                  ...(input.for_approval && {handIn: input.for_approval}),
                 })
               : await svc.moveBoardCard(
                   {

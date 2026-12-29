@@ -5,13 +5,13 @@ import type {
   FlowAttempt,
   FlowDecision,
   FlowItemView,
+  FlowReviewer,
 } from '@n8n-werk/protocol/host-api/flows';
 
 import {
   answerLabel,
   questionOf,
   timelineOf,
-  needsUser,
   pathText,
 } from '../src/renderer/src/features/board/flow-text.ts';
 
@@ -154,6 +154,52 @@ test('the history tells checked, failed, gone and late reviews apart', () => {
   );
 });
 
+test('the history says what each reviewer found, who was left out, and what was approved', () => {
+  const at = {
+    review: {
+      phase: 'checked' as const,
+      reviewers: [
+        {botId: '1', name: 'A', status: 'checked', verdict: 'pass', at: 10},
+        {
+          botId: '2',
+          name: 'B',
+          status: 'checked',
+          verdict: 'changes',
+          feedback: 'Too long.',
+          at: 11,
+        },
+        {
+          botId: '3',
+          name: 'C',
+          status: 'skipped',
+          problem: 'it was stopped.',
+          at: 12,
+        },
+      ] satisfies FlowReviewer[],
+    },
+    handIn: 'Hi Ana.',
+  };
+
+  const entries = timelineOf(
+    view({
+      attempts: [attempt(at)],
+      decisions: [
+        decision({actor: {kind: 'person'}, requestId: 'r', reason: 'Good.'}),
+      ],
+    }),
+  );
+
+  assert.deepEqual(
+    entries.slice(1).map(e => [e.text, e.detail]),
+    [
+      ['A checked it and found nothing to change', undefined],
+      ['B asked for changes', 'Too long.'],
+      ["You went on without C's review", 'it was stopped.'],
+      ['You moved it on to Proof', 'Good.\nWhat you approved: Hi Ana.'],
+    ],
+  );
+});
+
 test('a finished attempt that is also the current one is told once', () => {
   const v = view();
   v.item.attempt = attempt({endedAt: 50});
@@ -162,16 +208,6 @@ test('a finished attempt that is also the current one is told once', () => {
     timelineOf(v).map(e => e.text),
     ['Started in Build'],
   );
-});
-
-test('a task needs the user at a gate, and also when its agent stopped on a question', () => {
-  const card = (status: string, board: string) =>
-    ({status, board: {stageId: 'build', status: board, updatedAt: 0}}) as never;
-
-  assert.equal(needsUser(card('idle', 'waiting')), true);
-  assert.equal(needsUser(card('waiting', 'working')), true);
-  assert.equal(needsUser(card('running', 'working')), false);
-  assert.equal(needsUser(card('idle', 'sent-back')), false);
 });
 
 test('a path reads in order, with every time work went back', () => {

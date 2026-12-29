@@ -63,7 +63,9 @@ export function BoardStageMessage({
                 ? 'Sent back'
                 : info.checkIn
                   ? 'Bots checked in'
-                  : 'Board'}
+                  : info.goOn
+                    ? 'Asked to go on'
+                    : 'Board'}
             </span>
             <span className="text-muted-soft">·</span>
             {info.fromStageName && (

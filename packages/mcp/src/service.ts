@@ -43,7 +43,6 @@ import {
 import {
   availableClients,
   clientAuthKey,
-  importSignInFile,
   oauthBrokerUrl,
   presetClient,
   signInClientFor,
@@ -349,7 +348,7 @@ export class McpService {
       ),
       globalFile: this.globalFile,
       canSaveSecrets: Boolean(this.secrets.set),
-      clients: availableClients(this.auth, this.brokerUrl),
+      clients: availableClients(this.brokerUrl),
     };
   }
 
@@ -564,7 +563,7 @@ export class McpService {
 
         const proxy =
           url && tokens && signInClientFor(url) === 'github'
-            ? presetClient(this.auth, 'github', this.brokerUrl)?.tokenProxy
+            ? presetClient('github', this.brokerUrl)?.tokenProxy
             : undefined;
 
         if (proxy && tokens && !(await revokeGithubSignIn(proxy, tokens))) {
@@ -574,15 +573,6 @@ export class McpService {
           );
         }
 
-        break;
-      }
-
-      case 'mcp.importClients': {
-        importSignInFile(this.auth, req.file);
-        // Servers that failed for want of the client, or signed in with an old one, start over.
-        for (const p of this.plan(workspace, this.files(workspace)))
-          if (p.launch?.config.url && signInClientFor(p.launch.config.url))
-            await this.manager.close(p.key);
         break;
       }
 
@@ -1110,13 +1100,11 @@ export class McpService {
 
     try {
       const client = signInClientFor(url);
-      const preset = client
-        ? presetClient(this.auth, client, this.brokerUrl)
-        : undefined;
+      const preset = client ? presetClient(client, this.brokerUrl) : undefined;
 
       if (client && !preset)
         throw new Error(
-          `Import the n8n sign-in file first: ${name} signs in with n8n's own ${CLIENT_LABELS[client]} app.`,
+          `OAuth sign-in for ${name} is unavailable because the OAuth broker is disabled (${CLIENT_LABELS[client]} signs in with n8n's built-in OAuth app).`,
         );
       reservation = await this.callback.reserve();
       signal.throwIfAborted();
@@ -1309,9 +1297,7 @@ export class McpService {
     const key = signInKey(url);
     const redirect = savedRedirect(this.auth, key);
     const client = signInClientFor(url);
-    const preset = client
-      ? presetClient(this.auth, client, this.brokerUrl)
-      : undefined;
+    const preset = client ? presetClient(client, this.brokerUrl) : undefined;
 
     if (client && !preset) return undefined;
 
@@ -1373,7 +1359,7 @@ export class McpService {
   }
 
   /**
-   * Wait for OAuth on the n8n template and servers using the sign-in file. Google's servers list
+   * Wait for OAuth on the n8n template and servers using a built-in OAuth client. Google's servers list
    * their tools to anyone and only refuse the calls, so connecting first would look like it worked.
    */
   private waitsForSignIn(plan: Plan): boolean {
@@ -1661,8 +1647,8 @@ export class McpService {
 }
 
 /**
- * Where a server's sign-in is kept: by its URL, or shared by every server signing in with the same client from the n8n
- * sign-in file, so signing in to Gmail signs in to Drive and Calendar too.
+ * Where a server's sign-in is kept: by its URL, or shared by every server signing in with the same built-in OAuth
+ * client, so signing in to Gmail signs in to Drive and Calendar too.
  */
 function signInKey(url: string): string {
   const client = signInClientFor(url);

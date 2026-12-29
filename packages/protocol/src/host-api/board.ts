@@ -224,13 +224,16 @@ export const DEFAULT_BOARD_BOTS: readonly BoardPresetBot[] = [
   },
 ];
 
-/** Returns a project's configured board stages, falling back to the defaults. The final stage is never gated. */
+/**
+ * Returns a project's configured board stages, falling back to the defaults. The final stage is only gated on a board
+ * that tracks its cards: an untracked one can't wait there.
+ */
 export function workspaceBoardStages(
   board?: WorkspaceBoard | null,
 ): readonly BoardStage[] {
   const stages = board?.stages?.length ? board.stages : DEFAULT_BOARD_STAGES;
   const last = stages.at(-1);
-  if (!last || last.gate !== 'you') return stages;
+  if (!last || last.gate !== 'you' || board?.flow?.enabled) return stages;
 
   return [...stages.slice(0, -1), {...last, gate: 'auto'}];
 }

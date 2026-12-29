@@ -229,6 +229,7 @@ export class Shadow {
         id: c.id,
         label: labelOf(item, c),
       })),
+      handIn: clean(item.attempt.handIn ?? ''),
       said: clean(saidThen(events, evidence)).slice(0, 12_000),
       reviews: clean(
         (item.attempt.review?.reviewers ?? [])
@@ -236,7 +237,7 @@ export class Shadow {
             const said = r.feedback ? ` It said:\n${r.feedback}` : '';
 
             return r.status === 'checked'
-              ? `- ${r.name} checked the work.${said || ' It raised nothing.'}`
+              ? `- ${r.name} checked the work${r.verdict === 'changes' ? ' and wanted changes' : ''}.${said || ' It raised nothing.'}`
               : `- ${r.name} did not check the work (${r.status}).${said}`;
           })
           .join('\n'),

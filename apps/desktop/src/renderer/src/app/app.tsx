@@ -189,6 +189,7 @@ import {ScratchpadNav, useScratchpad} from '@/features/scratchpad';
 import {
   SETTINGS_TABS,
   type SettingsTabId,
+  useSettingsSearch,
   useSettingsTabs,
 } from '@/features/settings';
 import {
@@ -2250,8 +2251,6 @@ export function App() {
     editor ? [editor.workspaceId, editor.tab] : null,
   ]);
 
-  useFindShortcut(findView);
-
   const cloudProgress = useCloudProgress(
     session?.threadId ?? null,
     where.placement === 'cloud',
@@ -2264,6 +2263,24 @@ export function App() {
     setSettingsTab(tab);
   };
 
+  const settingsSearch = useSettingsSearch({
+    active: rail?.page === 'settings',
+    currentTab: settingsTab,
+    currentProvider: settingsProvider,
+    availableTabs: availableSettingsTabs,
+    onSelectTab: selectSettingsTab,
+    onBeforeFocus: () => {
+      if (!isSidebarOpen('main')) toggleSidebarIn('main');
+    },
+  });
+
+  useFindShortcut(findView, () => {
+    if (rail?.page !== 'settings') return false;
+    settingsSearch.focusInput();
+
+    return true;
+  });
+
   const openSettings = (
     tab?: SettingsTabId,
     opts?: {
@@ -2272,6 +2289,7 @@ export function App() {
       updatesSource?: 'navbar' | 'notice' | 'settings';
     },
   ) => {
+    settingsSearch.clear();
     if (tab) setSettingsTab(tab);
     setSettingsProvider(opts?.provider ?? null);
     setSettingsSection(opts?.section ?? null);
@@ -7691,6 +7709,7 @@ export function App() {
                   settingsTab={settingsTab}
                   settingsProvider={settingsProvider}
                   settingsSection={settingsSection}
+                  settingsSearch={settingsSearch}
                   updatesSource={updatesSource}
                   onSettingsSectionScrolled={() => setSettingsSection(null)}
                   onSettingsProvider={setSettingsProvider}
@@ -8147,6 +8166,10 @@ export function App() {
                     settingsTab={
                       railView.kind === 'settings' ? settingsTab : null
                     }
+                    settingsSearching={
+                      railView.kind === 'settings' &&
+                      settingsSearch.query.trim().length > 0
+                    }
                     settingsPage={
                       settingsTab === 'models'
                         ? settings?.credentials.find(
@@ -8345,6 +8368,7 @@ export function App() {
                         railView.kind === 'settings' ? settingsTab : null
                       }
                       onSettingsTab={selectSettingsTab}
+                      settingsSearch={settingsSearch}
                       botsSection={
                         <BotsSection
                           bots={sidebarBots}

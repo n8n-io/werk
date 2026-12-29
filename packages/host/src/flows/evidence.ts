@@ -265,7 +265,9 @@ export async function captureEvidence(
       missing.push(
         r.status === 'removed'
           ? `${r.name} stopped reviewing this stage before it answered.`
-          : `${r.name} did not finish its review.`,
+          : r.status === 'skipped'
+            ? `You went on without ${r.name}'s review.`
+            : `${r.name} did not finish its review.`,
       );
 
   const now = {repos: found, proof};
@@ -279,6 +281,7 @@ export async function captureEvidence(
       JSON.stringify([
         item.objective,
         item.attempt.id,
+        item.attempt.handIn,
         found.map(r => [r.key, r.head, r.tree]),
         proof,
         // Without all the files to go by, anything done in the thread may be a change.

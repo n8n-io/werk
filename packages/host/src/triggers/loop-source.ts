@@ -113,11 +113,11 @@ export class LoopTriggerSource implements TriggerSource {
 
   /**
    * Fires `board.stage.finished` once when a board thread completes its stage work and is ready for bot check-in. For a
-   * card a flow tracks, `review` says which attempt it's about and whose review is still missing.
+   * card a flow tracks, `review` says which attempt it's about, whose review is still missing and how to give it.
    */
   boardStageFinished(
     threadId: string,
-    review?: {attemptId: string; botIds: readonly string[]},
+    review?: {attemptId: string; botIds: readonly string[]; ask: string},
   ): void {
     if (!this.emit || this.deps.boardEnabled?.() === false) return;
     const p = this.place(threadId);
@@ -139,7 +139,7 @@ export class LoopTriggerSource implements TriggerSource {
         workspace: p.workspaceId,
         ...(review && {attempt: review.attemptId}),
       },
-      ...(review && {botIds: review.botIds}),
+      ...(review && {botIds: review.botIds, ask: review.ask}),
       summary: `"${p.title}" finished a turn in ${stageName}`,
       details: [
         ...p.lines,

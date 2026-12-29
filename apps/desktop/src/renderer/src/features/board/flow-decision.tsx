@@ -334,8 +334,18 @@ function Evidence({view}: {view: FlowItemView}) {
   const files = all ? evidence.files : evidence.files.slice(0, SHOWN_FILES);
   const hidden = evidence.fileCount - files.length;
 
+  const {handIn} = item.attempt;
+
   return (
     <div className="flex flex-col gap-3.5">
+      {handIn && (
+        <Section title="What you approve">
+          <div className="max-h-[45vh] overflow-y-auto rounded-[8px] border border-hairline bg-surface-card px-3 py-2.5 text-[13px]">
+            <Markdown text={handIn} />
+          </div>
+        </Section>
+      )}
+
       {evidence.missing.length > 0 && (
         <Section title="Missing">
           <ul className="flex flex-col gap-0.5 rounded-[8px] bg-warning-ink/10 px-2.5 py-2 text-[12px] leading-snug text-warning-ink">

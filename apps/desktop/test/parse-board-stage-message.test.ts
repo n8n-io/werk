@@ -401,4 +401,17 @@ describe('parseBoardStageMessage', () => {
     assert.equal(info?.reason, 'Find the cause first.');
     assert.equal(info?.prompt, 'Reproduce it.');
   });
+
+  it('a card that was asked to go on says so, without the plumbing', () => {
+    const info = parseBoardStageMessage(
+      '[Board: still in Build]\n\nYour last turn ended before Build was finished.',
+      {kind: 'board', stageId: 'build', stageName: 'Build'},
+    );
+
+    assert.equal(info?.goOn, true);
+    assert.equal(
+      info?.prompt,
+      'Your last turn ended before Build was finished.',
+    );
+  });
 });
