@@ -66,7 +66,10 @@ import {
   useBotProjectIds,
   useBots,
 } from '@/features/bots';
+import {computeBotWork} from '@/features/bots/bot-owner';
+import {useBotOwners} from '@/features/bots/bot-owner-context';
 import {botsInWorkspace, computeBotWaitingMap} from '@/features/bots/bot-tree';
+import {BotsProvider} from '@/features/bots/bots-provider';
 import {countRelayedAsks} from '@/features/browser/agent-ask';
 import {browserTitle, isBrowserTabId} from '@/features/browser/browser-tabs';
 import {
@@ -247,7 +250,7 @@ import {
   usePinnedTask,
   useTodos,
 } from '@/features/todos';
-import {awaitingUser, BotPeersContext, JobBar} from '@/features/transcript';
+import {awaitingUser, JobBar} from '@/features/transcript';
 import {KeyErrorCard} from '@/features/transcript/key-error-card';
 import {KeyFixContext} from '@/features/transcript/key-fix';
 import {isAuthError} from '@/features/transcript/transcript-reducer';
@@ -795,6 +798,12 @@ export function App() {
   const botsView = useBots();
   const botWaitingMap = useMemo(
     () => computeBotWaitingMap(botsView?.bots ?? [], workspace?.threads ?? []),
+    [botsView?.bots, workspace?.threads],
+  );
+
+  const botOwners = useBotOwners(botsView?.bots);
+  const botWork = useMemo(
+    () => computeBotWork(botsView?.bots ?? [], workspace?.threads ?? []),
     [botsView?.bots, workspace?.threads],
   );
 
@@ -3506,7 +3515,7 @@ export function App() {
       const t = byId.get(b.threadId);
       if (w?.directWaiting || t?.status === 'waiting') waiting++;
       else if (t?.status === 'running') working++;
-      else if (t?.failed) failed++;
+      else if (t?.failed || botWork.get(b.id)?.stuck.length) failed++;
       else if (t?.interrupted) interrupted++;
       // A muted bot's new message still shows in the Bots list, but doesn't light the rail's dot.
       else if (t?.unread && !b.muted) unread++;
@@ -8012,7 +8021,7 @@ export function App() {
   const shell = (
     // Artifacts show as cards in the transcript and in their own tabs, so the whole shell sees them.
     <ArtifactsContext.Provider value={artifactsContext}>
-      <BotPeersContext.Provider value={allBotPeers}>
+      <BotsProvider peers={allBotPeers} owners={botOwners} work={botWork}>
         <OpenMcpSettingsContext.Provider value={openMcpSettings}>
           <MentionDirectoryContext.Provider value={mentionDirectory}>
             {/* Quote and Comment on a selection anywhere in the thread; the composer's tray shows what's pending. */}
@@ -8731,7 +8740,7 @@ export function App() {
             <UnexpectedSignOutDialog />
           </MentionDirectoryContext.Provider>
         </OpenMcpSettingsContext.Provider>
-      </BotPeersContext.Provider>
+      </BotsProvider>
     </ArtifactsContext.Provider>
   );
 

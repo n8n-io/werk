@@ -46,6 +46,15 @@ The bot starts "Explore sidebar designs" with no card; a "Messaged" card shows i
 summary follow. `click button "/^Explore sidebar designs/" --nth 1` opens the task thread ("Started by <bot>",
 on the main model, not the bot's).
 
+## Whose thread it is
+
+A bot's thread only shows in the workspace's list when the bot starts it with `"for_user": true` (and `"workspace":
+"demo"`); without it the thread is private to the bot. In the list it has the bot's face with the thread's dot on it,
+or a small spinner while it works (`image "<bot> is working on this"`, `needs your input`, `is stuck`, `finished this`); none once read.
+
+To see it stuck, script three `error` turns after the start and open another chat meanwhile: opening the thread clears
+its dot.
+
 ## A started thread's approval at the foot of the bot's chat
 
 `model .n8n-loop/verify/bot-thread-approval.json`, bot on `auto` with the fake-main model, then `send "please run the

@@ -31,13 +31,19 @@ function TooltipContent({
   align = "center",
   alignOffset = 0,
   collisionPadding = 10,
+  anchor,
   interactive = false,
   children,
   ...props
 }: TooltipPrimitive.Popup.Props &
   Pick<
     TooltipPrimitive.Positioner.Props,
-    "align" | "alignOffset" | "collisionPadding" | "side" | "sideOffset"
+    | "align"
+    | "alignOffset"
+    | "anchor"
+    | "collisionPadding"
+    | "side"
+    | "sideOffset"
   > & {
     /** Allow moving the pointer into the tooltip to read or select its text. */
     interactive?: boolean
@@ -47,6 +53,7 @@ function TooltipContent({
       <TooltipPrimitive.Positioner
         align={align}
         alignOffset={alignOffset}
+        anchor={anchor}
         collisionPadding={collisionPadding}
         side={side}
         sideOffset={sideOffset}

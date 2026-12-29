@@ -16,8 +16,10 @@ import {
   Settings2Icon,
 } from 'lucide-react';
 import {
+  type ComponentProps,
   Fragment,
   type PointerEvent as ReactPointerEvent,
+  useContext,
   useMemo,
   useRef,
   useState,
@@ -55,9 +57,12 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {menuItemDangerClass} from '@/components/ui/menu-styles';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {BotFace} from '@/features/bots/bot-face';
 import {useBotFolds} from '@/features/bots/bot-folds';
-import {moodOf} from '@/features/bots/bot-palette';
+import {botRowLines, showsStuck, stuckOf} from '@/features/bots/bot-owner';
+import {BotWorkContext} from '@/features/bots/bot-owner-context';
+import {type BotMood, moodOf} from '@/features/bots/bot-palette';
 import {
   type BotDropTarget,
   type BotWaitingSummary,
@@ -404,12 +409,23 @@ export function BotsSection({
   };
 
   const [lockedHeight, setLockedHeight] = useState<number | null>(null);
+  const work = useContext(BotWorkContext);
   let collapsedNeed: {dot: string; text: string} | null = null;
 
   if (!open && bots.length > 0) {
-    collapsedNeed = bots.some(bot => waitingMap.get(bot.id)?.waiting)
-      ? {dot: NEED_DOT.waiting, text: 'A bot needs your input'}
-      : sideNeed(threadsOf(bots, threads));
+    const own = threadsOf(bots, threads);
+    const busy = own.some(
+      t => t.status === 'waiting' || t.status === 'running',
+    );
+
+    if (bots.some(bot => waitingMap.get(bot.id)?.waiting))
+      collapsedNeed = {dot: NEED_DOT.waiting, text: 'A bot needs your input'};
+    else if (!busy && bots.some(bot => work.get(bot.id)?.stuck.length))
+      collapsedNeed = {
+        dot: NEED_DOT.failed,
+        text: 'A thread one of your bots runs is stuck',
+      };
+    else collapsedNeed = sideNeed(own);
   }
 
   return (
@@ -592,6 +608,7 @@ export function BotTreeList({
   const internalRef = useRef<HTMLDivElement>(null);
   const listRef = externalRef ?? internalRef;
   const [folds, toggleFold, setFolded] = useBotFolds();
+  const work = useContext(BotWorkContext);
   const rows = useMemo(
     () => flattenBotTree(buildBotTree(bots), folds),
     [bots, folds],
@@ -670,6 +687,16 @@ export function BotTreeList({
 
           const thread = threadById.get(bot.threadId);
           const active = activeBotId === bot.id;
+          const stuck = stuckOf(bots, work, bot.id, collapsed);
+          const lines = botRowLines({
+            waiting: waitText,
+            thread,
+            working: work.get(bot.id)?.working ?? [],
+            stuck,
+          });
+
+          const mood = moodOf(thread);
+          const busy = Boolean(work.get(bot.id)?.working.length);
           const routines = bot.routines.filter(r => r.prompt.trim());
           const busyReason = routineBusyReason(bot, thread);
           const foldLabel = collapsed
@@ -720,14 +747,12 @@ export function BotTreeList({
                           dnd.onPointerDown(bot.id, e);
                         }}
                       >
-                        <button
-                          type="button"
+                        <BotRowButton
+                          lines={lines}
                           {...ROW_TARGET}
                           data-row-main
                           aria-label={bot.name}
-                          title={
-                            waitText ? `${bot.name} · ${waitText}` : bot.name
-                          }
+                          aria-description={lines.join('. ')}
                           onClick={() => onSelectBot(bot)}
                           onKeyDown={e => {
                             if (isShortcut('reorder-item', e)) {
@@ -756,7 +781,7 @@ export function BotTreeList({
                             face={bot.face}
                             shape={bot.shape}
                             size={16}
-                            mood={waitText ? 'waiting' : moodOf(thread)}
+                            mood={botRowMood(mood, Boolean(waitText), busy)}
                             seed={bot.id}
                           />
                         </span>
@@ -810,7 +835,10 @@ export function BotTreeList({
                             )}
                           />
                         ) : (
-                          thread && <ThreadStatusMark thread={thread} />
+                          <BotMark
+                            thread={thread}
+                            stuck={showsStuck(thread, stuck)}
+                          />
                         )}
                       </div>
                       <SidebarRowActions inline>
@@ -895,6 +923,53 @@ export function BotTreeList({
       </div>
       {dnd.drag && <BotDragGhost drag={dnd.drag} bots={bots} />}
     </>
+  );
+}
+
+/** The face's mood on its row: a bot with threads at work looks busy even while its own chat rests. */
+function botRowMood(own: BotMood, waiting: boolean, busy: boolean): BotMood {
+  if (waiting) return 'waiting';
+
+  return own === 'idle' && busy ? 'working' : own;
+}
+
+/** The bot's own mark, or the failed dot when a thread it runs is stuck (see `showsStuck`). */
+function BotMark({
+  thread,
+  stuck,
+}: {
+  thread: ThreadSummary | undefined;
+  stuck: boolean;
+}) {
+  if (stuck)
+    return <span aria-hidden className={cn('shrink-0', NEED_DOT.failed)} />;
+
+  return thread ? <ThreadStatusMark thread={thread} /> : null;
+}
+
+/** A bot row's button. Hovering it says what the bot has going, so the row itself stays quiet. */
+function BotRowButton({
+  lines,
+  ...props
+}: {lines: readonly string[]} & ComponentProps<'button'>) {
+  const ref = useRef<HTMLButtonElement>(null);
+
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<button ref={ref} type="button" {...props} />} />
+      <TooltipContent
+        side="right"
+        // Beside the whole row: the button ends where the row's actions start, and they'd be covered.
+        anchor={() => ref.current?.closest('[data-bot-id]') ?? ref.current}
+        className="flex-col items-start gap-0.5"
+      >
+        {lines.map((line, i) => (
+          <span key={i} className="max-w-full truncate">
+            {line}
+          </span>
+        ))}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

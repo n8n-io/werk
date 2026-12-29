@@ -23,6 +23,8 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {menuMetaClass} from '@/components/ui/menu-styles';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {ownerStatus} from '@/features/bots/bot-owner';
+import {useThreadOwner} from '@/features/bots/bot-owner-context';
 import {activeThreadLinks, linkedTaskKey} from '@/features/issues/issue-link';
 import {IssueLinkDialog} from '@/features/issues/issue-link-dialog';
 import {IssueChip, TaskChip} from '@/features/issues/linear';
@@ -110,6 +112,10 @@ export const ThreadListRow = memo(function ThreadListRow({
   const from = thread.workspaceGroupId ?? 'default';
   const item = {id: thread.id, name: thread.title, thread: true};
   const mark = hasMark(thread);
+  const owner = useThreadOwner(thread);
+  const markLabel =
+    (owner && ownerStatus(owner, thread)) ?? sideNeed([thread])?.label;
+
   // Every mark but the spinner is something for you to see to (an answer, a restart, a finished turn), so its title
   // stands out; a running thread needs nothing yet, and the open one is lit by its row already.
   const needsYou = mark && thread.status !== 'running' && !active;
@@ -307,7 +313,7 @@ export const ThreadListRow = memo(function ThreadListRow({
           ref={mainRef}
           data-thread-row=""
           aria-current={active ? 'page' : undefined}
-          aria-description={mark ? sideNeed([thread])?.label : undefined}
+          aria-description={mark ? markLabel : undefined}
           className="gap-2 pr-1 focus-visible:outline-none"
           title={topicHover.hasTopics ? undefined : title}
           onClick={open}
