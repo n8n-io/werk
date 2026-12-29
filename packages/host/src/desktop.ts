@@ -1,4 +1,8 @@
-export type {AppHandlers, Host} from './create-host.ts';
+export {
+  type AppHandlers,
+  type Host,
+  isExpectedRpcError,
+} from './create-host.ts';
 export type {Place} from './app-context.ts';
 export {
   bootHost,
@@ -26,6 +30,12 @@ export {serveHostSocket, type HostSocket} from './host-socket.ts';
 export {hostId} from './host-id.ts';
 export {plainCipher} from './key-cipher.ts';
 export {adoptLoginShellPath, appendBundledBinToPath} from './platform.ts';
+export {
+  guardStdioStream,
+  installStdioEpipeGuard,
+  isEpipeError,
+  type StdioStreamLike,
+} from './stdio-guard.ts';
 export {runningWork} from './threads/running-work.ts';
 export {threadAttachmentsDir} from './stores/workspace/thread-files.ts';
 export {BindingBackend} from './data/host-bindings.ts';

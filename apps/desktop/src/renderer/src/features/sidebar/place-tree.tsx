@@ -1051,10 +1051,15 @@ export function PlaceTree({
 
     return (
       // Each worktree under it keeps its own space below; folded to its heading, the heading takes that space.
-      <div key={key} className={cn(shown.length === 0 && 'mb-1.5')}>
+      <div
+        key={key}
+        data-tree-place
+        className={cn(shown.length === 0 && 'mb-1.5')}
+      >
         <IssueHeading
           issueId={issueId}
           issue={issues?.[pl]?.issues[issueId]}
+          showStatus={group !== 'status'}
           count={members.length}
           folded={folded || sortable.dragging}
           onToggle={() => setFolded(foldKey, !folded)}
@@ -1066,7 +1071,10 @@ export function PlaceTree({
         />
         {shown.length > 0 && (
           // One level in, on the same guide line a place's threads hang on.
-          <div className="ml-[15px] border-l border-hairline-soft pl-1">
+          <div
+            data-issue-worktrees=""
+            className="ml-[15px] border-l border-hairline-soft pl-1"
+          >
             {shown.map(w => {
               const entry = activeById.get(w.id);
 

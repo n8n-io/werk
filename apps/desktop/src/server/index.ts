@@ -17,6 +17,7 @@ import {
   type Host,
   hostId,
   hostTelemetry,
+  installStdioEpipeGuard,
   type HostSocket,
   type ImageCodec,
   type PageInspector,
@@ -42,6 +43,9 @@ import {
   type ServerPush,
   type ServerStart,
 } from '../shared/bridge';
+
+// Guard inherited stdout/stderr against EPIPE when the parent launcher or terminal pipe closes.
+installStdioEpipeGuard();
 
 const parent = process.parentPort;
 let host: Host | undefined;

@@ -317,6 +317,10 @@ import {
   returnToPlace,
   samePlace,
 } from '@/lib/places';
+import {
+  OPEN_SETTING_EVENT,
+  type OpenSettingTarget,
+} from '@/lib/question-submit';
 import {useRailNames} from '@/lib/rail-names';
 import {
   getPinnedWorkspaces,
@@ -2309,6 +2313,35 @@ export function App() {
     dispatch({type: 'cover', cover: {kind: 'rail', page: 'settings'}});
   };
 
+  const onOpenSettingRef = useRef((target: OpenSettingTarget) => {
+    // When targeting a specific row, let highlightRow handle scrolling so it doesn't compete with section scroll.
+    openSettings(target.tab, {section: target.title ? null : target.section});
+
+    if (target.title) {
+      settingsSearch.highlightRow(target.tab, target.section, target.title);
+    }
+  });
+
+  onOpenSettingRef.current = target => {
+    openSettings(target.tab, {section: target.title ? null : target.section});
+
+    if (target.title) {
+      settingsSearch.highlightRow(target.tab, target.section, target.title);
+    }
+  };
+
+  useEffect(() => {
+    const onOpenSetting = (event: Event) => {
+      const target = (event as CustomEvent<OpenSettingTarget>).detail;
+      if (!target) return;
+      onOpenSettingRef.current(target);
+    };
+
+    window.addEventListener(OPEN_SETTING_EVENT, onOpenSetting);
+
+    return () => window.removeEventListener(OPEN_SETTING_EVENT, onOpenSetting);
+  }, []);
+
   const updateBadge = useUpdateNotice(local, () =>
     openSettings('updates', {updatesSource: 'notice'}),
   );
@@ -3282,6 +3315,37 @@ export function App() {
       );
   }
 
+  /** The side panel of what's in front and how to show or hide it: a sheet on a phone. Null where there's none. */
+  const frontPanel = ((): {
+    open: boolean;
+    setOpen: (next: SetStateAction<boolean>) => void;
+  } | null => {
+    if (isMobile) {
+      if (panelAllowed && !readOnlyLocal)
+        return {
+          open: mobileToolsOpen,
+          setOpen: next => setMobileSheet(false, next),
+        };
+
+      return requestsAllowed
+        ? {
+            open: mobileBotSheetOpen,
+            setOpen: next => setMobileSheet(true, next),
+          }
+        : null;
+    }
+
+    if (panelAllowed) return {open: panelOpen, setOpen: setPanelOpen};
+    if (requestsAllowed) return {open: requestsOpen, setOpen: setRequestsOpen};
+
+    if (todoPanelAllowed)
+      return {open: todos.inspectorOpen, setOpen: todos.setInspectorOpen};
+
+    return modPanelAllowed
+      ? {open: mods.inspectorOpen, setOpen: mods.setInspectorOpen}
+      : null;
+  })();
+
   const rightOpen =
     (panelOpen && panelAllowed) ||
     (requestsOpen && requestsAllowed) ||
@@ -4008,7 +4072,9 @@ export function App() {
       git: checkoutGit?.git,
       thread,
       inBotChat: Boolean(openBotOf),
-      inBotWorkspace: Boolean(thread && botProjectIds.has(thread.workspaceId)),
+      inBotWorkspace: [thread?.workspaceId, project?.id].some(
+        id => id !== undefined && botProjectIds.has(id),
+      ),
       covered: Boolean(front),
       onOverview: overviewOpen || boardOpen,
       hasNeedyThread: Boolean(needy.next),
@@ -4017,6 +4083,17 @@ export function App() {
       hasTerminals: Boolean(shells),
       showsTabs: showingStrip,
       tabCount: everyStop.length,
+      frontTab:
+        showingTab && activeTabId
+          ? isPinned(activeTabId)
+            ? 'pinned'
+            : 'other'
+          : shownPage
+            ? 'other'
+            : 'chat',
+      hasThread: Boolean(session.threadId),
+      hasPanel: frontPanel !== null,
+      isDesktopApp: Boolean(local),
       isMobile,
     }),
     {
@@ -4056,6 +4133,45 @@ export function App() {
         dispatch({type: 'to-thread'});
         requestManageWorktrees(project.id);
       },
+      'workspace-settings': () => {
+        if (project) openProject(project);
+      },
+      // Opens the New artefact tab in the focused pane.
+      'new-tab': () =>
+        newArtifactIn(
+          showingNewArtifactInOtherPane && !showingTab && newArtifactPane
+            ? newArtifactPane.id
+            : panes.focus,
+        ),
+      // Opens a new built-in browser tab in the focused pane.
+      'new-browser': () => {
+        const targetPane =
+          showingNewArtifactInOtherPane && !showingTab && newArtifactPane
+            ? newArtifactPane.id
+            : panes.focus;
+
+        const target =
+          panes.openingIn?.pane === targetPane
+            ? panes.openingIn
+            : panes.key
+              ? {key: panes.key, pane: targetPane}
+              : null;
+
+        if (showingNewArtifact) closePage('new-artifact');
+        void tabs.browserTabs
+          .open()
+          .then(id => {
+            if (!id) return;
+            if (target) panes.putIn(id, target);
+            setActiveTabId(id);
+          })
+          .catch((err: unknown) => console.error(err));
+      },
+      // Only closes. Cmd+W also goes to a new thread from the chat (`keys.current.close`).
+      'close-tab': () => {
+        if (showingTab && activeTabId) closeStripTab(activeTabId);
+        else shownPage?.close();
+      },
       'next-tab': () => stepTab(1),
       'prev-tab': () => stepTab(-1),
       // Flips between the conversation and a terminal; from a page in front of them, such as Settings, to the terminal.
@@ -4066,6 +4182,7 @@ export function App() {
         }),
       'split-right': () => splitNewArtifact('right'),
       'split-down': () => splitNewArtifact('bottom'),
+      'toggle-panel': () => frontPanel?.setOpen(open => !open),
     },
   );
 
@@ -4073,9 +4190,7 @@ export function App() {
     modContext: () => modContext,
     newWorktree: actions['new-worktree'].run,
     manageWorktrees: actions['manage-worktrees'].run,
-    workspaceSettings: () => {
-      if (project && !botProjectIds.has(project.id)) openProject(project);
-    },
+    workspaceSettings: actions['workspace-settings'].run,
     escape: () => {
       if (onboarding || voice.status !== 'idle' || !sidebarBackAction) {
         return false;
@@ -4090,9 +4205,7 @@ export function App() {
     // their menu). With a thread's chat in front in a single pane it goes to a new thread in the project; in a split
     // workspace or on a new thread's page it does nothing so it can't wipe out open panes or quit the window.
     close: () => {
-      if (showingTab && activeTabId) {
-        if (!isPinned(activeTabId)) closeStripTab(activeTabId);
-      } else if (shownPage) shownPage.close();
+      if ((showingTab && activeTabId) || shownPage) actions['close-tab'].run();
       else if (
         !split &&
         showingStrip &&
@@ -4105,40 +4218,8 @@ export function App() {
     newThread: actions['new-thread'].run,
     newSubThread: actions['new-sub-thread'].run,
     archiveThread: actions['archive-thread'].run,
-    // Cmd+T opens the New artefact tab in the focused pane.
-    newTab: () => {
-      if (!showingStrip) return;
-      newArtifactIn(
-        showingNewArtifactInOtherPane && !showingTab && newArtifactPane
-          ? newArtifactPane.id
-          : panes.focus,
-      );
-    },
-    // Cmd+Shift+B opens a new built-in browser tab in the focused pane.
-    newBrowser: () => {
-      if (!showingStrip || !local || !session.threadId) return;
-      const targetPane =
-        showingNewArtifactInOtherPane && !showingTab && newArtifactPane
-          ? newArtifactPane.id
-          : panes.focus;
-
-      const target =
-        panes.openingIn?.pane === targetPane
-          ? panes.openingIn
-          : panes.key
-            ? {key: panes.key, pane: targetPane}
-            : null;
-
-      if (showingNewArtifact) closePage('new-artifact');
-      void tabs.browserTabs
-        .open()
-        .then(id => {
-          if (!id) return;
-          if (target) panes.putIn(id, target);
-          setActiveTabId(id);
-        })
-        .catch((err: unknown) => console.error(err));
-    },
+    newTab: actions['new-tab'].run,
+    newBrowser: actions['new-browser'].run,
     // Cmd+D (right) and Cmd+Shift+D (down) split the focused pane and open the new-artefact page in it.
     split: edge =>
       actions[edge === 'right' ? 'split-right' : 'split-down'].run(),
@@ -4158,18 +4239,13 @@ export function App() {
       dispatch({type: 'leave'});
     },
     panel: action => {
+      if (action === 'toggle') return actions['toggle-panel'].run();
       // Not in a bot's conversation, which has no files panel.
       if (!panelAllowed) return false;
-      if (
-        action !== 'toggle' &&
-        action !== 'search' &&
-        !shownPanelTabs.includes(action)
-      )
-        return false;
+      if (action !== 'search' && !shownPanelTabs.includes(action)) return false;
 
-      if (action === 'toggle') setPanelOpen(open => !open);
       // A tab's shortcut closes the panel when that tab is already in front, as in an editor.
-      else if (action !== 'search' && panelOpen && activePanelTab === action)
+      if (action !== 'search' && panelOpen && activePanelTab === action)
         setPanelOpen(false);
       else {
         setPanelOpen(true);
@@ -5258,7 +5334,7 @@ export function App() {
       activeSelection: matchingSelection,
       activeBot: openBotOf ? {id: openBotOf.id, name: openBotOf.name} : null,
       sidebarOpen: columnShown,
-      panelOpen: rightOpen,
+      panelOpen: frontPanel?.open ?? false,
       panelTab: isModPanelTab(activePanelTab) ? 'changes' : activePanelTab,
       panelDock: panelDrawnDock,
       modelId: session.modelId ?? null,
@@ -5369,6 +5445,31 @@ export function App() {
         detail:
           'The open page asks about its unsaved changes first, or is still working.',
       };
+  };
+
+  /** Opens one of a workspace's worktree dialogs. The sidebar holds one workspace's, so another has to be opened first. */
+  const worktreesForVoice = (
+    id: Extract<AppActionId, 'new-worktree' | 'manage-worktrees'>,
+    workspaceId: string | undefined,
+    can: (workspaceId: string) => boolean,
+    request: (workspaceId: string) => unknown,
+  ) => {
+    const failed = 'Worktrees unavailable here';
+    if (!workspaceId || workspaceId === project?.id)
+      return runForVoice(id, failed);
+
+    if (!can(workspaceId)) {
+      const name = workspace.workspaces.find(p => p.id === workspaceId)?.name;
+
+      return {
+        ok: false,
+        summary: failed,
+        detail: `Switch to ${name ?? 'that workspace'} first.`,
+      };
+    }
+
+    toThread();
+    request(workspaceId);
   };
 
   const voiceBridge: VoiceAppBridge = {
@@ -5551,34 +5652,20 @@ export function App() {
           return {ok: true, summary: 'Opened thread import'};
       }
     },
-    newWorktree: workspaceId => {
-      const targetId = workspaceId ?? project?.id;
-
-      if (!targetId) {
-        throw new Error('No workspace is selected.');
-      }
-
-      if (!canNewWorktree(targetId)) {
-        throw new Error('This workspace is not a git repository.');
-      }
-
-      toThread();
-      requestNewWorktree(targetId);
-    },
-    manageWorktrees: workspaceId => {
-      const targetId = workspaceId ?? project?.id;
-
-      if (!targetId) {
-        throw new Error('No workspace is selected.');
-      }
-
-      if (!canManageWorktrees(targetId)) {
-        throw new Error('This workspace has no git worktrees to manage.');
-      }
-
-      toThread();
-      requestManageWorktrees(targetId);
-    },
+    newWorktree: workspaceId =>
+      worktreesForVoice(
+        'new-worktree',
+        workspaceId,
+        canNewWorktree,
+        requestNewWorktree,
+      ),
+    manageWorktrees: workspaceId =>
+      worktreesForVoice(
+        'manage-worktrees',
+        workspaceId,
+        canManageWorktrees,
+        requestManageWorktrees,
+      ),
     switchProject: async workspaceId => {
       if (botProjectIds.has(workspaceId)) {
         throw new Error('A bot has just the one conversation.');
@@ -6862,13 +6949,13 @@ export function App() {
         }
 
         case 'toggle_panel':
-          setFrontPanelOpen(open => !open);
-          break;
         case 'open_panel':
-          setFrontPanelOpen(true);
-          break;
         case 'close_panel':
-          setFrontPanelOpen(false);
+          if (!frontPanel)
+            return runForVoice('toggle-panel', 'No side panel here');
+
+          if (action === 'toggle_panel') frontPanel.setOpen(open => !open);
+          else frontPanel.setOpen(action === 'open_panel');
           break;
         case 'set_panel_tab':
           if (nextPanelTab) {
@@ -8125,15 +8212,9 @@ export function App() {
                   voiceActive={voiceControlOn ? voice.active : undefined}
                   onToggleVoice={voiceControlOn ? voice.toggle : undefined}
                   onTogglePanel={
-                    panelAllowed
-                      ? () => setPanelOpen(open => !open)
-                      : requestsAllowed
-                        ? () => setRequestsOpen(open => !open)
-                        : todoPanelAllowed
-                          ? () => todos.setInspectorOpen(open => !open)
-                          : modPanelAllowed
-                            ? () => mods.setInspectorOpen(open => !open)
-                            : undefined
+                    frontPanel
+                      ? () => frontPanel.setOpen(open => !open)
+                      : undefined
                   }
                 >
                   <Titlebar

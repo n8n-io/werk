@@ -59,6 +59,7 @@ export function McpProposalCard({
   status,
   live = true,
   result,
+  attempts,
   onAnswer,
 }: ProposalCardProps<McpProposal>) {
   const {request} = proposal;
@@ -73,10 +74,16 @@ export function McpProposalCard({
     );
   }
 
-  if (threadEvent && status === 'approved' && result?.status === 'error')
+  if (status === 'approved' && result?.status === 'error')
     return (
-      <ProposalNote icon={<CircleAlertIcon size={12} />}>
-        {result.summary ?? 'Could not change this follow.'}
+      <ProposalNote
+        icon={<CircleAlertIcon size={12} />}
+        suffix={attempts && attempts > 1 ? `(${attempts} attempts)` : undefined}
+      >
+        {result.summary ??
+          (threadEvent
+            ? 'Could not change this follow.'
+            : `Couldn't apply: ${describeProposal(proposal)}`)}
       </ProposalNote>
     );
 

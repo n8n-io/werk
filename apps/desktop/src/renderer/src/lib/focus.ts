@@ -1,6 +1,9 @@
 /** The composer's text box, marked by `composer-input.tsx`: what focus helpers and Vim-style navigation look for. */
 export const COMPOSER_INPUT = '[data-composer-input]';
 
+/** The new artefact chooser's search field, marked by `new-artifact-page.tsx`. */
+export const NEW_ARTIFACT_SEARCH = '[data-new-artifact-search]';
+
 /** A pane's content in the thread area, marked with its id. */
 export const PANE_CONTENT = '[data-pane-content]';
 

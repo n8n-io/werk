@@ -4,6 +4,7 @@ export {
   type Host,
   type HostHandlers,
   type HostOptions,
+  isExpectedRpcError,
 } from './create-host.ts';
 export {
   defineHostMod,
@@ -105,6 +106,12 @@ export {
   appendBundledBinToPath,
   bundledBinDir,
 } from './platform.ts';
+export {
+  guardStdioStream,
+  installStdioEpipeGuard,
+  isEpipeError,
+  type StdioStreamLike,
+} from './stdio-guard.ts';
 export {findPersonalData} from './pii-scan.ts';
 export {findSecrets} from './secret-scan.ts';
 export {connectInMemory, type HostClient} from './memory/memory-transport.ts';

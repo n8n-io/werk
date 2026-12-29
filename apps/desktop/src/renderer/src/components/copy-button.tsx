@@ -2,19 +2,23 @@ import {CheckIcon, CopyIcon} from 'lucide-react';
 import {useEffect, useState} from 'react';
 
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {writeClipboard} from '@/lib/clipboard';
 import {cn} from '@/lib/utils';
 
 /**
- * An icon button that copies `text` and shows a tick for a moment. Hidden until hovered or focused: pass the
- * parent group's hover class in `className` (e.g. `group-hover/header:opacity-100`) to reveal it. Always shown on
- * touch screens, which have no hover.
+ * An icon button that copies `text` (and optional `html`) and shows a tick for a moment. Hidden until hovered or
+ * focused: pass the parent group's hover class in `className` (e.g. `group-hover/header:opacity-100`) to reveal it.
+ * Always shown on touch screens, which have no hover.
  */
 export function CopyButton({
   text,
+  html,
   label,
   className,
 }: {
   text: string;
+  /** Optional rich HTML representation written alongside `text/plain` (e.g. `<pre><code>` for code blocks). */
+  html?: string;
   label: string;
   className?: string;
 }) {
@@ -41,8 +45,7 @@ export function CopyButton({
               className,
             )}
             onClick={() =>
-              void navigator.clipboard
-                .writeText(text)
+              void writeClipboard(text, html)
                 .then(() => setCopied(true))
                 .catch(() => {})
             }

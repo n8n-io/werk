@@ -87,6 +87,7 @@ export function normalizeEventCallIds(
     case 'tool.finished':
     case 'job.updated':
     case 'approval.granted':
+    case 'approval.finished':
     case 'agent.started':
     case 'agent.step':
 

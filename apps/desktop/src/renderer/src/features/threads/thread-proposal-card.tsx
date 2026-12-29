@@ -70,6 +70,7 @@ export function ThreadProposalCard({
   proposal,
   status,
   result,
+  attempts,
   onAnswer,
 }: ProposalCardProps<ThreadProposal>) {
   const messaging = proposal.action === 'message';
@@ -94,7 +95,12 @@ export function ThreadProposalCard({
   if (status === 'approved') {
     if (result?.status === 'error')
       return (
-        <ProposalNote icon={<AlertIcon size={12} />}>
+        <ProposalNote
+          icon={<AlertIcon size={12} />}
+          suffix={
+            attempts && attempts > 1 ? `(${attempts} attempts)` : undefined
+          }
+        >
           {updating
             ? `Couldn't ${verb} ${proposal.title}: ${result.summary}`
             : messaging

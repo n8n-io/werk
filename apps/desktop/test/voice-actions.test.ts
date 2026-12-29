@@ -2259,3 +2259,35 @@ test('voice keyboard guards prevent Escape and Space PTT collisions', () => {
     true,
   );
 });
+
+test('worktree and side panel tools pass on why the app says no, not a guess of their own', async () => {
+  // As from Settings: the sidebar's dialogs are off screen, though the workspace is a git repository.
+  const snap = makeSnapshot();
+  snap.capabilities = {
+    ...snap.capabilities!,
+    canNewWorktree: false,
+    canManageWorktrees: false,
+  };
+
+  const {bridge} = makeBridge(snap);
+
+  const no = {
+    ok: false,
+    summary: 'Unavailable here',
+    detail: 'Go back to the workspace first.',
+  };
+
+  bridge.newWorktree = () => no;
+  bridge.manageWorktrees = () => no;
+  bridge.controlUi = () => no;
+
+  assert.deepEqual(await executeVoiceTool('new_worktree', {}, bridge), no);
+  assert.deepEqual(await executeVoiceTool('manage_worktrees', {}, bridge), no);
+
+  for (const action of ['toggle_panel', 'open_panel', 'close_panel'])
+    assert.deepEqual(
+      await executeVoiceTool('control_ui', {action}, bridge),
+      no,
+      action,
+    );
+});

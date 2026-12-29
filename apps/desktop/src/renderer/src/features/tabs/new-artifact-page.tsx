@@ -211,6 +211,7 @@ export function NewArtifactPage({
         <input
           dir="auto"
           autoFocus
+          data-new-artifact-search=""
           value={query}
           onChange={e => {
             setQuery(e.target.value);
