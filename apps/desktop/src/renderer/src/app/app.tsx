@@ -327,6 +327,7 @@ import {cn} from '@/lib/utils';
 import {useVimMode} from '@/lib/vim-mode';
 import {WebLinkContext} from '@/lib/web-link-context';
 
+import {type AppActionId, appActions} from './app-actions';
 import {AppLoading} from './app-loading';
 import {AppRail, type RailView} from './app-rail';
 import {buildStripItems} from './build-strip-items';
@@ -3990,18 +3991,81 @@ export function App() {
     branch: checkoutGit?.git ? (checkoutGit.branch ?? undefined) : undefined,
   };
 
+  /** What the palette, shortcuts, Vim-style keys and voice share; each says whether it can run now (`whyNot`). */
+  const actions = appActions(
+    () => ({
+      hasWorkspaces: listedWorkspace.workspaces.length > 0,
+      hasProject: Boolean(project),
+      git: checkoutGit?.git,
+      thread,
+      inBotChat: Boolean(openBotOf),
+      inBotWorkspace: Boolean(thread && botProjectIds.has(thread.workspaceId)),
+      covered: Boolean(front),
+      onOverview: overviewOpen || boardOpen,
+      hasNeedyThread: Boolean(needy.next),
+      canNewWorktree: Boolean(project && canNewWorktree(project.id)),
+      canManageWorktrees: Boolean(project && canManageWorktrees(project.id)),
+      hasTerminals: Boolean(shells),
+      showsTabs: showingStrip,
+      tabCount: everyStop.length,
+      isMobile,
+    }),
+    {
+      // In the open thread's project, from wherever the user is: on its branch or worktree, or in a new worktree when
+      // Settings says so.
+      'new-thread': () => newThread(),
+      'new-sub-thread': () => {
+        if (!thread) return;
+        dispatch({type: 'to-thread'});
+        void host
+          .newThread(
+            thread.workspaceId,
+            thread.worktreeId,
+            thread.placement ?? 'local',
+            thread.id,
+          )
+          .catch(err =>
+            showNotice({
+              tone: 'error',
+              title: "Couldn't open the sub-thread",
+              lines: [ipcErrorMessage(err)],
+            }),
+          );
+      },
+      // With an Undo toast.
+      'archive-thread': () => {
+        if (thread) void archiveThreads([thread.id]);
+      },
+      'next-needy': openNextNeedy,
+      'new-worktree': () => {
+        if (!project) return;
+        dispatch({type: 'to-thread'});
+        requestNewWorktree(project.id);
+      },
+      'manage-worktrees': () => {
+        if (!project) return;
+        dispatch({type: 'to-thread'});
+        requestManageWorktrees(project.id);
+      },
+      'next-tab': () => stepTab(1),
+      'prev-tab': () => stepTab(-1),
+      // Flips between the conversation and a terminal; from a page in front of them, such as Settings, to the terminal.
+      'toggle-terminal': () => {
+        if (dispatch({type: 'leave'}) === false) return false;
+        if (showingTool) selectTab(null);
+        else tabs.showTerminal();
+
+        return true;
+      },
+      'split-right': () => splitNewArtifact('right'),
+      'split-down': () => splitNewArtifact('bottom'),
+    },
+  );
+
   keys.current = {
     modContext: () => modContext,
-    newWorktree: () => {
-      if (!project || !canNewWorktree(project.id)) return;
-      dispatch({type: 'to-thread'});
-      requestNewWorktree(project.id);
-    },
-    manageWorktrees: () => {
-      if (!project || !canManageWorktrees(project.id)) return;
-      dispatch({type: 'to-thread'});
-      requestManageWorktrees(project.id);
-    },
+    newWorktree: actions['new-worktree'].run,
+    manageWorktrees: actions['manage-worktrees'].run,
     workspaceSettings: () => {
       if (project && !botProjectIds.has(project.id)) openProject(project);
     },
@@ -4014,12 +4078,7 @@ export function App() {
 
       return true;
     },
-    // Ctrl+` flips between the conversation and a terminal.
-    toggleTerminal: () => {
-      if (!showingThreadArea || !shells) return;
-      if (showingTool) selectTab(null);
-      else tabs.showTerminal();
-    },
+    toggleTerminal: actions['toggle-terminal'].run,
     // As in a browser, Cmd+W closes the tab in front (except pinned tabs, which are unpinned first or closed from
     // their menu). With a thread's chat in front in a single pane it goes to a new thread in the project; in a split
     // workspace or on a new thread's page it does nothing so it can't wipe out open panes or quit the window.
@@ -4036,48 +4095,9 @@ export function App() {
       )
         newThread();
     },
-    // Cmd+N starts a new thread in the open one's project, from wherever the user is: on its branch or worktree, or in
-    // a new worktree when Settings says so.
-    newThread: () => {
-      if (listedWorkspace.workspaces.length > 0) newThread();
-    },
-    // Cmd+Shift+N starts a sub-thread under the open thread when it can take one.
-    newSubThread: () => {
-      if (
-        !thread ||
-        thread.startedBy ||
-        thread.archivedAt ||
-        thread.privateTo ||
-        openBotOf
-      )
-        return;
-      dispatch({type: 'to-thread'});
-      void host
-        .newThread(
-          thread.workspaceId,
-          thread.worktreeId,
-          thread.placement ?? 'local',
-          thread.id,
-        )
-        .catch(err =>
-          showNotice({
-            tone: 'error',
-            title: "Couldn't open the sub-thread",
-            lines: [ipcErrorMessage(err)],
-          }),
-        );
-    },
-    // Cmd+Shift+Backspace archives the open thread (with an Undo toast).
-    archiveThread: () => {
-      if (
-        !thread ||
-        thread.archivedAt ||
-        openBotOf ||
-        botProjectIds.has(thread.workspaceId)
-      )
-        return;
-      void archiveThreads([thread.id]);
-    },
+    newThread: actions['new-thread'].run,
+    newSubThread: actions['new-sub-thread'].run,
+    archiveThread: actions['archive-thread'].run,
     // Cmd+T opens the New artefact tab in the focused pane.
     newTab: () => {
       if (!showingStrip) return;
@@ -4113,15 +4133,12 @@ export function App() {
         .catch((err: unknown) => console.error(err));
     },
     // Cmd+D (right) and Cmd+Shift+D (down) split the focused pane and open the new-artefact page in it.
-    split: edge => splitNewArtifact(edge),
+    split: edge =>
+      actions[edge === 'right' ? 'split-right' : 'split-down'].run(),
     // Cmd+, opens Settings on the tab it was last left on, from wherever the user is.
     settings: () => openSettings(),
-    cycleTab: step => {
-      if (!showingStrip) return;
-      const at = Math.max(0, everyStop.indexOf(frontStop));
-      goToStop(everyStop[(at + step + everyStop.length) % everyStop.length]!);
-    },
-    nextNeedy: openNextNeedy,
+    cycleTab: step => actions[step === 1 ? 'next-tab' : 'prev-tab'].run(),
+    nextNeedy: actions['next-needy'].run,
     pickWorkspace: n => {
       const ordered = orderProjectsWithPins(
         listedWorkspace.workspaces,
@@ -4570,6 +4587,7 @@ export function App() {
       ...(voiceControlOn
         ? {voiceActive: voice.active, toggleVoice: voice.toggle}
         : {}),
+      actions,
       settings,
       modelId: session.modelId,
       threadEffort: openThreadId ? session.threadEffort : null,
@@ -4611,55 +4629,12 @@ export function App() {
             }
           : undefined,
       openBots,
-      toggleTerminal:
-        project && shells ? () => keys.current.toggleTerminal() : undefined,
       modCommands: workspaceModCommands,
       modPanels: openableModPanels,
       modRailPages: workspaceModRailPages,
       modContext,
       openModPanel,
       openModRail,
-      cycleTab:
-        showingStrip && everyStop.length > 1
-          ? step => keys.current.cycleTab(step)
-          : undefined,
-      newThread:
-        listedWorkspace.workspaces.length > 0
-          ? () => {
-              toThread();
-              newThread();
-            }
-          : undefined,
-      newSubThread:
-        thread &&
-        !thread.startedBy &&
-        !thread.archivedAt &&
-        !thread.privateTo &&
-        !openBotOf
-          ? () => keys.current.newSubThread()
-          : undefined,
-      archiveThread:
-        thread &&
-        !thread.archivedAt &&
-        !openBotOf &&
-        !botProjectIds.has(thread.workspaceId)
-          ? () => keys.current.archiveThread()
-          : undefined,
-      nextNeedy: needy.next ? openNextNeedy : undefined,
-      newWorktree:
-        project && canNewWorktree(project.id)
-          ? () => {
-              toThread();
-              requestNewWorktree(project.id);
-            }
-          : undefined,
-      manageWorktrees:
-        project && canManageWorktrees(project.id)
-          ? () => {
-              toThread();
-              requestManageWorktrees(project.id);
-            }
-          : undefined,
       openThread: id => {
         toThread();
         void host.openThread(id);
@@ -4991,6 +4966,12 @@ export function App() {
     if (stop === CHAT) toChat();
     else if (page) page.show();
     else selectTab(stop);
+  };
+
+  /** Brings the tab beside the one in front to the front, going round at either end. */
+  const stepTab = (step: 1 | -1) => {
+    const at = Math.max(0, everyStop.indexOf(frontStop));
+    goToStop(everyStop[(at + step + everyStop.length) % everyStop.length]!);
   };
 
   // The strip shows in every thread, with just Chat and + until something else opens. A bot's conversation is a chat
@@ -5367,6 +5348,19 @@ export function App() {
     cachedVoiceSnapshot = snapshot;
 
     return snapshot;
+  };
+
+  /** Runs an action voice asked for; when it can't run, `failed` and the action's own reason are the answer. */
+  const runForVoice = (id: AppActionId, failed: string) => {
+    const detail = actions[id].unavailable();
+    if (detail) return {ok: false, summary: failed, detail};
+
+    if (!actions[id].run())
+      return {
+        ok: false,
+        summary: failed,
+        detail: 'The open page has unsaved changes or is still working.',
+      };
   };
 
   const voiceBridge: VoiceAppBridge = {
@@ -6627,16 +6621,7 @@ export function App() {
           if (columnShown) toggleSidebar();
           break;
         case 'toggle_terminal':
-          if (!project || !shells) {
-            return {
-              ok: false,
-              summary: 'Terminal unavailable',
-              detail: 'Open a local project thread to use the terminal.',
-            };
-          }
-
-          keys.current.toggleTerminal();
-          break;
+          return runForVoice('toggle-terminal', 'Terminal unavailable');
         case 'open_terminal':
           if (!place || !shells || !explorerKey) {
             return {
@@ -6664,27 +6649,9 @@ export function App() {
 
           break;
         case 'next_tab':
-          if (!showingStrip || everyStop.length <= 1) {
-            return {
-              ok: false,
-              summary: 'No other tabs open',
-              detail: 'Only one tab is open in this thread.',
-            };
-          }
-
-          keys.current.cycleTab(1);
-          break;
+          return runForVoice('next-tab', 'No other tabs open');
         case 'previous_tab':
-          if (!showingStrip || everyStop.length <= 1) {
-            return {
-              ok: false,
-              summary: 'No other tabs open',
-              detail: 'Only one tab is open in this thread.',
-            };
-          }
-
-          keys.current.cycleTab(-1);
-          break;
+          return runForVoice('prev-tab', 'No other tabs open');
 
         case 'switch_tab': {
           if (!tab) return {ok: false, summary: 'No tab specified'};
@@ -6828,27 +6795,9 @@ export function App() {
         }
 
         case 'split_right':
-          if (!showingStrip || isMobile) {
-            return {
-              ok: false,
-              summary: 'Cannot split pane here',
-              detail: 'Open a thread on desktop to split panes.',
-            };
-          }
-
-          splitNewArtifact('right');
-          break;
+          return runForVoice('split-right', 'Cannot split pane here');
         case 'split_down':
-          if (!showingStrip || isMobile) {
-            return {
-              ok: false,
-              summary: 'Cannot split pane here',
-              detail: 'Open a thread on desktop to split panes.',
-            };
-          }
-
-          splitNewArtifact('bottom');
-          break;
+          return runForVoice('split-down', 'Cannot split pane here');
 
         case 'focus_other_pane': {
           if (!showingThreadArea || panes.panes.length < 2) {

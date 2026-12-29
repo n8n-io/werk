@@ -376,8 +376,11 @@ function writeView(view: View) {
   else localStorage.setItem(KEY, JSON.stringify({page, covers: view.covers}));
 }
 
-/** The app's view and how it moves, remembered across a refresh. */
-export function useView(): [View, (action: ViewAction) => void] {
+/**
+ * The app's view and how it moves, remembered across a refresh. Moving answers whether it went ahead: false when it
+ * would close a page that keeps the user there for now, as one with unsaved changes does.
+ */
+export function useView(): [View, (action: ViewAction) => boolean | undefined] {
   const [view, dispatch] = useReducer(viewReducer, undefined, readView);
   useEffect(() => writeView(view), [view]);
 
@@ -395,10 +398,12 @@ export function useView(): [View, (action: ViewAction) => void] {
       // The page stays in front until the user decides.
       if (shown) dispatch({...action, keepCovers: true});
 
-      return;
+      return false;
     }
 
     dispatch(action);
+
+    return true;
   });
 
   return [view, navigate];
