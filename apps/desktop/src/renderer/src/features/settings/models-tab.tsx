@@ -1015,11 +1015,15 @@ function connectedDetail(c: CredentialSummary) {
       ? c.accountEmail
         ? `Claude plan · ${c.accountEmail}`
         : 'Claude plan'
-      : c.authKind === 'chatgpt-subscription'
-        ? c.accountEmail
-          ? `ChatGPT plan · ${c.accountEmail}`
-          : 'ChatGPT plan'
-        : null;
+      : c.authKind === 'claude-cli-config'
+        ? c.configDir
+          ? `Claude Code · ${c.configDir}`
+          : 'Claude Code · local config'
+        : c.authKind === 'chatgpt-subscription'
+          ? c.accountEmail
+            ? `ChatGPT plan · ${c.accountEmail}`
+            : 'ChatGPT plan'
+          : null;
 
   return [
     `${count} ${count === 1 ? 'model' : 'models'}`,

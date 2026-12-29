@@ -348,6 +348,7 @@ export async function createHost({
         .filter(
           c =>
             c.authKind === 'claude-subscription' ||
+            c.authKind === 'claude-cli-config' ||
             c.authKind === 'chatgpt-subscription',
         )
         .map(async c => handlers.discoverCredentialModels(c.id)),
@@ -370,6 +371,7 @@ export async function createHost({
             c.providerId !== BIFROST_PROVIDER_ID &&
             c.authKind !== 'chatgpt-subscription' &&
             c.authKind !== 'claude-subscription' &&
+            c.authKind !== 'claude-cli-config' &&
             c.baseURL &&
             !isLocalProvider(c.providerId),
         )

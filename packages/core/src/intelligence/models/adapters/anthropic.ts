@@ -12,6 +12,7 @@ export const anthropic: Adapter = {
           headers,
           fetch: withRequestGuard(
             createClaudeCodeFetch({
+              mode: subscription.mode,
               configDir: subscription.configDir,
               accountId: subscription.accountId,
             }),

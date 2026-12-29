@@ -107,6 +107,20 @@ function copy(problem: ClaudeCliProblem): {
           'It didn’t say whether it’s signed in. Check it in a terminal, then try again.',
         steps: [{label: 'Check sign-in', command: 'claude auth status'}],
       };
+    case 'unsupported-backend':
+      return {
+        title: 'Cloud backend not supported via Claude Code',
+        description:
+          'Claude Code is configured for Bedrock, Vertex AI, or Foundry, which bypasses the Anthropic Messages API relay. Connect that cloud provider directly in Settings → Models instead.',
+        steps: [],
+      };
+    case 'oauth-token-blocked':
+      return {
+        title: 'Blocked Claude OAuth token on custom endpoint',
+        description:
+          'Claude subscription tokens cannot be sent to a custom base URL. Configure an API key, ANTHROPIC_AUTH_TOKEN, or apiKeyHelper in ~/.claude/settings.json.',
+        steps: [],
+      };
   }
 }
 

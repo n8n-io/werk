@@ -437,9 +437,11 @@ export function startCredentialCheck(
   settings.setCredentialCheck(id, 'checking');
 
   if (probe.keys.subscription?.kind === 'claude-cli') {
-    const stored = claudeCliAuthSchema.safeParse(
-      settings.subscriptionSecret(id),
-    ).data;
+    const claudeSub = probe.keys.subscription;
+    const isUserConfig = claudeSub.mode === 'user-config';
+    const stored = isUserConfig
+      ? undefined
+      : claudeCliAuthSchema.safeParse(settings.subscriptionSecret(id)).data;
 
     void (async () => {
       let fingerprint = probe.fingerprint;
@@ -448,7 +450,13 @@ export function startCredentialCheck(
         | undefined;
 
       try {
-        if (stored) {
+        if (isUserConfig) {
+          discoveredModels = await discoverClaudeSubscriptionModels(
+            claudeSub.configDir,
+            ctx.catalog,
+            {mode: 'user-config'},
+          );
+        } else if (stored) {
           const refreshed = await claudeCliRefresh(stored);
           const nextFingerprint = settings.refreshSubscriptionMetadata(
             id,

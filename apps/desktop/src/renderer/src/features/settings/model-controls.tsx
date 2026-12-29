@@ -38,14 +38,17 @@ export function ModelControls({
   const contextSizes = contextLimitOptions(model.contextWindow, contextSetting);
   const modelSubKind = model.id.startsWith('claude-subscription/')
     ? 'claude-subscription'
-    : model.id.startsWith('chatgpt-subscription/')
-      ? 'chatgpt-subscription'
-      : null;
+    : model.id.startsWith('claude-cli-config/')
+      ? 'claude-cli-config'
+      : model.id.startsWith('chatgpt-subscription/')
+        ? 'chatgpt-subscription'
+        : null;
 
   const usable = credentials.filter(c => {
     if (modelSubKind)
       return c.authKind === modelSubKind || c.id === model.credentialId;
-    if (isSubscriptionCredential(c)) return c.id === model.credentialId;
+    if (isSubscriptionCredential(c) || c.authKind === 'claude-cli-config')
+      return c.id === model.credentialId;
 
     return (
       c.adapter === model.adapter ||

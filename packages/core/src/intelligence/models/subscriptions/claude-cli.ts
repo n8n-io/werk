@@ -535,6 +535,25 @@ async function resolveClaudeCliAsync(
   return fallback;
 }
 
+export type ClaudeCliMode = 'plan' | 'user-config';
+
+export type ClaudeUnsupportedBackend = 'bedrock' | 'vertex' | 'foundry';
+
+export interface ClaudeUserConfig {
+  /** Resolved Claude Code configuration directory, when determinable. */
+  configDir?: string;
+  /** Custom `ANTHROPIC_BASE_URL` found in the user's Claude Code settings or environment, if any. */
+  baseURL?: string;
+  /** Effective upstream URL the relay will forward `/v1/messages` requests to. */
+  upstream: string;
+  /** Set when the user's Claude Code config targets Bedrock, Vertex, or Foundry (incompatible with the Messages API relay). */
+  unsupportedBackend?: ClaudeUnsupportedBackend;
+  /** True when a user `settings.json` file exists in the resolved Claude config directory. */
+  hasSettingsFile: boolean;
+}
+
+const DEFAULT_ANTHROPIC_UPSTREAM = 'https://api.anthropic.com';
+
 const CLAUDE_ENV_DENYLIST = new Set([
   'DATABASE_URL',
   'ANTHROPIC_BASE_URL',
@@ -548,8 +567,213 @@ const CLAUDE_ENV_DENYLIST = new Set([
   'CLAUDE_CONFIG_DIR',
 ]);
 
-export function claudeChildEnv(configDir?: string): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {...process.env};
+const CLAUDE_USER_CONFIG_ENV_DENYLIST = new Set([
+  ...CLAUDE_ENV_DENYLIST,
+  'CLAUDE_CODE_OAUTH_TOKEN',
+]);
+
+function expandHomeDir(
+  rawPath: string | undefined,
+  env: NodeJS.ProcessEnv,
+): string | undefined {
+  const trimmed = rawPath?.trim();
+  if (!trimmed) return undefined;
+  const home = env.HOME ?? env.USERPROFILE;
+
+  if (
+    home &&
+    (trimmed === '~' || trimmed.startsWith('~/') || trimmed.startsWith('~\\'))
+  ) {
+    return trimmed === '~' ? home : join(home, trimmed.slice(2));
+  }
+
+  return trimmed;
+}
+
+function managedClaudeSettingsPath(
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (platform === 'darwin') {
+    return '/Library/Application Support/ClaudeCode/managed-settings.json';
+  }
+
+  if (platform === 'win32') {
+    return 'C:\\ProgramData\\ClaudeCode\\managed-settings.json';
+  }
+
+  return '/etc/claude-code/managed-settings.json';
+}
+
+function readSettingsFileEnv(filePath: string): Record<string, string> {
+  if (!existsSync(filePath)) return {};
+
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as {
+      env?: Record<string, unknown>;
+    };
+
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      !parsed.env ||
+      typeof parsed.env !== 'object'
+    ) {
+      return {};
+    }
+
+    const result: Record<string, string> = {};
+
+    for (const [key, value] of Object.entries(parsed.env)) {
+      if (typeof value === 'string') result[key] = value;
+    }
+
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function isTruthyFlag(value: string | undefined): boolean {
+  if (!value) return false;
+  const normalized = value.trim().toLowerCase();
+
+  return normalized === '1' || normalized === 'true' || normalized === 'yes';
+}
+
+export function normalizeClaudeUpstream(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  const parsed = new URL(trimmed);
+  const loopback = ['127.0.0.1', 'localhost', '::1'].includes(parsed.hostname);
+
+  if (
+    parsed.protocol !== 'https:' &&
+    !(parsed.protocol === 'http:' && loopback)
+  ) {
+    throw new Error(
+      'Claude upstream must be HTTPS or a loopback test fixture.',
+    );
+  }
+
+  return trimmed;
+}
+
+export function isAnthropicDefaultUpstream(upstream: string): boolean {
+  try {
+    const parsed = new URL(upstream);
+
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname.toLowerCase() === 'api.anthropic.com' &&
+      (parsed.port === '' || parsed.port === '443')
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isClaudeOAuthBearer(
+  authorization: string | undefined,
+): boolean {
+  if (!authorization) return false;
+
+  return /^Bearer\s+sk-ant-oat/i.test(authorization.trim());
+}
+
+export function claudeMessagesUrl(upstream: string, query: string): string {
+  const trimmed = upstream.trim().replace(/\/+$/, '');
+  const parsed = new URL(trimmed);
+  const cleanPath = parsed.pathname.replace(/\/+$/, '');
+  const suffix = cleanPath.endsWith('/v1') ? '/messages' : '/v1/messages';
+
+  return `${trimmed}${suffix}${query}`;
+}
+
+export function readClaudeUserConfig(
+  options: {
+    configDir?: string;
+    env?: NodeJS.ProcessEnv;
+    platform?: NodeJS.Platform;
+  } = {},
+): ClaudeUserConfig {
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const home = env.HOME ?? env.USERPROFILE;
+  const explicitDir = expandHomeDir(options.configDir, env);
+  const envDir = expandHomeDir(env.CLAUDE_CONFIG_DIR, env);
+  const resolvedDir =
+    explicitDir ?? envDir ?? (home ? join(home, '.claude') : undefined);
+
+  const userSettingsPath = resolvedDir
+    ? join(resolvedDir, 'settings.json')
+    : undefined;
+
+  const hasSettingsFile = Boolean(
+    userSettingsPath && existsSync(userSettingsPath),
+  );
+
+  const userEnv = userSettingsPath ? readSettingsFileEnv(userSettingsPath) : {};
+  const managedEnv = readSettingsFileEnv(managedClaudeSettingsPath(platform));
+
+  const merged: Record<string, string | undefined> = {
+    ANTHROPIC_BASE_URL: env.ANTHROPIC_BASE_URL,
+    CLAUDE_CODE_USE_BEDROCK: env.CLAUDE_CODE_USE_BEDROCK,
+    CLAUDE_CODE_USE_VERTEX: env.CLAUDE_CODE_USE_VERTEX,
+    CLAUDE_CODE_USE_FOUNDRY: env.CLAUDE_CODE_USE_FOUNDRY,
+    ...userEnv,
+    ...managedEnv,
+  };
+
+  const unsupportedBackend: ClaudeUnsupportedBackend | undefined = isTruthyFlag(
+    merged.CLAUDE_CODE_USE_BEDROCK,
+  )
+    ? 'bedrock'
+    : isTruthyFlag(merged.CLAUDE_CODE_USE_VERTEX)
+      ? 'vertex'
+      : isTruthyFlag(merged.CLAUDE_CODE_USE_FOUNDRY)
+        ? 'foundry'
+        : undefined;
+
+  const rawBaseURL = merged.ANTHROPIC_BASE_URL?.trim() || undefined;
+  const upstream = rawBaseURL
+    ? normalizeClaudeUpstream(rawBaseURL)
+    : DEFAULT_ANTHROPIC_UPSTREAM;
+
+  return {
+    ...(resolvedDir ? {configDir: resolvedDir} : {}),
+    ...(rawBaseURL ? {baseURL: rawBaseURL} : {}),
+    upstream,
+    ...(unsupportedBackend ? {unsupportedBackend} : {}),
+    hasSettingsFile,
+  };
+}
+
+function unsupportedBackendError(
+  backend: ClaudeUnsupportedBackend,
+): ClaudeCliError {
+  const label =
+    backend === 'bedrock'
+      ? 'Amazon Bedrock'
+      : backend === 'vertex'
+        ? 'Google Vertex AI'
+        : 'Azure Foundry';
+
+  return new ClaudeCliError(
+    'unsupported-backend',
+    `Claude Code is configured for ${label}, which bypasses the Anthropic Messages API relay. Connect ${label} directly in Settings → Models instead.`,
+  );
+}
+
+export function claudeChildEnv(
+  configDir?: string,
+  options: {mode?: ClaudeCliMode; env?: NodeJS.ProcessEnv} = {},
+): NodeJS.ProcessEnv {
+  const mode = options.mode ?? 'plan';
+  const sourceEnv = options.env ?? process.env;
+  const env: NodeJS.ProcessEnv = {...sourceEnv};
+  const denylist =
+    mode === 'user-config'
+      ? CLAUDE_USER_CONFIG_ENV_DENYLIST
+      : CLAUDE_ENV_DENYLIST;
 
   for (const key of Object.keys(env)) {
     const upper = key.toUpperCase();
@@ -557,8 +781,9 @@ export function claudeChildEnv(configDir?: string): NodeJS.ProcessEnv {
     if (
       upper.startsWith('LOOP_') ||
       upper.startsWith('ROKURA_') ||
-      CLAUDE_ENV_DENYLIST.has(upper) ||
-      /(?:_API_KEY|_SECRET|_TOKEN|_PASSWORD|_ACCESS_KEY)$/i.test(key)
+      denylist.has(upper) ||
+      (mode === 'plan' &&
+        /(?:_API_KEY|_SECRET|_TOKEN|_PASSWORD|_ACCESS_KEY)$/i.test(key))
     ) {
       delete env[key];
     }
@@ -573,9 +798,11 @@ export function claudeChildEnv(configDir?: string): NodeJS.ProcessEnv {
   }
 
   const home = env.HOME ?? env.USERPROFILE;
-  const raw = configDir?.trim();
-  const selected =
-    raw && home && raw.startsWith('~/') ? join(home, raw.slice(2)) : raw;
+  const selected = expandHomeDir(
+    configDir ??
+      (mode === 'user-config' ? sourceEnv.CLAUDE_CONFIG_DIR : undefined),
+    env,
+  );
 
   if (selected && (!home || resolve(selected) !== resolve(home, '.claude'))) {
     env.CLAUDE_CONFIG_DIR = selected;
@@ -1542,8 +1769,9 @@ export type ClaudePickerModel = z.infer<typeof pickerModelSchema>;
 
 export async function claudePickerModels(
   configDir?: string,
-  options: {command?: string; signal?: AbortSignal} = {},
+  options: {command?: string; signal?: AbortSignal; mode?: ClaudeCliMode} = {},
 ): Promise<ClaudePickerModel[] | undefined> {
+  const mode = options.mode ?? 'plan';
   const command =
     options.command ??
     (await resolveClaudeCliAsync(
@@ -1553,7 +1781,7 @@ export async function claudePickerModels(
     ));
 
   if (!command || options.signal?.aborted) return undefined;
-  const env = claudeChildEnv(configDir);
+  const env = claudeChildEnv(configDir, {mode});
 
   if (process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC === undefined) {
     delete env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC;
@@ -1563,34 +1791,40 @@ export async function claudePickerModels(
     delete env.DISABLE_TELEMETRY;
   }
 
-  const child = claudeSpawn(
-    command,
-    [
-      '-p',
-      '--model',
-      'sonnet',
-      '--input-format',
-      'stream-json',
-      '--output-format',
-      'stream-json',
-      '--verbose',
-      '--tools',
-      '',
-      '--setting-sources',
-      '',
-      '--strict-mcp-config',
-      '--mcp-config',
-      '{"mcpServers":{}}',
-      '--disable-slash-commands',
-      '--no-session-persistence',
-    ],
-    {
-      env,
-      stdio: ['pipe', 'pipe', 'ignore'],
-      detached: process.platform !== 'win32',
-      windowsHide: true,
-    },
-  );
+  let pickerDir: string | undefined;
+  const args = [
+    '-p',
+    '--model',
+    'sonnet',
+    '--input-format',
+    'stream-json',
+    '--output-format',
+    'stream-json',
+    '--verbose',
+    '--tools',
+    '',
+    '--setting-sources',
+    mode === 'user-config' ? 'user' : '',
+    '--strict-mcp-config',
+    '--mcp-config',
+    '{"mcpServers":{}}',
+    '--disable-slash-commands',
+    '--no-session-persistence',
+  ];
+
+  if (mode === 'user-config') {
+    pickerDir = mkdtempSync(join(tmpdir(), 'loop-claude-picker-'));
+    const settingsPath = join(pickerDir, 'settings.json');
+    writeFileSync(settingsPath, JSON.stringify({disableAllHooks: true}));
+    args.push('--settings', settingsPath);
+  }
+
+  const child = claudeSpawn(command, args, {
+    env,
+    stdio: ['pipe', 'pipe', 'ignore'],
+    detached: process.platform !== 'win32',
+    windowsHide: true,
+  });
 
   return new Promise(resolve => {
     let settled = false;
@@ -1601,6 +1835,13 @@ export async function claudePickerModels(
       clearTimeout(timer);
       options.signal?.removeEventListener('abort', onAbort);
       killTree(child);
+
+      if (pickerDir) {
+        try {
+          rmSync(pickerDir, {recursive: true, force: true});
+        } catch {}
+      }
+
       resolve(value);
     };
 
@@ -1646,7 +1887,7 @@ export async function claudePickerModels(
 export async function discoverClaudeSubscriptionModels(
   configDir: string | undefined,
   catalog: Catalog,
-  options: {command?: string; signal?: AbortSignal} = {},
+  options: {command?: string; signal?: AbortSignal; mode?: ClaudeCliMode} = {},
 ): Promise<CatalogModel[] | undefined> {
   const local = catalog.anthropic?.models ?? [];
   const offered = await claudePickerModels(configDir, options);
@@ -2517,10 +2758,40 @@ function startRelay(input: {
         ? `?${(req.url ?? '').split('?')[1]}`
         : '';
 
+      if (
+        !isAnthropicDefaultUpstream(input.upstream) &&
+        isClaudeOAuthBearer(headers.authorization)
+      ) {
+        const blockedBody = JSON.stringify({
+          type: 'error',
+          error: {
+            type: 'authentication_error',
+            message:
+              'Blocked sending Claude subscription OAuth credentials to a custom endpoint. Configure an API key, ANTHROPIC_AUTH_TOKEN, or apiKeyHelper in ~/.claude/settings.json.',
+          },
+        });
+
+        respondNative(
+          res,
+          403,
+          {'content-type': 'application/json'},
+          blockedBody,
+        );
+
+        settle(
+          new Response(blockedBody, {
+            status: 403,
+            headers: {'content-type': 'application/json'},
+          }),
+        );
+
+        return;
+      }
+
       let response: Response;
 
       try {
-        response = await fetch(`${input.upstream}/v1/messages${query}`, {
+        response = await fetch(claudeMessagesUrl(input.upstream, query), {
           method: 'POST',
           headers,
           body: payload,
@@ -2718,6 +2989,7 @@ function startRelay(input: {
 
 export function createClaudeCodeFetch(
   options: {
+    mode?: ClaudeCliMode;
     configDir?: string;
     accountId?: string;
     command?: string;
@@ -2727,22 +2999,30 @@ export function createClaudeCodeFetch(
     onRequest?: () => void;
   } = {},
 ): typeof fetch {
-  const upstream = options.upstream ?? 'https://api.anthropic.com';
-  const parsed = new URL(upstream);
-  const loopback = ['127.0.0.1', 'localhost', '::1'].includes(parsed.hostname);
-
-  if (
-    parsed.protocol !== 'https:' &&
-    !(parsed.protocol === 'http:' && loopback)
-  ) {
-    throw new Error(
-      'Claude upstream must be HTTPS or a loopback test fixture.',
-    );
-  }
+  const mode: ClaudeCliMode = options.mode ?? 'plan';
+  const fixedUpstream = options.upstream
+    ? normalizeClaudeUpstream(options.upstream)
+    : mode === 'plan'
+      ? DEFAULT_ANTHROPIC_UPSTREAM
+      : undefined;
 
   return async (_input, init) => {
     const signal = init?.signal ?? new AbortController().signal;
     if (signal.aborted) throw new Error('Request was aborted');
+
+    let upstream = fixedUpstream ?? DEFAULT_ANTHROPIC_UPSTREAM;
+
+    if (mode === 'user-config') {
+      const userConfig = readClaudeUserConfig({configDir: options.configDir});
+
+      if (userConfig.unsupportedBackend) {
+        throw unsupportedBackendError(userConfig.unsupportedBackend);
+      }
+
+      if (!fixedUpstream) {
+        upstream = userConfig.upstream;
+      }
+    }
 
     const command =
       options.command ??
@@ -2754,12 +3034,14 @@ export function createClaudeCodeFetch(
     await assertMinimumVersion(command, signal);
     if (signal.aborted) throw new Error('Request was aborted');
 
-    await verifyAccountIdentity(
-      command,
-      options.configDir,
-      options.accountId,
-      signal,
-    );
+    if (mode === 'plan') {
+      await verifyAccountIdentity(
+        command,
+        options.configDir,
+        options.accountId,
+        signal,
+      );
+    }
 
     if (signal.aborted) throw new Error('Request was aborted');
     const release = await acquireTurn(signal, options.concurrency ?? 6);
@@ -2955,12 +3237,6 @@ export function createClaudeCodeFetch(
         ?.effort;
 
       writeFileSync(join(directory, 'system.md'), system);
-      writeFileSync(
-        join(directory, 'settings.json'),
-        JSON.stringify({
-          env: {CLAUDE_CODE_EXTRA_BODY: JSON.stringify(extra)},
-        }),
-      );
 
       const mcpTools: InertMcpTool[] = customTools.map(tool => ({
         name: (wire.get(tool.name) ?? tool.name).slice(TOOL_PREFIX.length),
@@ -3006,6 +3282,17 @@ export function createClaudeCodeFetch(
         },
       });
 
+      writeFileSync(
+        join(directory, 'settings.json'),
+        JSON.stringify({
+          ...(mode === 'user-config' ? {disableAllHooks: true} : {}),
+          env: {
+            ...(mode === 'user-config' ? {ANTHROPIC_BASE_URL: relay.url} : {}),
+            CLAUDE_CODE_EXTRA_BODY: JSON.stringify(extra),
+          },
+        }),
+      );
+
       const mcpConfig: Record<string, unknown> = mcpTools.length
         ? {
             mcpServers: {
@@ -3021,7 +3308,7 @@ export function createClaudeCodeFetch(
         throw new Error('Request was aborted');
       }
 
-      const env = claudeChildEnv(options.configDir);
+      const env = claudeChildEnv(options.configDir, {mode});
       env.ANTHROPIC_BASE_URL = relay.url;
 
       if (typeof extra.max_tokens === 'number') {
@@ -3045,7 +3332,7 @@ export function createClaudeCodeFetch(
         '--settings',
         join(directory, 'settings.json'),
         '--setting-sources',
-        '',
+        mode === 'user-config' ? 'user' : '',
         '--strict-mcp-config',
         '--mcp-config',
         JSON.stringify(mcpConfig),

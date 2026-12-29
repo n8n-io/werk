@@ -414,7 +414,32 @@ export function settingsHandlers(
         settings.refresh();
         const target = settings.credentialDiscoveryTarget(credentialId);
 
-        if (target?.authKind === 'claude-subscription' && target.usable) {
+        if (target?.authKind === 'claude-cli-config' && target.usable) {
+          await ctx.refreshCatalog();
+          const discovered = await discoverClaudeSubscriptionModels(
+            target.configDir,
+            ctx.catalog,
+            {mode: 'user-config'},
+          );
+
+          if (discovered && discovered.length > 0) {
+            settings.setSubscriptionModels(
+              credentialId,
+              discovered,
+              target.fingerprint,
+            );
+
+            modelsRefreshed = true;
+          } else {
+            refreshError = 'Could not discover Claude models after updating.';
+          }
+
+          ctx.broadcastSession(false);
+          ctx.broadcastSettings();
+        } else if (
+          target?.authKind === 'claude-subscription' &&
+          target.usable
+        ) {
           const stored = claudeCliAuthSchema.safeParse(
             settings.subscriptionSecret(credentialId),
           ).data;
@@ -687,6 +712,72 @@ export function settingsHandlers(
       settings.refresh();
       const target = settings.credentialDiscoveryTarget(credentialId);
       if (!target) throw new Error('Credential not found.');
+
+      if (target.authKind === 'claude-cli-config') {
+        if (!onOwnMachine(ctx.env)) {
+          throw new Error(
+            'Claude Code configuration discovery is only available on the local desktop app.',
+          );
+        }
+
+        if (!target.usable) {
+          throw new Error(
+            'Claude Code configuration credentials are not available on this device.',
+          );
+        }
+
+        await ctx.refreshCatalog();
+        const discovered = await discoverClaudeSubscriptionModels(
+          target.configDir,
+          ctx.catalog,
+          {mode: 'user-config'},
+        );
+
+        if (discovered && discovered.length > 0) {
+          settings.setSubscriptionModels(
+            credentialId,
+            discovered,
+            target.fingerprint,
+          );
+        }
+
+        ctx.broadcastSession(false);
+        ctx.broadcastSettings();
+
+        const catalogModels = ctx.catalog.anthropic?.models ?? [];
+        const savedModels = settings.subscriptionDiscoveredModels(credentialId);
+        const savedIds = settings.subscriptionModelIds(credentialId);
+        const models =
+          discovered && discovered.length > 0
+            ? discovered
+            : savedModels && savedModels.length > 0
+              ? savedModels
+              : savedIds && savedIds.length > 0
+                ? catalogModels.filter(m => savedIds.includes(m.id))
+                : catalogModels;
+
+        return models.map(
+          ({
+            id,
+            name,
+            contextWindow,
+            reasoning,
+            cost,
+            releaseDate,
+            lab,
+            capabilities,
+          }) => ({
+            id,
+            name,
+            contextWindow,
+            reasoning,
+            cost,
+            releaseDate,
+            lab,
+            ...(capabilities ? {capabilities} : {}),
+          }),
+        );
+      }
 
       if (target.authKind === 'claude-subscription') {
         if (!onOwnMachine(ctx.env)) {
