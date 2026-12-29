@@ -82,6 +82,7 @@ import {host} from '@/lib/host';
 import {isShortcut} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
+import {loadBotsOpen, saveBotsOpen} from './bots-open';
 import {
   SidebarAction,
   SidebarFold,
@@ -92,7 +93,6 @@ import {
 import {NEED_DOT, sideNeed} from './thread-needs';
 import {ThreadStatusMark} from './thread-row';
 
-const BOTS_OPEN_KEY = 'rokura.sidebar.botsOpen';
 const BOTS_HEIGHT_KEY = 'rokura.sidebar.botsHeight';
 const INDENT = 20;
 /** Horizontal offset of a parent's vertical guide line, centered under its 16px face (8px row padding + 8px half-face). */
@@ -225,22 +225,6 @@ function BotDragGhost({drag, bots}: {drag: BotTreeDrag; bots: readonly Bot[]}) {
 
 function clampHeight(px: number): number {
   return Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, Math.round(px)));
-}
-
-function loadBotsOpen(): boolean {
-  try {
-    return localStorage.getItem(BOTS_OPEN_KEY) !== '0';
-  } catch {
-    return true;
-  }
-}
-
-function saveBotsOpen(open: boolean): void {
-  try {
-    localStorage.setItem(BOTS_OPEN_KEY, open ? '1' : '0');
-  } catch {
-    // Ignore storage failures in restricted contexts.
-  }
 }
 
 function loadBotsHeight(): number {
