@@ -1,0 +1,16 @@
+apps/desktop/src/main/server-process.ts
+  h_8a472ace01776f 139,141-143
+apps/desktop/test/server-restart-focus.test.ts
+  h_8a472ace01776f 1-50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1405311b30e609b1b58365f25c4cdb301ac0f49b",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
