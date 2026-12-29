@@ -155,7 +155,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
     description:
       'Run an async JavaScript program to execute multi-step coding, search, edit, shell, or MCP workflows in ONE step so large raw payloads never bloat context. ' +
       'All `fs.*`, `sh`, `call`, `bg.*`, and `history.*` helpers are async - always `await` them. Pure JS sandbox: no `process`, `fetch`, `require`, or `import` (use `sh()` for shell/env/network). Inside the script you have: ' +
-      '`fs.list(dir?, glob?, {optional?}?)` -> Promise<string[] | null> (workspace-relative paths, e.g. `fs.list("src")` returns `["src/a.ts"]` - pass directly to `fs.read`/`fs.edit` without prepending `dir`; pass `{optional: true}` to return `null` if missing), ' +
+      '`fs.list(dir?, glob?, {optional?, maxDepth?}?)` -> Promise<string[] | null> (workspace-relative paths, e.g. `fs.list("src")` returns `["src/a.ts"]` - pass directly to `fs.read`/`fs.edit` without prepending `dir`; pass `{optional: true}` to return `null` if missing), ' +
       '`fs.read(path, {lineNumbers?, offset?, limit?, optional?}?)` -> Promise<string | null> (whole file by default, or capped under reviewProfile with a continuation log; 1-based line offset; pass `{optional: true}` to return `null` instead of throwing ENOENT), ' +
       '`fs.readRanges(path, [[start, end] | {start, end}, ...], {lineNumbers?, optional?}?)` -> Promise<Array<{start, end, text}> | null> (1-based line ranges; lineNumbers defaults to true), ' +
       '`fs.readImage(path)` -> Promise<{path, mediaType, bytes, summary}> (attaches PNG/JPEG/GIF/WebP to view), ' +
@@ -164,21 +164,21 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       '`fs.multiEdit(path, [{old_string, new_string, replace_all?}])` -> Promise<{ok, path, output?, error?}> (never throws on mismatch), ' +
       '`fs.batchEdit([{path, edits: [{old_string, new_string, replace_all?}]}])` -> Promise<{ok, applied, failed}> (preferred for multi-file edits), ' +
       '`fs.write(path, content)` -> Promise<string>, ' +
-      "`sh(command | argv[], {cwd?, timeoutMs?}?)` -> Promise<{ok, exitCode, output, running?, job?}> (pass a string for shell syntax like pipes/redirects/`&&`, or a `string[]` argv like `sh(['gh', 'pr', 'create', '--body', body])` to pass variables/multi-line text safely without shell escaping — never `JSON.stringify` into a shell string; clean stdout/stderr; `ok` is `exitCode === 0`; " +
+      "`sh(command | argv[], {cwd?, timeoutMs?, background?}?)` -> Promise<{ok, exitCode, output, running?, job?}> (pass a string for shell syntax like pipes/redirects/`&&`, or a `string[]` argv like `sh(['gh', 'pr', 'create', '--body', body])` to pass variables/multi-line text safely without shell escaping — never `JSON.stringify` into a shell string; clean stdout/stderr; `ok` is `exitCode === 0`; " +
       "a command still running at timeoutMs (default: the script's remaining timeout_ms) or near the script's own timeout keeps running as a background job and returns `{running: true, job}` instead of being killed (check r.running before running dependent commands; any jobs left running are also listed in backgroundJobs): " +
       'for long test runs, builds and installs, wait on it with `bg.wait(job, ms)` in this or a later run_script rather than detaching with nohup or &), ' +
       '`call(namespace, tool, args)` (and shorthand `ns.tool(args)` for connected MCP servers, `mem`, and `werk` when available; use `call_tool` directly for built-in catalog namespaces like `browser` and `display`), ' +
       'persistent `state` object (kept in memory across `run_script` calls in this session), ' +
       "`bg.{list, status, wait, stop}` for background scripts and sh() jobs (`bg.wait(id, ms?)` returns a job's {status, exitCode, output since last read}), " +
       '`history.{list({turn?, threadId?, offset?, limit?, tail?}), search(pattern, {threadId?, role?, tool?, newestFirst?, limit?}), read({turn?, toolCallId?, steps?, threadId?, includeToolResults?})}` for compacted/past thread history (`history.read({toolCallId})` returns raw `{turn, step, toolCallId, tool, input, output}`), ' +
-      '`log(...args)`, and `Promise.all(...)`. ' +
+      '`cwd` (workspace root path), `remainingMs()` (ms left before `timeout_ms`), `log(...args)`, and `Promise.all(...)`. ' +
       'JSON MCP outputs are auto-parsed into JS objects. Store raw records in `state` and `return` only a compact summary.',
     concurrent: false,
     schema: z.object({
       title: z
         .string()
         .min(1)
-        .max(120)
+        .max(300)
         .describe('Short description of what this script does'),
       code: z
         .string()
@@ -655,17 +655,20 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           {
             list: async (
               dir?: string,
-              globOrOpts?: string | {optional?: boolean},
-              optsArg?: {optional?: boolean},
+              globOrOpts?: string | {optional?: boolean; maxDepth?: number},
+              optsArg?: {optional?: boolean; maxDepth?: number},
             ): Promise<string[] | null> => {
               bumpCalls();
               const glob =
                 typeof globOrOpts === 'string' ? globOrOpts : undefined;
 
-              const optional =
-                (typeof globOrOpts === 'object' && globOrOpts !== null
-                  ? globOrOpts.optional
-                  : optsArg?.optional) ?? false;
+              const listOpts =
+                typeof globOrOpts === 'object' && globOrOpts !== null
+                  ? globOrOpts
+                  : optsArg;
+
+              const optional = listOpts?.optional ?? false;
+              const maxDepth = listOpts?.maxDepth;
 
               let res: Awaited<ReturnType<typeof authorizeAndRun>>;
 
@@ -673,6 +676,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 res = await authorizeAndRun(listFiles, 'list_files', {
                   ...(dir !== undefined ? {path: dir} : {}),
                   ...(glob !== undefined ? {glob} : {}),
+                  ...(maxDepth !== undefined ? {max_depth: maxDepth} : {}),
                 });
               } catch (err) {
                 if (optional && isMissingPathError(err)) return null;
@@ -976,7 +980,27 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
               if (opts?.ignoreCase) args.push('-i');
               if (opts?.literal) args.push('-F');
-              if (opts?.glob) args.push('-g', opts.glob);
+
+              if (opts?.glob) {
+                args.push('-g', opts.glob);
+              } else if (
+                !/(?:pnpm-lock\.yaml|package-lock\.json|yarn\.lock|bun\.lock|Cargo\.lock)$/.test(
+                  dir,
+                )
+              ) {
+                args.push(
+                  '-g',
+                  '!pnpm-lock.yaml',
+                  '-g',
+                  '!package-lock.json',
+                  '-g',
+                  '!yarn.lock',
+                  '-g',
+                  '!bun.lock',
+                  '-g',
+                  '!Cargo.lock',
+                );
+              }
 
               const multi = scriptCtx.sandbox.mounts.length > 1;
               const targets = (await isToolOutput(
@@ -1370,7 +1394,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
         const runShell = async (
           command: string | readonly string[],
-          opts?: {cwd?: string; timeoutMs?: number},
+          opts?: {cwd?: string; timeoutMs?: number; background?: boolean},
         ): Promise<{
           ok: boolean;
           exitCode: number | null;
@@ -1382,9 +1406,10 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           const cmd = normalizeShellCommand(command);
           const label = `sh(${cmd.length > 48 ? `${cmd.slice(0, 48)}…` : cmd})`;
 
-          // Capture the caller's requested timeout once so mutating opts while approval is pending
+          // Capture the caller's requested options once so mutating opts while approval is pending
           // cannot bypass schema validation.
           const requestedTimeoutMs = opts?.timeoutMs;
+          const requestedBackground = Boolean(opts?.background);
 
           // With jobs, refuse to start a new command in the last few seconds before the script's timeout (which
           // would immediately detach as an accidental background job), and honor the script's remaining budget when
@@ -1420,6 +1445,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 ...(preAuthTimeoutMs !== undefined
                   ? {timeout_ms: preAuthTimeoutMs}
                   : {}),
+                ...(requestedBackground ? {background: true} : {}),
               },
               true,
               shCtx,
@@ -1438,7 +1464,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             if (job && !detachedJobs.includes(job)) detachedJobs.push(job);
 
             return {
-              ok: false,
+              ok: requestedBackground,
               exitCode: null,
               output: res.output,
               running: true,
@@ -1857,7 +1883,15 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             bg: bgApi,
             ...(historyApi ? {history: historyApi} : {}),
             state: sessionState,
+            cwd: scriptCtx.sandbox.mounts[0]?.path ?? '',
             log: logFn,
+            remainingMs: () => {
+              const left = rawTimeLeft();
+
+              return Number.isFinite(left)
+                ? Math.max(0, Math.floor(left))
+                : Infinity;
+            },
             setTimeout,
             clearTimeout,
             Buffer,

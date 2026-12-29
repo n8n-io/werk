@@ -544,9 +544,24 @@ function sliceTurnBySteps(
   ) {
     a = range[0];
     b = range[1];
+  } else if (
+    Array.isArray(range) &&
+    range.length > 2 &&
+    range.every(n => typeof n === 'number' && Number.isFinite(n))
+  ) {
+    const wanted = new Set(range);
+    const out: ModelMessage[] = [];
+    let curStep = 0;
+
+    for (const m of turnMessages) {
+      if (m.role !== 'tool') curStep++;
+      if (wanted.has(curStep)) out.push(m);
+    }
+
+    return out;
   } else {
     throw new Error(
-      'steps must be a step number or a [fromStep, toStep] numeric pair.',
+      'steps must be a step number, a [fromStep, toStep] pair, or a list of step numbers.',
     );
   }
 

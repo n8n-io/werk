@@ -1222,4 +1222,16 @@ test('momentsOf, callsSubject, and preActionSubject inspect run_script scriptSte
 
   assert.deepEqual(momentsOf([prePrep]), ['commit']);
   assert.deepEqual(preActionSubject([prePrep]).moments, []);
+
+  // Read-only PR MCP tools inside run_script should trigger post-step momentsOf, NOT pre-step pauses
+  const readonlyPr = {
+    tool: 'run_script',
+    input: {
+      title: 'inspect PR',
+      code: "await call('github', 'pull_request_read', {pullNumber: 42}); await call('github', 'list_pull_requests', {});",
+    },
+  };
+
+  assert.deepEqual(momentsOf([readonlyPr]), ['pr']);
+  assert.deepEqual(preActionSubject([readonlyPr]).moments, []);
 });
