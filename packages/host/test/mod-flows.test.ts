@@ -41,6 +41,9 @@ export default {
     ctx.rpc.handle('watch', () => {
       flows.onChange(task => { told.push(task); });
     });
+    ctx.rpc.handle('watch-once', () => {
+      const stop = flows.onChange(task => { told.push(task); stop(); });
+    });
     ctx.rpc.handle('told', () => told.splice(0));
     ctx.rpc.handle('later', ({method, args}) => {
       setTimeout(() => {
@@ -466,6 +469,39 @@ test('a mod that loops runs into a limit, also across a restart', async t => {
   await other.call('send', {workspaceId: 'p1', title: 'Theirs'});
 });
 
+test('a task that is saved but still being handed over counts once', async t => {
+  const {rig, add} = await open(t, [stage('do')]);
+  const mod = await add('intake');
+  const send = (n: number) =>
+    mod.call('send', {workspaceId: 'p1', title: `Task ${n}`});
+
+  for (let n = 1; n < MAX_MOD_TASKS_PER_HOUR - 1; n++) await send(n);
+  const flows = rig.ctx.flows as unknown as {
+    dispatch: (id: string) => Promise<void>;
+  };
+
+  const {dispatch} = flows;
+
+  let go = () => {};
+
+  const held = new Promise<void>(resolve => (go = resolve));
+
+  flows.dispatch = async id => {
+    await held;
+
+    return dispatch.call(flows, id);
+  };
+
+  const slow = send(29);
+  await until(() => rig.ctx.flows.items().length === 29, 'the save');
+  const last = send(30);
+  await settle();
+  await assert.rejects(send(31), /30 tasks an hour/);
+  go();
+  await Promise.all([slow, last]);
+  assert.equal(rig.threads.size, MAX_MOD_TASKS_PER_HOUR);
+});
+
 test('a mod sees what its permissions say, in the workspaces it is on for', async t => {
   const {rig, add, manager} = await open(t, SUPPORT);
   const reader = await add('reader', ['flows.read']);
@@ -480,6 +516,7 @@ test('a mod sees what its permissions say, in the workspaces it is on for', asyn
   assert.deepEqual(await titles(reader), ['Mine', 'Theirs']);
   assert.deepEqual(await titles(sender), ['Theirs']);
   assert.deepEqual(await titles(sender, {key: 'A'}), ['Theirs']);
+  assert.deepEqual(await titles(sender, {key: ' A '}), ['Theirs']);
   // Another mod's keys are its own.
   assert.deepEqual(await titles(reader, {key: 'A'}), []);
   assert.deepEqual(await titles(reader, {workspaceId: 'p2'}), []);
@@ -538,6 +575,37 @@ test('a mod hears where a task is, once each time that changes', async t => {
   await rig.finish(threadId);
   assert.deepEqual(await mod.told(), [['New', 'send', 'done']]);
   assert.deepEqual(await only.told(), []);
+});
+
+test('a listener that stops at the first news takes nobody else down with it', async t => {
+  const {add} = await open(t, SUPPORT);
+  const once = await add('once');
+  const other = await add('other');
+  await once.rpc('watch-once');
+  await other.rpc('watch');
+  await Promise.all(
+    ['A', 'B'].map(title => once.call('send', {workspaceId: 'p1', title})),
+  );
+
+  assert.equal((await once.told()).length, 1);
+  assert.equal((await other.told()).length, 2);
+});
+
+test('what happened while a mod was off for a workspace is no news once it is on again', async t => {
+  const {rig, add, manager} = await open(t, SUPPORT);
+  const mod = await add('intake');
+  await mod.rpc('watch');
+  const old = await rig.card('Old');
+  assert.equal((await mod.told()).length, 1);
+
+  manager.setWorkspaces('intake', ['p2']);
+  await rig.tool(old, {action: 'move'});
+  await rig.finish(old);
+  assert.deepEqual(await mod.told(), []);
+
+  manager.setWorkspaces('intake', null);
+  await rig.card('New');
+  assert.deepEqual(await mod.told(), [['New', 'draft', 'working']]);
 });
 
 test('a mod has nothing to approve, move or skip with, and none of it once it is off', async t => {

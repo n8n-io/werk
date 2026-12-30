@@ -148,12 +148,14 @@ export function createModFlowsApi(opts: CreateModFlowsApiOptions): {
     if (!hasPerm('flows.send')) requirePerm('flows.read');
   };
 
-  const visible = (): ModFlowTask[] =>
+  /** What its permissions let it see, also where the user turned it off for now. */
+  const permitted = (): ModFlowTask[] =>
     (opts.bridge?.tasks(modId) ?? []).filter(
-      t => (t.mine || hasPerm('flows.read')) && isEnabled(t.workspaceId),
+      t => t.mine || hasPerm('flows.read'),
     );
 
-  const snapshot = () => new Map(visible().map(t => [t.id, news(t)]));
+  const snapshot = (tasks: ModFlowTask[]) =>
+    new Map(tasks.map(t => [t.id, news(t)]));
 
   return {
     api: {
@@ -198,12 +200,14 @@ export function createModFlowsApi(opts: CreateModFlowsApiOptions): {
       },
       tasks: (filter: ModFlowTaskFilter = {}) => {
         mayRead();
+        const key = filter.key?.trim();
 
-        return visible().filter(
+        return permitted().filter(
           t =>
+            isEnabled(t.workspaceId) &&
             (filter.workspaceId === undefined ||
               t.workspaceId === filter.workspaceId) &&
-            (filter.key === undefined || t.key === filter.key) &&
+            (key === undefined || t.key === key) &&
             (!filter.open || (t.state !== 'done' && t.state !== 'removed')),
         );
       },
@@ -211,7 +215,7 @@ export function createModFlowsApi(opts: CreateModFlowsApiOptions): {
         mayRead();
         if (typeof fn !== 'function')
           throw new Error('flows.onChange: callback must be a function.');
-        told ??= snapshot();
+        told ??= snapshot(permitted());
         handlers.add(fn);
 
         return () => {
@@ -222,11 +226,16 @@ export function createModFlowsApi(opts: CreateModFlowsApiOptions): {
     },
     changed: () => {
       if (handlers.size === 0) return;
+      // A handler may unsubscribe while it's told, which clears `told`, so this goes by what it was at the start.
       const before = told;
-      told = snapshot();
+      const tasks = permitted();
+      const now = snapshot(tasks);
+      told = now;
 
-      for (const task of visible()) {
-        if (before?.get(task.id) === told.get(task.id)) continue;
+      for (const task of tasks) {
+        if (before?.get(task.id) === now.get(task.id)) continue;
+        // Kept track of all the same, so turning the mod on again there doesn't make old changes news.
+        if (!isEnabled(task.workspaceId)) continue;
         for (const fn of handlers) opts.run(fn, () => fn({...task}));
       }
     },

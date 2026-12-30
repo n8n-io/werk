@@ -65,7 +65,9 @@ export function ModFlowDialog({
               </h3>
               <ul className="mt-1 list-disc pl-4 type-small text-ink">
                 {changes.map(change => (
-                  <li key={change}>{change}</li>
+                  <li key={change} className="break-words whitespace-pre-wrap">
+                    {change}
+                  </li>
                 ))}
               </ul>
             </section>
@@ -97,15 +99,18 @@ export function ModFlowDialog({
                     : 'May use every app and tool.'}
                 </p>
                 {stage.checks?.length ? (
-                  <p className="mt-1 type-caption break-words text-muted-ink">
-                    Runs on this computer:{' '}
+                  <div className="mt-1.5 type-caption text-muted-ink">
+                    Runs on this computer:
+                    {/* As they are, line breaks included: two commands mustn't pass for one. */}
                     {stage.checks.map((check, n) => (
-                      <span key={check}>
-                        {n > 0 && ', '}
-                        <code className="font-mono text-ink">{check}</code>
-                      </span>
+                      <pre
+                        key={n}
+                        className="mt-1 rounded-md border border-hairline-soft bg-canvas px-2 py-1 font-mono break-words whitespace-pre-wrap text-ink"
+                      >
+                        {check}
+                      </pre>
                     ))}
-                  </p>
+                  </div>
                 ) : null}
                 {stage.prompt.trim() && (
                   <details className="group mt-1.5">

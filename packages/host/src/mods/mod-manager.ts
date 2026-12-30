@@ -3386,7 +3386,6 @@ export class ModManager {
 
     this.flowsTimer = setTimeout(() => {
       this.flowsTimer = null;
-      if (this.store.paused) return;
       for (const active of this.active.values()) active.flowsChanged?.();
     }, UI_PUSH_MS);
 

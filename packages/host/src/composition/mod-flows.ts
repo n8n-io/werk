@@ -80,8 +80,8 @@ function changesOf(
 export function modFlowsBridge(ctx: AppContext): ModFlowsBridge {
   /** Tasks being put on the board, by mod, workspace and key: one that's asked for twice at once is one task. */
   const sending = new Map<string, Promise<ModFlowTask>>();
-  /** How many each mod has on the way that aren't saved yet. */
-  const underWay = new Map<string, number>();
+  /** The sends that haven't come back yet. */
+  const underWay = new Set<FlowOrigin>();
 
   function workspaceFor(workspaceId: string): StoredWorkspace {
     if (!ctx.settings.featureFlag('board'))
@@ -133,24 +133,28 @@ export function modFlowsBridge(ctx: AppContext): ModFlowsBridge {
     const {origin, ...task} = input;
     const {modId} = origin;
     const since = Date.now() - HOUR_MS;
-    const waiting = underWay.get(modId) ?? 0;
     const recent = ctx.flows
       .items()
-      .filter(i => i.origin?.modId === modId && i.createdAt > since).length;
+      .filter(i => i.origin?.modId === modId && i.createdAt > since);
 
-    if (recent + waiting >= MAX_MOD_TASKS_PER_HOUR)
+    // One that's saved is still on its way until its agent has been told, and has the same origin: it counts once.
+    const waiting = [...underWay].filter(
+      o => o.modId === modId && !recent.some(i => i.origin === o),
+    );
+
+    if (recent.length + waiting.length >= MAX_MOD_TASKS_PER_HOUR)
       throw new Error(
         `A mod can start ${MAX_MOD_TASKS_PER_HOUR} tasks an hour, and this one has. Try again later.`,
       );
 
-    underWay.set(modId, waiting + 1);
+    underWay.add(origin);
 
     try {
       const {threadId} = await boardService(ctx).sendToBoard(task, {origin});
 
       return taskOf(ctx.flows.itemOf(threadId)!, modId);
     } finally {
-      underWay.set(modId, underWay.get(modId)! - 1);
+      underWay.delete(origin);
     }
   }
 
