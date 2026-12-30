@@ -90,6 +90,21 @@ export function fileHandlers(
   const isCloud = (threadId: string | null) =>
     Boolean(ctx.env.cloudOnly) || store.placement(threadId) === 'cloud';
 
+  /** Identifies the active checkout `activeWorkspaceFS()` resolves against, matching the renderer's `fileScope`. */
+  function activeFileScope(): string | null {
+    const workspaceId = store.activeWorkspaceId;
+    if (!workspaceId || !store.workspace(workspaceId)) return null;
+    const threadId = store.activeThreadId;
+
+    if (!ctx.bots?.ofWorkspace(workspaceId) && isCloud(threadId)) {
+      return `cloud:${workspaceId}:${threadId ?? 'main'}`;
+    }
+
+    const worktreeId = store.worktreeOf(workspaceId, threadId)?.id ?? null;
+
+    return `local:${workspaceId}:${worktreeId ?? 'main'}`;
+  }
+
   /** Resolves the active placement's WorkspaceFS, or null when no project is open. */
   function activeWorkspaceFS(): WorkspaceFS | null {
     const workspaceId = store.activeWorkspaceId;
@@ -227,8 +242,15 @@ export function fileHandlers(
       return fs ? fs.findFile(path) : null;
     },
 
-    async findFiles(paths) {
+    async findFiles(paths, scope) {
       if (paths.length === 0) return [];
+
+      if (scope !== undefined && scope !== activeFileScope()) {
+        throw new Error(
+          'File lookup scope no longer matches the active checkout.',
+        );
+      }
+
       const fs = activeWorkspaceFS();
       if (!fs) return paths.map(() => null);
 

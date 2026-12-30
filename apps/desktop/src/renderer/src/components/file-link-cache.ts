@@ -11,7 +11,10 @@ export interface FoundFile {
 }
 
 export type FindFileHit = Omit<FoundFile, 'target'> | null;
-export type FindFilesBatchFn = (paths: string[]) => Promise<FindFileHit[]>;
+export type FindFilesBatchFn = (
+  paths: string[],
+  scope: string,
+) => Promise<FindFileHit[]>;
 
 interface CacheEntry {
   found: FoundFile | null;
@@ -25,9 +28,19 @@ export interface PeekFileResult {
   fresh: boolean;
 }
 
+export interface ResolveFileOptions {
+  signal?: AbortSignal;
+  now?: () => number;
+}
+
+interface PendingResolver {
+  resolve: (hit: FindFileHit) => void;
+  reject: (err: unknown) => void;
+}
+
 interface PendingBatch {
   paths: string[];
-  resolvers: Map<string, Array<(hit: FindFileHit) => void>>;
+  resolvers: Map<string, PendingResolver[]>;
   findFiles: FindFilesBatchFn;
 }
 
@@ -105,18 +118,18 @@ function flushBatch(scope: string): void {
     const chunk = paths.slice(i, i + MAX_FIND_FILES_BATCH);
 
     void Promise.resolve()
-      .then(() => findFiles(chunk))
+      .then(() => findFiles(chunk, scope))
       .then(
         results => {
           for (const [j, path] of chunk.entries()) {
             const hit = results[j] ?? null;
 
-            for (const resolve of resolvers.get(path) ?? []) resolve(hit);
+            for (const {resolve} of resolvers.get(path) ?? []) resolve(hit);
           }
         },
-        () => {
+        err => {
           for (const path of chunk) {
-            for (const resolve of resolvers.get(path) ?? []) resolve(null);
+            for (const {reject} of resolvers.get(path) ?? []) reject(err);
           }
         },
       );
@@ -128,7 +141,7 @@ function enqueueLookup(
   candidate: string,
   findFiles: FindFilesBatchFn,
 ): Promise<FindFileHit> {
-  return new Promise<FindFileHit>(resolve => {
+  return new Promise<FindFileHit>((resolve, reject) => {
     let batch = pendingBatches.get(scope);
 
     if (!batch) {
@@ -150,22 +163,29 @@ function enqueueLookup(
       batch.paths.push(candidate);
     }
 
-    list.push(resolve);
+    list.push({resolve, reject});
   });
 }
 
 /**
  * Resolves `candidates` in order against the host, reusing fresh cache entries, deduplicating
  * concurrent in-flight requests, and coalescing uncached lookups from the same microtask into
- * a single batched `findFiles` call.
+ * a single batched `findFiles` call bound to `scope`.
+ *
+ * Aborted lookups stop before issuing subsequent fallback candidates, and rejected batches
+ * (e.g. when the host switched checkouts) are never cached.
  */
 export async function resolveFileCandidates(
   scope: string,
   candidates: readonly string[],
   findFiles: FindFilesBatchFn,
-  now: () => number = Date.now,
+  options: ResolveFileOptions = {},
 ): Promise<FoundFile | null> {
+  const {signal, now = Date.now} = options;
+
   for (const candidate of candidates) {
+    if (signal?.aborted) return null;
+
     const key = keyOf(scope, candidate);
     const cached = cache.get(key);
 
@@ -191,7 +211,15 @@ export async function resolveFileCandidates(
       inflight.set(key, pending);
     }
 
-    const found = await pending;
+    let found: FoundFile | null;
+
+    try {
+      found = await pending;
+    } catch {
+      // Stale checkout or host error: do not cache or advance to fallback candidates.
+      return null;
+    }
+
     if (found !== null) return found;
   }
 

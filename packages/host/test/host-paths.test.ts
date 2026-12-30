@@ -134,6 +134,12 @@ test('portable calls send and return no host paths beyond the declared project b
   assert.equal(batch[0]?.relative, 'notes.md');
   assert.equal(batch[1], null);
   assert.deepEqual(batch[2], batch[0]);
+
+  await assert.rejects(
+    () => call('findFiles', ['notes.md'], 'local:wrong-workspace:main'),
+    /active checkout/,
+  );
+
   await call('readFile', 'notes.md');
   await call('getThreadContext', session.threadId);
   await call('getGitState', session.threadId, []);

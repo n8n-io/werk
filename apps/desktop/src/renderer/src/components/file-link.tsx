@@ -54,13 +54,22 @@ const CHIP_TRIGGER =
 const INLINE_TRIGGER =
   'cursor-pointer wrap-anywhere underline decoration-link-underline/40 decoration-dotted underline-offset-3 hover:decoration-current hover:decoration-solid focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent data-popup-open:decoration-current';
 
-/** Batches lookups over `host.findFiles`, falling back to per-path `host.findFile` on older remote hosts. */
-const findFilesBatch: FindFilesBatchFn = paths =>
-  host
-    .findFiles(paths)
-    .catch(() =>
-      Promise.all(paths.map(path => host.findFile(path).catch(() => null))),
+const SCOPE_MISMATCH_RE = /active checkout/i;
+
+/**
+ * Batches lookups over `host.findFiles` bound to `scope`. Scope-mismatch errors propagate so stale responses are
+ * dropped rather than cached; other errors fall back to per-path `host.findFile` for older remote hosts.
+ */
+const findFilesBatch: FindFilesBatchFn = (paths, scope) =>
+  host.findFiles(paths, scope).catch(err => {
+    if (err instanceof Error && SCOPE_MISMATCH_RE.test(err.message)) {
+      throw err;
+    }
+
+    return Promise.all(
+      paths.map(path => host.findFile(path).catch(() => null)),
     );
+  });
 
 function FileLinkChip({
   rawPath,
@@ -249,10 +258,12 @@ export function FileLink({
 
   useEffect(() => {
     if (scope === null || lookupKey === null || peek.fresh) return;
-    let live = true;
+    const controller = new AbortController();
 
-    void resolveFileCandidates(scope, candidates, findFilesBatch).then(hit => {
-      if (!live) return;
+    void resolveFileCandidates(scope, candidates, findFilesBatch, {
+      signal: controller.signal,
+    }).then(hit => {
+      if (controller.signal.aborted) return;
       setResolved(prev => {
         const current = prev?.key === lookupKey ? prev.found : peek.found;
         if (prev?.key === lookupKey && sameFoundFile(current, hit)) return prev;
@@ -263,7 +274,7 @@ export function FileLink({
     });
 
     return () => {
-      live = false;
+      controller.abort();
     };
   }, [scope, lookupKey, candidates, peek.fresh, peek.found]);
 

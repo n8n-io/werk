@@ -1320,11 +1320,17 @@ export const invokes = {
   ),
   /**
    * Batched version of `findFile`: resolves up to 256 paths in the open project in one call, returning results in the
-   * same order as `paths`.
+   * same order as `paths`. When `scope` is provided, the host rejects if the active checkout has changed so stale
+   * lookups are never cached under the wrong checkout.
    */
   findFiles: returns<
     Array<{folder: string; relative: string; dir?: boolean} | null>
-  >()(z.tuple([z.array(z.string().min(1).max(4096)).max(256)])),
+  >()(
+    z.tuple([
+      z.array(z.string().min(1).max(4096)).max(256),
+      z.string().min(1).max(256).optional(),
+    ]),
+  ),
   /**
    * The full path on this computer of a file in the open local project (even before a new file is first saved), or
    * null when it isn't in the project.

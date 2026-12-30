@@ -17,10 +17,10 @@ describe('file-link-cache', () => {
   });
 
   it('serves cached hits synchronously on subsequent peeks without re-fetching', async () => {
-    const batches: string[][] = [];
+    const batches: Array<{paths: string[]; scope: string}> = [];
 
-    const findFiles = async (paths: string[]) => {
-      batches.push(paths);
+    const findFiles = async (paths: string[], scope: string) => {
+      batches.push({paths, scope});
 
       return paths.map(p =>
         p === 'src/a.ts' ? {folder: 'repo', relative: 'src/a.ts'} : null,
@@ -36,7 +36,7 @@ describe('file-link-cache', () => {
       'local:w1:main',
       ['src/a.ts'],
       findFiles,
-      () => 1000,
+      {now: () => 1000},
     );
 
     assert.deepEqual(first, {
@@ -45,7 +45,7 @@ describe('file-link-cache', () => {
       relative: 'src/a.ts',
     });
 
-    assert.deepEqual(batches, [['src/a.ts']]);
+    assert.deepEqual(batches, [{paths: ['src/a.ts'], scope: 'local:w1:main'}]);
 
     // Switching threads in the same checkout gets an immediate fresh hit.
     assert.deepEqual(peekFileCandidates('local:w1:main', ['src/a.ts'], 2000), {
@@ -57,7 +57,7 @@ describe('file-link-cache', () => {
       'local:w1:main',
       ['src/a.ts'],
       findFiles,
-      () => 2000,
+      {now: () => 2000},
     );
 
     assert.deepEqual(second, first);
@@ -133,7 +133,7 @@ describe('file-link-cache', () => {
       'local:w1:wt-a',
       ['src/only-here.ts'],
       findFiles,
-      () => 1000,
+      {now: () => 1000},
     );
 
     assert.equal(
@@ -147,6 +147,53 @@ describe('file-link-cache', () => {
     );
 
     assert.equal(batches.length, 1);
+  });
+
+  it('stops fallback lookups when aborted on unmount and never caches rejected scope-mismatch batches', async () => {
+    let activeScope = 'local:w1:wt-a';
+    const seen: Array<{paths: string[]; scope: string}> = [];
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>(resolve => {
+      releaseFirst = resolve;
+    });
+
+    const findFiles = async (paths: string[], scope: string) => {
+      seen.push({paths, scope});
+      if (paths.includes('docs/foo.md')) await firstGate;
+
+      if (scope !== activeScope) {
+        throw new Error(
+          'File lookup scope no longer matches the active checkout.',
+        );
+      }
+
+      return paths.map(p =>
+        p === 'foo.md' ? {folder: 'repo', relative: 'foo.md'} : null,
+      );
+    };
+
+    const controller = new AbortController();
+    const pending = resolveFileCandidates(
+      'local:w1:wt-a',
+      ['docs/foo.md', 'foo.md'],
+      findFiles,
+      {signal: controller.signal, now: () => 1000},
+    );
+
+    // Switch checkouts and unmount before the first lookup finishes.
+    await Promise.resolve();
+    activeScope = 'local:w2:main';
+    controller.abort();
+    releaseFirst();
+
+    assert.equal(await pending, null);
+    // Fallback candidate `foo.md` was never requested after abort.
+    assert.deepEqual(seen, [{paths: ['docs/foo.md'], scope: 'local:w1:wt-a'}]);
+    // Rejected scope-mismatch result was not cached under checkout A.
+    assert.deepEqual(
+      peekFileCandidates('local:w1:wt-a', ['docs/foo.md'], 1000),
+      {found: null, fresh: false},
+    );
   });
 
   it('keeps showing stale positive hits while marking them for background revalidation', async () => {
@@ -164,7 +211,7 @@ describe('file-link-cache', () => {
       'local:w1:main',
       ['src/app.ts'],
       findFiles,
-      () => now,
+      {now: () => now},
     );
 
     assert.equal(calls, 1);
@@ -182,7 +229,7 @@ describe('file-link-cache', () => {
       'local:w1:main',
       ['src/app.ts'],
       findFiles,
-      () => now,
+      {now: () => now},
     );
 
     assert.equal(refreshed, null);
@@ -201,12 +248,9 @@ describe('file-link-cache', () => {
     };
 
     assert.equal(
-      await resolveFileCandidates(
-        'local:w1:main',
-        ['src/new.ts'],
-        findFiles,
-        () => now,
-      ),
+      await resolveFileCandidates('local:w1:main', ['src/new.ts'], findFiles, {
+        now: () => now,
+      }),
       null,
     );
 
@@ -230,7 +274,7 @@ describe('file-link-cache', () => {
       'local:w1:main',
       ['src/new.ts'],
       findFiles,
-      () => now,
+      {now: () => now},
     );
 
     assert.deepEqual(found, {
@@ -259,7 +303,7 @@ describe('file-link-cache', () => {
       'local:w1:main',
       ['nested/guide.md', 'docs/guide.md'],
       findFiles,
-      () => 1000,
+      {now: () => 1000},
     );
 
     assert.deepEqual(hit, {
@@ -280,7 +324,7 @@ describe('file-link-cache', () => {
     );
   });
 
-  it('resolves to null without throwing when the batch lookup fails', async () => {
+  it('returns null without caching when the batch lookup fails', async () => {
     const findFiles = async () => {
       throw new Error('host unavailable');
     };
@@ -289,9 +333,14 @@ describe('file-link-cache', () => {
       'local:w1:main',
       ['src/a.ts'],
       findFiles,
+      {now: () => 1000},
     );
 
     assert.equal(result, null);
+    assert.deepEqual(peekFileCandidates('local:w1:main', ['src/a.ts'], 1000), {
+      found: null,
+      fresh: false,
+    });
   });
 
   it('compares FoundFile values accurately', () => {
