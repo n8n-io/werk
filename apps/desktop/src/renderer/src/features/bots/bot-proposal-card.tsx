@@ -4,6 +4,8 @@ import {useState} from 'react';
 import {CheckIcon, SpinnerIcon, XIcon} from '@/components/icons';
 import type {ProposalCardProps} from '@/components/proposal-card';
 import {Button} from '@/components/ui/button';
+import {CARD_TARGET, cardAnswerTarget} from '@/features/vim/nav-targets';
+import {VimKeyHint} from '@/features/vim/vim-key-hint';
 import {focusArrived} from '@/lib/focus';
 import {cn} from '@/lib/utils';
 
@@ -21,6 +23,7 @@ export function BotProposalCard({
   proposal,
   status,
   result,
+  attempts,
   onAnswer,
 }: ProposalCardProps<BotProposal>) {
   const [busy, setBusy] = useState(false);
@@ -51,7 +54,7 @@ export function BotProposalCard({
 
   const failed = status === 'approved' && result?.status === 'error';
   const why = failed
-    ? `Didn't apply${result?.summary ? `: ${result.summary}` : '.'}`
+    ? `Didn't apply${result?.summary ? `: ${result.summary}` : '.'}${attempts && attempts > 1 ? ` (${attempts} attempts)` : ''}`
     : [
         proposal.reason,
         proposal.sensitive &&
@@ -62,6 +65,7 @@ export function BotProposalCard({
 
   return (
     <div
+      {...(pending && CARD_TARGET)}
       className={cn(
         'overflow-hidden rounded-[16px] border border-hairline bg-surface-card',
         status === 'rejected' && 'opacity-65',
@@ -120,6 +124,7 @@ export function BotProposalCard({
         <div className="flex items-center gap-1.5 py-2 pr-2.5 pl-4">
           {/* A quiet line rather than a field, as on the approval card: most answers are a click. */}
           <input
+            dir="auto"
             className="h-7 min-w-0 flex-1 bg-transparent type-small text-ink outline-none placeholder:text-muted-soft"
             placeholder="Or tell the bot what to do instead…"
             aria-label="Note for the bot"
@@ -131,19 +136,23 @@ export function BotProposalCard({
           <Button
             variant="ghost"
             size="sm"
+            {...cardAnswerTarget('reject')}
             onClick={() => void answer(false)}
             disabled={busy}
           >
             Reject
+            <VimKeyHint command="card.reject" />
           </Button>
           <Button
             size="sm"
+            {...cardAnswerTarget('allow')}
             onClick={() => void answer(true)}
             disabled={busy}
             ref={focusArrived}
           >
             {busy && <SpinnerIcon size={13} />}
             {creating ? 'Make bot' : 'Save'}
+            <VimKeyHint command="card.allow" />
           </Button>
         </div>
       )}

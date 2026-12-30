@@ -44,6 +44,12 @@ export type Grouped =
       id: string;
       items: {approval: ApprovalItem; call?: ToolItem}[];
     }
+  /** Several pending approvals waiting at the same time, shown in one compact card instead of stacked cards. */
+  | {
+      kind: 'approvals';
+      id: string;
+      items: ApprovalItem[];
+    }
   /** In a bot's conversation: another bot it handed work to, shown as who it asked (see `bot-turns.ts`). */
   | {
       kind: 'asked-bot';
@@ -53,7 +59,14 @@ export type Grouped =
       reply?: true;
     }
   /** A change to n8n Werk the agent proposed, with the tool call applying it. */
-  | {kind: 'proposal'; id: string; approval: ApprovalItem; call?: ToolItem}
+  | {
+      kind: 'proposal';
+      id: string;
+      approval: ApprovalItem;
+      call?: ToolItem;
+      /** How many consecutive failed attempts for the same proposal were folded into this row. */
+      attempts?: number;
+    }
   /** Questions the agent asked, standing in for the `ask_user` call; they stay in place once answered. */
   | {kind: 'question'; id: string; approval: ApprovalItem}
   /** A component the agent rendered, live; it stays out of the folded work so the user can keep trying it. */
@@ -262,9 +275,10 @@ export function keptInView(items: Item[]): Set<Item> {
     )
       continue;
     const call = i.callId ? calls.get(i.callId) : undefined;
-    if (call?.status === 'error') continue;
+    const outcome = proposalOutcome(i, calls);
+    if (outcome?.status === 'error') continue;
     kept.add(i);
-    if (call) kept.add(call);
+    if (!i.nested && call) kept.add(call);
   }
 
   return kept;
@@ -294,11 +308,62 @@ export function formatDuration(ms: number): string {
  * Folds runs of tool calls (and already-answered approvals) into one collapsible line; pending approvals stay
  * prominent, and proposals stay as cards that stand in for their tool call.
  */
+/** The execution outcome for an approval item: its own nested outcome when present, else its direct tool call's. */
+export function proposalOutcome(
+  item: ApprovalItem,
+  calls: Map<string, ToolItem>,
+): {status: 'running' | 'ok' | 'error'; summary?: string} | undefined {
+  if (item.outcome) return item.outcome;
+  if (item.nested) return undefined;
+  const call = item.callId ? calls.get(item.callId) : undefined;
+
+  return call ? {status: call.status, summary: call.summary} : undefined;
+}
+
+/** Stable key for folding consecutive failed retries of the same app proposal into one row. */
+function failedProposalKey(
+  item: ApprovalItem,
+  outcome: {status: 'running' | 'ok' | 'error'; summary?: string} | undefined,
+): string | null {
+  if (
+    item.status !== 'approved' ||
+    item.action.kind !== 'app' ||
+    outcome?.status !== 'error'
+  )
+    return null;
+
+  const p = item.action.proposal;
+
+  switch (p.domain) {
+    case 'worktree':
+      return p.action === 'move_to_project'
+        ? `worktree:move_to_project:${p.workspaceId}:${p.worktreeId}:${p.groupId}`
+        : `worktree:${p.action}:${p.branch}:${p.to}:${p.base ?? ''}:${p.carry ? 'carry' : ''}`;
+    case 'thread':
+      return `thread:${p.action ?? 'create'}:${p.threadId}:${p.title}:${p.prompt}`;
+    case 'bot':
+      return `bot:${p.action}:${p.action === 'update' ? p.botId : p.name}:${JSON.stringify(p.changes)}`;
+    case 'board':
+      return `board:${p.action}:${p.title}:${p.stage ?? ''}`;
+    case 'workspace':
+      return `workspace:${p.action}:${p.workspaceId ?? p.to}:${p.from}:${JSON.stringify(p.changes ?? [])}`;
+    case 'mcp':
+      return `mcp:${JSON.stringify(p.request)}`;
+    case 'settings':
+      return `settings:${JSON.stringify(p.request)}`;
+    case 'memory':
+      return `memory:${JSON.stringify(p.scope)}:${JSON.stringify(p.change)}`;
+    default:
+      return null;
+  }
+}
+
 export function groupActivity(items: Item[]): Grouped[] {
-  // Calls drawn by their approval's card instead of a tool row.
+  // Calls drawn by their approval's card instead of a tool row; nested approvals inside run_script don't hide the script.
   const proposalCalls = new Set(
     items.flatMap(i =>
       i.kind === 'approval' &&
+      !i.nested &&
       (i.action.kind === 'app' || i.action.kind === 'question') &&
       i.callId
         ? [i.callId]
@@ -314,7 +379,8 @@ export function groupActivity(items: Item[]): Grouped[] {
 
   const out: Grouped[] = [];
 
-  for (const item of items) {
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
     if (
       item.kind === 'turn-end' ||
       (item.kind === 'assistant' && !item.text.trim()) ||
@@ -335,14 +401,17 @@ export function groupActivity(items: Item[]): Grouped[] {
     }
 
     if (item.kind === 'approval' && item.action.kind === 'app') {
-      const call = item.callId ? calls.get(item.callId) : undefined;
+      const call =
+        !item.nested && item.callId ? calls.get(item.callId) : undefined;
+
+      const outcome = proposalOutcome(item, calls);
 
       if (
         item.action.proposal.domain === 'thread' &&
         item.action.proposal.action !== 'update' &&
         item.action.proposal.action !== 'schedule' &&
         item.status === 'approved' &&
-        call?.status !== 'error'
+        outcome?.status !== 'error'
       ) {
         const last = out.at(-1);
         if (last?.kind === 'threads') last.items.push({approval: item, call});
@@ -355,6 +424,23 @@ export function groupActivity(items: Item[]): Grouped[] {
         continue;
       }
 
+      const failKey = failedProposalKey(item, outcome);
+      const last = out.at(-1);
+
+      if (
+        failKey &&
+        last?.kind === 'proposal' &&
+        failedProposalKey(
+          last.approval,
+          proposalOutcome(last.approval, calls),
+        ) === failKey
+      ) {
+        last.approval = item;
+        last.call = call;
+        last.attempts = (last.attempts ?? 1) + 1;
+        continue;
+      }
+
       out.push({kind: 'proposal', id: item.id, approval: item, call});
 
       continue;
@@ -363,6 +449,29 @@ export function groupActivity(items: Item[]): Grouped[] {
     if (item.kind === 'approval' && item.action.kind === 'question') {
       out.push({kind: 'question', id: item.id, approval: item});
       continue;
+    }
+
+    // Keep a contiguous run of 2+ batchable approvals together in one stable card as long as
+    // at least one item in the run is still pending, so answering a single row doesn't make it
+    // vanish, shift the remaining rows, or morph the card mid-triage.
+    if (isBatchableApproval(item)) {
+      let end = i + 1;
+      while (end < items.length && isBatchableApproval(items[end]!)) end++;
+
+      if (end - i >= 2) {
+        const run = items.slice(i, end) as ApprovalItem[];
+
+        if (run.some(a => a.status === 'pending')) {
+          out.push({
+            kind: 'approvals',
+            id: `approvals-${run[0]!.id}`,
+            items: run,
+          });
+
+          i = end - 1;
+          continue;
+        }
+      }
     }
 
     const quiet =
@@ -395,6 +504,17 @@ export function groupActivity(items: Item[]): Grouped[] {
   }
 
   return out;
+}
+
+/** Standard approvals (excluding follow-up reply cards and expired ones) that can sit together in a batch card. */
+function isBatchableApproval(item: Item | Grouped): item is ApprovalItem {
+  return (
+    item.kind === 'approval' &&
+    !item.expired &&
+    item.action.kind !== 'app' &&
+    item.action.kind !== 'question' &&
+    !(item.action.kind === 'mcp' && item.action.followReply)
+  );
 }
 
 /** Whether the background command a wait or stop acted on was started by one of these calls. */
@@ -510,7 +630,7 @@ export const APP_TOOL_LABELS: Record<string, string> = {
   [APP_TOOLS.mcp]: 'checked MCP servers',
   [APP_TOOLS.settings]: 'checked settings',
   [APP_TOOLS.worktree]: 'checked worktrees',
-  [APP_TOOLS.project]: 'checked workspaces',
+  [APP_TOOLS.workspace]: 'checked workspaces',
   [APP_TOOLS.thread]: 'checked threads',
   // Their names before the renames, so older threads still read the same.
   loop_mcp: 'checked MCP servers',

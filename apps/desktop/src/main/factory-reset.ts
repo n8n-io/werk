@@ -26,11 +26,13 @@ const MARKER = 'factory-reset-pending';
 /** What a reset removed, moved out of the way at once and deleted in the background: worktrees can be gigabytes. */
 const TRASH = 'factory-reset-trash';
 
-/** Stay where they are: this launch's own lock and Chromium's, and the reset's bookkeeping. */
+/** Stay where they are: this launch's own lock and Chromium's, reset bookkeeping, and user workspace/repo folders. */
 const isKept = (name: string): boolean =>
   name === 'host.lock' ||
   name === MARKER ||
   name === TRASH ||
+  name === 'repos' ||
+  name === 'workspaces' ||
   name.startsWith('Singleton');
 
 export function requestReset(dataDir: string): void {
@@ -49,7 +51,7 @@ function ls(dir: string): string[] {
   }
 }
 
-/** The checkouts in the data folder: `worktrees/<projectId>/<worktreeId>/<repo>`. */
+/** The checkouts in the data folder: `worktrees/<workspaceId>/<worktreeId>/<repo>`. */
 function worktreePaths(dataDir: string): string[] {
   const root = join(dataDir, 'worktrees');
 
@@ -72,7 +74,7 @@ export async function worktreesAtRisk(
         const {stdout} = await run(
           'git',
           ['-C', path, 'status', '--porcelain', '--branch'],
-          {timeout: 15_000, maxBuffer: 64 * 1024 * 1024},
+          {timeout: 15_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true},
         );
 
         const [head = '', ...files] = stdout.trimEnd().split('\n');
@@ -112,7 +114,13 @@ function unregisterWorktree(path: string): void {
     );
 
     // Only the entry that points back here; anything else belongs to another worktree.
-    if (realpathSync(back) !== realpathSync(dotGit)) return;
+    const norm = (p: string) => {
+      const r = realpathSync.native(p);
+
+      return process.platform === 'win32' ? r.toLowerCase() : r;
+    };
+
+    if (norm(back) !== norm(dotGit)) return;
     rmSync(admin, {recursive: true, force: true});
   } catch {
     // Its repository is gone or unreadable; `git worktree prune` there clears it later.

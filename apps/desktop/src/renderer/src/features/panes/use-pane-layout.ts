@@ -16,6 +16,7 @@ import {
   openInSplit as openInSplitLayout,
   type PaneLayout,
   paneOf,
+  placeTab as placeTabLayout,
   type PaneResize,
   resizeSplit,
   resolve,
@@ -125,6 +126,15 @@ export function usePaneLayout({
     key: string;
     tab: string;
     pane: string;
+  } | null>(null);
+
+  // A tab opened asynchronously (terminal/browser) whose default placement is a split on a specific thread's layout.
+  // If the user switched threads before it arrived, hold the split until that thread is active again.
+  const [pendingSplit, setPendingSplit] = useState<{
+    key: string;
+    tab: string;
+    beside: string;
+    edge: Edge;
   } | null>(null);
 
   // A divider being dragged, with the thread it's in.
@@ -311,6 +321,47 @@ export function usePaneLayout({
     [now, key, enabled, commit, isBrowser],
   );
 
+  const placeTab = useCallback(
+    (
+      tab: string,
+      opts: {
+        pane?: string;
+        split?: Edge;
+        focus?: boolean;
+        prefer?: (id: string) => boolean;
+      } = {},
+    ) => {
+      if (now.current.key !== key) return;
+
+      if (!enabled) {
+        if (opts.focus) focusOn(tab);
+
+        return;
+      }
+
+      const share = Number(localStorage.getItem(CHAT_SHARE));
+      const next = placeTabLayout(
+        now.current.resolved,
+        tab,
+        {
+          ...(opts.pane ? {pane: opts.pane} : {}),
+          ...(opts.split ? {split: opts.split} : {}),
+          prefer: opts.prefer ?? isBrowser,
+        },
+        share,
+        now.current.listed,
+      );
+
+      commit(next);
+
+      if (opts.focus) {
+        focusOn(tab);
+        setRefocusing(tab);
+      }
+    },
+    [now, key, enabled, commit, isBrowser, focusOn],
+  );
+
   /** Moves a tab to another pane. */
   const moveTo = useCallback(
     (tab: string, pane: string) =>
@@ -491,12 +542,64 @@ export function usePaneLayout({
   );
 
   /**
+   * Opens `tab` in a split on `at.edge` of `at.beside` in the layout identified by `at.key`.
+   * If that layout is active now, splits immediately; otherwise queues the split until that layout is active again
+   * so a delayed terminal or browser launch never splits a different thread.
+   */
+  const splitIn = useCallback(
+    (
+      tab: string,
+      at: {key: string; beside: string; edge: Edge},
+    ): 'split' | 'queued' | 'skipped' => {
+      if (now.current.key === at.key) {
+        return openInSplit(tab, at.edge, at.beside) !== null
+          ? 'split'
+          : 'skipped';
+      }
+
+      setPendingSplit({
+        key: at.key,
+        tab,
+        beside: at.beside,
+        edge: at.edge,
+      });
+
+      return 'queued';
+    },
+    [now, openInSplit],
+  );
+
+  useEffect(() => {
+    if (
+      !pendingSplit ||
+      !enabled ||
+      pendingSplit.key !== key ||
+      !open.includes(pendingSplit.tab)
+    ) {
+      return undefined;
+    }
+
+    const {tab, edge, beside} = pendingSplit;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setPendingSplit(null);
+      openInSplit(tab, edge, beside);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingSplit, enabled, key, open, openInSplit]);
+
+  /**
    * Hands the layout kept under one key (a new thread's page) to another (the thread it started), with the pane
    * asked for there and the tab on its way to one.
    */
   const adopt = useCallback((from: string, to: string) => {
     setAsked(prev => (prev?.key === from ? {...prev, key: to} : prev));
     setBound(prev => (prev?.key === from ? {...prev, key: to} : prev));
+    setPendingSplit(prev => (prev?.key === from ? {...prev, key: to} : prev));
 
     setByKey(prev => {
       const moving = prev.get(from);
@@ -533,9 +636,11 @@ export function usePaneLayout({
       canSplit(resolved.layout, tab, beside, isOpen),
     focusOn,
     openBesideChat,
+    placeTab,
     moveTo,
     splitOff,
     openInSplit,
+    splitIn,
     close,
     resizeTo,
     endResize,

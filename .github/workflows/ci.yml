@@ -62,17 +62,36 @@ jobs:
         run: node -p "require('node:path').dirname(require('@vscode/ripgrep').rgPath)" >> "$GITHUB_PATH"
       - name: Run host tests (shard ${{ matrix.shard }}/3)
         working-directory: packages/host
-        run: node --import tsx --import ./raw-loader.mjs --test --test-shard=${{ matrix.shard }}/3 'test/**/*.test.ts'
+        run: |
+          shopt -s globstar
+          files=()
+          for f in test/**/*.test.ts; do
+            [[ "$f" == "test/crash.test.ts" ]] && continue
+            files+=("$f")
+          done
+          node --import tsx --import ./raw-loader.mjs --test --test-shard=${{ matrix.shard }}/3 "${files[@]}"
+
+  test-host-crash:
+    runs-on: blacksmith-2vcpu-bmi-node
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+        with:
+          workspace: '@n8n-werk/host'
+      - name: Run host file-backend crash tests
+        working-directory: packages/host
+        run: node --import tsx --import ./raw-loader.mjs --test test/crash.test.ts
 
   test-host:
-    needs: test-host-shard
+    needs: [test-host-shard, test-host-crash]
     if: always() && !cancelled()
     runs-on: blacksmith-2vcpu-bmi-node
     steps:
       - name: Require all host test shards to pass
         env:
           SHARDS_RESULT: ${{ needs.test-host-shard.result }}
-        run: test "$SHARDS_RESULT" = "success"
+          CRASH_RESULT: ${{ needs.test-host-crash.result }}
+        run: test "$SHARDS_RESULT" = "success" && test "$CRASH_RESULT" = "success"
 
   test-core-shard:
     runs-on: ubuntu-24.04
@@ -135,6 +154,17 @@ jobs:
         with:
           upload: 'false'
 
+  windows-installer:
+    runs-on: windows-2025
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+        with:
+          workspace: '@n8n-werk/desktop'
+      - uses: ./.github/actions/windows
+        with:
+          upload: 'false'
+
   linux-sandbox:
     runs-on: ubuntu-24.04
     steps:
@@ -172,7 +202,103 @@ jobs:
       - name: Benchmark installed headless CLI (offline)
         run: WERK_BENCH_BIN="$RUNNER_TEMP/werk/bin/werk" node --import tsx scripts/bench-one-shot.mjs
 
+  postgres-durable:
+    runs-on: blacksmith-2vcpu-bmi-node
+    services:
+      postgres: &postgres-service
+        image: postgres:17-alpine@sha256:af0fdbc877fc571fd90e131fc083cd84b6ab35e2123a34192592c016cffb8428
+        env:
+          POSTGRES_USER: loop
+          POSTGRES_PASSWORD: loop
+          POSTGRES_DB: loop
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U loop -d loop"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+        with:
+          workspace: '@n8n-werk/server'
+      # Kills the app at every save of a turn; the storage rules in every order; devices that take over from each other.
+      # As a user that isn't a superuser: a superuser would see every account, whatever the policies say.
+      # First, because the role migration 9 creates belongs to whoever ran it, and only a superuser can take it over.
+      - name: Durable threads against Postgres
+        env:
+          LOOP_TEST_PG_URL: postgres://werk_app:werk_app@127.0.0.1:5432/werk_app
+          CRASH_TEST_BACKEND: postgres
+        run: |
+          pnpm --filter @n8n-werk/host exec node test/create-app-user.mjs postgres://loop:loop@127.0.0.1:5432/loop
+          pnpm --filter @n8n-werk/host exec node --import tsx --import ./raw-loader.mjs --test --test-concurrency=1 test/thread-runs.test.ts test/run-rules-exhaustive.test.ts test/older-app.test.ts test/crash.test.ts
+          pnpm --filter @n8n-werk/server exec node --import tsx --import @n8n-werk/host/raw-loader --test --test-concurrency=1 test/wake.test.ts test/devices.test.ts
+
+  postgres-server:
+    runs-on: blacksmith-2vcpu-bmi-node
+    services:
+      postgres: *postgres-service
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+        with:
+          workspace: '@n8n-werk/server'
+      # Migration 9 replaces shared memory_api views even when the test schemas differ.
+      - name: Storage contract and multi-host tests against Postgres
+        env: &postgres-env
+          LOOP_TEST_PG_URL: postgres://loop:loop@127.0.0.1:5432/loop
+        run: pnpm --filter @n8n-werk/host exec node --import tsx --import ./raw-loader.mjs --test --test-concurrency=1 test/storage-contract.test.ts test/pg-multi-host.test.ts
+      - name: Server tests against Postgres
+        env: *postgres-env
+        run: pnpm --filter @n8n-werk/server test
+
   postgres:
+    needs: [postgres-durable, postgres-server]
+    if: always() && !cancelled()
+    runs-on: blacksmith-2vcpu-bmi-node
+    steps:
+      - name: Require all Postgres test jobs to pass
+        env:
+          DURABLE_RESULT: ${{ needs.postgres-durable.result }}
+          SERVER_RESULT: ${{ needs.postgres-server.result }}
+        run: test "$DURABLE_RESULT" = "success" && test "$SERVER_RESULT" = "success"
+
+  # The design itself: every order of crashes, sleeps and repeated requests, and that each of its rules is needed.
+  durable-threads-model:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check whether the TLA+ model or checker changed
+        id: spec
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ "$EVENT_NAME" != "pull_request" ]] || ! git diff --quiet "$BASE_SHA...HEAD" -- docs/design/durable-threads scripts/check-durable-threads.mjs; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.spec.outputs.run == 'true'
+        with:
+          node-version: 24.23.0
+      - name: Cache TLC checker
+        if: steps.spec.outputs.run == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.cache/tla
+          key: tla-v1.7.4
+      - name: Check durable threads TLA+ model
+        if: steps.spec.outputs.run == 'true'
+        run: node scripts/check-durable-threads.mjs
+
+  # Existing installs: apps from before threads had a log, and this one, taking turns on the same data.
+  older-app:
     runs-on: blacksmith-2vcpu-bmi-node
     services:
       postgres:
@@ -193,11 +319,43 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           workspace: '@n8n-werk/server'
-      # Migration 9 replaces shared memory_api views even when the test schemas differ.
-      - name: Storage contract and multi-host tests against Postgres
-        env: &postgres-env
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: v0.1.104
+          path: older-app
+          persist-credentials: false
+      # The last commit without logs. Unlike the release, it speaks the host API this app does.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 79e6f0893d265c35c4b078e6447a39aaff107b4e
+          path: app-before-logs
+          persist-credentials: false
+      - name: Install the older app
+        working-directory: older-app
+        run: pnpm install --frozen-lockfile --filter '@n8n-werk/server...'
+      - name: Install the app from before logs
+        working-directory: app-before-logs
+        run: pnpm install --frozen-lockfile --filter '@n8n-werk/server...'
+      - name: Take turns on the same data
+        env:
           LOOP_TEST_PG_URL: postgres://loop:loop@127.0.0.1:5432/loop
-        run: pnpm --filter @n8n-werk/host exec node --import tsx --import ./raw-loader.mjs --test --test-concurrency=1 test/storage-contract.test.ts test/pg-multi-host.test.ts
-      - name: Server tests against Postgres
-        env: *postgres-env
-        run: pnpm --filter @n8n-werk/server test
+          WERK_OLDER_APP: ${{ github.workspace }}/older-app
+          WERK_APP_BEFORE_LOGS: ${{ github.workspace }}/app-before-logs
+        run: pnpm --filter @n8n-werk/server test:older-app
+
+  # The real app, killed in the middle of its work and started again.
+  desktop-force-quit:
+    runs-on: blacksmith-6vcpu-macos-26
+    steps:
+      - *checkout
+      - uses: ./.github/actions/setup
+        with:
+          workspace: '@n8n-werk/desktop'
+      - run: pnpm --filter @n8n-werk/desktop test:e2e
+      - name: Keep what the app showed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: force-quit-e2e
+          path: .n8n-loop/evidence/
+          include-hidden-files: true

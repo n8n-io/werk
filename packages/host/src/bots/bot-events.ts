@@ -3,7 +3,7 @@ import {isDeepStrictEqual} from 'node:util';
 
 import {checkRules, decideMcp, fail, type Middleware} from '@n8n-werk/core';
 import type {BeforeCall, McpService} from '@n8n-werk/mcp';
-import {rulesForProject, type CoreEvent} from '@n8n-werk/protocol';
+import {rulesForWorkspace, type CoreEvent} from '@n8n-werk/protocol';
 import {accessIn, type Bot} from '@n8n-werk/protocol/host-api/bots';
 import {
   MAX_GATHERED,
@@ -194,7 +194,7 @@ export class BotEvents {
 
     return (
       thread &&
-      thread.projectId === b.projectId &&
+      thread.workspaceId === b.workspaceId &&
       !thread.archivedAt &&
       (!thread.owner || thread.owner.hostId === this.ctx.store.hostId) &&
       b.mcpServers.includes(when.name) &&
@@ -439,7 +439,7 @@ export class BotEvents {
         throw new Error('Read not available.');
       const rules = [
         ...(b.rules ?? []),
-        ...rulesForProject(this.ctx.settings.rules, b.projectId),
+        ...rulesForWorkspace(this.ctx.settings.rules, b.workspaceId),
       ];
 
       const decision =
@@ -617,18 +617,20 @@ export class BotEvents {
     ].join('\n');
 
     try {
+      const intent = {
+        kind: 'trigger' as const,
+        triggerId: t.id,
+        event: l.when.event,
+        summary: summary.slice(0, 500),
+        deliveryId: first.id,
+      };
+
       await this.ctx.startTurn(
         l.threadId,
         {
           text,
           attachments: [],
-          intent: {
-            kind: 'trigger',
-            triggerId: t.id,
-            event: l.when.event,
-            summary: summary.slice(0, 500),
-            deliveryId: first.id,
-          },
+          intent,
         },
         () =>
           this.ready(l) &&
@@ -636,6 +638,11 @@ export class BotEvents {
           this.current(l)?.gather === t.gather &&
           !threads.cachedEvents(l.threadId).some(e => receipt(e) === first.id),
       );
+
+      this.ctx.trackMessageSent?.(l.threadId, {
+        delivery: 'send',
+        intent,
+      });
     } catch {
       l.delivery = undefined;
       /* A competing turn or unavailable model leaves the durable batch intact. */

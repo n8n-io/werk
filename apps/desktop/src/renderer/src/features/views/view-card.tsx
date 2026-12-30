@@ -1,15 +1,19 @@
 import {JSONUIProvider, Renderer} from '@json-render/react';
+import {parseScratchpadDeepLink} from '@n8n-werk/protocol';
 import {
   type ShowViewInput,
   type ViewElement,
   type ViewSpec,
   checkView,
 } from '@n8n-werk/protocol/host-api/views';
+import type {LucideIcon} from 'lucide-react';
 import {Fragment, useMemo, useRef, useState} from 'react';
 
 import {useArtifacts} from '@/features/artifacts/context';
 import {kindOf, targetId} from '@/features/mentions/mention';
 import {host} from '@/lib/host';
+import {useOpenWebLink} from '@/lib/web-link-context';
+import {modifiedClick, webUrl} from '@/lib/web-links';
 
 import {Band, Card, Chip, Footer, Inline, Panel, TabChips} from './view-kit';
 import {viewRegistry} from './view-registry';
@@ -101,23 +105,29 @@ function fill(text: string, values: Map<string, string | string[]>): string {
  * A view the agent showed with show_view, drawn in place from the call's own input: no frame, no file, no check out of
  * sight, so it is there the moment the call ends. It is built like the subagent card: a header with an icon, title,
  * "· meta" and a quiet right side; an inset panel of bands; and a footer with the source and the card's buttons.
- * Buttons send their reply as the user's next message (queued behind a running turn), or open a link: a web page, or a
- * thread by its `loop://thread/<id>`, even one hidden from the sidebar.
+ * Buttons send their reply as the user's next message (queued behind a running turn), or open a link: a web page,
+ * where "Open web links in" says, or a thread by its `loop://thread/<id>`, even one hidden from the sidebar.
  */
 export function ViewCard({
   callId,
   input,
+  icon,
   onRpc,
 }: {
   callId: string;
   input: unknown;
+  /** Draws this in the header instead of the view's own icon (a user's pick, which needs no short-name lookup). */
+  icon?: LucideIcon;
   onRpc?: (
     method: string,
     payload: unknown,
     values: Record<string, string | string[]>,
   ) => void | Promise<void>;
 }) {
-  const {fix, onDraft} = useArtifacts();
+  const {fix, onDraft, openScratchpad} = useArtifacts();
+  const openWebLink = useOpenWebLink();
+  // An action doesn't say how its button was pressed.
+  const modified = useRef(false);
   const given = input as Partial<ShowViewInput> | undefined;
   const checked = useMemo(() => checkView(given?.spec), [given?.spec]);
   const store = useRef(new Map<string, string | string[]>());
@@ -143,9 +153,11 @@ export function ViewCard({
       open: (params: Record<string, unknown>) => {
         const url = String(params.url ?? '');
         const thread = kindOf(url) === 'thread' ? targetId(url) : undefined;
-        if (thread) void host.openThread(thread);
-        else if (/^https?:\/\//.test(url))
-          window.open(url, '_blank', 'noreferrer');
+        if (thread) return void host.openThread(thread);
+        const scratchpad = parseScratchpadDeepLink(url);
+        if (scratchpad) return void openScratchpad?.(scratchpad);
+        const page = webUrl(url);
+        if (page) openWebLink(page, {modified: modified.current});
       },
       rpc: (params: Record<string, unknown>) => {
         const method = String(params.method ?? '').trim();
@@ -155,7 +167,7 @@ export function ViewCard({
         void onRpc(method, params.payload, formValues);
       },
     }),
-    [fix, onDraft, callId, onRpc],
+    [fix, onDraft, openScratchpad, callId, onRpc, openWebLink],
   );
 
   const rootTabs =
@@ -178,7 +190,7 @@ export function ViewCard({
     : spec.root;
 
   const {bands, actions} = layout(spec, body);
-  const Icon = iconOf(given?.icon) ?? iconOf('grid')!;
+  const Icon = icon ?? iconOf(given?.icon) ?? iconOf('grid')!;
   const tabsInHeader = Boolean(
     tabsProps && tabsProps.tabs.length <= 3 && !given?.status && !given?.right,
   );
@@ -191,6 +203,9 @@ export function ViewCard({
     <div
       className="w-full py-0.5"
       data-view={callId}
+      onClickCapture={e => {
+        modified.current = modifiedClick(e);
+      }}
       // What a quote of it says it's of, and where to find it again (features/comments).
       data-quote-title={given?.title ?? 'View'}
       data-quote-item={callId}

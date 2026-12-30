@@ -466,19 +466,19 @@ function buildLoopThreadData(
 }
 
 /**
- * Imports a past external coding agent session into `projectId`'s Local checkout as a new Loop thread.
+ * Imports a past external coding agent session into `workspaceId`'s Local checkout as a new Loop thread.
  */
 export async function importAgentSession(
   deps: AgentSessionImportDeps,
   filePath: string,
   agent: AgentSessionAgent,
-  projectId: string,
+  workspaceId: string,
 ): Promise<ThreadMeta> {
   if (agent !== 'claude')
     throw new Error(`Importing ${agent} sessions is not supported yet.`);
 
   const {store, settings} = deps;
-  if (!store.project(projectId)) throw new Error('Project not found.');
+  if (!store.workspace(workspaceId)) throw new Error('Project not found.');
 
   const model = settings.modelFor(null);
   if (!model) throw new Error('No models are enabled. Add one in Settings.');
@@ -490,7 +490,7 @@ export async function importAgentSession(
   if (parsed.turns.length === 0)
     throw new Error('This session has no conversation turns to import.');
 
-  return store.importThread(projectId, dirs => {
+  return store.importThread(workspaceId, dirs => {
     const data = buildLoopThreadData(parsed, dirs.id);
     const imported: ImportedFrom = {
       threadId: parsed.sessionId,

@@ -9,6 +9,7 @@ import type {
   ThreadSummary,
 } from '@n8n-werk/protocol/host-api/types';
 import {
+  ArchiveIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
   BotIcon,
@@ -20,6 +21,8 @@ import {
   FolderGit2Icon,
   FolderIcon,
   GitBranchPlusIcon,
+  GlobeIcon,
+  LayersIcon,
   LifeBuoyIcon,
   LightbulbIcon,
   MessageSquareIcon,
@@ -32,9 +35,13 @@ import {
   PlugIcon,
   PlusIcon,
   SettingsIcon,
+  SquareSplitHorizontalIcon,
+  SquareSplitVerticalIcon,
   TerminalIcon,
+  XIcon,
 } from 'lucide-react';
 
+import type {AppActionId, AppActions} from '@/app/app-actions';
 import {modIcon, runModAction} from '@/features/mods';
 import {
   SETTINGS_TABS,
@@ -42,6 +49,7 @@ import {
 } from '@/features/settings/settings-tabs';
 import {shownTabs} from '@/features/settings/shown-tabs';
 import {ThreadStatusMark} from '@/features/sidebar/thread-row';
+import {NEW_ARTIFACT_SEARCH} from '@/lib/focus';
 import {local} from '@/lib/host';
 import {capitalize} from '@/lib/model-format';
 import {shortcutHint} from '@/lib/shortcuts';
@@ -87,9 +95,6 @@ const ago = (t: number) => {
 export const THREADS_PAGE = 'threads';
 
 const THREADS_KEY = shortcutHint('switch-thread');
-const NEW_THREAD_KEY = shortcutHint('new-thread');
-const PREV_TAB_KEY = shortcutHint('prev-tab');
-const NEXT_TAB_KEY = shortcutHint('next-tab');
 
 export const SETTINGS_KEY = shortcutHint('settings');
 
@@ -99,6 +104,8 @@ const THREADS_PER_PROJECT = 4;
 type ModelInfo = AppSettings['models'][number];
 
 export interface AppCommandsInput {
+  /** The app's shared actions: each says itself whether it can run now. */
+  actions: AppActions;
   settings: AppSettings | null | undefined;
   modelId: string | null | undefined;
   /** The effort the open thread runs at when it has its own, in place of its model's. */
@@ -109,20 +116,18 @@ export interface AppCommandsInput {
   threadSubagentEffort?: string | null;
   threads: ThreadSummary[];
   currentThreadId: string | null;
-  projectName: (projectId: string) => string | undefined;
+  projectName: (workspaceId: string) => string | undefined;
   /** Which checkout a thread works in, e.g. a worktree's name; undefined when there's only one to tell apart. */
   placeName?: (thread: ThreadSummary) => string | undefined;
   /** Every project, for the switcher. */
   projects?: {id: string; name: string}[];
   currentProjectId?: string | null;
   /** Opens a new thread in another project. */
-  switchProject?: (projectId: string) => void;
+  switchProject?: (workspaceId: string) => void;
   /** Set when a local thread is open: the file rows show then. */
   files?: ProjectFiles;
   /** Set when the open thread has changes to show. */
   openChanges?: () => void;
-  /** Set when a terminal can open here. */
-  toggleTerminal?: () => void;
   /** Mod-contributed Command Palette commands, panels, and rail pages. */
   modCommands?: readonly ModCommandContribution[];
   modPanels?: readonly ModPanelContribution[];
@@ -130,19 +135,12 @@ export interface AppCommandsInput {
   modContext?: ModRenderContext;
   openModPanel?: (modId: string, panelId: string) => void;
   openModRail?: (modId: string, pageId: string) => void;
-  /** Set when the open thread has more than one tab to step between. */
-  cycleTab?: (step: 1 | -1) => void;
-  newThread?: () => void;
-  /** Set when the open project is a git repository: picks or names a branch for a new worktree. */
-  newWorktree?: () => void;
-  /** Set when the open project has git or worktrees: opens the worktree manager. */
-  manageWorktrees?: () => void;
   openThread: (id: string) => void;
   toggleSidebar: () => void;
-  /** Where the right-hand panel sits; absent when the page has no panel to move. */
-  panelDock?: 'right' | 'bottom';
-  /** Moves the panel to the page's right or bottom. */
-  setPanelDock?: (dock: 'right' | 'bottom') => void;
+  /** Where the side panel sits; absent when the page has no panel to move. */
+  panelDock?: 'right' | 'left' | 'bottom';
+  /** Moves the panel to the page's right, left or bottom. */
+  setPanelDock?: (dock: 'right' | 'left' | 'bottom') => void;
   /** Absent while the Tasks feature flag is off. */
   openTodos?: () => void;
   openMemory: () => void;
@@ -214,7 +212,7 @@ export function threadSearchCommand(
     openThread(id: string): void;
   },
 ): PaletteCommand {
-  const project = opts.projectName(t.projectId) ?? 'Threads';
+  const project = opts.projectName(t.workspaceId) ?? 'Threads';
   const place = opts.placeName?.(t);
   const age = ago(t.updatedAt);
   const where = [project, place].filter(Boolean).join(' / ');
@@ -250,35 +248,55 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       run: a.toggleVoice,
     });
 
-  if (a.newThread)
-    actions.push({
-      id: 'new',
-      group: 'Actions',
-      label: 'New thread',
-      icon: <PlusIcon />,
-      meta: NEW_THREAD_KEY,
-      run: a.newThread,
-    });
+  const focusNewArtifactSearch = () =>
+    document.querySelector<HTMLElement>(NEW_ARTIFACT_SEARCH) ?? false;
 
-  if (a.newWorktree)
-    actions.push({
-      id: 'worktree',
-      group: 'Actions',
+  /** A row for one of the app's shared actions, which says itself whether it can run now and, if not, why. */
+  const action = (
+    id: AppActionId,
+    row: Pick<PaletteCommand, 'label' | 'icon' | 'keywords' | 'finalFocus'>,
+  ): PaletteCommand => ({
+    ...row,
+    id,
+    group: 'Actions',
+    meta: shortcutHint(id),
+    unavailable: a.actions[id].unavailable() ?? undefined,
+    run: a.actions[id].run,
+  });
+
+  actions.push(
+    action('new-thread', {label: 'New thread', icon: <PlusIcon />}),
+    action('new-sub-thread', {
+      label: 'New sub-thread',
+      icon: <PlusIcon />,
+      keywords: 'subthread child branch',
+    }),
+    action('archive-thread', {
+      label: 'Archive thread',
+      icon: <ArchiveIcon />,
+      keywords: 'close hide done',
+    }),
+    action('next-needy', {
+      label: 'Next unread thread',
+      icon: <ArrowRightIcon />,
+      keywords: 'jump waiting failed attention chime sound',
+    }),
+    action('new-worktree', {
       label: 'New worktree…',
       icon: <GitBranchPlusIcon />,
       keywords: 'git branch checkout',
-      run: a.newWorktree,
-    });
-
-  if (a.manageWorktrees)
-    actions.push({
-      id: 'manage-worktrees',
-      group: 'Actions',
+    }),
+    action('manage-worktrees', {
       label: 'Manage worktrees…',
       icon: <FolderGit2Icon />,
       keywords: 'git branch checkout outside import delete clean',
-      run: a.manageWorktrees,
-    });
+    }),
+    action('workspace-settings', {
+      label: 'Workspace settings',
+      icon: <SettingsIcon />,
+      keywords: 'project folders sources configure',
+    }),
+  );
 
   if (a.switchProject && (a.projects?.length ?? 0) > 1) {
     const current = a.projects!.find(p => p.id === a.currentProjectId);
@@ -443,39 +461,50 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       });
   }
 
-  if (a.cycleTab) {
-    const cycle = a.cycleTab;
-    actions.push(
-      {
-        id: 'next-tab',
-        group: 'Actions',
-        label: 'Next tab',
-        icon: <ArrowRightIcon />,
-        keywords: 'switch tab strip page chat cycle',
-        meta: NEXT_TAB_KEY,
-        run: () => cycle(1),
-      },
-      {
-        id: 'prev-tab',
-        group: 'Actions',
-        label: 'Previous tab',
-        icon: <ArrowLeftIcon />,
-        keywords: 'switch tab strip page chat cycle',
-        meta: PREV_TAB_KEY,
-        run: () => cycle(-1),
-      },
-    );
-  }
-
-  if (a.toggleTerminal)
-    actions.push({
-      id: 'terminal',
-      group: 'Actions',
+  actions.push(
+    action('new-tab', {
+      label: 'New artefact tab',
+      icon: <LayersIcon />,
+      keywords: 'artifact open file terminal page',
+      finalFocus: focusNewArtifactSearch,
+    }),
+    action('new-browser', {
+      label: 'New browser tab',
+      icon: <GlobeIcon />,
+      keywords: 'web page url site',
+    }),
+    action('close-tab', {
+      label: 'Close tab',
+      icon: <XIcon />,
+      keywords: 'file page browser terminal',
+    }),
+    action('split-right', {
+      label: 'Split right',
+      icon: <SquareSplitHorizontalIcon />,
+      keywords: 'pane side by side columns vertical',
+      finalFocus: focusNewArtifactSearch,
+    }),
+    action('split-down', {
+      label: 'Split down',
+      icon: <SquareSplitVerticalIcon />,
+      keywords: 'pane below rows horizontal',
+      finalFocus: focusNewArtifactSearch,
+    }),
+    action('next-tab', {
+      label: 'Next tab',
+      icon: <ArrowRightIcon />,
+      keywords: 'switch tab strip page chat cycle',
+    }),
+    action('prev-tab', {
+      label: 'Previous tab',
+      icon: <ArrowLeftIcon />,
+      keywords: 'switch tab strip page chat cycle',
+    }),
+    action('toggle-terminal', {
       label: 'Toggle terminal',
       icon: <TerminalIcon />,
-      meta: shortcutHint('toggle-terminal'),
-      run: a.toggleTerminal,
-    });
+    }),
+  );
 
   if (a.reportBug)
     actions.push({
@@ -536,7 +565,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
 
   for (const panel of a.modPanels ?? []) {
     if (!a.openModPanel) continue;
-    const Icon = modIcon(panel.icon);
+    const Icon = modIcon(panel);
     const open = a.openModPanel;
     actions.push({
       id: `mod-panel:${panel.modId}:${panel.id}`,
@@ -551,7 +580,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
 
   for (const page of a.modRailPages ?? []) {
     if (!a.openModRail) continue;
-    const Icon = modIcon(page.icon);
+    const Icon = modIcon(page);
     const open = a.openModRail;
     actions.push({
       id: `mod-rail:${page.modId}:${page.id}`,
@@ -569,21 +598,38 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     group: 'Actions',
     label: 'Toggle sidebar',
     icon: <PanelLeftIcon />,
+    meta: shortcutHint('toggle-sidebar'),
     run: a.toggleSidebar,
   });
+
+  actions.push(
+    action('toggle-panel', {
+      label: 'Toggle side panel',
+      icon: <PanelRightIcon />,
+      keywords: 'show hide right files changes requests',
+    }),
+  );
 
   const {panelDock, setPanelDock} = a;
 
   if (panelDock && setPanelDock) {
-    const to = panelDock === 'bottom' ? 'right' : 'bottom';
-    actions.push({
-      id: 'panel-dock',
-      group: 'Actions',
-      label: to === 'bottom' ? 'Move panel to bottom' : 'Move panel to right',
-      icon: to === 'bottom' ? <PanelBottomIcon /> : <PanelRightIcon />,
-      keywords: 'dock layout vertical monitor side panel files changes',
-      run: () => setPanelDock(to),
-    });
+    const docks = [
+      {to: 'right', label: 'Move panel to right', icon: <PanelRightIcon />},
+      {to: 'left', label: 'Move panel to left', icon: <PanelLeftIcon />},
+      {to: 'bottom', label: 'Move panel to bottom', icon: <PanelBottomIcon />},
+    ] as const;
+
+    for (const {to, label, icon} of docks) {
+      if (to === panelDock) continue;
+      actions.push({
+        id: `panel-dock-${to}`,
+        group: 'Actions',
+        label,
+        icon,
+        keywords: 'dock layout vertical monitor side panel files changes',
+        run: () => setPanelDock(to),
+      });
+    }
   }
 
   // Threads under their project: the open project first, then the others by their newest thread. A bot's own threads
@@ -596,8 +642,8 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
 
   for (const t of open)
     newest.set(
-      t.projectId,
-      Math.max(newest.get(t.projectId) ?? 0, t.updatedAt),
+      t.workspaceId,
+      Math.max(newest.get(t.workspaceId) ?? 0, t.updatedAt),
     );
 
   const rank = (id: string) =>
@@ -605,22 +651,26 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
 
   const sorted = open.sort(
     (x, y) =>
-      rank(y.projectId) - rank(x.projectId) ||
-      (x.projectId < y.projectId ? -1 : x.projectId > y.projectId ? 1 : 0) ||
+      rank(y.workspaceId) - rank(x.workspaceId) ||
+      (x.workspaceId < y.workspaceId
+        ? -1
+        : x.workspaceId > y.workspaceId
+          ? 1
+          : 0) ||
       y.updatedAt - x.updatedAt,
   );
 
   const byProject = new Map<string, PaletteCommand[]>();
 
   for (const t of sorted) {
-    const project = a.projectName(t.projectId) ?? 'Threads';
+    const project = a.projectName(t.workspaceId) ?? 'Threads';
     // Where it works, so two threads with the same title in different worktrees can be told apart. The project is
     // the group's heading, so only a search, which drops the headings, needs it on the row.
     const place = a.placeName?.(t);
     const age = ago(t.updatedAt);
     const where = [project, place].filter(Boolean).join(' / ');
-    const rows = byProject.get(t.projectId) ?? [];
-    byProject.set(t.projectId, rows);
+    const rows = byProject.get(t.workspaceId) ?? [];
+    byProject.set(t.workspaceId, rows);
     rows.push({
       id: `thread:${t.id}`,
       group: project,
@@ -637,7 +687,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
   // or in the project's own list from its last row.
   const threads: PaletteCommand[] = [];
 
-  for (const [projectId, rows] of byProject) {
+  for (const [workspaceId, rows] of byProject) {
     threads.push(
       ...rows.map((r, i) =>
         i < THREADS_PER_PROJECT ? r : {...r, searchOnly: true},
@@ -648,7 +698,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
 
     if (project && rows.length > THREADS_PER_PROJECT)
       threads.push({
-        id: `threads:${projectId}`,
+        id: `threads:${workspaceId}`,
         group: project,
         label: `${rows.length - THREADS_PER_PROJECT} more in ${project}…`,
         icon: <MessagesSquareIcon />,
@@ -705,7 +755,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
             id: 'todos',
             group: 'Go to',
             label: 'Tasks',
-            keywords: 'todos checklist linear todoist reminders',
+            keywords: 'todos checklist linear plain todoist reminders',
             icon: (
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
                 <circle

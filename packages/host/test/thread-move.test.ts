@@ -21,17 +21,19 @@ function fixture(projects = true) {
   };
 
   const thread = {
-    projectId: 'ws',
+    workspaceId: 'ws',
     worktreeId: 'one' as string | null,
-    orchestratorGroupId: undefined as string | undefined,
   };
 
   const writes: unknown[] = [];
+  const retargets: string[] = [];
   const host = threadWorktreeHost(
     {
+      // A move between projects changes membership only: no thread's sandbox follows it.
+      threads: {retarget: (id: string) => retargets.push(id)},
       store: {
         thread: () => thread,
-        project: () => project,
+        workspace: () => project,
         refresh: async () => {},
         moveWorktreesToGroup: (...args: unknown[]) => writes.push(args),
       },
@@ -49,7 +51,7 @@ function fixture(projects = true) {
     appTools({worktree: host, projects, autoApprove: {worktree: () => auto}})
       .deferred![0]!.tools.werk_worktree!;
 
-  return {project, thread, writes, host, tool};
+  return {project, thread, writes, retargets, host, tool};
 }
 
 const move = {
@@ -147,48 +149,105 @@ test('approval cannot follow a thread to another workspace or overwrite a newer 
   assert.deepEqual(writes, []);
 });
 
-test('a project orchestrator moves worktrees only into or out of its own project, and has no checkout to move to', async () => {
-  const {host, thread, project, writes} = fixture();
-  thread.worktreeId = null;
-  thread.orchestratorGroupId = 'g';
-  project.groups.push({id: 'g2', name: 'Other', worktreeIds: []});
+test('worktree switch waits for an in-flight project git lock instead of failing immediately', async () => {
+  const {GitLocks} = await import('../src/git/git-locks');
+  const gitLocks = new GitLocks();
+  const retargets: string[] = [];
+  let movedTo: string | null = null;
+  const project = {
+    id: 'ws',
+    name: 'Product',
+    sources: [],
+    worktrees: [
+      {id: 'one', name: 'Search', repos: []},
+      {
+        id: 'two',
+        name: 'API',
+        repos: [{repoRoot: '/r', path: '/wt-two', branch: 'feat/api'}],
+      },
+    ],
+  };
 
-  // In: from No project to its own. Out: from its own to another.
-  const into = await host.plan(move);
-  assert.ok(into.action === 'move_to_project');
-  await host.apply({...into, domain: 'worktree'});
-  assert.deepEqual(writes, [['ws', 'g', ['two']], 'broadcast']);
-  assert.ok(await host.plan({...move, worktree: 'Search', to: 'Other'}));
+  const thread = {
+    id: 'th-1',
+    workspaceId: 'ws',
+    worktreeId: 'one' as string | null,
+    placement: 'local' as const,
+  };
 
-  // Between two projects that are not its own.
-  await assert.rejects(
-    host.plan({...move, to: 'Other'}),
-    /only into or out of its own project/,
+  const host = threadWorktreeHost(
+    {
+      gitLocks,
+      threads: {
+        retarget: (id: string) => retargets.push(id),
+        invalidate: () => {},
+      },
+      store: {
+        thread: () => thread,
+        workspace: () => project,
+        setThreadsWorktree: (_ids: string[], wtId: string | null) => {
+          movedTo = wtId;
+          thread.worktreeId = wtId;
+        },
+        toPublicWorkspace: () => ({
+          id: 'ws',
+          name: 'Product',
+          sources: [],
+          worktrees: [],
+        }),
+      },
+      settings: {
+        featureFlag: () => false,
+        worktreeCopy: [],
+      },
+      effectivePlacement: () => 'local',
+      broadcastWorkspace: () => {},
+      broadcastSession: () => {},
+      broadcastThreads: () => {},
+      activeRun: () => undefined,
+      env: {cloudOnly: false, worktreesDir: '/tmp'},
+    } as unknown as AppContext,
+    'th-1',
   );
 
-  // An approval from before the worktree left its project no longer applies.
-  project.groups[1]!.worktreeIds.push('two');
-  await assert.rejects(
-    host.apply({
-      ...into,
+  let releaseFirst!: () => void;
+  const firstDone = new Promise<void>(r => (releaseFirst = r));
+  const first = gitLocks.acquire([GitLocks.repo('/wt-two')], () => firstDone, {
+    wait: true,
+    label: 'Updating API',
+  });
+
+  let settled = false;
+  const applying = host
+    .apply({
       domain: 'worktree',
-      fromGroupId: 'g2',
-      from: 'Other',
-      groupId: 'default',
-      to: 'No project',
-    }),
-    /only into or out of its own project/,
+      action: 'switch',
+      worktreeId: 'two',
+      branch: 'feat/api',
+      base: null,
+      from: 'Search',
+      to: 'API',
+      changes: [],
+      carry: false,
+    })
+    .then(res => {
+      settled = true;
+
+      return res;
+    });
+
+  await new Promise(r => setTimeout(r, 25));
+  assert.equal(
+    settled,
+    false,
+    'switch should wait for the active project lock',
   );
 
-  await assert.rejects(
-    host.plan({action: 'create'}),
-    /cannot move to a checkout/,
-  );
-
-  await assert.rejects(
-    host.plan({action: 'switch', to: 'main'}),
-    /cannot move to a checkout/,
-  );
-
-  await assert.rejects(host.show(), /cannot move to a checkout/);
+  releaseFirst();
+  await first;
+  const summary = await applying;
+  assert.equal(settled, true);
+  assert.equal(movedTo, 'two');
+  assert.deepEqual(retargets, ['th-1']);
+  assert.match(summary, /API/);
 });

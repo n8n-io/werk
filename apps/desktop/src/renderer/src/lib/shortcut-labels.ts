@@ -11,6 +11,7 @@ const KEY_NAMES: Readonly<Record<string, string>> = {
   Enter: 'Enter',
   Escape: 'Esc',
   Tab: 'Tab',
+  Backspace: 'Backspace',
   ' ': 'Space',
   Space: 'Space',
   ArrowUp: '↑',
@@ -30,21 +31,29 @@ const KEY_NAMES: Readonly<Record<string, string>> = {
   Quote: "'",
 };
 
+const MAC_KEY_NAMES: Readonly<Record<string, string>> = {
+  Backspace: '⌫',
+};
+
 /** The label of a chord's key: `'K'`, `'Enter'`, `'↑'`, or its own `label`. */
-export function chordKeyLabel(chord: KeyChord): string {
+export function chordKeyLabel(chord: KeyChord, mac = false): string {
   if (chord.label) return chord.label;
+  const macNames = mac ? MAC_KEY_NAMES : undefined;
   const char = chord.chars?.[0];
-  if (char !== undefined) return KEY_NAMES[char] ?? char.toUpperCase();
+  if (char !== undefined)
+    return macNames?.[char] ?? KEY_NAMES[char] ?? char.toUpperCase();
   const code = chord.codes?.[0] ?? '';
 
-  return KEY_NAMES[code] ?? code.replace(/^(Key|Digit)/, '');
+  return (
+    macNames?.[code] ?? KEY_NAMES[code] ?? code.replace(/^(Key|Digit)/, '')
+  );
 }
 
 /** A chord as keycap tokens: `['⇧', '⌘', 'F']` on macOS, `['Ctrl', 'Shift', 'F']` elsewhere. */
 export function chordTokens(
   chord: KeyChord,
   mac: boolean,
-  keyLabel = chordKeyLabel(chord),
+  keyLabel = chordKeyLabel(chord, mac),
 ): string[] {
   const has = (mod: ShortcutModifier) => chord.mods.includes(mod);
   const names: [ShortcutModifier, string, string][] = [
@@ -57,6 +66,7 @@ export function chordTokens(
   return [
     ...names.filter(([mod]) => has(mod)).map(([, m, w]) => (mac ? m : w)),
     keyLabel,
+    ...(chord.twice ? [keyLabel] : []),
   ];
 }
 
@@ -81,7 +91,10 @@ export function shortcutLabel(
   const chord = shortcutChords(id, env).find(c => !c.quiet);
   if (!chord) return undefined;
 
-  return joined(chordTokens(chord, env.mac, keyLabel), env.mac, options);
+  const tokens = chordTokens(chord, env.mac, keyLabel);
+
+  // One key after another, not held together.
+  return chord.twice ? tokens.join(' ') : joined(tokens, env.mac, options);
 }
 
 /**

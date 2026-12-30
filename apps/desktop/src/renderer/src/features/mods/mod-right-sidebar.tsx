@@ -1,17 +1,23 @@
 import type {
   ModGroup,
   ModPermission,
+  ModSettingValue,
+  ModSettingView,
   ModView,
+  ModWorkspaceOption,
 } from '@n8n-werk/protocol/host-api/mods';
 import {
   CheckIcon,
   ChevronRightIcon,
   FolderOpenIcon,
   MoreHorizontalIcon,
+  PencilIcon,
+  RotateCcwIcon,
   SparklesIcon,
   Trash2Icon,
+  UploadIcon,
 } from 'lucide-react';
-import {useRef, useState} from 'react';
+import {createElement, useEffect, useRef, useState} from 'react';
 
 import {SettingsSelect} from '@/components/settings-select';
 import {Button} from '@/components/ui/button';
@@ -34,45 +40,141 @@ import {Switch} from '@/components/ui/switch';
 import {cn} from '@/lib/utils';
 
 import {ModCodeViewer} from './mod-code-viewer';
+import {type ModAccessLine, ModContributions} from './mod-contributions';
+import {NameAndIconDialog} from './mod-slot-label';
+import {modIcon} from './use-mod-ui';
 
 const PERMISSION_LABELS: Record<ModPermission, string> = {
   'threads.events': 'Watch thread activity',
   'threads.deliver': 'Send messages into bot threads',
+  'threads.draft': 'Open a new thread with a prompt filled in',
+  'threads.create': 'Create and embed native Werk threads owned by this mod',
+  'threads.prompt': 'Add dynamic context to threads',
   'threads.approvals': 'Answer approval prompts',
   'threads.attachments': 'Save and read thread attachments',
+  'agent.tools': 'Register tools that agents can call in threads and bots',
   'bots.read': 'See your bots',
   'bots.events': 'React when bots change',
   'bots.prompt': 'Add instructions to bots',
+  'bots.triggers': 'Emit custom events that bots can subscribe to',
   'ui.slots': 'Add panels, pages, badges, and commands to n8n Werk',
   'browser.open':
     'Open local URLs in your signed-in Werk browser without another prompt',
   'workspace.read': 'Read workspace and thread metadata',
+  'mcp.read': 'Read data from connected MCP apps',
+  'mcp.write': 'Run write actions on connected MCP apps (with your approval)',
+  'tasks.read': 'Read your tasks across connected sources',
+  'tasks.write': 'Create, update, and link tasks to threads',
   network: 'Connect to the internet',
 };
+
+/**
+ * What a mod can do behind the scenes, each line with the tools, events or apps it covers. Adding to the app is left
+ * out: the list of what it added says that, item by item.
+ */
+function accessLines(mod: ModView): ModAccessLine[] {
+  const details = new Map<
+    ModPermission,
+    NonNullable<ModAccessLine['details']>
+  >();
+
+  if (mod.tools.length > 0) {
+    details.set('agent.tools', [
+      {
+        key: 'tools',
+        text: mod.tools.join(', '),
+        hint: `Agents call these as mod:${mod.id}`,
+      },
+    ]);
+  }
+
+  if (mod.triggerEvents.length > 0) {
+    details.set(
+      'bots.triggers',
+      mod.triggerEvents.map(ev => ({
+        key: ev.id,
+        text: ev.description ? `${ev.label}: ${ev.description}` : ev.label,
+        hint: ev.id,
+      })),
+    );
+  }
+
+  const writes = mod.permissions.includes('mcp.write');
+  const apps = Object.entries(mod.mcp ?? {}).map(([server, tools]) => ({
+    key: server,
+    text: `${server === '*' ? 'Any connected app' : server}: ${
+      tools.includes('*')
+        ? writes
+          ? 'all tools'
+          : 'all read-only tools'
+        : tools.join(', ')
+    }`,
+  }));
+
+  if (apps.length > 0) {
+    // Under the wider of the two, whose words already say that changes ask first.
+    details.set(writes ? 'mcp.write' : 'mcp.read', apps);
+  }
+
+  const lines: ModAccessLine[] = mod.permissions
+    .filter(perm => perm !== 'ui.slots')
+    .map(perm => ({
+      label: PERMISSION_LABELS[perm] ?? perm,
+      details: details.get(perm),
+    }));
+
+  // Specifics without their permission still get said, under the words for it.
+  for (const [perm, list] of details) {
+    if (!mod.permissions.includes(perm)) {
+      lines.push({label: PERMISSION_LABELS[perm], details: list});
+    }
+  }
+
+  return lines;
+}
 
 export function ModRightSidebar({
   mod,
   groups,
+  workspaces = [],
   paused,
   onToggle,
+  onChangeWorkspaces,
   onRetry,
   onApprove,
   onChangeGroup,
+  onChangeIcon,
+  onRename,
   onSaveSecrets,
+  onSaveSettings,
   onOpenFolder,
+  onExport,
   onRemove,
   onAskLoop,
 }: {
   mod: ModView;
   groups: readonly ModGroup[];
+  workspaces?: readonly ModWorkspaceOption[];
   paused: boolean;
   onToggle: (enabled: boolean) => Promise<void>;
+  onChangeWorkspaces: (workspaceIds: string[] | null) => Promise<void>;
   /** Resolves to whether the mod works now. */
   onRetry: () => Promise<boolean>;
   onApprove: () => Promise<void>;
   onChangeGroup: (groupId: string) => Promise<void>;
-  onSaveSecrets: (secrets: Record<string, string>) => Promise<void>;
+  /** Null goes back to the manifest's icon. */
+  onChangeIcon: (icon: string | null) => Promise<void>;
+  /** Null goes back to the manifest's name. */
+  onRename: (name: string | null) => Promise<void>;
+  onSaveSecrets: (
+    secrets: Record<string, string>,
+  ) => Promise<{ok: true} | {ok: false; error: string}>;
+  onSaveSettings: (
+    settings: Record<string, ModSettingValue | null>,
+    workspaceId?: string,
+  ) => Promise<{ok: true} | {ok: false; error: string}>;
   onOpenFolder: () => Promise<void>;
+  onExport?: () => Promise<{ok: true} | {ok: false; error: string}>;
   onRemove: () => Promise<void>;
   onAskLoop: (prompt: string) => void;
 }) {
@@ -91,13 +193,266 @@ export function ModRightSidebar({
   } | null>(null);
 
   const retry = retryState?.modId === mod.id ? retryState.state : null;
-  const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [confirmRemoveModId, setConfirmRemoveModId] = useState<string | null>(
+    null,
+  );
+
+  const confirmRemoveOpen = confirmRemoveModId === mod.id;
+  const [pendingWorkspaces, setPendingWorkspaces] = useState<{
+    modId: string;
+    ids: string[] | null;
+  } | null>(null);
+
+  const pendingWorkspacesRef = useRef<{
+    modId: string;
+    ids: string[] | null;
+  } | null>(null);
+
+  const workspaceMutationSeqRef = useRef(0);
+
+  const displayedEnabledWorkspaces =
+    pendingWorkspaces?.modId === mod.id
+      ? (pendingWorkspaces.ids ?? undefined)
+      : mod.enabledWorkspaces;
+
+  function commitWorkspaceChange(nextIds: string[] | null) {
+    const targetModId = mod.id;
+    const seq = ++workspaceMutationSeqRef.current;
+    const nextPending = {modId: targetModId, ids: nextIds};
+    pendingWorkspacesRef.current = nextPending;
+    setPendingWorkspaces(nextPending);
+
+    void onChangeWorkspaces(nextIds).finally(() => {
+      if (workspaceMutationSeqRef.current === seq) {
+        pendingWorkspacesRef.current = null;
+        setPendingWorkspaces(prev =>
+          prev?.modId === targetModId ? null : prev,
+        );
+      }
+    });
+  }
+
+  const [exportError, setExportError] = useState<{
+    modId: string;
+    message: string;
+  } | null>(null);
+
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [draftState, setDraftState] = useState<{
     modId: string;
     secrets: Record<string, string>;
     saved: boolean;
   }>({modId: mod.id, secrets: {}, saved: false});
+
+  const [settingsScopeState, setSettingsScopeState] = useState<{
+    modId: string;
+    workspaceId: string | null;
+  }>({modId: mod.id, workspaceId: null});
+
+  const activeSettingsWorkspaceId =
+    settingsScopeState.modId === mod.id &&
+    settingsScopeState.workspaceId &&
+    workspaces.some(w => w.id === settingsScopeState.workspaceId)
+      ? settingsScopeState.workspaceId
+      : null;
+
+  const settingsScopeKey = `${mod.id}:${activeSettingsWorkspaceId ?? '__all__'}`;
+  const activeScopeKeyRef = useRef(settingsScopeKey);
+  const activeModIdRef = useRef(mod.id);
+
+  useEffect(() => {
+    activeScopeKeyRef.current = settingsScopeKey;
+    activeModIdRef.current = mod.id;
+  }, [settingsScopeKey, mod.id]);
+
+  const [settingDraftState, setSettingDraftState] = useState<{
+    scopeKey: string;
+    values: Record<string, string>;
+    saved: boolean;
+    error: string | null;
+  }>({scopeKey: settingsScopeKey, values: {}, saved: false, error: null});
+
+  const draftSettings =
+    settingDraftState.scopeKey === settingsScopeKey
+      ? settingDraftState.values
+      : {};
+
+  const settingsSavedNotice =
+    settingDraftState.scopeKey === settingsScopeKey
+      ? settingDraftState.saved
+      : false;
+
+  const settingsError =
+    settingDraftState.scopeKey === settingsScopeKey
+      ? settingDraftState.error
+      : null;
+
+  function setDraftSetting(key: string, value: string) {
+    setSettingDraftState(prev => ({
+      scopeKey: settingsScopeKey,
+      values: {
+        ...(prev.scopeKey === settingsScopeKey ? prev.values : {}),
+        [key]: value,
+      },
+      saved: false,
+      error: null,
+    }));
+  }
+
+  const settingsSavedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+
+  const secretsSavedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+
+  useEffect(
+    () => () => {
+      if (settingsSavedTimerRef.current) {
+        clearTimeout(settingsSavedTimerRef.current);
+      }
+
+      if (secretsSavedTimerRef.current) {
+        clearTimeout(secretsSavedTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  function flashSettingsSaved(targetScopeKey: string) {
+    if (activeScopeKeyRef.current !== targetScopeKey) return;
+
+    setSettingDraftState(prev => ({
+      scopeKey: targetScopeKey,
+      values: prev.scopeKey === targetScopeKey ? prev.values : {},
+      saved: true,
+      error: null,
+    }));
+
+    if (settingsSavedTimerRef.current) {
+      clearTimeout(settingsSavedTimerRef.current);
+    }
+
+    settingsSavedTimerRef.current = setTimeout(() => {
+      setSettingDraftState(prev =>
+        prev.scopeKey === targetScopeKey ? {...prev, saved: false} : prev,
+      );
+    }, 1800);
+  }
+
+  const hasDraftSettings = Object.keys(draftSettings).length > 0;
+
+  async function saveDraftSettings() {
+    if (!hasDraftSettings) return;
+    const byKey = new Map<string, ModSettingView>(
+      mod.settings.map(s => [s.key, s]),
+    );
+
+    const patch: Record<string, ModSettingValue | null> = {};
+
+    for (const [key, raw] of Object.entries(draftSettings)) {
+      const spec = byKey.get(key);
+      if (!spec) continue;
+
+      if (spec.type === 'number') {
+        const trimmed = raw.trim();
+
+        if (trimmed === '') {
+          patch[key] = null;
+          continue;
+        }
+
+        const parsed = Number(trimmed);
+
+        if (!Number.isFinite(parsed)) {
+          setSettingDraftState(prev => ({
+            scopeKey: settingsScopeKey,
+            values: prev.scopeKey === settingsScopeKey ? prev.values : {},
+            saved: false,
+            error: `"${spec.label}" must be a valid number.`,
+          }));
+
+          return;
+        }
+
+        if (spec.min !== undefined && parsed < spec.min) {
+          setSettingDraftState(prev => ({
+            scopeKey: settingsScopeKey,
+            values: prev.scopeKey === settingsScopeKey ? prev.values : {},
+            saved: false,
+            error: `"${spec.label}" must be at least ${spec.min}.`,
+          }));
+
+          return;
+        }
+
+        if (spec.max !== undefined && parsed > spec.max) {
+          setSettingDraftState(prev => ({
+            scopeKey: settingsScopeKey,
+            values: prev.scopeKey === settingsScopeKey ? prev.values : {},
+            saved: false,
+            error: `"${spec.label}" must be at most ${spec.max}.`,
+          }));
+
+          return;
+        }
+
+        patch[key] = parsed;
+      } else if (spec.type === 'string') {
+        patch[key] = raw;
+      }
+    }
+
+    if (Object.keys(patch).length === 0) return;
+    const targetScopeKey = settingsScopeKey;
+    const submitted = {...draftSettings};
+    const result = await onSaveSettings(
+      patch,
+      activeSettingsWorkspaceId ?? undefined,
+    );
+
+    if (activeScopeKeyRef.current !== targetScopeKey) return;
+
+    if (!result.ok) {
+      setSettingDraftState(prev => ({
+        scopeKey: targetScopeKey,
+        values: prev.scopeKey === targetScopeKey ? prev.values : {},
+        saved: false,
+        error: result.error,
+      }));
+
+      return;
+    }
+
+    setSettingDraftState(prev => {
+      const remaining: Record<string, string> = {};
+
+      if (prev.scopeKey === targetScopeKey) {
+        for (const [k, v] of Object.entries(prev.values)) {
+          if (submitted[k] !== v) remaining[k] = v;
+        }
+      }
+
+      return {
+        scopeKey: targetScopeKey,
+        values: remaining,
+        saved: true,
+        error: null,
+      };
+    });
+
+    if (settingsSavedTimerRef.current) {
+      clearTimeout(settingsSavedTimerRef.current);
+    }
+
+    settingsSavedTimerRef.current = setTimeout(() => {
+      setSettingDraftState(prev =>
+        prev.scopeKey === targetScopeKey ? {...prev, saved: false} : prev,
+      );
+    }, 1800);
+  }
 
   const draftSecrets = draftState.modId === mod.id ? draftState.secrets : {};
   const savedNotice = draftState.modId === mod.id ? draftState.saved : false;
@@ -134,9 +489,25 @@ export function ModRightSidebar({
 
     if (Object.keys(nonEmpty).length === 0) return;
     const targetModId = mod.id;
-    await onSaveSecrets(nonEmpty);
-    setDraftState({modId: targetModId, secrets: {}, saved: true});
-    setTimeout(() => {
+    const res = await onSaveSecrets(nonEmpty);
+    if (!res.ok || activeModIdRef.current !== targetModId) return;
+    setDraftState(prev => {
+      const remaining: Record<string, string> = {};
+
+      if (prev.modId === targetModId) {
+        for (const [k, v] of Object.entries(prev.secrets)) {
+          if (nonEmpty[k] !== v) remaining[k] = v;
+        }
+      }
+
+      return {modId: targetModId, secrets: remaining, saved: true};
+    });
+
+    if (secretsSavedTimerRef.current) {
+      clearTimeout(secretsSavedTimerRef.current);
+    }
+
+    secretsSavedTimerRef.current = setTimeout(() => {
       setDraftState(prev =>
         prev.modId === targetModId ? {...prev, saved: false} : prev,
       );
@@ -145,11 +516,50 @@ export function ModRightSidebar({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-canvas">
-      <div className="flex items-center justify-between gap-2 pt-2.5 pr-2.5 pl-4">
-        <h3 className="min-w-0 flex-1 truncate type-small font-semibold text-ink">
-          {mod.name}
-        </h3>
+      <div className="group/header flex items-center justify-between gap-2.5 pt-2.5 pr-2.5 pl-4">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-[10px] border border-hairline-soft bg-surface text-ink shadow-(--shadow-sm)">
+          {createElement(modIcon(mod), {size: 16, 'aria-hidden': true})}
+        </span>
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate type-small font-semibold text-ink">
+            {mod.name}
+          </h3>
+          {/* Said the same way as on a renamed page or panel. */}
+          {mod.officialName && (
+            <p className="truncate type-caption text-muted-ink">
+              was “{mod.officialName}”
+            </p>
+          )}
+        </div>
         <div className="flex shrink-0 items-center gap-0.5">
+          {/* Shown on hover, like the rename buttons on what the mod adds. */}
+          <div className="flex items-center opacity-0 transition-opacity group-hover/header:opacity-100 focus-within:opacity-100">
+            {(mod.officialName || mod.customIcon) && (
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={`Reset ${mod.name}`}
+                title="Reset"
+                className="text-muted-ink hover:text-ink"
+                onClick={() => {
+                  if (mod.officialName) void onRename(null);
+                  if (mod.customIcon) void onChangeIcon(null);
+                }}
+              >
+                <RotateCcwIcon className="size-3.5" />
+              </Button>
+            )}
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={`Change name and icon of ${mod.name}`}
+              title="Change name and icon"
+              className="text-muted-ink hover:text-ink"
+              onClick={() => setRenaming(true)}
+            >
+              <PencilIcon className="size-3.5" />
+            </Button>
+          </div>
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
@@ -164,12 +574,37 @@ export function ModRightSidebar({
               <MoreHorizontalIcon className="size-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                onClick={() =>
+                  onAskLoop(
+                    `Customize the installed mod "${mod.id}" (${mod.name}) in ${mod.folderPath}. First inspect its files and ask me what I'd like to change.`,
+                  )
+                }
+              >
+                <SparklesIcon className="size-3.5" />
+                Ask n8n Werk to change it
+              </DropdownMenuItem>
+              {onExport && mod.status !== 'error' && (
+                <DropdownMenuItem
+                  onClick={async () => {
+                    setExportError(null);
+                    const res = await onExport();
+
+                    if (!res.ok) {
+                      setExportError({modId: mod.id, message: res.error});
+                    }
+                  }}
+                >
+                  <UploadIcon className="size-3.5" />
+                  Export…
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onClick={() => void onOpenFolder()}>
                 <FolderOpenIcon className="size-3.5" />
                 Open folder
               </DropdownMenuItem>
               <DropdownMenuItem
-                onClick={() => setConfirmRemoveOpen(true)}
+                onClick={() => setConfirmRemoveModId(mod.id)}
                 className="text-error-ink"
               >
                 <Trash2Icon className="size-3.5" />
@@ -182,9 +617,15 @@ export function ModRightSidebar({
 
       {/* One scroll area, so a long error can't squeeze the tabs out when docked at the bottom. */}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <p className="px-4 pt-0.5 pb-2.5 type-caption text-pretty break-words text-muted-ink">
+        <p className="px-4 pt-2 pb-2.5 type-caption text-pretty break-words text-muted-ink">
           {mod.description}
         </p>
+
+        {exportError?.modId === mod.id && (
+          <div className="mx-4 mt-1 mb-2 rounded-(--radius-control) border border-error-ink/25 bg-error-soft px-3 py-2 type-caption text-error-ink">
+            {exportError.message}
+          </div>
+        )}
 
         {/* What needs the user: said once, above every tab. */}
         {(broken || needsReview) && (
@@ -217,7 +658,7 @@ export function ModRightSidebar({
                 </p>
               </details>
             )}
-            <div className="mt-3 flex items-center gap-2">
+            <div className="mt-3 flex flex-wrap items-center gap-2">
               {broken ? (
                 <>
                   <Button
@@ -313,26 +754,126 @@ export function ModRightSidebar({
           ) : (
             <div className="flex flex-col gap-4">
               {mod.approved && (!broken || mod.enabled) && (
-                <div className="flex items-center justify-between gap-3 type-caption">
-                  <span className="text-ink">
-                    {paused
-                      ? 'All mods are paused'
-                      : mod.enabled
-                        ? 'Turned on'
-                        : 'Turned off'}
-                  </span>
-                  <Switch
-                    checked={mod.enabled}
-                    disabled={paused}
-                    aria-label={`Toggle ${mod.name}`}
-                    onCheckedChange={(v: boolean) => void onToggle(v)}
-                  />
-                </div>
+                <>
+                  <div className="flex items-center justify-between gap-3 type-caption">
+                    <span className="text-ink">
+                      {paused
+                        ? 'All mods are paused'
+                        : mod.enabled
+                          ? 'Turned on'
+                          : 'Turned off'}
+                    </span>
+                    <Switch
+                      checked={mod.enabled}
+                      disabled={paused}
+                      aria-label={`Toggle ${mod.name}`}
+                      onCheckedChange={(v: boolean) => void onToggle(v)}
+                    />
+                  </div>
+                  <div
+                    className="flex flex-col gap-2"
+                    data-mod-workspaces-section={mod.id}
+                  >
+                    <div className="flex items-center justify-between gap-3 type-caption">
+                      <span className="text-ink">Workspaces</span>
+                      <SettingsSelect
+                        small
+                        disabled={paused}
+                        aria-label={`Workspace scope for ${mod.name}`}
+                        label={
+                          displayedEnabledWorkspaces === undefined
+                            ? 'All workspaces'
+                            : 'Selected workspaces'
+                        }
+                        value={
+                          displayedEnabledWorkspaces === undefined
+                            ? 'all'
+                            : 'selected'
+                        }
+                        options={[
+                          {value: 'all', label: 'All workspaces'},
+                          {value: 'selected', label: 'Selected workspaces'},
+                        ]}
+                        onValueChange={mode =>
+                          commitWorkspaceChange(mode === 'all' ? null : [])
+                        }
+                      />
+                    </div>
+                    {displayedEnabledWorkspaces !== undefined && (
+                      <div className="flex flex-col gap-1.5 rounded-(--radius-control) border border-hairline-soft bg-surface/50 p-2.5">
+                        {workspaces.length === 0 ? (
+                          <p className="type-caption text-muted-ink">
+                            No workspaces available.
+                          </p>
+                        ) : (
+                          <>
+                            {workspaces.map(ws => {
+                              const checked =
+                                displayedEnabledWorkspaces.includes(ws.id);
+
+                              return (
+                                <div
+                                  key={ws.id}
+                                  className="flex items-center justify-between gap-2 type-caption"
+                                >
+                                  <span className="min-w-0 truncate text-ink">
+                                    {ws.name}
+                                    {ws.isBot && (
+                                      <span className="ml-1.5 text-muted-ink">
+                                        Bot
+                                      </span>
+                                    )}
+                                  </span>
+                                  <Switch
+                                    checked={checked}
+                                    disabled={paused}
+                                    aria-label={`Enable ${mod.name} in ${ws.name}`}
+                                    onCheckedChange={(next: boolean) => {
+                                      const liveIds = new Set(
+                                        workspaces.map(w => w.id),
+                                      );
+
+                                      const base =
+                                        pendingWorkspacesRef.current?.modId ===
+                                        mod.id
+                                          ? (pendingWorkspacesRef.current.ids ??
+                                            [])
+                                          : (mod.enabledWorkspaces ?? []);
+
+                                      const current = base.filter(id =>
+                                        liveIds.has(id),
+                                      );
+
+                                      const updated = next
+                                        ? [...new Set([...current, ws.id])]
+                                        : current.filter(id => id !== ws.id);
+
+                                      commitWorkspaceChange(updated);
+                                    }}
+                                  />
+                                </div>
+                              );
+                            })}
+                            {!workspaces.some(w =>
+                              displayedEnabledWorkspaces.includes(w.id),
+                            ) && (
+                              <p className="pt-0.5 type-caption text-muted-ink">
+                                Not running in any workspace yet. Turn on at
+                                least one above.
+                              </p>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </>
               )}
               <div className="flex items-center justify-between gap-3 type-caption">
                 <span className="text-ink">Group</span>
                 <SettingsSelect
                   small
+                  aria-label={`Group for ${mod.name}`}
                   label={
                     groups.find(g => g.id === mod.groupId)?.name ?? 'General'
                   }
@@ -342,19 +883,376 @@ export function ModRightSidebar({
                 />
               </div>
 
-              {/* Permissions */}
-              {mod.permissions.length > 0 && (
+              <ModContributions
+                modId={mod.id}
+                active={mod.status === 'active'}
+                canAdd={mod.permissions.includes('ui.slots')}
+                // Adding to the app is shown by the list itself, item by item.
+                access={accessLines(mod)}
+              />
+
+              {/* The apps it works with: a setup step, so it sits with settings and keys. */}
+              {mod.mcpSlots && mod.mcpSlots.length > 0 && (
                 <div className="border-t border-hairline-soft pt-3.5">
-                  <p className="mb-2 type-caption font-semibold text-ink">
-                    What it can do
+                  <p className="mb-0.5 type-caption font-semibold text-ink">
+                    Connected apps
                   </p>
-                  <ul className="flex flex-col gap-1.5">
-                    {mod.permissions.map(perm => (
-                      <li key={perm} className="type-caption text-muted-ink">
-                        {PERMISSION_LABELS[perm] ?? perm}
-                      </li>
-                    ))}
+                  <p className="mb-2.5 type-caption text-muted-ink">
+                    It uses the matching apps you’ve connected.
+                  </p>
+                  <ul className="flex flex-col gap-2">
+                    {mod.mcpSlots.map(slot => {
+                      const bound = slot.boundServers.length > 0;
+                      const about = [
+                        slot.spec.description,
+                        slot.spec.write && 'Asks you before making changes.',
+                      ]
+                        .filter(Boolean)
+                        .join(' ');
+
+                      return (
+                        <li
+                          key={slot.spec.id}
+                          title={slot.spec.id}
+                          className="flex items-start justify-between gap-2 type-caption"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-ink">{slot.spec.label}</p>
+                            {about && (
+                              <p className="text-pretty text-muted-ink">
+                                {about}
+                              </p>
+                            )}
+                          </div>
+                          <span
+                            className={cn(
+                              'shrink-0',
+                              !bound && slot.spec.required
+                                ? 'text-warning-ink'
+                                : 'text-muted-ink',
+                            )}
+                          >
+                            {bound
+                              ? `Using ${slot.boundServers.join(', ')}`
+                              : slot.spec.required
+                                ? 'Not connected'
+                                : 'Optional'}
+                          </span>
+                        </li>
+                      );
+                    })}
                   </ul>
+                </div>
+              )}
+
+              {/* Declarative settings */}
+              {mod.settings.length > 0 && (
+                <div
+                  className="border-t border-hairline-soft pt-3.5"
+                  data-mod-settings-section={mod.id}
+                >
+                  <div className="mb-2.5 flex items-center justify-between gap-2">
+                    <p className="type-caption font-semibold text-ink">
+                      Settings
+                    </p>
+                    {workspaces.length > 0 && (
+                      <SettingsSelect
+                        small
+                        aria-label={`Settings scope for ${mod.name}`}
+                        label={
+                          activeSettingsWorkspaceId
+                            ? (workspaces.find(
+                                w => w.id === activeSettingsWorkspaceId,
+                              )?.name ?? 'All workspaces')
+                            : 'All workspaces'
+                        }
+                        value={activeSettingsWorkspaceId ?? '__all__'}
+                        options={[
+                          {value: '__all__', label: 'All workspaces'},
+                          ...workspaces.map(w => {
+                            const hasOverride = Boolean(
+                              mod.workspaceSettings?.[w.id] &&
+                              Object.keys(mod.workspaceSettings[w.id]!).length >
+                                0,
+                            );
+
+                            const baseLabel = w.isBot
+                              ? `${w.name} (Bot)`
+                              : w.name;
+
+                            return {
+                              value: w.id,
+                              label: hasOverride
+                                ? `${baseLabel} · custom`
+                                : baseLabel,
+                            };
+                          }),
+                        ]}
+                        onValueChange={val =>
+                          setSettingsScopeState({
+                            modId: mod.id,
+                            workspaceId: val === '__all__' ? null : val,
+                          })
+                        }
+                      />
+                    )}
+                  </div>
+                  <div className="flex flex-col gap-3">
+                    {mod.settings.map(setting => {
+                      const wsBucket = activeSettingsWorkspaceId
+                        ? mod.workspaceSettings?.[activeSettingsWorkspaceId]
+                        : undefined;
+
+                      const isWorkspaceOverride = Boolean(
+                        wsBucket && Object.hasOwn(wsBucket, setting.key),
+                      );
+
+                      const effectiveValue = isWorkspaceOverride
+                        ? wsBucket![setting.key]
+                        : setting.value;
+
+                      const canReset = activeSettingsWorkspaceId
+                        ? isWorkspaceOverride
+                        : setting.isSet;
+
+                      const saveImmediate = (
+                        val: ModSettingValue | null,
+                        clearDraftKey?: string,
+                      ) => {
+                        const targetScopeKey = settingsScopeKey;
+                        void onSaveSettings(
+                          {[setting.key]: val},
+                          activeSettingsWorkspaceId ?? undefined,
+                        ).then(res => {
+                          if (activeScopeKeyRef.current !== targetScopeKey) {
+                            return;
+                          }
+
+                          if (res.ok) {
+                            if (clearDraftKey) {
+                              setSettingDraftState(prev => {
+                                if (prev.scopeKey !== targetScopeKey) {
+                                  return prev;
+                                }
+
+                                const next = {...prev.values};
+                                delete next[clearDraftKey];
+
+                                return {
+                                  ...prev,
+                                  values: next,
+                                  error: null,
+                                };
+                              });
+                            }
+
+                            flashSettingsSaved(targetScopeKey);
+                          } else {
+                            setSettingDraftState(prev => ({
+                              scopeKey: targetScopeKey,
+                              values:
+                                prev.scopeKey === targetScopeKey
+                                  ? prev.values
+                                  : {},
+                              saved: false,
+                              error: res.error,
+                            }));
+                          }
+                        });
+                      };
+
+                      const resetButton = canReset ? (
+                        <button
+                          type="button"
+                          aria-label={`Reset ${setting.label}`}
+                          onClick={() =>
+                            saveImmediate(
+                              null,
+                              setting.type === 'string' ||
+                                setting.type === 'number'
+                                ? setting.key
+                                : undefined,
+                            )
+                          }
+                          className="cursor-pointer rounded-(--radius-xs) type-caption text-muted-ink underline-offset-2 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                        >
+                          Reset
+                        </button>
+                      ) : null;
+
+                      if (setting.type === 'boolean') {
+                        const checked = Boolean(effectiveValue);
+
+                        return (
+                          <div
+                            key={setting.key}
+                            className="flex items-start justify-between gap-3 type-caption"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2">
+                                <label
+                                  htmlFor={`mod-setting-${setting.key}`}
+                                  className="text-ink"
+                                >
+                                  {setting.label}
+                                </label>
+                                {resetButton}
+                              </div>
+                              {setting.description && (
+                                <p className="mt-0.5 text-muted-ink">
+                                  {setting.description}
+                                </p>
+                              )}
+                            </div>
+                            <Switch
+                              id={`mod-setting-${setting.key}`}
+                              checked={checked}
+                              aria-label={setting.label}
+                              onCheckedChange={(v: boolean) => saveImmediate(v)}
+                            />
+                          </div>
+                        );
+                      }
+
+                      if (setting.type === 'select') {
+                        const current =
+                          typeof effectiveValue === 'string'
+                            ? effectiveValue
+                            : (setting.options[0]?.value ?? '');
+
+                        const currentLabel =
+                          setting.options.find(o => o.value === current)
+                            ?.label ?? current;
+
+                        return (
+                          <div
+                            key={setting.key}
+                            className="flex flex-col gap-1 type-caption"
+                          >
+                            <div className="flex items-center justify-between gap-3">
+                              <div className="flex items-center gap-2">
+                                <span className="text-ink">
+                                  {setting.label}
+                                </span>
+                                {resetButton}
+                              </div>
+                              <SettingsSelect
+                                small
+                                aria-label={setting.label}
+                                label={currentLabel}
+                                value={current}
+                                options={setting.options}
+                                onValueChange={val => saveImmediate(val)}
+                              />
+                            </div>
+                            {setting.description && (
+                              <p className="text-muted-ink">
+                                {setting.description}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      }
+
+                      const displayed =
+                        setting.key in draftSettings
+                          ? draftSettings[setting.key]!
+                          : effectiveValue !== undefined
+                            ? String(effectiveValue)
+                            : '';
+
+                      return (
+                        <div
+                          key={setting.key}
+                          className="flex flex-col gap-1 type-caption"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <label
+                              htmlFor={`mod-setting-${setting.key}`}
+                              className="text-ink"
+                            >
+                              {setting.label}
+                            </label>
+                            {resetButton}
+                          </div>
+                          {setting.description && (
+                            <p className="text-muted-ink">
+                              {setting.description}
+                            </p>
+                          )}
+                          <Input
+                            id={`mod-setting-${setting.key}`}
+                            type={setting.type === 'number' ? 'number' : 'text'}
+                            min={
+                              setting.type === 'number'
+                                ? setting.min
+                                : undefined
+                            }
+                            max={
+                              setting.type === 'number'
+                                ? setting.max
+                                : undefined
+                            }
+                            step={
+                              setting.type === 'number'
+                                ? setting.step
+                                : undefined
+                            }
+                            value={displayed}
+                            onChange={e =>
+                              setDraftSetting(setting.key, e.target.value)
+                            }
+                            onKeyDown={e => {
+                              if (e.key === 'Enter' && hasDraftSettings) {
+                                e.preventDefault();
+                                void saveDraftSettings();
+                              }
+                            }}
+                            placeholder={
+                              setting.placeholder ??
+                              (setting.default !== undefined
+                                ? String(setting.default)
+                                : undefined)
+                            }
+                            className="h-8 type-caption"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {settingsError && (
+                    <p
+                      role="alert"
+                      className="mt-2 type-caption text-error-ink"
+                    >
+                      {settingsError}
+                    </p>
+                  )}
+                  {(mod.settings.some(
+                    s => s.type === 'string' || s.type === 'number',
+                  ) ||
+                    settingsSavedNotice) && (
+                    <div className="mt-2.5 flex items-center gap-2">
+                      {mod.settings.some(
+                        s => s.type === 'string' || s.type === 'number',
+                      ) && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={!hasDraftSettings}
+                          onClick={() => void saveDraftSettings()}
+                        >
+                          Save settings
+                        </Button>
+                      )}
+                      {settingsSavedNotice && (
+                        <span className="inline-flex items-center gap-1 type-caption text-success-ink">
+                          <CheckIcon size={11} />
+                          Saved
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -460,7 +1358,10 @@ export function ModRightSidebar({
         </div>
       )}
 
-      <Dialog open={confirmRemoveOpen} onOpenChange={setConfirmRemoveOpen}>
+      <Dialog
+        open={confirmRemoveOpen}
+        onOpenChange={open => setConfirmRemoveModId(open ? mod.id : null)}
+      >
         <DialogContent className="sm:max-w-[420px] gap-4">
           <DialogHeader>
             <DialogTitle>Remove &ldquo;{mod.name}&rdquo;?</DialogTitle>
@@ -474,7 +1375,7 @@ export function ModRightSidebar({
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => setConfirmRemoveOpen(false)}
+              onClick={() => setConfirmRemoveModId(null)}
             >
               Cancel
             </Button>
@@ -483,7 +1384,7 @@ export function ModRightSidebar({
               size="sm"
               className="bg-error-soft text-error-ink hover:bg-error-soft/80 hover:text-error-ink"
               onClick={() => {
-                setConfirmRemoveOpen(false);
+                setConfirmRemoveModId(null);
                 void onRemove()
                   .then(() => {
                     requestAnimationFrame(() => {
@@ -508,6 +1409,24 @@ export function ModRightSidebar({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {renaming && (
+        <NameAndIconDialog
+          name={mod.name}
+          officialName={mod.officialName ?? mod.name}
+          customIcon={mod.customIcon}
+          officialIcon={mod.customIcon ? mod.officialIcon : mod.icon}
+          description="Only on this computer. The mod and its folder keep their own name."
+          resetLabel="Use the mod’s own"
+          maxLength={60}
+          onSave={change => {
+            if (change.name !== (mod.officialName ? mod.name : null))
+              void onRename(change.name);
+            if (change.icon !== (mod.customIcon ?? null))
+              void onChangeIcon(change.icon);
+          }}
+          onClose={() => setRenaming(false)}
+        />
+      )}
     </div>
   );
 }

@@ -15,6 +15,7 @@ const EMPTY_SNAPSHOT: ModUiSnapshot = {
   threadBadges: [],
   threadMenus: [],
   workspaceMenus: [],
+  worktreeMenus: [],
   sourceControlMenus: [],
   statusPills: [],
   composerBanners: [],
@@ -33,15 +34,33 @@ function makeMod(
     status: 'active',
     errorCount: 0,
     permissions: [],
+    settings: [],
     secrets: [],
     hasHost: true,
     rpcMethods: [],
+    tools: [],
+    triggerEvents: [],
     files: [],
     ...overrides,
   };
 }
 
 describe('computeModSlotOccupancy', () => {
+  it('maps bots.triggers permission and triggerEvents to bot-hooks slot', () => {
+    const trigMod = makeMod({
+      id: 'deploy-watch',
+      name: 'Deploy Watch',
+      permissions: ['bots.triggers'],
+      triggerEvents: [{id: 'deploy.failed', label: 'Deploy failed'}],
+    });
+
+    const occ = computeModSlotOccupancy([trigMod], EMPTY_SNAPSHOT, false);
+    assert.deepEqual(
+      occ.bySlot.get('bot-hooks')?.map(m => m.id),
+      ['deploy-watch'],
+    );
+  });
+
   it('maps UI contributions and host permissions for active mods', () => {
     const rig = makeMod({
       id: 'rig-control',
@@ -66,6 +85,9 @@ describe('computeModSlotOccupancy', () => {
 
     const snapshot: ModUiSnapshot = {
       ...EMPTY_SNAPSHOT,
+      worktreeMenus: [
+        {id: 'open', label: 'Open', modId: rig.id, modName: rig.name},
+      ],
       panels: [
         {
           id: 'p1',
@@ -108,6 +130,10 @@ describe('computeModSlotOccupancy', () => {
     };
 
     const occ = computeModSlotOccupancy([rig, pr, disabled], snapshot, false);
+    assert.deepEqual(
+      occ.bySlot.get('worktree-menu')?.map(m => m.id),
+      [rig.id],
+    );
 
     // Deduplicates multiple panels from the same mod into unique active mod count
     assert.equal(occ.counts.get('panel-tab'), 2);
@@ -140,9 +166,70 @@ describe('computeModSlotOccupancy', () => {
     assert.equal(occ.byMod.size, 0);
   });
 
-  it('keeps all 19 slot ids unique', () => {
+  it('maps artefact tabs, MCP slots, agent tools, drafts, settings, and prompts', () => {
+    const triage = makeMod({
+      id: 'linear-triage',
+      name: 'Linear Triage',
+      permissions: [
+        'ui.slots',
+        'mcp.read',
+        'mcp.write',
+        'agent.tools',
+        'threads.create',
+        'threads.prompt',
+      ],
+      mcpSlots: [
+        {
+          spec: {
+            id: 'issue-tracker',
+            label: 'Issue tracker',
+            match: ['linear'],
+            required: true,
+            write: true,
+          },
+          boundServers: ['linear'],
+        },
+      ],
+      settings: [
+        {
+          key: 'team',
+          type: 'string',
+          label: 'Team',
+          default: 'WERK',
+          value: 'WERK',
+          isSet: false,
+        },
+      ],
+      tools: ['triage_issue'],
+    });
+
+    const snapshot: ModUiSnapshot = {
+      ...EMPTY_SNAPSHOT,
+      artifacts: [
+        {
+          id: 'issue-tab',
+          modId: 'linear-triage',
+          modName: 'Linear Triage',
+          title: 'Linked issue',
+          mode: 'view',
+        },
+      ],
+    };
+
+    const occ = computeModSlotOccupancy([triage], snapshot, false);
+
+    assert.equal(occ.counts.get('artifact-tab'), 1);
+    assert.equal(occ.counts.get('ui-prompts'), 1);
+    assert.equal(occ.counts.get('thread-hooks'), 1);
+    assert.equal(occ.counts.get('thread-actions'), 1);
+    assert.equal(occ.counts.get('agent-tools'), 1);
+    assert.equal(occ.counts.get('mcp-access'), 1);
+    assert.equal(occ.counts.get('storage-secrets'), 1);
+  });
+
+  it('keeps all 24 slot ids unique', () => {
     const ids = new Set(MOD_SLOT_ENTRIES.map(s => s.id));
     assert.equal(ids.size, MOD_SLOT_ENTRIES.length);
-    assert.equal(MOD_SLOT_ENTRIES.length, 19);
+    assert.equal(MOD_SLOT_ENTRIES.length, 24);
   });
 });

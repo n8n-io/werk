@@ -21,7 +21,7 @@ function FieldDescription({className, ...props}: ComponentProps<'p'>) {
   return (
     <p
       data-slot="field-description"
-      className={cn('text-sm text-muted-foreground', className)}
+      className={cn('text-sm text-muted-ink', className)}
       {...props}
     />
   );

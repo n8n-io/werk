@@ -65,7 +65,7 @@ export function agentSessionsHandlers(ctx: AppContext): AgentSessionsHandlers {
       return readSessionTranscript(filePath, agent);
     },
 
-    async importAgentSession(filePath, agent, projectId) {
+    async importAgentSession(filePath, agent, workspaceId) {
       if (!isSessionFile(filePath, ctx.env.homeDir))
         throw new Error('Not a session file.');
 
@@ -73,11 +73,11 @@ export function agentSessionsHandlers(ctx: AppContext): AgentSessionsHandlers {
         {store: ctx.store, settings: ctx.settings},
         filePath,
         agent,
-        projectId,
+        workspaceId,
       );
 
       ctx.telemetry?.track('agent_session_imported', {agent});
-      ctx.activate(meta.projectId, meta.id);
+      ctx.activate(meta.workspaceId, meta.id);
 
       return {threadId: meta.id};
     },

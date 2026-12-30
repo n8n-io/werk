@@ -3,6 +3,8 @@ import {rm} from 'node:fs/promises';
 import {join} from 'node:path';
 
 import {
+  accountsWithWork,
+  CLOUD_PICKUP_MS,
   BindingBackend,
   type BlobStore,
   bootHost,
@@ -12,6 +14,7 @@ import {
   ensureBlobHydrated,
   exportStorageSnapshot,
   exportSyncMeta,
+  foldOlderTurn,
   flushDataDirToBlobs,
   type Host,
   hostId,
@@ -19,7 +22,10 @@ import {
   hydrateThreadBlobs,
   importStorageSnapshot,
   importSyncMeta,
+  exportSyncThreads,
   importSyncThreadBatch,
+  syncThreadMarks,
+  type SyncThreadMarks,
   KeyCipher,
   migrate,
   type OAuthCallback,
@@ -38,6 +44,7 @@ import {
   type SyncMeta,
   type SyncMetaResult,
   type SyncThreadBatch,
+  type SyncFetchedThreads,
   type SyncThreadBatchResult,
   threadAttachmentsDir,
   transformAuthJson,
@@ -62,11 +69,15 @@ import {
 
 import {type ServerConfig, serverCloudProvider, serverEnv} from './env';
 import {noAppHandlers} from './no-app';
+import {announced, changedBy} from './storage-changes';
 
 /** Default time an inactive account host stays warm in memory before eviction. */
 const DEFAULT_IDLE_MS = 30 * 60 * 1000;
 /** How often the sweeper checks for idle hosts (clamped to `idleMs / 2` in tests). */
 const DEFAULT_SWEEP_MS = 60 * 1000;
+const WAKE_EVERY_MS = 30_000;
+/** Accounts woken in one go, so a restart with many cut-off threads doesn't open them all at once. */
+const WAKE_AT_ONCE = 5;
 
 /** One account's host, running while anyone on it is connected. */
 export interface AccountHost {
@@ -134,6 +145,11 @@ export class AccountHosts {
   private readonly ptys = new RemotePtyRegistry();
   private readonly cipher: KeyCipher;
   private sweepTimer?: ReturnType<typeof setInterval>;
+  private wakeTimer?: ReturnType<typeof setInterval>;
+  private readonly wakeBackoff = new Map<
+    string,
+    {failures: number; until: number}
+  >();
   private readonly idleMs: number;
   private readonly now: () => number;
   private readonly pool: SharedPgPool;
@@ -164,6 +180,8 @@ export class AccountHosts {
       blobs?: BlobStore;
       pool?: SharedPgPool;
       now?: () => number;
+      /** Go on with threads that were cut off, in accounts nobody is using. */
+      wake?: boolean;
       telemetry?: TelemetryClient;
     } = {},
   ) {
@@ -181,6 +199,16 @@ export class AccountHosts {
       });
 
       this.ownsPool = true;
+    }
+
+    if (options.wake) {
+      this.wakeTimer = setInterval(() => {
+        void this.wakeCutOff().catch(err =>
+          console.error("Couldn't look for cut-off threads:", err),
+        );
+      }, WAKE_EVERY_MS);
+
+      this.wakeTimer.unref();
     }
 
     if (this.idleMs > 0) {
@@ -221,6 +249,46 @@ export class AccountHosts {
     await this.schemaMigrated;
   }
 
+  /** Starts the hosts of accounts whose cloud threads were cut off, or have messages nobody took in; they go on by themselves. */
+  async wakeCutOff(): Promise<string[]> {
+    await this.prepare();
+    const schema = this.dataSchema === 'public' ? undefined : this.dataSchema;
+    const waiting = await accountsWithWork(
+      this.pool.forSchema(schema),
+      'cloud',
+      CLOUD_PICKUP_MS,
+    );
+
+    const now = this.now();
+    const cold = waiting
+      .filter(
+        id =>
+          !this.hosts.has(id) && (this.wakeBackoff.get(id)?.until ?? 0) <= now,
+      )
+      .slice(0, WAKE_AT_ONCE);
+
+    await Promise.all(
+      cold.map(id =>
+        this.get(id)
+          .then(() => {
+            this.wakeBackoff.delete(id);
+          })
+          .catch(err => {
+            const failures = (this.wakeBackoff.get(id)?.failures ?? 0) + 1;
+            const delayMs = Math.min(
+              WAKE_EVERY_MS * 2 ** (failures - 1),
+              15 * 60_000,
+            );
+
+            this.wakeBackoff.set(id, {failures, until: this.now() + delayMs});
+            console.error(`Couldn't wake account ${id}:`, err);
+          }),
+      ),
+    );
+
+    return cold;
+  }
+
   /** Number of account hosts currently warm in memory. */
   get size(): number {
     return this.hosts.size;
@@ -245,6 +313,7 @@ export class AccountHosts {
 
     const p = this.open(accountId)
       .then(made => {
+        this.wakeBackoff.delete(accountId);
         this.hosts.set(accountId, {
           account: made,
           lastUsedAt: this.now(),
@@ -309,12 +378,19 @@ export class AccountHosts {
         accountTelemetry,
       ),
       loadCatalog: this.options.loadCatalog,
-      storage: blobs ? {...storage, blobs} : storage,
+      picksUpThreads: true,
+      storage: {
+        ...storage,
+        ...(blobs && {blobs}),
+        threadLog: announced(storage.threadLog, change =>
+          this.publishChange(accountId, change),
+        ),
+      },
     });
 
     // Forward warm web/mobile host mutations to lightweight `/api/sync/events` subscribers (e.g. desktop).
     host.events.subscribe(name => {
-      if (name === 'workspaceChanged') {
+      if (name === 'appStateChanged') {
         this.publishChange(accountId, {scope: 'workspace'});
       } else if (name === 'settingsChanged') {
         this.publishChange(accountId, {scope: 'documents'});
@@ -390,7 +466,11 @@ export class AccountHosts {
     for (const [accountId, entry] of this.hosts.entries()) {
       if (entry.lastUsedAt > cutoff) continue;
 
-      if (entry.account.host.events.listenerCount > entry.internalListeners) {
+      // Nobody may be watching a turn that goes on by itself, or be there yet to answer a script that asks.
+      if (
+        entry.account.host.context.threads.runs.busy ||
+        entry.account.host.events.listenerCount > entry.internalListeners
+      ) {
         entry.lastUsedAt = this.now();
         continue;
       }
@@ -492,6 +572,10 @@ export class AccountHosts {
   /** Lightweight inventory of thread versions and blob hashes for chunked/resumable sync. */
   async syncManifest(accountId: string): Promise<SyncManifest> {
     const account = await this.get(accountId);
+    const {threadLog} = account.storage;
+
+    for (const id of (await threadLog.journalIds?.()) ?? [])
+      await foldOlderTurn(threadLog, id);
 
     return buildSyncManifest(account.storage, {
       dataDir: account.dataDir,
@@ -499,45 +583,80 @@ export class AccountHosts {
     });
   }
 
-  /** Exports workspace records, documents (`auth.json` decrypted), and logs without thread histories or blobs. */
-  async exportSyncMeta(accountId: string): Promise<SyncMeta> {
+  /**
+   * Exports workspace records, documents (`auth.json` decrypted), and logs without thread histories or blobs. With
+   * `clientHostId`, projects carry that computer's own folder and worktree paths rather than the server's.
+   */
+  async exportSyncMeta(
+    accountId: string,
+    clientHostId?: string,
+  ): Promise<SyncMeta> {
     const account = await this.get(accountId);
     const cipher = new KeyCipher(this.config.secretKey);
 
-    return exportSyncMeta(account.storage, cipher);
+    return exportSyncMeta(
+      this.clientStorage(accountId, account, clientHostId),
+      cipher,
+    );
   }
 
-  /** Imports workspace records, documents, and logs, then reloads the warm host so connected clients see them. */
+  /**
+   * The account's storage as `clientHostId` sees it: projects joined with that computer's host bindings, so syncing
+   * reads and writes its own paths. Without a client host, the server's own storage.
+   */
+  private clientStorage(
+    accountId: string,
+    account: {storage: Storage; blobs?: BlobStore},
+    clientHostId?: string,
+  ): Storage {
+    if (!clientHostId) return account.storage;
+
+    const sql = this.pool.forAccount(
+      accountId,
+      this.dataSchema === 'public' ? undefined : this.dataSchema,
+    );
+
+    const raw = pgStorage(sql, {accountId, sharedWriter: true});
+
+    return {
+      ...raw,
+      workspace: new BindingBackend(raw.workspace, clientHostId),
+      ...(account.blobs && {blobs: account.blobs}),
+    };
+  }
+
+  /** Imports workspace records, documents, and logs, refreshing any warm host in place so active sessions stay alive. */
   async importSyncMeta(
     accountId: string,
     meta: SyncMeta,
     mode: 'merge' | 'replace' = 'merge',
     clientHostId?: string,
+    origin?: string,
+    preferIncoming = false,
   ): Promise<SyncMetaResult> {
     const account = await this.get(accountId);
     const cipher = new KeyCipher(this.config.secretKey);
 
-    let targetStorage = account.storage;
+    const targetStorage = this.clientStorage(accountId, account, clientHostId);
 
-    if (clientHostId) {
-      const sql = this.pool.forAccount(
-        accountId,
-        this.dataSchema === 'public' ? undefined : this.dataSchema,
-      );
+    // A computer's upload is the authority on its own paths, which only it can know.
+    const result = await importSyncMeta(targetStorage, meta, mode, cipher, {
+      preferIncoming,
+      ownPaths: Boolean(clientHostId),
+    });
 
-      const raw = pgStorage(sql, {accountId, sharedWriter: true});
-      targetStorage = {
-        ...raw,
-        workspace: new BindingBackend(raw.workspace, clientHostId),
-        ...(account.blobs && {blobs: account.blobs}),
-      };
+    const warm = this.hosts.get(accountId);
+
+    if (warm?.account === account) {
+      const ctx = warm.account.host.context;
+      await ctx.syncFromDisk().catch(() => {});
+      if (result.logStreams?.length) await ctx.usage.reload(result.logStreams);
+      ctx.broadcastSettings();
+      ctx.broadcastWorkspace();
     }
 
-    const result = await importSyncMeta(targetStorage, meta, mode, cipher);
-
-    if (this.hosts.get(accountId)?.account === account) {
-      this.hosts.delete(accountId);
-      await this.disposeEntry(account);
+    if (result.records > 0 || result.documents > 0 || result.logEntries > 0) {
+      this.publishChange(accountId, {scope: 'all', origin});
     }
 
     return result;
@@ -547,26 +666,55 @@ export class AccountHosts {
   async exportSyncThreads(
     accountId: string,
     ids: readonly string[],
-  ): Promise<Record<string, unknown>> {
+  ): Promise<SyncFetchedThreads> {
     const account = await this.get(accountId);
-    const threads: Record<string, unknown> = {};
 
-    for (const id of ids) {
-      if ((await account.storage.threadLog.version(id)) === 0) continue;
-      threads[id] = await account.storage.threadLog.read(id);
-    }
-
-    return threads;
+    return exportSyncThreads(account.storage, ids);
   }
 
-  /** Imports one chunk of thread histories into the account's storage. */
+  async syncThreadMarks(
+    accountId: string,
+    ids: readonly string[],
+  ): Promise<SyncThreadMarks> {
+    const account = await this.get(accountId);
+
+    return syncThreadMarks(account.storage, ids);
+  }
+
+  /** Imports one chunk of thread histories into the account's storage and refreshes any warm host in place. */
   async importSyncThreads(
     accountId: string,
     batch: SyncThreadBatch,
+    origin?: string,
   ): Promise<SyncThreadBatchResult> {
     const account = await this.get(accountId);
+    const result = await importSyncThreadBatch(account.storage, batch);
 
-    return importSyncThreadBatch(account.storage, batch);
+    if (result.written > 0) {
+      const ids = result.writtenIds;
+      const warm = this.hosts.get(accountId);
+
+      if (warm?.account === account) {
+        const ctx = warm.account.host.context;
+
+        for (const id of ids) {
+          ctx.threads.savedElsewhere(id);
+          if (!ctx.threads.running(id) && ctx.store.activeThreadId === id)
+            void ctx.broadcastSession(true);
+        }
+
+        ctx.broadcastWorkspace();
+      }
+
+      this.publishChange(
+        accountId,
+        ids.length === 1
+          ? {scope: 'thread', threadId: ids[0]!, origin}
+          : {scope: 'all', origin},
+      );
+    }
+
+    return result;
   }
 
   /** Reads one blob by key for chunked sign-out copy-down. */
@@ -754,6 +902,21 @@ export class AccountHosts {
    * `auth.json` is decrypted on read and encrypted on write with the server's `KeyCipher` so desktop (`plainCipher`)
    * and cloud web/mobile hosts (`KeyCipher`) share the same secrets document seamlessly.
    */
+  /** Fast path for pure-JSON read RPCs whose storage backend already holds pre-serialized JSON text. */
+  async storageRpcRaw(
+    accountId: string,
+    op: string,
+    args: unknown[],
+  ): Promise<string | null> {
+    if (op !== 'threadLog.readEventTail') return null;
+    validateAccountId(accountId);
+    await this.prepare();
+    const {target} = this.getLightStorage(accountId);
+    if (!target.threadLog.readEventTailRaw) return null;
+
+    return target.threadLog.readEventTailRaw(String(args[0]), Number(args[1]));
+  }
+
   async storageRpc(
     accountId: string,
     op: string,
@@ -766,85 +929,35 @@ export class AccountHosts {
     const {target} = this.getLightStorage(accountId);
     const result = await dispatchStorageRpc(target, op, args);
 
-    const patchSkipped =
-      op === 'threadLog.writePatch' &&
-      !(result as {applied?: boolean} | null)?.applied;
-
-    const recoverSkipped =
-      op === 'threadLog.recover' &&
-      !(result as {recovered?: boolean} | null)?.recovered;
-
+    const changed = changedBy(op, args, result);
+    if (!changed) return result;
     // Refresh any warm web/mobile host in place on mutating writes instead of evicting it:
     // evicting kills active cloud turns, stops Daytona sandboxes, and strands open SSE streams.
-    if (
-      !patchSkipped &&
-      !recoverSkipped &&
-      (op === 'workspace.write' ||
-        op === 'documents.write' ||
-        op === 'documents.setAside' ||
-        op === 'threadLog.write' ||
-        op === 'threadLog.writePatch' ||
-        op === 'threadLog.recover' ||
-        op === 'threadLog.writeBatch' ||
-        op === 'threadLog.remove' ||
-        op === 'logs.append' ||
-        op === 'logs.replace' ||
-        op === 'blobs.put' ||
-        op === 'blobs.delete' ||
-        op === 'blobs.deletePrefix')
-    ) {
-      const warm = this.hosts.get(accountId);
+    const ctx = this.hosts.get(accountId)?.account.host.context;
 
-      if (warm) {
-        const ctx = warm.account.host.context;
+    if (ctx && (changed.scope === 'workspace' || changed.scope === 'documents'))
+      await ctx.syncFromDisk().catch(() => {});
 
-        if (
-          op === 'workspace.write' ||
-          op === 'documents.write' ||
-          op === 'documents.setAside'
-        ) {
-          await ctx.syncFromDisk().catch(() => {});
-          ctx.broadcastWorkspace();
-        } else if (
-          op === 'threadLog.write' ||
-          op === 'threadLog.writePatch' ||
-          op === 'threadLog.recover' ||
-          op === 'threadLog.remove'
-        ) {
-          const threadId = typeof args[0] === 'string' ? args[0] : undefined;
+    if (ctx && changed.scope === 'thread') {
+      const {threadId} = changed;
+      ctx.threads.savedElsewhere(threadId);
+      if (
+        !ctx.threads.running(threadId) &&
+        ctx.store.activeThreadId === threadId
+      )
+        ctx.broadcastSession(true);
+    }
 
-          if (threadId && !ctx.threads.running(threadId)) {
-            ctx.threads.discard(threadId);
-            if (ctx.store.activeThreadId === threadId) ctx.broadcastSession();
-          }
+    ctx?.broadcastWorkspace();
+    // Tagging `origin` lets the writer ignore its own echo.
+    this.publishChange(accountId, {...changed, origin});
 
-          ctx.broadcastWorkspace();
-        } else if (op === 'threadLog.writeBatch') {
-          ctx.broadcastWorkspace();
-        }
-      }
-
-      // Broadcast scoped lightweight change notification (tagging `origin` so the writer ignores its own echo).
-      if (op === 'workspace.write') {
-        this.publishChange(accountId, {scope: 'workspace', origin});
-      } else if (op === 'documents.write' || op === 'documents.setAside') {
-        this.publishChange(accountId, {scope: 'documents', origin});
-      } else if (
-        op === 'threadLog.write' ||
-        op === 'threadLog.writePatch' ||
-        op === 'threadLog.recover' ||
-        op === 'threadLog.remove'
-      ) {
-        const threadId = typeof args[0] === 'string' ? args[0] : undefined;
-        this.publishChange(
-          accountId,
-          threadId
-            ? {scope: 'thread', threadId, origin}
-            : {scope: 'all', origin},
-        );
-      } else if (op === 'threadLog.writeBatch') {
-        this.publishChange(accountId, {scope: 'all', origin});
-      }
+    // If a client left work for a cold cloud thread (e.g. answering a waiting cloud approval), wake its host at once.
+    if (!ctx && this.options.wake && op === 'durable.put') {
+      void target.threadLog.runs
+        .run(String(args[0]))
+        .then(run => (run?.place === 'cloud' ? this.get(accountId) : undefined))
+        .catch(() => {});
     }
 
     return result;
@@ -912,7 +1025,10 @@ export class AccountHosts {
     // Cold-instance fallback: check whether this account's workspace references `boxId`.
     await this.prepare();
     const {raw} = this.getLightStorage(accountId);
-    const [projects, threads] = await Promise.all([
+    const [workspaces, legacyProjects, threads] = await Promise.all([
+      raw.records.load('workspaces') as Promise<
+        Array<{cloud?: {boxId?: string}}>
+      >,
       raw.records.load('projects') as Promise<
         Array<{cloud?: {boxId?: string}}>
       >,
@@ -920,7 +1036,8 @@ export class AccountHosts {
     ]);
 
     const owned =
-      projects.some(p => p.cloud?.boxId === boxId) ||
+      workspaces.some(p => p.cloud?.boxId === boxId) ||
+      legacyProjects.some(p => p.cloud?.boxId === boxId) ||
       threads.some(t => t.cloudBoxId === boxId);
 
     if (!owned) {
@@ -1021,6 +1138,8 @@ export class AccountHosts {
   }
 
   async close(): Promise<void> {
+    clearInterval(this.wakeTimer);
+
     if (this.sweepTimer) {
       clearInterval(this.sweepTimer);
       this.sweepTimer = undefined;

@@ -17,6 +17,11 @@ export function folderFoldScope(placement: string, groupId: string): string {
   return groupId === 'default' ? placement : `${placement}:group:${groupId}`;
 }
 
+/** A named project's own threads share the main checkout's place, and fold apart from it. */
+export function projectThreadsKey(placement: string, groupId: string): string {
+  return `${folderFoldScope(placement, groupId)}:threads`;
+}
+
 /** How many threads an open place shows, and how many more each "Show more" adds. */
 export const PAGE = 5;
 
@@ -47,13 +52,13 @@ function folds(): Record<string, readonly string[]> {
 
 const EMPTY: readonly string[] = [];
 
-function setFolded(projectId: string, place: string, folded: boolean) {
+function setFolded(workspaceId: string, place: string, folded: boolean) {
   const all = folds();
-  const own = all[projectId] ?? EMPTY;
+  const own = all[workspaceId] ?? EMPTY;
   if (own.includes(place) === folded) return;
   const next = folded ? [...own, place] : own.filter(p => p !== place);
-  const {[projectId]: _, ...rest} = all;
-  cache = next.length ? {...rest, [projectId]: next} : rest;
+  const {[workspaceId]: _, ...rest} = all;
+  cache = next.length ? {...rest, [workspaceId]: next} : rest;
   viewState.set(KEY, cache);
   emit();
 }
@@ -66,22 +71,22 @@ viewState.subscribe(KEY, () => {
 
 /** The project's folded places, and a way to fold or open one. */
 export function usePlaceFolds(
-  projectId: string,
+  workspaceId: string,
 ): readonly [ReadonlySet<string>, (place: string, folded: boolean) => void] {
   const own = useSyncExternalStore(
     subscribe,
-    () => folds()[projectId] ?? EMPTY,
+    () => folds()[workspaceId] ?? EMPTY,
   );
 
   const set = useCallback(
-    (place: string, folded: boolean) => setFolded(projectId, place, folded),
-    [projectId],
+    (place: string, folded: boolean) => setFolded(workspaceId, place, folded),
+    [workspaceId],
   );
 
   return [new Set(own), set] as const;
 }
 
-/** How many threads each open place shows, by `projectId:place`, for this session. */
+/** How many threads each open place shows, by `workspaceId:place`, for this session. */
 const limits = new Map<string, number>();
 let limitsVersion = 0;
 const limitListeners = new Set<() => void>();
@@ -96,10 +101,10 @@ const subscribeLimits = (l: () => void) => {
 
 /** How many threads a place shows, and a way to change it (null goes back to the first page). */
 export function usePlaceLimit(
-  projectId: string,
+  workspaceId: string,
   place: string,
 ): readonly [number, (limit: number | null) => void] {
-  const key = `${projectId}:${place}`;
+  const key = `${workspaceId}:${place}`;
   useSyncExternalStore(subscribeLimits, () => limitsVersion);
 
   const set = useCallback(

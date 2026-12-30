@@ -105,7 +105,7 @@ test('deriveStaleBranchView prioritizes blocked notes and auto-pull notes', () =
 
 test('shouldShowStaleBranchTab hides when snoozed, up to date, off default, or auto-pull will handle it', () => {
   const base = {
-    projectId: 'p1',
+    workspaceId: 'p1',
     key: 'local:p1',
     branch: 'main',
     onDefault: true,

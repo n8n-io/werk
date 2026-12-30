@@ -1,4 +1,4 @@
-// Build, sign and verify the macOS app, then stage it and the CLI for the shared release.
+// Build, sign and verify the macOS app, then stage it for the shared release.
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {copyFileSync, existsSync, mkdirSync, readFileSync} from 'node:fs';
@@ -106,18 +106,20 @@ if (!works('xcrun', ['notarytool', 'history', ...notaryAuthArgs])) {
   process.exit(1);
 }
 
-// The CLI, at the same version (apps/cli/scripts/package.mjs reads it from this package.json): one tarball for every
-// platform, as npm installs its native dependencies where it lands.
-run('pnpm', ['--filter', '@n8n-werk/cli', 'package']);
-const cli = join(repoRoot, 'apps/cli/out', `werk-cli-${version}.tgz`);
+// Build apps/cli/dist for mac.extraResources (the bundled `werk` terminal command).
+// The standalone npm tarball is packaged and smoke-tested separately in the Ubuntu `cli` job.
+run('pnpm', ['--filter', '@n8n-werk/cli', 'build'], {
+  N8N_WERK_RELEASE_BUILD: '1',
+  N8N_LOOP_RELEASE_BUILD: '1',
+});
 
 const dist = join(root, 'dist');
 const dmg = join(dist, `n8n-Werk-${version}-mac.dmg`);
 const zip = join(dist, `n8n-Werk-${version}-mac.zip`);
 const app = join(dist, 'mac-arm64', 'n8n Werk.app');
 
-// Builds, signs and notarizes the app, then signs the DMG (dmg.sign in electron-builder.yml) and writes the zip and
-// latest-mac.yml that installed apps update from. Uploading is done below, once the DMG is notarized too.
+// Builds and signs the app and DMG without electron-builder notarization, then notarizes the DMG once (which covers
+// every signed binary inside the app), staples both, and packages the ZIP + latest-mac.yml from the stapled app.
 run('pnpm', ['exec', 'electron-vite', 'build'], {
   N8N_WERK_RELEASE_BUILD: '1',
   N8N_LOOP_RELEASE_BUILD: '1',
@@ -186,16 +188,23 @@ if (posthogCliKey) {
   );
 }
 
-run(
-  'pnpm',
-  ['exec', 'electron-builder', '--mac', '--publish', 'never'],
-  hasAppleIdNotary ? {} : {APPLE_KEYCHAIN_PROFILE: profile},
-);
+// Build and sign the app and DMG without electron-builder notarizing the .app separately.
+// Notarizing the DMG once below covers both the DMG and every signed binary inside the app.
+run('pnpm', [
+  'exec',
+  'electron-builder',
+  '--mac',
+  'dmg',
+  '--arm64',
+  '--publish',
+  'never',
+  '-c.mac.notarize=false',
+]);
 
-// The DMG is a separate artifact: notarize and staple it so it passes offline Gatekeeper checks.
 run('xcrun', ['notarytool', 'submit', dmg, ...notaryAuthArgs, '--wait']);
 
 run('xcrun', ['stapler', 'staple', dmg]);
+run('xcrun', ['stapler', 'staple', app]);
 
 await verifyPackagedFeed(join(app, 'Contents/Resources/app-update.yml'));
 assert.equal(
@@ -205,29 +214,28 @@ assert.equal(
 );
 
 run('xcrun', ['stapler', 'validate', dmg]);
+run('xcrun', ['stapler', 'validate', app]);
 run('spctl', ['-a', '-vv', '-t', 'exec', app]);
 run('spctl', ['-a', '-vv', '-t', 'install', dmg]);
 
-// Copies under fixed names so /releases/latest/download/n8n-Werk-mac.dmg (and legacy Loop-mac.dmg links) always point at the newest one.
-const latestDmg = join(dist, 'n8n-Werk-mac.dmg');
-const legacyLatestDmg = join(dist, 'Loop-mac.dmg');
-copyFileSync(dmg, latestDmg);
-copyFileSync(dmg, legacyLatestDmg);
+// Package the auto-update ZIP, its blockmap, and latest-mac.yml from the already-stapled app.
+run('pnpm', [
+  'exec',
+  'electron-builder',
+  '--mac',
+  'zip',
+  '--arm64',
+  '--prepackaged',
+  app,
+  '--publish',
+  'never',
+  '-c.mac.notarize=false',
+]);
 
-const legacyCli = join(repoRoot, 'apps/cli/out', `loop-cli-${version}.tgz`);
-copyFileSync(cli, legacyCli);
-
+// Fixed-name DMG aliases (n8n-Werk-mac.dmg, Loop-mac.dmg) are materialized in verify/draft
+// by release-assets.mjs so we only upload one copy of the DMG through Actions artifacts.
 const manifest = join(dist, 'latest-mac.yml');
-const files = [
-  dmg,
-  latestDmg,
-  legacyLatestDmg,
-  zip,
-  `${zip}.blockmap`,
-  manifest,
-  cli,
-  legacyCli,
-];
+const files = [dmg, zip, `${zip}.blockmap`, manifest];
 
 for (const f of files) {
   if (!existsSync(f)) {

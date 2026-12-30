@@ -52,19 +52,16 @@ export function useAccountStatus(): AccountStatus | null {
   return useSyncExternalStore(subscribe, snapshot);
 }
 
+/** True while `threadId` is currently queued or actively syncing with Cloud. Re-renders only when this boolean flips. */
+export function useIsThreadSyncing(threadId: string): boolean {
+  return useSyncExternalStore(subscribe, () =>
+    Boolean(status?.syncProgress?.syncingThreadIds?.includes(threadId)),
+  );
+}
+
 /** Update the cached status after a direct IPC call (signIn, signOut, setServerUrl). */
 export function setAccountStatus(next: AccountStatus): void {
   apply(next);
-}
-
-/**
- * Single renderer-side gate for whether the desktop is actively running on the remote cloud host
- * (signed in AND initial sync completed). False when signed out or still on local host awaiting initial sync.
- */
-export function isCloudActive(
-  accountStatus: AccountStatus | null | undefined,
-): boolean {
-  return Boolean(accountStatus?.cloudActive);
 }
 
 /** Single-letter initial for the avatar chip when signed in. */

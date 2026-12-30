@@ -57,6 +57,7 @@ export function BtwCard({
           /btw
         </span>
         <span
+          dir="auto"
           className="min-w-0 flex-1 truncate font-medium text-ink"
           title={btw.question}
         >
@@ -79,7 +80,9 @@ export function BtwCard({
         ) : btw.answer ? (
           <Markdown text={btw.answer} streaming={streaming} />
         ) : (
-          <span className="text-muted-ink">Thinking…</span>
+          <span className="text-muted-ink">
+            {streaming ? 'Thinking…' : 'No answer.'}
+          </span>
         )}
       </div>
     </ComposerTab>

@@ -1,5 +1,10 @@
-import type {ReleaseInfo, UpdateState} from '@n8n-werk/protocol/host-api/ipc';
-import {ChevronRightIcon} from 'lucide-react';
+import type {
+  ReleaseInfo,
+  RunningWork,
+  UpdateInstallSource,
+  UpdateState,
+} from '@n8n-werk/protocol/host-api/ipc';
+import {ChevronRightIcon, ExternalLinkIcon} from 'lucide-react';
 import {useEffect, useState} from 'react';
 
 import {Markdown} from '@/components/markdown';
@@ -10,9 +15,14 @@ import {
   SettingsSection,
 } from '@/components/settings-group';
 import {Badge} from '@/components/ui/badge';
-import {Button} from '@/components/ui/button';
+import {Button, buttonVariants} from '@/components/ui/button';
+import {SplitMenu} from '@/components/ui/split-menu';
 import {local as localApi} from '@/lib/host';
+import {restartOffer, restartProgress} from '@/lib/restart-copy';
+import {watchRunningWork} from '@/lib/running-work';
 import {cn} from '@/lib/utils';
+
+const RELEASES_PAGE_URL = 'https://github.com/n8n-io/werk/releases/latest';
 
 /** The app's update state, kept current by main's pushes; null where the host can't update (the web client). */
 function useUpdateState(): UpdateState | null {
@@ -29,12 +39,37 @@ function useUpdateState(): UpdateState | null {
   return state;
 }
 
-function describe(s: UpdateState): string {
+/** What a restart would cut short, kept current while `on`. */
+function useRunningWork(on: boolean): RunningWork | null {
+  const local = localApi();
+  const [work, setWork] = useState<RunningWork | null>(null);
+
+  useEffect(
+    () => (local && on ? watchRunningWork(local, setWork) : undefined),
+    [local, on],
+  );
+
+  return work;
+}
+
+function describe(s: UpdateState, work: RunningWork | null): string {
+  if (s.restart && s.status === 'ready') {
+    const {title, detail} = restartProgress(s.restart);
+
+    return `Version ${s.next} is ready. ${title}.${detail ? ` ${detail}` : ''}`;
+  }
+
   switch (s.status) {
     case 'disabled':
-      return s.disabledReason === 'not-in-applications'
-        ? 'Move n8n Werk to Applications to enable automatic updates.'
-        : 'The dev build doesn’t update itself.';
+      if (s.disabledReason === 'not-in-applications') {
+        return 'Move n8n Werk to Applications to enable automatic updates.';
+      }
+
+      if (s.disabledReason === 'unsupported-install') {
+        return 'Automatic updates aren’t available for this installation. Download the latest release from GitHub.';
+      }
+
+      return 'The dev build doesn’t update itself.';
     case 'checking':
       return 'Checking for updates…';
     case 'latest':
@@ -42,7 +77,7 @@ function describe(s: UpdateState): string {
     case 'downloading':
       return `Downloading ${s.next ?? 'update'}… ${s.percent ?? 0}%`;
     case 'ready':
-      return `Version ${s.next} is ready. It installs when you restart.`;
+      return `Version ${s.next} is ready. ${restartOffer(work).summary}`;
     case 'installing':
       return `Installing ${s.next ?? 'the update'}… the app will reopen.`;
     case 'error':
@@ -124,9 +159,18 @@ function ReleaseRow({
   );
 }
 
-export function UpdatesTab({blurb}: {blurb: string}) {
+export function UpdatesTab({
+  blurb,
+  source = 'settings',
+}: {
+  blurb: string;
+  source?: UpdateInstallSource;
+}) {
   const local = localApi();
   const state = useUpdateState();
+  const offered = state?.status === 'ready' && !state.restart;
+  const work = useRunningWork(offered);
+  const {canWait, nowDetail} = restartOffer(offered ? work : null);
   const [checking, setChecking] = useState(() => Boolean(local));
 
   const checkForUpdates = () => {
@@ -148,6 +192,10 @@ export function UpdatesTab({blurb}: {blurb: string}) {
     };
   }, [local]);
 
+  const manualUpdatesOnly =
+    state?.status === 'disabled' &&
+    state.disabledReason === 'unsupported-install';
+
   const checkDisabled =
     !state ||
     checking ||
@@ -160,28 +208,85 @@ export function UpdatesTab({blurb}: {blurb: string}) {
       <SettingsHeader title="Updates" description={blurb} />
       <SettingsSection
         title="This version"
-        hint="Updates download on their own and install when you restart."
+        hint={
+          manualUpdatesOnly
+            ? 'Download new releases manually from GitHub.'
+            : 'Updates download on their own and install when you restart.'
+        }
       >
         <SettingsCard>
           <SettingsRow
             title={state ? `Version ${state.version}` : 'Updates'}
             description={
-              state ? describe(state) : 'Only the desktop app updates itself.'
+              state
+                ? describe(state, work)
+                : 'Only the desktop app updates itself.'
             }
           >
-            <Button
-              variant="outline"
-              disabled={checkDisabled}
-              onClick={checkForUpdates}
-            >
-              {checking || state?.status === 'checking'
-                ? 'Checking…'
-                : 'Check for updates'}
-            </Button>
-            {state?.status === 'ready' && (
-              <Button onClick={() => void local?.updateInstall()}>
-                Restart to update
+            {manualUpdatesOnly ? (
+              <a
+                href={RELEASES_PAGE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={buttonVariants({variant: 'outline'})}
+              >
+                Download latest
+                <ExternalLinkIcon className="size-3.5" />
+              </a>
+            ) : (
+              !state?.restart &&
+              !canWait && (
+                <Button
+                  variant="outline"
+                  disabled={checkDisabled}
+                  onClick={checkForUpdates}
+                >
+                  {checking || state?.status === 'checking'
+                    ? 'Checking…'
+                    : 'Check for updates'}
+                </Button>
+              )
+            )}
+            {state?.restart && (
+              <Button
+                variant="outline"
+                onClick={() => void local?.updateCancelRestart()}
+              >
+                Cancel restart
               </Button>
+            )}
+            {state?.status === 'ready' && (
+              <div className="flex">
+                <Button
+                  className={cn(canWait && 'rounded-r-none')}
+                  onClick={() =>
+                    void (state.restart
+                      ? local?.updateInstall('now', source)
+                      : local?.updateInstall('idle', source))
+                  }
+                >
+                  {state.restart
+                    ? 'Restart now'
+                    : canWait
+                      ? 'Restart when done'
+                      : 'Restart to update'}
+                </Button>
+                {canWait && (
+                  <SplitMenu
+                    align="end"
+                    items={[
+                      {
+                        label: 'Restart now',
+                        detail: nowDetail,
+                        onClick: () => void local?.updateInstall('now', source),
+                      },
+                    ]}
+                    trigger={
+                      <Button className="group/split-trigger relative w-7 rounded-l-none px-0 before:pointer-events-none before:absolute before:inset-y-1.5 before:left-0 before:w-px before:bg-surface/20 data-popup-open:bg-ink/90" />
+                    }
+                  />
+                )}
+              </div>
             )}
           </SettingsRow>
         </SettingsCard>

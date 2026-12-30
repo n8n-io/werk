@@ -4,26 +4,33 @@ import type {
   ThreadSummary,
   WorktreeStatus,
 } from '@n8n-werk/protocol/host-api/types';
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import {shareStructure} from '@/app/share-structure';
 import {host} from '@/lib/host';
 
-type PrTarget = Pick<ThreadSummary, 'projectId' | 'placement' | 'worktreeId'>;
+type PrTarget = Pick<ThreadSummary, 'workspaceId' | 'placement' | 'worktreeId'>;
 type ThreadPrs = Record<string, BranchPr | null>;
 
 /** Aligned with `useGitState` and `useCheckoutGit` so turn-end bursts coalesce. */
 const REFRESH_DELAY_MS = 400;
 
-const cacheKeyOf = (projectId: string, placement: Placement) =>
+const cacheKeyOf = (workspaceId: string, placement: Placement) =>
   placement === 'cloud'
-    ? `rokura.worktreeStatus.cloud.${projectId}`
-    : `rokura.worktreeStatus.${projectId}`;
+    ? `rokura.worktreeStatus.cloud.${workspaceId}`
+    : `rokura.worktreeStatus.${workspaceId}`;
 
-const prCacheKeyOf = (projectId: string, placement: Placement) =>
+const prCacheKeyOf = (workspaceId: string, placement: Placement) =>
   placement === 'cloud'
-    ? `rokura.worktreePrs.cloud.${projectId}`
-    : `rokura.worktreePrs.${projectId}`;
+    ? `rokura.worktreePrs.cloud.${workspaceId}`
+    : `rokura.worktreePrs.${workspaceId}`;
 
 /** What each cache key last parsed to, by its saved text. */
 const parsed = new Map<string, {raw: string; value: unknown}>();
@@ -37,9 +44,22 @@ function readCache<T>(key: string): T | null {
     const raw = localStorage.getItem(key);
     if (!raw) return null;
     const last = parsed.get(key);
-    if (last?.raw === raw) return last.value as T;
+
+    if (last?.raw === raw) {
+      parsed.delete(key);
+      parsed.set(key, last);
+
+      return last.value as T;
+    }
+
     const value = JSON.parse(raw) as T;
+    parsed.delete(key);
     parsed.set(key, {raw, value});
+
+    if (parsed.size > 64) {
+      const oldest = parsed.keys().next().value;
+      if (oldest !== undefined) parsed.delete(oldest);
+    }
 
     return value;
   } catch {
@@ -55,12 +75,12 @@ export function useThreadPrs(shown: PrTarget[]): ThreadPrs {
     const out: ThreadPrs = {};
     const seen = new Set<string>();
 
-    for (const {projectId, placement, worktreeId} of shown) {
+    for (const {workspaceId, placement, worktreeId} of shown) {
       if (!worktreeId) continue;
-      const key = `${projectId}:${placement}`;
+      const key = `${workspaceId}:${placement}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      Object.assign(out, cachedWorktreePrs(projectId, placement));
+      Object.assign(out, cachedWorktreePrs(workspaceId, placement));
     }
 
     return out;
@@ -93,16 +113,16 @@ function useRefreshThreadPrs(
   setPrs: React.Dispatch<React.SetStateAction<Record<string, BranchPr | null>>>,
 ): void {
   interface Group {
-    projectId: string;
+    workspaceId: string;
     placement: Placement;
     ids: string[];
   }
   const groups = new Map<string, Group>();
 
-  for (const {projectId, placement, worktreeId} of shown) {
+  for (const {workspaceId, placement, worktreeId} of shown) {
     if (!worktreeId) continue;
-    const key = `${projectId}:${placement}`;
-    const group: Group = groups.get(key) ?? {projectId, placement, ids: []};
+    const key = `${workspaceId}:${placement}`;
+    const group: Group = groups.get(key) ?? {workspaceId, placement, ids: []};
     if (!group.ids.includes(worktreeId)) group.ids.push(worktreeId);
     groups.set(key, group);
   }
@@ -138,16 +158,16 @@ function useRefreshThreadPrs(
       if (loading) return;
       loading = true;
 
-      for (const {projectId, placement, ids} of requests) {
+      for (const {workspaceId, placement, ids} of requests) {
         const next = await host
-          .getWorktreePrs(projectId, placement, ids)
+          .getWorktreePrs(workspaceId, placement, ids)
           .catch(() => null);
 
         if (cancelled) return;
         if (!next) continue;
 
-        saveWorktreePrs(projectId, placement, {
-          ...cachedWorktreePrs(projectId, placement),
+        saveWorktreePrs(workspaceId, placement, {
+          ...cachedWorktreePrs(workspaceId, placement),
           ...next,
         });
 
@@ -170,13 +190,13 @@ function useRefreshThreadPrs(
 }
 
 function saveWorktreePrs(
-  projectId: string,
+  workspaceId: string,
   placement: Placement,
   prs: Record<string, BranchPr | null>,
 ) {
   try {
     localStorage.setItem(
-      prCacheKeyOf(projectId, placement),
+      prCacheKeyOf(workspaceId, placement),
       JSON.stringify(prs),
     );
   } catch {
@@ -185,12 +205,12 @@ function saveWorktreePrs(
 }
 
 export function cachedWorktreePrs(
-  projectId: string,
+  workspaceId: string,
   placement: Placement,
 ): Record<string, BranchPr | null> {
   return (
     readCache<Record<string, BranchPr | null>>(
-      prCacheKeyOf(projectId, placement),
+      prCacheKeyOf(workspaceId, placement),
     ) ?? {}
   );
 }
@@ -200,7 +220,7 @@ export function cachedWorktreePrs(
  * never slows down local git state, and cached so the sidebar keeps its Finished grouping across reloads.
  */
 export function useWorktreePrs(
-  projectId: string,
+  workspaceId: string,
   enabled: boolean,
   signature: string,
   placement: Placement,
@@ -208,7 +228,7 @@ export function useWorktreePrs(
   ids: readonly string[],
 ): Record<string, BranchPr | null> {
   const [prs, setPrs] = useState<Record<string, BranchPr | null>>(() =>
-    cachedWorktreePrs(projectId, placement),
+    cachedWorktreePrs(workspaceId, placement),
   );
 
   const worktreeIds = useRef(ids);
@@ -220,7 +240,7 @@ export function useWorktreePrs(
   const load = useCallback(async () => {
     const id = ++latest.current;
     const next = await host
-      .getWorktreePrs(projectId, placement)
+      .getWorktreePrs(workspaceId, placement)
       .catch(() => undefined);
 
     if (next && id === latest.current) {
@@ -236,12 +256,12 @@ export function useWorktreePrs(
 
         const merged = {...kept, ...next};
         const stable = shareStructure(prev, merged);
-        if (stable !== prev) saveWorktreePrs(projectId, placement, stable);
+        if (stable !== prev) saveWorktreePrs(workspaceId, placement, stable);
 
         return stable;
       });
     }
-  }, [projectId, placement]);
+  }, [workspaceId, placement]);
 
   const loadedOnce = useRef(false);
   useEffect(() => {
@@ -273,10 +293,10 @@ export function useWorktreePrs(
  * checkout the way the sidebar does (e.g. Local by its branch). Null when it was never read.
  */
 export function cachedWorktreeStatus(
-  projectId: string,
+  workspaceId: string,
   placement: Placement,
 ): WorktreeStatus | null {
-  return readCache<WorktreeStatus>(cacheKeyOf(projectId, placement));
+  return readCache<WorktreeStatus>(cacheKeyOf(workspaceId, placement));
 }
 
 /**
@@ -285,28 +305,36 @@ export function cachedWorktreeStatus(
  * e.g. to keep reading a project that has no git yet.
  */
 export function useWorktreeStatus(
-  projectId: string,
+  workspaceId: string,
   enabledWhen: boolean | ((status: WorktreeStatus | null) => boolean),
   signature: string,
   placement: Placement,
 ): readonly [WorktreeStatus | null, () => Promise<void>] {
   // Starts from the last status seen, so after a reload the project keeps its shape (Local, branch, badges) while
   // git is asked again, instead of showing a flat list that jumps once the answer lands.
-  const cacheKey = cacheKeyOf(projectId, placement);
+  const cacheKey = cacheKeyOf(workspaceId, placement);
 
   const [status, setStatus] = useState<WorktreeStatus | null>(() =>
-    cachedWorktreeStatus(projectId, placement),
+    cachedWorktreeStatus(workspaceId, placement),
   );
 
   const enabled =
     typeof enabledWhen === 'function' ? enabledWhen(status) : enabledWhen;
 
   const latest = useRef(0);
-  const load = useCallback(async () => {
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const signatureRef = useRef(signature);
+  useLayoutEffect(() => {
+    signatureRef.current = signature;
+  }, [signature]);
+
+  const coveredSignatureRef = useRef<string | null>(null);
+
+  const fetchStatus = useCallback(async () => {
     // Several loads can be in flight at once; only the newest may land, or an old answer overwrites a new one.
     const id = ++latest.current;
     const next = await host
-      .getWorktreeStatus(projectId, placement)
+      .getWorktreeStatus(workspaceId, placement)
       .catch(() => undefined);
 
     if (next && id === latest.current) {
@@ -320,25 +348,53 @@ export function useWorktreeStatus(
         // A full or unavailable storage only costs the head start on the next reload.
       }
     }
-  }, [projectId, cacheKey, placement]);
+  }, [workspaceId, cacheKey, placement]);
+
+  const load = useCallback(() => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+
+    coveredSignatureRef.current = signatureRef.current;
+
+    return fetchStatus();
+  }, [fetchStatus]);
 
   // `signature` is what says the places changed. The first load runs at once; later ones wait for the burst to
   // settle, since each one spawns git per worktree.
   const loadedOnce = useRef(false);
   useEffect(() => {
-    if (!enabled) return;
-
-    if (!loadedOnce.current) {
-      loadedOnce.current = true;
-      load();
+    if (!enabled) {
+      coveredSignatureRef.current = null;
 
       return;
     }
 
-    const timer = setTimeout(load, REFRESH_DELAY_MS);
+    if (!loadedOnce.current) {
+      loadedOnce.current = true;
+      coveredSignatureRef.current = signature;
+      void fetchStatus();
 
-    return () => clearTimeout(timer);
-  }, [enabled, load, signature]);
+      return;
+    }
+
+    // Skip scheduling a debounced reload when an explicit reload already covered this signature.
+    if (coveredSignatureRef.current === signature) return;
+
+    const timer = setTimeout(() => {
+      timerRef.current = null;
+      coveredSignatureRef.current = signature;
+      void fetchStatus();
+    }, REFRESH_DELAY_MS);
+
+    timerRef.current = timer;
+
+    return () => {
+      clearTimeout(timer);
+      if (timerRef.current === timer) timerRef.current = null;
+    };
+  }, [enabled, fetchStatus, signature]);
 
   useEffect(() => {
     if (!enabled) return;

@@ -810,7 +810,13 @@ function SearchOutput({output}: {output: string}): ReactElement {
               {openFile ? (
                 <button
                   type="button"
-                  onClick={() => openFile(entry.path)}
+                  onClick={() =>
+                    openFile(
+                      entry.path,
+                      undefined,
+                      Number(entry.line) || undefined,
+                    )
+                  }
                   className="block cursor-pointer text-left text-muted-soft hover:text-ink hover:underline"
                 >
                   {entry.path}:{entry.line}
@@ -932,7 +938,9 @@ function OpenFileButton({
         onClick={() => openFile(path)}
         className={cn(
           'shrink-0 cursor-pointer rounded-(--radius-sm) px-1.5 py-px text-[11px] text-muted-soft transition-opacity hover:bg-surface-strong hover:text-ink',
-          visible ? 'opacity-100' : 'opacity-0 group-hover/r:opacity-100',
+          visible
+            ? 'opacity-100'
+            : 'opacity-0 group-hover/r:opacity-100 [@media(hover:none)]:opacity-100',
         )}
       >
         Open

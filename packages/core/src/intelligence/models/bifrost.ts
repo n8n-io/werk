@@ -5,6 +5,7 @@ import {
   type CatalogModel,
   defaultEffort,
 } from './catalog.ts';
+import {mergeHeaders} from './custom-headers.ts';
 import type {ModelConfig} from './model-config.ts';
 
 export const BIFROST_PROVIDER_ID = 'bifrost';
@@ -241,7 +242,6 @@ function friendlyBifrostName(modelId: string): string {
 }
 
 const DEFAULT_BIFROST_CONTEXT = 200_000;
-const DEFAULT_CONTEXT_LIMIT = 200_000;
 
 /**
  * Queries a Bifrost gateway's `/openai/v1/models` endpoint using the user's virtual key
@@ -251,7 +251,11 @@ export async function discoverBifrostModels(
   gatewayURL: string,
   apiKey: string,
   catalog: Catalog,
-  opts: {fetch?: typeof fetch; timeoutMs?: number} = {},
+  opts: {
+    fetch?: typeof fetch;
+    timeoutMs?: number;
+    headers?: Record<string, string>;
+  } = {},
 ): Promise<CatalogModel[]> {
   const root = normalizeBifrostGatewayURL(gatewayURL);
   const problem = baseURLProblem(root);
@@ -266,11 +270,14 @@ export async function discoverBifrostModels(
   try {
     res = await doFetch(url, {
       method: 'GET',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'x-bf-vk': apiKey,
-        Accept: 'application/json',
-      },
+      headers: mergeHeaders(
+        {
+          Authorization: `Bearer ${apiKey}`,
+          'x-bf-vk': apiKey,
+          Accept: 'application/json',
+        },
+        opts.headers,
+      ),
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
@@ -318,13 +325,22 @@ export async function discoverBifrostModels(
     if (!id || seen.has(id) || !isBifrostChatModel(id)) continue;
     seen.add(id);
 
+    const rec = item as Record<string, unknown>;
+    const positiveInt = (v: unknown): number | undefined =>
+      typeof v === 'number' && Number.isFinite(v) && v >= 1024 ? v : undefined;
+
+    const maxOutputFromApi =
+      positiveInt(rec.max_output_tokens) ??
+      positiveInt(rec.max_completion_tokens) ??
+      positiveInt(rec.max_tokens);
+
     const {model: match, lab} = bifrostModelLookup(catalog, id);
     models.push({
       id,
       name: match?.name ?? friendlyBifrostName(id),
       providerId: BIFROST_PROVIDER_ID,
       contextWindow: match?.contextWindow ?? DEFAULT_BIFROST_CONTEXT,
-      maxOutput: match?.maxOutput ?? 0,
+      maxOutput: maxOutputFromApi ?? match?.maxOutput ?? 0,
       reasoning: match?.reasoning ?? null,
       cost: match?.cost,
       ...(match?.fastMode ? {fastMode: match.fastMode} : {}),
@@ -365,9 +381,6 @@ export function configFromBifrostModel(
     adapter,
     envKey: 'BIFROST_API_KEY',
     contextWindow,
-    ...(contextWindow > DEFAULT_CONTEXT_LIMIT
-      ? {contextLimit: DEFAULT_CONTEXT_LIMIT}
-      : {}),
     maxOutput: meta?.maxOutput ?? 0,
     reasoning,
     effort: defaultEffort(reasoning),

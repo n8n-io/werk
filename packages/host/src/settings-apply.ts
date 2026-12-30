@@ -3,16 +3,25 @@ import {
   claudeCliAuthSchema,
   claudeCliRefresh,
   configFromCatalog,
+  configFromCatalogModel,
+  configFromOpenAICompatibleModel,
   discoverBifrostModels,
   discoverChatGptSubscriptionModels,
   discoverClaudeSubscriptionModels,
+  discoverOpenAICompatibleModels,
+  isKeylessOpenAICompatible,
+  isLocalBaseURL,
+  isLocalProvider,
+  localProviderDef,
   listProviders,
   type ModelConfig,
+  ModelUnavailableError,
   minimalReasoning,
   resolveModel,
   testModelConnection,
 } from '@n8n-werk/core';
 import type {SettingsRequest} from '@n8n-werk/protocol';
+import {hostErrorInfo} from '@n8n-werk/protocol/host-api/errors';
 
 import type {AppContext} from './app-context';
 import {propagateBotPolicy} from './composition/bots';
@@ -124,9 +133,12 @@ export function applySettings(
     case 'settings.updateCredential':
       settings.updateCredential(req.credentialId, req.update);
       if (
-        req.update.apiKey?.trim() ||
+        req.update.apiKey !== undefined ||
+        req.update.baseURL !== undefined ||
+        req.update.configDir !== undefined ||
         req.update.project !== undefined ||
-        req.update.location !== undefined
+        req.update.location !== undefined ||
+        req.update.headers !== undefined
       )
         checkSoon = req.credentialId;
       break;
@@ -136,6 +148,11 @@ export function applySettings(
     case 'settings.setTheme':
       // Only the windows care: no session needs rebuilding.
       settings.setTheme(req.theme);
+      ctx.broadcastSettings();
+
+      return;
+    case 'settings.setIconTheme':
+      settings.setIconTheme(req.iconTheme);
       ctx.broadcastSettings();
 
       return;
@@ -235,23 +252,150 @@ function setThreadAccess(
  * Sends a tiny test call through a credential and records the outcome as its status, broadcasting
  * as it starts and ends. Returns at once; a credential with no model to test with stays untested.
  */
+function startOpenAICompatibleCredentialCheck(
+  ctx: Pick<SettingsDeps, 'settings' | 'catalog' | 'broadcastSettings'>,
+  id: string,
+  target: NonNullable<
+    ReturnType<SettingsDeps['settings']['credentialDiscoveryTarget']>
+  >,
+  oaiBaseURL: string,
+  probe?: ReturnType<SettingsDeps['settings']['credentialProbe']>,
+): void {
+  const {settings} = ctx;
+  const fingerprint = probe?.fingerprint ?? target.fingerprint;
+  const keys = probe?.keys ?? {
+    ...(target.apiKey
+      ? {model: target.apiKey}
+      : isKeylessOpenAICompatible(target.providerId, target.adapter)
+        ? {keyless: true}
+        : {}),
+    ...(target.headers ? {headers: target.headers} : {}),
+  };
+
+  const usesLocalTimeout =
+    isLocalProvider(target.providerId) || isLocalBaseURL(oaiBaseURL);
+
+  settings.setCredentialCheck(id, 'checking');
+
+  void (async () => {
+    try {
+      const discovered = await discoverOpenAICompatibleModels(
+        oaiBaseURL,
+        target.apiKey,
+        target.providerId,
+        ctx.catalog,
+        {providerName: target.name, headers: target.headers},
+      );
+
+      // Before any model is selected for a custom endpoint, /models discovery validates
+      // reachability and auth without speculatively probing an unchosen model (which may
+      // be unloaded or return 500 on a multi-model local server).
+      if (!probe) {
+        if (discovered && discovered.length > 0) {
+          settings.setCredentialCheck(id, {
+            ok: true,
+            fingerprint,
+            models: discovered,
+          });
+        } else {
+          settings.clearCredentialCheck(id);
+        }
+
+        ctx.broadcastSettings();
+
+        return;
+      }
+
+      const candidates: ModelConfig[] = [];
+
+      if (discovered && discovered.length > 0) {
+        settings.setDiscoveredModels(id, discovered, fingerprint);
+        const seen = new Set<string>();
+
+        if (discovered.some(m => m.id === probe.config.modelId)) {
+          candidates.push(probe.config);
+          seen.add(probe.config.modelId);
+        }
+
+        for (const m of discovered) {
+          if (candidates.length >= 3) break;
+          if (seen.has(m.id)) continue;
+          seen.add(m.id);
+          const cfg =
+            configFromCatalog(ctx.catalog, target.providerId, m.id) ??
+            configFromOpenAICompatibleModel(
+              target.providerId,
+              target.name,
+              m.id,
+              ctx.catalog,
+              m,
+              oaiBaseURL,
+            );
+
+          candidates.push({...cfg, baseURL: oaiBaseURL});
+        }
+      } else {
+        candidates.push(probe.config);
+      }
+
+      let lastError: unknown;
+
+      for (const candidate of candidates) {
+        try {
+          await testModelConnection({
+            ...resolveModel(minimalReasoning(candidate), keys, {}),
+            ...(usesLocalTimeout ? {timeoutMs: 60_000} : {}),
+          });
+
+          settings.setCredentialCheck(id, {
+            ok: true,
+            fingerprint,
+            ...(discovered ? {models: discovered} : {}),
+          });
+
+          ctx.broadcastSettings();
+
+          return;
+        } catch (err: unknown) {
+          lastError = err;
+
+          if (!(err instanceof ModelUnavailableError)) {
+            throw err;
+          }
+        }
+      }
+
+      throw lastError;
+    } catch (err: unknown) {
+      settings.setCredentialCheck(id, {
+        ok: false,
+        message: err instanceof Error ? err.message : 'The check failed.',
+        fingerprint,
+      });
+    }
+
+    ctx.broadcastSettings();
+  })();
+}
+
 export function startCredentialCheck(
   ctx: Pick<SettingsDeps, 'settings' | 'catalog' | 'broadcastSettings'>,
   id: string,
 ): void {
   const {settings} = ctx;
   const probe = settings.credentialProbe(id, ctx.catalog);
+  const target = settings.credentialDiscoveryTarget(id);
 
   if (!probe) {
-    const target = settings.credentialDiscoveryTarget(id);
-
     if (
       target?.providerId === BIFROST_PROVIDER_ID &&
       target.baseURL &&
       target.apiKey
     ) {
       settings.setCredentialCheck(id, 'checking');
-      void discoverBifrostModels(target.baseURL, target.apiKey, ctx.catalog)
+      void discoverBifrostModels(target.baseURL, target.apiKey, ctx.catalog, {
+        headers: target.headers,
+      })
         .then(
           models => ({ok: true, models}),
           (err: unknown) => ({
@@ -267,6 +411,26 @@ export function startCredentialCheck(
 
           ctx.broadcastSettings();
         });
+
+      return;
+    }
+
+    if (
+      target &&
+      target.adapter === 'openai-compatible' &&
+      !target.authKind &&
+      target.providerId !== BIFROST_PROVIDER_ID &&
+      (target.apiKey ||
+        isKeylessOpenAICompatible(target.providerId, target.adapter))
+    ) {
+      const oaiBaseURL =
+        target.baseURL ??
+        ctx.catalog[target.providerId]?.baseURL ??
+        localProviderDef(target.providerId)?.defaultBaseURL;
+
+      if (oaiBaseURL) {
+        startOpenAICompatibleCredentialCheck(ctx, id, target, oaiBaseURL);
+      }
     }
 
     return;
@@ -275,9 +439,11 @@ export function startCredentialCheck(
   settings.setCredentialCheck(id, 'checking');
 
   if (probe.keys.subscription?.kind === 'claude-cli') {
-    const stored = claudeCliAuthSchema.safeParse(
-      settings.subscriptionSecret(id),
-    ).data;
+    const claudeSub = probe.keys.subscription;
+    const isUserConfig = claudeSub.mode === 'user-config';
+    const stored = isUserConfig
+      ? undefined
+      : claudeCliAuthSchema.safeParse(settings.subscriptionSecret(id)).data;
 
     void (async () => {
       let fingerprint = probe.fingerprint;
@@ -286,7 +452,13 @@ export function startCredentialCheck(
         | undefined;
 
       try {
-        if (stored) {
+        if (isUserConfig) {
+          discoveredModels = await discoverClaudeSubscriptionModels(
+            claudeSub.configDir,
+            ctx.catalog,
+            {mode: 'user-config'},
+          );
+        } else if (stored) {
           const refreshed = await claudeCliRefresh(stored);
           const nextFingerprint = settings.refreshSubscriptionMetadata(
             id,
@@ -322,7 +494,16 @@ export function startCredentialCheck(
                 ctx.catalog,
                 probe.config.providerId,
                 discoveredModels[0]!.id,
-              ) ?? probe.config)
+              ) ??
+              configFromCatalogModel(
+                ctx.catalog[probe.config.providerId] ?? {
+                  id: probe.config.providerId,
+                  name: probe.config.providerName,
+                  adapter: probe.config.adapter,
+                  baseURL: probe.config.baseURL,
+                },
+                discoveredModels[0]!,
+              ))
             : probe.config;
 
         await testModelConnection(
@@ -339,9 +520,11 @@ export function startCredentialCheck(
           ...(discoveredModels ? {models: discoveredModels} : {}),
         });
       } catch (err: unknown) {
+        const info = hostErrorInfo(err);
         settings.setCredentialCheck(id, {
           ok: false,
           message: err instanceof Error ? err.message : 'The check failed.',
+          ...(info ? {code: info.code, detail: info.detail} : {}),
           fingerprint,
         });
       }
@@ -443,6 +626,27 @@ export function startCredentialCheck(
     })();
 
     return;
+  }
+
+  if (
+    target &&
+    target.adapter === 'openai-compatible' &&
+    !target.authKind &&
+    target.providerId !== BIFROST_PROVIDER_ID &&
+    (probe.keys.model ||
+      isKeylessOpenAICompatible(target.providerId, target.adapter))
+  ) {
+    const oaiBaseURL =
+      probe.config.baseURL ??
+      target.baseURL ??
+      ctx.catalog[target.providerId]?.baseURL ??
+      localProviderDef(target.providerId)?.defaultBaseURL;
+
+    if (oaiBaseURL) {
+      startOpenAICompatibleCredentialCheck(ctx, id, target, oaiBaseURL, probe);
+
+      return;
+    }
   }
 
   void testModelConnection(

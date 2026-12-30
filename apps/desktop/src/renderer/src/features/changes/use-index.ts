@@ -22,7 +22,7 @@ const indexCache = new LruMap<string, IndexSnapshot>(20);
 function fallbackKey(at: Checkout | null): string | null {
   if (!at) return null;
 
-  return typeof at === 'string' ? at : `${at.projectId}:${at.worktreeId}`;
+  return typeof at === 'string' ? at : `${at.workspaceId}:${at.worktreeId}`;
 }
 
 /**

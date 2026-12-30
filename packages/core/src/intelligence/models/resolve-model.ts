@@ -1,7 +1,8 @@
 import {wrapLanguageModel} from 'ai';
 
 import {memoryLimits} from '../memory/observer.ts';
-import {adapters} from './adapters/registry.ts';
+import {adapterFor} from './adapters/registry.ts';
+import {temperatureFallbackMiddleware} from './adapters/temperature-fallback.ts';
 import {
   BIFROST_PROVIDER_ID,
   bifrostAdapterForModel,
@@ -10,8 +11,10 @@ import {
 import {validEffort} from './catalog.ts';
 import type {ModelUse} from './harness/harness.ts';
 import {modelHarnessFor} from './harness/registry.ts';
-import {providerHeadersFor} from './headers.ts';
+import {mergeHeaders, providerHeadersFor} from './headers.ts';
+import {isLocalProvider} from './local-providers.ts';
 import {
+  acceptsUnlistedEffort,
   effectiveContextWindow,
   findApiKey,
   markSubscriptionModel,
@@ -55,8 +58,16 @@ export function resolveModel(
       ? config
       : {...config, adapter: effectiveAdapter};
 
-  const adapter = adapters[effectiveAdapter];
-  const effort = validEffort(effectiveConfig.reasoning, effectiveConfig.effort);
+  const adapter = adapterFor(
+    effectiveAdapter,
+    'keyless' in found ? undefined : effectiveConfig.providerId,
+  );
+
+  const effort =
+    acceptsUnlistedEffort(effectiveConfig) && effectiveConfig.effort
+      ? effectiveConfig.effort
+      : validEffort(effectiveConfig.reasoning, effectiveConfig.effort);
+
   const rawBaseURL = keys.baseURL || effectiveConfig.baseURL;
   const baseURL =
     isBifrost && rawBaseURL
@@ -78,25 +89,30 @@ export function resolveModel(
         )
       : undefined;
 
-  const combinedHeaders: Record<string, string> = {
-    ...modeHeaders,
-    ...providerHeadersFor(effectiveConfig.providerId, {
+  const combinedHeaders = mergeHeaders(
+    modeHeaders,
+    providerHeadersFor(effectiveConfig.providerId, {
       apiKey: found.key,
       tags,
     }),
-  };
+    keys.headers,
+  );
 
   const headers =
     Object.keys(combinedHeaders).length > 0 ? combinedHeaders : undefined;
 
+  const subscription = 'subscription' in found ? found.subscription : undefined;
+
   // @ai-sdk/google only prepends `models/` when the modelId has no slash, so provider-prefixed Bifrost IDs
   // like `vertex/gemini-4-neon` need `models/` explicit to hit `/genai/v1beta/models/{model}:streamGenerateContent`.
   const adapterModelId =
-    isBifrost &&
-    effectiveAdapter === 'google' &&
-    !effectiveConfig.modelId.startsWith('models/')
-      ? `models/${effectiveConfig.modelId}`
-      : effectiveConfig.modelId;
+    subscription?.kind === 'claude-cli' && effectiveConfig.cliModelId
+      ? effectiveConfig.cliModelId
+      : isBifrost &&
+          effectiveAdapter === 'google' &&
+          !effectiveConfig.modelId.startsWith('models/')
+        ? `models/${effectiveConfig.modelId}`
+        : effectiveConfig.modelId;
 
   // @ai-sdk/openai drops service_tier for gateway-prefixed IDs (e.g. `openai/gpt-5.4`) not in its static table.
   const extraBody =
@@ -107,7 +123,13 @@ export function resolveModel(
       ? effectiveConfig.fastMode.body
       : undefined;
 
-  const subscription = 'subscription' in found ? found.subscription : undefined;
+  const tempCacheKey = `${effectiveConfig.providerId}\0${baseURL ?? ''}\0${adapterModelId}`;
+
+  const isPlanSubscription =
+    Boolean(subscription) &&
+    !(
+      subscription?.kind === 'claude-cli' && subscription.mode === 'user-config'
+    );
 
   const model = wrapLanguageModel({
     model: adapter.create(adapterModelId, {
@@ -118,12 +140,18 @@ export function resolveModel(
       baseURL,
       headers,
       extraBody,
+      supportsStructuredOutputs:
+        effectiveConfig.capabilities?.structuredOutput ??
+        isLocalProvider(effectiveConfig.providerId),
       providerName: effectiveConfig.providerName,
     }),
-    middleware: meteringMiddleware(effectiveConfig, {
-      ...tags,
-      ...(subscription ? {subscription: true} : {}),
-    }),
+    middleware: [
+      meteringMiddleware(effectiveConfig, {
+        ...tags,
+        ...(isPlanSubscription ? {subscription: true} : {}),
+      }),
+      temperatureFallbackMiddleware(tempCacheKey),
+    ],
   });
 
   if (subscription) {
@@ -148,11 +176,12 @@ export function resolveModel(
     model,
     label: `${config.providerName}: ${config.name}`,
     contextWindow: effectiveContextWindow(config),
+    maxOutput: effectiveConfig.maxOutput,
     modelHarness: {
       ...modelHarness,
       compactionLimits: memoryLimits({...effectiveConfig, effort}),
     },
     ...(Object.keys(options).length > 0 ? {providerOptions: options} : {}),
-    ...(subscription ? {subscription: true} : {}),
+    ...(isPlanSubscription ? {subscription: true} : {}),
   };
 }

@@ -2,17 +2,13 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import type {AppContext} from '../src/app-context.ts';
-import {
-  isProjectMember,
-  orchestratorGroup,
-  threadInGroup,
-} from '../src/issues/project-members.ts';
+import {isProjectMember, threadInGroup} from '../src/issues/project-members.ts';
 import type {ThreadMeta} from '../src/stores/workspace/types.ts';
 
 const thread = (patch: Partial<ThreadMeta> = {}) =>
   ({
     id: 't',
-    projectId: 'p',
+    workspaceId: 'p',
     worktreeId: null,
     workspaceGroupId: 'g',
     placement: 'local',
@@ -23,7 +19,7 @@ const ctx = {
   cloudHidden: (t: {placement?: string}) => t.placement === 'cloud',
 } as unknown as AppContext;
 
-const scope = {projectId: 'p', groupId: 'g', worktreeIds: new Set(['tree'])};
+const scope = {workspaceId: 'p', groupId: 'g', worktreeIds: new Set(['tree'])};
 
 test('a thread is in a project with its worktree, or by its own mark when it has none', () => {
   const trees = new Set(['tree']);
@@ -58,11 +54,10 @@ test("a project's members are the user's own live threads in it, with or without
   );
 
   for (const patch of [
-    {projectId: 'other'},
+    {workspaceId: 'other'},
     {workspaceGroupId: 'other'},
     {workspaceGroupId: undefined},
     {worktreeId: 'elsewhere'},
-    {orchestratorGroupId: 'g'},
     {archivedAt: 1},
     {privateTo: 'bot'},
     {fromBot: true},
@@ -74,34 +69,4 @@ test("a project's members are the user's own live threads in it, with or without
       !isProjectMember(ctx, thread(patch), scope),
       JSON.stringify(patch),
     );
-});
-
-test("an orchestrator's project is live only for its own unarchived conversation in a project that still exists", () => {
-  const threads: Record<string, Partial<ThreadMeta>> = {
-    live: {orchestratorGroupId: 'g'},
-    archived: {orchestratorGroupId: 'g', archivedAt: 1},
-    gone: {orchestratorGroupId: 'deleted'},
-    unnamed: {orchestratorGroupId: 'default'},
-    tree: {orchestratorGroupId: 'g', worktreeId: 'tree'},
-    bot: {orchestratorGroupId: 'g', fromBot: true},
-    plain: {},
-  };
-
-  let on = true;
-  const host = {
-    settings: {featureFlag: () => on},
-    bots: {ofProject: () => undefined},
-    store: {
-      thread: (id: string) => threads[id] && thread(threads[id]),
-      project: () => ({id: 'p', groups: [{id: 'g'}, {id: 'default'}]}),
-    },
-  } as unknown as AppContext;
-
-  assert.equal(orchestratorGroup(host, 'live')?.group.id, 'g');
-  assert.equal(orchestratorGroup(host, 'archived'), undefined);
-  assert.equal(orchestratorGroup(host, 'archived', true)?.group.id, 'g');
-  for (const id of ['gone', 'unnamed', 'tree', 'bot', 'plain', 'missing'])
-    assert.equal(orchestratorGroup(host, id), undefined, id);
-  on = false;
-  assert.equal(orchestratorGroup(host, 'live'), undefined);
 });

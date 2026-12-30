@@ -204,8 +204,6 @@ function level(m: ModelSummary, effort: string): string {
 
 export function settingsAppTool(opts: SettingsAppToolOptions) {
   const {host, threadId} = opts;
-  /** The credentials that existed when a key was proposed, to find the one the user then saved. */
-  const credentialsBefore = new WeakMap<object, string[]>();
 
   const providers = () => listProviders(host.catalog());
   const findProvider = (query: string): ProviderInfo =>
@@ -556,7 +554,8 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
         const custom = norm(input.provider!) === 'custom';
         const provider = custom ? undefined : findProvider(input.provider!);
         const existing = view.credentials.filter(c => {
-          if (isSubscriptionCredential(c)) return false;
+          if (isSubscriptionCredential(c) || isClaudeCliConfigCredential(c))
+            return false;
 
           return provider
             ? c.providerId === provider.id
@@ -649,7 +648,7 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
 
     // The card saves the key itself, straight to the host; the tool only checks that it did.
     if (req.type === 'settings.addCredential') {
-      const known = credentialsBefore.get(input) ?? [];
+      const known = p.credentialsBefore ?? [];
       const saved = before.credentials.find(
         c =>
           c.providerId === req.credential.providerId &&
@@ -825,6 +824,15 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
         );
       }
 
+      case 'settings.setIconTheme': {
+        const name = p.subject ?? request.iconTheme;
+
+        return ok(
+          `The app now uses the ${name} file icon theme, in every window.${note}`,
+          `File icon theme: ${name}`,
+        );
+      }
+
       case 'settings.removeCredential': {
         const c = before.credentials.find(c => c.id === request.credentialId);
 
@@ -847,14 +855,9 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
     propose(input) {
       const p = proposeFor(input);
 
-      if (p?.request.type === 'settings.addCredential') {
-        credentialsBefore.set(
-          input,
-          host.view().credentials.map(c => c.id),
-        );
-      }
-
-      return p;
+      return p?.request.type === 'settings.addCredential'
+        ? {...p, credentialsBefore: host.view().credentials.map(c => c.id)}
+        : p;
     },
     revise(proposed, revised) {
       const before = proposed.request;
@@ -917,6 +920,10 @@ function isSubscriptionCredential(c: CredentialSummary): boolean {
   );
 }
 
+function isClaudeCliConfigCredential(c: CredentialSummary): boolean {
+  return c.authKind === 'claude-cli-config';
+}
+
 function subscriptionDetails(c: CredentialSummary): string {
   const details = [c.accountEmail, c.accountPlan].filter(Boolean);
 
@@ -931,6 +938,10 @@ function keyLabel(m: ModelSummary, view: SettingsView): string {
 
   if (cred && isSubscriptionCredential(cred)) {
     return `subscription: ${cred.name}${subscriptionDetails(cred)}`;
+  }
+
+  if (cred && isClaudeCliConfigCredential(cred)) {
+    return `local Claude Code config: ${cred.name}`;
   }
 
   return `key: ${cred?.name ?? 'saved'}`;
@@ -1026,6 +1037,16 @@ function formatView(
 
       lines.push(
         `- ${c.name} (${c.providerName})${subscriptionDetails(c)} · ${status} · used by ${plural(c.modelCount, 'model')}`,
+      );
+    } else if (isClaudeCliConfigCredential(c)) {
+      const status = c.hasKey
+        ? 'local Claude Code configuration'
+        : 'local Claude Code configuration (desktop only)';
+
+      const dirNote = c.configDir ? ` (${c.configDir})` : '';
+
+      lines.push(
+        `- ${c.name} (${c.providerName})${dirNote} · ${status} · used by ${plural(c.modelCount, 'model')}`,
       );
     } else {
       const where = c.baseURL ? ` · ${c.baseURL}` : '';

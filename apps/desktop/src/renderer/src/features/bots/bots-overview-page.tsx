@@ -11,11 +11,12 @@ import {
   ClockIcon,
   LayoutGridIcon,
   PlayIcon,
+  RotateCwIcon,
   SearchIcon,
   Settings2Icon,
   XIcon,
 } from 'lucide-react';
-import {useMemo, useState} from 'react';
+import {useContext, useMemo, useState} from 'react';
 
 import {MoreIcon, PlusIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
@@ -35,8 +36,9 @@ import {ModStatusPills} from '@/features/mods';
 import {BotMenuItems, BotTreeList} from '@/features/sidebar/bots-section';
 import {
   SidebarAction,
-  SidebarNav,
-  SidebarSection,
+  SidebarCaption,
+  SidebarPageButton,
+  SidebarPages,
 } from '@/features/sidebar/sidebar-parts';
 import {NEED_DOT} from '@/features/sidebar/thread-needs';
 import {ThreadStatusMark} from '@/features/sidebar/thread-row';
@@ -45,6 +47,8 @@ import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
 
 import {BotFace} from './bot-face';
+import {botRowMood, showsStuck} from './bot-owner';
+import {BotWorkContext} from './bot-owner-context';
 import {moodOf} from './bot-palette';
 import {
   type BotWaitingSummary,
@@ -59,6 +63,7 @@ import {
   routineLine,
   routineScheduleLabel,
 } from './run-routine';
+import type {BotsLoadStatus} from './use-bots';
 
 export type BotsOverviewTab = 'all' | 'waiting' | 'routines';
 
@@ -95,6 +100,24 @@ function threadMarkLabel(thread: ThreadSummary | undefined): {
   return null;
 }
 
+/** The Bots column's own pages under its header, as a workspace's column shows its Overview. */
+export function BotsOverviewPages({
+  active,
+  onSelect,
+}: {
+  active: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <SidebarPages>
+      <SidebarPageButton active={active} onClick={onSelect}>
+        <LayoutGridIcon size={13} />
+        <span className="truncate">Overview</span>
+      </SidebarPageButton>
+    </SidebarPages>
+  );
+}
+
 /**
  * Left sidebar navigation for the Bots rail section.
  * Shares BotTreeList directly with the workspace sidebar's BotsSection so rows,
@@ -102,12 +125,12 @@ function threadMarkLabel(thread: ThreadSummary | undefined): {
  */
 export function BotsOverviewNav({
   botsView,
+  status = botsView === null ? 'loading' : 'ready',
+  onRetry,
   threads,
   maxDepth,
   waitingMap,
-  overviewActive,
   selectedBotId,
-  onSelectOverview,
   onSelectBot,
   onNewBot,
   onBotSettings,
@@ -116,12 +139,12 @@ export function BotsOverviewNav({
   onRunBotRoutine,
 }: {
   botsView: BotsView | null;
+  status?: BotsLoadStatus;
+  onRetry?: () => void;
   threads: readonly ThreadSummary[];
   maxDepth?: number;
   waitingMap: ReadonlyMap<string, BotWaitingSummary>;
-  overviewActive: boolean;
   selectedBotId: string | null;
-  onSelectOverview: () => void;
   onSelectBot: (bot: Bot) => void;
   onNewBot: (draft?: BotInput) => void;
   onBotSettings: (bot: Bot) => void;
@@ -132,22 +155,10 @@ export function BotsOverviewNav({
   const bots = botsView?.bots ?? EMPTY_BOTS;
 
   return (
-    <div className="flex flex-col gap-3 pt-0.5 pb-4">
-      <div className="flex flex-col gap-0.5">
-        <SidebarNav
-          active={overviewActive}
-          onClick={onSelectOverview}
-          aria-current={overviewActive ? 'page' : undefined}
-        >
-          <LayoutGridIcon size={14} />
-          Overview
-        </SidebarNav>
-      </div>
-
+    <div className="flex flex-col pb-4">
       <div>
-        <SidebarSection
-          className="mt-1"
-          action={
+        <SidebarCaption
+          actions={
             <SidebarAction
               title="New bot"
               aria-label="New bot"
@@ -158,7 +169,7 @@ export function BotsOverviewNav({
           }
         >
           Bots
-        </SidebarSection>
+        </SidebarCaption>
         {bots.length > 0 ? (
           <BotTreeList
             bots={bots}
@@ -172,6 +183,25 @@ export function BotsOverviewNav({
             onDeleteBot={onDeleteBot}
             onRunBotRoutine={onRunBotRoutine}
           />
+        ) : status === 'error' ? (
+          <div className="flex flex-col items-start gap-1.5 px-2.5 py-2">
+            <p className="type-caption text-muted-ink">
+              Couldn&apos;t load bots.
+            </p>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="cursor-pointer type-caption text-ink underline-offset-2 hover:underline"
+              >
+                Try again
+              </button>
+            )}
+          </div>
+        ) : status === 'loading' ? (
+          <p className="px-2.5 py-2 type-caption text-muted-soft">
+            Loading bots…
+          </p>
         ) : (
           <p className="px-2.5 py-2 type-caption text-muted-soft">
             No bots yet.
@@ -189,6 +219,9 @@ export function BotsOverviewNav({
  */
 export function BotsOverviewPage({
   botsView,
+  status = botsView === null ? 'loading' : 'ready',
+  error = null,
+  onRetry,
   threads,
   maxDepth,
   waitingMap,
@@ -200,6 +233,9 @@ export function BotsOverviewPage({
   onRunBotRoutine,
 }: {
   botsView: BotsView | null;
+  status?: BotsLoadStatus;
+  error?: string | null;
+  onRetry?: () => void;
   threads: readonly ThreadSummary[];
   maxDepth?: number;
   waitingMap: ReadonlyMap<string, BotWaitingSummary>;
@@ -210,6 +246,7 @@ export function BotsOverviewPage({
   onDeleteBot: (bot: Bot) => void;
   onRunBotRoutine: (bot: Bot, routine: BotRoutine) => void;
 }) {
+  const work = useContext(BotWorkContext);
   const [tab, setTab] = useState<BotsOverviewTab>('all');
   const [query, setQuery] = useState('');
 
@@ -437,6 +474,7 @@ export function BotsOverviewPage({
                 className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-muted-soft"
               />
               <input
+                dir="auto"
                 value={query}
                 onChange={e => setQuery(e.target.value)}
                 placeholder="Filter…"
@@ -462,7 +500,37 @@ export function BotsOverviewPage({
           </div>
         )}
 
-        {!hasBots ? (
+        {!hasBots && status === 'error' ? (
+          <div className="flex flex-1 flex-col items-center justify-center pb-16 text-center">
+            <div className="flex max-w-[380px] flex-col items-center gap-3">
+              <div className="flex size-10 items-center justify-center rounded-(--radius-lg) border border-hairline-soft bg-surface-soft text-muted-soft">
+                <BotIcon size={17} strokeWidth={1.6} />
+              </div>
+              <div className="flex flex-col gap-1">
+                <h2 className="text-[14px] font-medium tracking-[-0.01em] text-ink">
+                  Couldn&apos;t load bots
+                </h2>
+                <p className="type-caption leading-relaxed text-muted-ink">
+                  {error || 'The bots list could not be loaded right now.'}
+                </p>
+              </div>
+              {onRetry && (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="mt-1 h-8 px-3.5 type-caption"
+                  onClick={onRetry}
+                >
+                  <RotateCwIcon size={12.5} /> Try again
+                </Button>
+              )}
+            </div>
+          </div>
+        ) : !hasBots && status === 'loading' ? (
+          <div className="flex flex-1 flex-col items-center justify-center pb-16 text-center">
+            <p className="type-caption text-muted-soft">Loading bots…</p>
+          </div>
+        ) : !hasBots ? (
           <div className="flex flex-1 flex-col items-center justify-center pb-16 text-center">
             <div className="flex max-w-[340px] flex-col items-center gap-3">
               <div className="flex size-10 items-center justify-center rounded-(--radius-lg) border border-hairline-soft bg-surface-soft text-muted-soft">
@@ -608,12 +676,23 @@ export function BotsOverviewPage({
               const thread = threadById.get(bot.threadId);
               const summary = waitingMap.get(bot.id);
               const waitText = summary ? waitingLabel(summary, false) : null;
-              const mark = waitText
-                ? {label: waitText, tone: 'text-attention-ink'}
-                : threadMarkLabel(thread);
+              const stuckTitles = work.get(bot.id)?.stuck ?? [];
+              const stuck = showsStuck(thread, stuckTitles);
+              let mark = threadMarkLabel(thread);
+              if (waitText)
+                mark = {label: waitText, tone: 'text-attention-ink'};
+              else if (stuck)
+                mark = {
+                  label:
+                    stuckTitles.length === 1
+                      ? `${stuckTitles[0]} is stuck`
+                      : `${stuckTitles.length} threads are stuck`,
+                  tone: 'text-danger',
+                };
 
               const needsYou = Boolean(
                 waitText ||
+                stuck ||
                 thread?.status === 'waiting' ||
                 thread?.failed ||
                 thread?.interrupted ||
@@ -661,7 +740,11 @@ export function BotsOverviewPage({
                               face={bot.face}
                               shape={bot.shape}
                               size={18}
-                              mood={waitText ? 'waiting' : moodOf(thread)}
+                              mood={botRowMood(moodOf(thread), {
+                                waiting: Boolean(waitText),
+                                stuck,
+                                busy: Boolean(work.get(bot.id)?.working.length),
+                              })}
                               seed={bot.id}
                             />
                             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -708,16 +791,19 @@ export function BotsOverviewPage({
                                   <TooltipTrigger
                                     render={
                                       <span
+                                        role="img"
                                         className="flex size-4 items-center justify-center"
                                         aria-label={mark.label}
                                       />
                                     }
                                   >
-                                    {waitText ? (
+                                    {waitText || stuck ? (
                                       <span
                                         className={cn(
                                           'shrink-0',
-                                          NEED_DOT.waiting,
+                                          waitText
+                                            ? NEED_DOT.waiting
+                                            : NEED_DOT.failed,
                                         )}
                                       />
                                     ) : (

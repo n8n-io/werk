@@ -1,5 +1,5 @@
 import {
-  PREVIEW_SCHEME,
+  isPreviewMessageSource,
   type PreviewMessage,
 } from '@n8n-werk/protocol/host-api/preview';
 import {
@@ -41,7 +41,7 @@ export function usePageMessages(
     const onMessage = (e: MessageEvent) => {
       if (!frame.current || e.source !== frame.current.contentWindow) return;
       const msg = e.data as PreviewMessage;
-      if (msg?.source !== PREVIEW_SCHEME) return;
+      if (!isPreviewMessageSource(msg?.source)) return;
 
       if (msg.type === 'height' && typeof msg.height === 'number') {
         on.current.onHeight?.(msg.height);

@@ -3,32 +3,46 @@ import {
   ArchiveIcon,
   CopyIcon,
   FolderInputIcon,
-  Link2OffIcon,
-  LinkIcon,
+  Loader2Icon,
   PencilIcon,
+  PinIcon,
+  PinOffIcon,
 } from 'lucide-react';
 import {memo, type ReactNode, useContext, useRef, useState} from 'react';
 
-import {ComposeIcon} from '@/components/icons';
+import {ComposeIcon, MoreIcon} from '@/components/icons';
 import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-  ContextMenuSub,
-  ContextMenuSubTrigger,
-  ContextMenuSubContent,
-} from '@/components/ui/context-menu';
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {menuMetaClass} from '@/components/ui/menu-styles';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {ownerStatus} from '@/features/bots/bot-owner';
+import {useThreadOwner} from '@/features/bots/bot-owner-context';
+import {activeThreadLinks, linkedTaskKey} from '@/features/issues/issue-link';
 import {IssueLinkDialog} from '@/features/issues/issue-link-dialog';
-import {IssueChip} from '@/features/issues/linear';
-import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
-import {ModMenuItems, ModThreadBadges, useModUiContext} from '@/features/mods';
+import {IssueChip, TaskChip} from '@/features/issues/linear';
+import {TaskSubmenu} from '@/features/issues/task-submenu';
+import {WorkspaceIssuesContext} from '@/features/issues/use-project-issues';
+import {
+  isModEnabledForWorkspace,
+  ModMenuItems,
+  ModThreadBadges,
+  useModUiContext,
+} from '@/features/mods';
+import {useIsThreadSyncing} from '@/lib/account';
 import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
 import {relativeTime, useRelativeTimeTick} from '@/lib/relative-time';
+import {shortcutHint} from '@/lib/shortcuts';
 import {useThreadGroupBy} from '@/lib/thread-group-by';
 import {cn} from '@/lib/utils';
 
@@ -53,10 +67,10 @@ import {useThreadTopicHover} from './use-thread-topic-hover';
 
 /**
  * A thread in a list (the sidebar's Recent, the right panel's Threads): an optional `icon` before its title, then its
- * status mark, or its age when it has none, at the end, where it stays in view beside the archive action on hover.
+ * status mark, or its age when it has none, at the end, where it stays in view beside the actions menu button on hover.
  * `title` is the row's tooltip, the thread's title by default. `note` is a quiet word after the title, such as its
- * board stage. A right-click opens its menu: a new sub-thread drafted under it, rename, copy its ID, and
- * archive.
+ * board stage. A right-click or the hover ⋯ button opens its menu: a new sub-thread drafted under it, pin, rename,
+ * copy its ID, and archive.
  * Memoized, so a busy workspace re-renders only the rows that changed: each row mounts a context menu, and a list of
  * them is the most costly part of the sidebar to draw again.
  */
@@ -98,12 +112,25 @@ export const ThreadListRow = memo(function ThreadListRow({
   const from = thread.workspaceGroupId ?? 'default';
   const item = {id: thread.id, name: thread.title, thread: true};
   const mark = hasMark(thread);
+  const owner = useThreadOwner(thread);
+  const markLabel =
+    (owner && ownerStatus(owner, thread)) ?? sideNeed([thread])?.label;
+
   // Every mark but the spinner is something for you to see to (an answer, a restart, a finished turn), so its title
   // stands out; a running thread needs nothing yet, and the open one is lit by its row already.
   const needsYou = mark && thread.status !== 'running' && !active;
   const mainRef = useRef<HTMLButtonElement>(null);
   const [renaming, setRenaming] = useState(false);
   const [linking, setLinking] = useState(false);
+  // Both the hover ⋯ button and right-click share one lazily mounted DropdownMenu so a
+  // DropdownMenuTrigger is always present; without a trigger, Base UI leaves the root's
+  // floatingNodeId undefined and opening any submenu (e.g. Task) closes the menu as a sibling.
+  const [menu, setMenu] = useState<{
+    open: boolean;
+    kind: 'button' | 'context';
+    anchor?: {getBoundingClientRect: () => DOMRect};
+  } | null>(null);
+
   const topicHover = useThreadTopicHover(thread, renaming);
   // Its age moves on with nothing else to re-render the row.
   useRelativeTimeTick();
@@ -113,11 +140,16 @@ export const ThreadListRow = memo(function ThreadListRow({
   const canSubThread =
     !thread.startedBy && !thread.archivedAt && !thread.privateTo;
 
+  const togglePin = () =>
+    void host
+      .pinThread(thread.id, !thread.pinned)
+      .catch((err: unknown) => notify(ipcErrorMessage(err), 'error'));
+
   const draftSubThread = () => {
     onOpen?.();
     host
       .newThread(
-        thread.projectId,
+        thread.workspaceId,
         thread.worktreeId,
         thread.placement ?? 'local',
         thread.id,
@@ -127,10 +159,14 @@ export const ThreadListRow = memo(function ThreadListRow({
 
   // Its own issue, when its worktree doesn't already show it: a thread in the main checkout, or one working on another
   // issue than its worktree's. Only in a project's tree, which knows the issues.
-  const issues = useContext(ProjectIssuesContext);
+  const issues = useContext(WorkspaceIssuesContext);
   const {snapshot: modUi} = useModUiContext();
-  const modMenus = modUi.threadMenus;
-  const groupBy = useThreadGroupBy();
+  const modMenus = modUi.threadMenus.filter(m =>
+    isModEnabledForWorkspace(modUi, m.modId, thread.workspaceId),
+  );
+
+  const groupBy = useThreadGroupBy(thread.workspaceId);
+  const isSyncing = useIsThreadSyncing(thread.id);
   const issueId = thread.issue?.id ?? null;
   const ownIssue =
     issues &&
@@ -139,9 +175,32 @@ export const ThreadListRow = memo(function ThreadListRow({
       ? issueId
       : null;
 
+  const worktreeTaskKeys = new Set(
+    (thread.worktreeId
+      ? issues?.worktreeTasks[thread.worktreeId]
+      : undefined
+    )?.map(l => linkedTaskKey(l.source, l.id)) ?? [],
+  );
+
+  const ownTaskLinks = issues
+    ? activeThreadLinks(thread).filter(
+        l => !worktreeTaskKeys.has(linkedTaskKey(l.source, l.id)),
+      )
+    : [];
+
+  const visibleOwnTaskLinks = ownTaskLinks.slice(0, 2);
+  const extraOwnTaskCount = ownTaskLinks.length - visibleOwnTaskLinks.length;
+
+  const allTaskLinks = activeThreadLinks(thread);
+
   const unlinkIssue = () =>
     void host
       .setThreadIssue(thread.id, null)
+      .catch((err: unknown) => notify(ipcErrorMessage(err), 'error'));
+
+  const unlinkTask = (link: (typeof allTaskLinks)[number]) =>
+    void host
+      .unlinkThreadTask(thread.id, link.source, link.id)
       .catch((err: unknown) => notify(ipcErrorMessage(err), 'error'));
 
   const rename = (next: string | null) => {
@@ -150,6 +209,90 @@ export const ThreadListRow = memo(function ThreadListRow({
       host
         .renameThread(thread.id, next)
         .catch((err: unknown) => notify(ipcErrorMessage(err), 'error'));
+  };
+
+  const menuItems = () => {
+    const Item = DropdownMenuItem;
+    const Separator = DropdownMenuSeparator;
+    const Sub = DropdownMenuSub;
+    const SubTrigger = DropdownMenuSubTrigger;
+    const SubContent = DropdownMenuSubContent;
+
+    return (
+      <>
+        {canSubThread && (
+          <>
+            <Item onClick={draftSubThread}>
+              <ComposeIcon size={13} />
+              New sub-thread
+              <span className={cn(menuMetaClass, 'pl-4')}>
+                {shortcutHint('new-sub-thread')}
+              </span>
+            </Item>
+            <Separator />
+          </>
+        )}
+        {moves && (
+          <Sub>
+            <SubTrigger>
+              <FolderInputIcon size={13} />
+              Move to project
+            </SubTrigger>
+            <SubContent>
+              {moves.groups
+                .filter(g => g.id !== from)
+                .map(g => (
+                  <Item key={g.id} onClick={() => moves.move(item, from, g.id)}>
+                    {g.name}
+                  </Item>
+                ))}
+            </SubContent>
+          </Sub>
+        )}
+        <Item onClick={togglePin}>
+          {thread.pinned ? <PinOffIcon size={13} /> : <PinIcon size={13} />}
+          {thread.pinned ? 'Unpin thread' : 'Pin thread'}
+        </Item>
+        <Item onClick={() => setRenaming(true)}>
+          <PencilIcon size={13} />
+          Rename
+        </Item>
+        <Item onClick={() => void navigator.clipboard.writeText(thread.id)}>
+          <CopyIcon size={13} />
+          Copy thread ID
+        </Item>
+        <TaskSubmenu
+          onLink={() => setLinking(true)}
+          issueId={issueId}
+          onUnlinkIssue={unlinkIssue}
+          taskLinks={allTaskLinks}
+          onUnlinkTask={unlinkTask}
+        />
+        {modMenus.length > 0 && (
+          <>
+            <Separator />
+            <ModMenuItems
+              items={modMenus}
+              kind="thread-menu"
+              context={{
+                threadId: thread.id,
+                workspaceId: thread.workspaceId,
+                projectId: thread.workspaceId,
+              }}
+              Item={Item}
+            />
+          </>
+        )}
+        <Separator />
+        <Item onClick={() => void archiveThreads([thread.id])}>
+          <ArchiveIcon size={13} />
+          Archive
+          <span className={cn(menuMetaClass, 'pl-4')}>
+            {shortcutHint('archive-thread')}
+          </span>
+        </Item>
+      </>
+    );
   };
 
   const row = (
@@ -170,7 +313,7 @@ export const ThreadListRow = memo(function ThreadListRow({
           ref={mainRef}
           data-thread-row=""
           aria-current={active ? 'page' : undefined}
-          aria-description={mark ? sideNeed([thread])?.label : undefined}
+          aria-description={mark ? markLabel : undefined}
           className="gap-2 pr-1 focus-visible:outline-none"
           title={topicHover.hasTopics ? undefined : title}
           onClick={open}
@@ -195,6 +338,7 @@ export const ThreadListRow = memo(function ThreadListRow({
             <span className="flex w-4 shrink-0 justify-center">{icon}</span>
           )}
           <SidebarLabel
+            dir="auto"
             className={cn(
               'text-[12.5px] in-[[data-project-group]]:type-caption',
               needsYou && 'font-medium text-ink',
@@ -203,131 +347,158 @@ export const ThreadListRow = memo(function ThreadListRow({
             {thread.title}
           </SidebarLabel>
           {note && (
-            <SidebarMeta className="max-w-[35%] truncate group-hover/row:hidden group-has-[[data-row-actions]_:focus-visible]/row:hidden">
+            <SidebarMeta className="max-w-[35%] truncate group-hover/row:hidden group-has-[[data-row-actions]_:focus-visible]/row:hidden group-has-data-popup-open/row:hidden">
               {note}
             </SidebarMeta>
           )}
         </SidebarRowMain>
       )}
-      {ownIssue && (
-        <IssueChip
-          id={ownIssue}
-          issue={issues?.[thread.placement]?.issues[ownIssue]}
-          showStatus={groupBy !== 'status'}
-          className="h-5 px-0.5"
-        />
-      )}
+      {/* Hover ⋯ reveals to the left of badges, chips, pin and age/mark so nothing to its right shifts on hover. */}
+      <SidebarRowActions inline className="mr-0.5">
+        {menu ? (
+          <DropdownMenu
+            open={menu.open}
+            onOpenChange={open => {
+              setMenu(m =>
+                open
+                  ? {open: true, kind: 'button'}
+                  : m
+                    ? {...m, open: false}
+                    : {open: false, kind: 'button'},
+              );
+            }}
+          >
+            <DropdownMenuTrigger
+              render={
+                <SidebarAction
+                  title="Thread actions"
+                  aria-label={`Actions for ${thread.title}`}
+                  className="size-5"
+                />
+              }
+            >
+              <MoreIcon size={13} />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              anchor={menu.kind === 'context' ? menu.anchor : undefined}
+              align={menu.kind === 'context' ? 'start' : 'end'}
+              side="bottom"
+              sideOffset={menu.kind === 'context' ? 0 : 6}
+              finalFocus={false}
+              className="min-w-48"
+            >
+              {menuItems()}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          <SidebarAction
+            title="Thread actions"
+            aria-label={`Actions for ${thread.title}`}
+            className="size-5"
+            onClick={() => setMenu({open: true, kind: 'button'})}
+          >
+            <MoreIcon size={13} />
+          </SidebarAction>
+        )}
+      </SidebarRowActions>
       <ModThreadBadges
         threadId={thread.id}
+        workspaceId={thread.workspaceId}
         max={1}
-        className="max-w-[45%] shrink"
+        className="mr-0.5 max-w-[45%] shrink"
       />
-      {trailing}
-      <SidebarRowActions inline>
-        <SidebarAction
-          onClick={() => void archiveThreads([thread.id])}
-          title="Archive"
-          aria-label={`Archive thread ${thread.title}`}
+      <span className="flex shrink-0 items-center gap-0.5 pr-1">
+        {ownIssue && (
+          <IssueChip
+            id={ownIssue}
+            issue={issues?.[thread.placement]?.issues[ownIssue]}
+            showStatus={groupBy !== 'status'}
+            className="h-5 px-0.5"
+          />
+        )}
+        {visibleOwnTaskLinks.map((link, idx) => (
+          <TaskChip
+            key={linkedTaskKey(link.source, link.id)}
+            link={link}
+            task={
+              issues?.[thread.placement]?.linkedTasks?.[
+                linkedTaskKey(link.source, link.id)
+              ]
+            }
+            iconOnly={Boolean(ownIssue) || idx > 0}
+            className="h-5 px-0.5"
+          />
+        ))}
+        {extraOwnTaskCount > 0 && (
+          <span className="shrink-0 pr-0.5 font-mono text-[10px] text-muted-soft">
+            +{extraOwnTaskCount}
+          </span>
+        )}
+        {isSyncing && (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <span
+                  className="inline-flex size-5 shrink-0 items-center justify-center text-muted-soft"
+                  aria-label="Syncing thread"
+                  data-thread-syncing=""
+                />
+              }
+            >
+              <Loader2Icon size={11} className="animate-spin" />
+            </TooltipTrigger>
+            <TooltipContent side="top" sideOffset={6}>
+              Syncing to Cloud…
+            </TooltipContent>
+          </Tooltip>
+        )}
+        {trailing}
+        <ThreadPinButton pinned={Boolean(thread.pinned)} onToggle={togglePin} />
+        {/* Stays in view on hover without shifting; a click on it opens the thread. A mark sits centred in a 20px
+            slot so status dots line up down the sidebar; an age keeps a 22px minimum width. */}
+        <span
+          role="presentation"
+          data-row-end={mark ? 'mark' : 'age'}
+          className={cn(
+            'flex h-5 shrink-0 cursor-pointer items-center justify-end pr-1',
+            mark ? 'w-5 justify-center pr-0' : 'min-w-[22px] pl-0.5',
+          )}
+          onClick={() => {
+            mainRef.current?.focus({preventScroll: true});
+            open();
+          }}
         >
-          <ArchiveIcon size={12} />
-        </SidebarAction>
-      </SidebarRowActions>
-      {/* After the actions, so the status mark or age stays in view on hover; a click on it opens the thread. A mark
-            sits centred in a 16px column, 4px from the actions, like the project rows' dots, so they line up down the
-            sidebar; an age, which has no column around it, keeps 8px. */}
-      <span
-        role="presentation"
-        className={cn(
-          'flex h-full shrink-0 cursor-pointer items-center pr-2',
-          mark ? 'w-6 justify-center' : 'pl-1',
-        )}
-        onClick={() => {
-          mainRef.current?.focus({preventScroll: true});
-          open();
-        }}
-      >
-        {mark ? (
-          <ThreadStatusMark thread={thread} />
-        ) : (
-          <SidebarMeta>{relativeTime(thread.updatedAt)}</SidebarMeta>
-        )}
+          {mark ? (
+            <ThreadStatusMark thread={thread} />
+          ) : (
+            <SidebarMeta className="leading-none">
+              {relativeTime(thread.updatedAt)}
+            </SidebarMeta>
+          )}
+        </span>
       </span>
     </SidebarRow>
   );
 
   return (
-    <li data-archive-row={thread.id}>
-      <ContextMenu>
-        <ContextMenuTrigger render={row} />
-        <ContextMenuContent className="min-w-48">
-          {canSubThread && (
-            <>
-              <ContextMenuItem onClick={draftSubThread}>
-                <ComposeIcon size={13} />
-                New sub-thread
-              </ContextMenuItem>
-              <ContextMenuSeparator />
-            </>
-          )}
-          {moves && (
-            <ContextMenuSub>
-              <ContextMenuSubTrigger>
-                <FolderInputIcon size={13} />
-                Move to project
-              </ContextMenuSubTrigger>
-              <ContextMenuSubContent>
-                {moves.groups
-                  .filter(g => g.id !== from)
-                  .map(g => (
-                    <ContextMenuItem
-                      key={g.id}
-                      onClick={() => moves.move(item, from, g.id)}
-                    >
-                      {g.name}
-                    </ContextMenuItem>
-                  ))}
-              </ContextMenuSubContent>
-            </ContextMenuSub>
-          )}
-          <ContextMenuItem onClick={() => setRenaming(true)}>
-            <PencilIcon size={13} />
-            Rename
-          </ContextMenuItem>
-          <ContextMenuItem
-            onClick={() => void navigator.clipboard.writeText(thread.id)}
-          >
-            <CopyIcon size={13} />
-            Copy thread ID
-          </ContextMenuItem>
-          {issueId ? (
-            <ContextMenuItem onClick={unlinkIssue}>
-              <Link2OffIcon size={13} />
-              Unlink issue
-            </ContextMenuItem>
-          ) : issues?.[thread.placement]?.connected ? (
-            <ContextMenuItem onClick={() => setLinking(true)}>
-              <LinkIcon size={13} />
-              Link issue…
-            </ContextMenuItem>
-          ) : null}
-          {modMenus.length > 0 && (
-            <>
-              <ContextMenuSeparator />
-              <ModMenuItems
-                items={modMenus}
-                kind="thread-menu"
-                context={{threadId: thread.id, projectId: thread.projectId}}
-                Item={ContextMenuItem}
-              />
-            </>
-          )}
-          <ContextMenuSeparator />
-          <ContextMenuItem onClick={() => void archiveThreads([thread.id])}>
-            <ArchiveIcon size={13} />
-            Archive
-          </ContextMenuItem>
-        </ContextMenuContent>
-      </ContextMenu>
+    <li
+      data-archive-row={thread.id}
+      onContextMenu={e => {
+        if (renaming) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const {clientX: x, clientY: y} = e;
+        setMenu({
+          open: true,
+          kind: 'context',
+          anchor: {
+            getBoundingClientRect: () =>
+              DOMRect.fromRect({x, y, width: 0, height: 0}),
+          },
+        });
+      }}
+    >
+      {row}
       {topicHover.open && topicHover.pos && (
         <ThreadTopicHoverCard
           thread={thread}
@@ -346,6 +517,84 @@ export const ThreadListRow = memo(function ThreadListRow({
   );
 });
 
+/**
+ * Pinned indicator and quick pin/unpin control:
+ * - Centered in a 20px slot so it aligns cleanly with timestamps, status marks and the hover ⋯ button.
+ * - Shows a styled tooltip on hover; clicking a pinned icon opens a compact menu with "Unpin thread" so accidental
+ *   clicks don't unpin. In a project's tree, unpinned rows also reveal the pin on hover/focus (project-tree.css).
+ */
+function ThreadPinButton({
+  pinned,
+  onToggle,
+}: {
+  pinned: boolean;
+  onToggle: () => void;
+}): React.JSX.Element {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const open = pinned && menuOpen;
+
+  // Keep a single trigger button mounted across pinned/unpinned transitions so keyboard focus stays in the sidebar.
+  return (
+    <DropdownMenu
+      open={open}
+      onOpenChange={next => setMenuOpen(pinned ? next : false)}
+    >
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <DropdownMenuTrigger
+              render={
+                <button
+                  type="button"
+                  data-row-pin=""
+                  aria-label={pinned ? 'Pinned thread' : 'Pin thread'}
+                  aria-pressed={pinned}
+                  onClick={e => {
+                    e.stopPropagation();
+
+                    if (!pinned) {
+                      e.preventDefault();
+                      onToggle();
+                    }
+                  }}
+                  className={cn(
+                    'size-5 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink',
+                    pinned ? 'inline-flex' : 'hidden',
+                    open && 'bg-floor-hover text-ink',
+                  )}
+                />
+              }
+            />
+          }
+        >
+          <PinIcon size={12} className="rotate-45" />
+        </TooltipTrigger>
+        {!open && (
+          <TooltipContent side="top" sideOffset={6}>
+            {pinned ? 'Pinned · Click to unpin' : 'Pin thread'}
+          </TooltipContent>
+        )}
+      </Tooltip>
+      <DropdownMenuContent
+        align="end"
+        side="bottom"
+        sideOffset={4}
+        className="min-w-36"
+      >
+        <DropdownMenuItem
+          onClick={() => {
+            setMenuOpen(false);
+            onToggle();
+          }}
+        >
+          <PinOffIcon size={13} />
+          Unpin thread
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 /** The title, editable in place: Enter or leaving it saves, Escape keeps the old one. */
 function RenameInput({
   initial,
@@ -358,6 +607,7 @@ function RenameInput({
 
   return (
     <input
+      dir="auto"
       // It appears because the user asked to rename the thread.
       autoFocus
       aria-label="Thread name"

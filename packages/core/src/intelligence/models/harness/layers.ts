@@ -1,8 +1,9 @@
 import type {JSONObject} from '@ai-sdk/provider';
 
 import {BIFROST_PROVIDER_ID} from '../bifrost.ts';
-import type {ModelConfig} from '../model-config.ts';
+import {acceptsUnlistedEffort, type ModelConfig} from '../model-config.ts';
 import type {ModelHarnessLayer} from './harness.ts';
+import {stripPriorTurnReasoning} from './prior-reasoning.ts';
 import {markWorkspace} from './prompt-cache.ts';
 import {splitSteeredTurns} from './steer-turns.ts';
 import {wrapToolTextAsJson} from './tool-json.ts';
@@ -15,21 +16,6 @@ const ANTHROPIC_MAX_IMAGE_BYTES = 22 * 1024 * 1024;
 /** OpenRouter refuses requests whose inline image payload exceeds 30 MB (base64 adds ~33%, so cap raw bytes under 20 MB). */
 const OPENROUTER_MAX_IMAGES = 20;
 const OPENROUTER_MAX_IMAGE_BYTES = 20 * 1024 * 1024;
-
-/**
- * Gemini tends to inspect files in tiny 30–80 line slices across many sequential turns. Appended to the static system
- * prompt (so it stays cached) to encourage reading whole files or larger chunks in one step.
- */
-const GEMINI_READ_GUIDANCE =
-  '\n\nWhen reading files with `read_file`, read the whole file or larger chunks (at least 300–500 lines) rather than stepping through a file in small 30–100 line slices. When you need to inspect or edit multiple independent files, emit all of those tool calls together in a single reply rather than one per turn.';
-
-/**
- * In script mode `read_file` is absent; guide Gemini to batch independent ops into one `run_script` with
- * `Promise.all`, inspect unfamiliar MCP/CLI return shapes before indexing, and keep individual `run_script` payloads
- * small enough not to trip upstream stream idle timeouts while tool arguments buffer.
- */
-const GEMINI_SCRIPT_GUIDANCE =
-  '\n\nIn script mode, batch independent file reads, searches, small targeted edits, shell checks, and MCP calls into a single `run_script` using `Promise.all` rather than calling `run_script` once per file or step (guard speculative or unverified paths with `.catch(() => null)` so one missing file does not abort the batch, and use `fs.batchEdit` for multi-file edits so one mismatch returns per-file errors without aborting the rest). Keep scripts concise, inspect unfamiliar MCP/CLI return shapes before chaining `.map`/`.slice`, and split large file writes (e.g. big new components, HTML pages, or prototypes) across separate `run_script` calls (one large file per call) rather than packing hundreds of lines of generated code into a single tool call.';
 
 /** Applies to every model. */
 export const base: ModelHarnessLayer = {
@@ -188,13 +174,17 @@ export const googleVertex: ModelHarnessLayer = {
 export const openaiCompatible: ModelHarnessLayer = {
   name: 'openai-compatible',
   match: {adapter: 'openai-compatible'},
+  // Clear prior-turn reasoning_content before moveToolMedia runs so synthetic image-carrier user messages never
+  // look like a new user turn; active-turn tool-call reasoning stays intact.
   // Chat completions' tool results take only text: an image left there would be sent as its base64, a token for every
   // few bytes. Images in a user message are standard, so they go in one right after the results.
-  messages: messages => moveToolMedia(messages),
+  messages: messages => moveToolMedia(stripPriorTurnReasoning(messages)),
   // Most compatible servers ignore unknown options, and those that support effort use this field.
-  providerOptions: ({reasoning, effort, fast, fastMode}, prev) => {
+  providerOptions: (config, prev) => {
+    const {reasoning, effort, fast, fastMode} = config;
     const extra: JSONObject = {
-      ...(reasoning?.via === 'effort' && effort
+      ...(effort &&
+      (reasoning?.via === 'effort' || acceptsUnlistedEffort(config))
         ? {reasoningEffort: effort}
         : {}),
       ...(fast && fastMode?.body ? (fastMode.body as JSONObject) : {}),
@@ -209,17 +199,50 @@ export const openaiCompatible: ModelHarnessLayer = {
   },
 };
 
+export const deepseek: ModelHarnessLayer = {
+  name: 'deepseek',
+  match: {
+    adapter: 'openai-compatible',
+    providerId: 'deepseek',
+  },
+  providerOptions: (config, prev) => {
+    const extra = deepseekReasoning(config);
+    if (!extra) return prev;
+
+    return {
+      ...prev,
+      deepseek: {...prev.deepseek, ...extra},
+    };
+  },
+};
+
 export const openrouter: ModelHarnessLayer = {
   name: 'openrouter',
   match: {
     adapter: 'openai-compatible',
     providerId: 'openrouter',
   },
+  providerOptions: (config, prev) => {
+    const reasoning = openrouterReasoning(config);
+    const extra: JSONObject = {
+      ...(reasoning ? {reasoning} : {}),
+      ...(config.fast && config.fastMode?.body
+        ? (config.fastMode.body as JSONObject)
+        : {}),
+    };
+
+    return Object.keys(extra).length > 0
+      ? {
+          ...prev,
+          openrouter: {...prev.openrouter, ...extra},
+        }
+      : prev;
+  },
   // OpenRouter's `user` field is a sticky-routing hint that keeps consecutive steps on the same upstream provider
   // instance so its prompt cache stays warm across the turn.
   request: (options, {cacheKey}) => ({
     ...options,
-    openaiCompatible: {user: cacheKey, ...options.openaiCompatible},
+    openrouter: {user: cacheKey, ...options.openrouter},
   }),
   imageLimits: ({images, bytes}) => ({
     images: Math.min(images, OPENROUTER_MAX_IMAGES),
@@ -245,24 +268,15 @@ export const openrouterWorkspace: ModelHarnessLayer = {
   messages: (messages, {workspaceKey, oneShot}) =>
     workspaceKey && !oneShot
       ? markWorkspace(messages, {
-          openaiCompatible: {cache_control: {type: 'ephemeral'}},
+          openrouter: {cache_control: {type: 'ephemeral'}},
         })
       : messages,
   request: (options, {cacheKey, workspaceKey}) => {
-    const {user, ...rest} = options.openaiCompatible ?? {};
+    const {user, ...rest} = options.openrouter ?? {};
     if (!workspaceKey || user !== cacheKey) return options;
 
-    return {...options, openaiCompatible: {...rest, session_id: workspaceKey}};
+    return {...options, openrouter: {...rest, session_id: workspaceKey}};
   },
-};
-
-export const gemini: ModelHarnessLayer = {
-  name: 'gemini',
-  match: {model: /gemini/i},
-  system: prompt =>
-    prompt.includes('# Script mode')
-      ? `${prompt}${GEMINI_SCRIPT_GUIDANCE}`
-      : `${prompt}${GEMINI_READ_GUIDANCE}`,
 };
 
 export const openrouterGemini: ModelHarnessLayer = {
@@ -319,6 +333,14 @@ function droppingStale(options: JSONObject): JSONObject {
   };
 }
 
+const GOOGLE_THINKING_LEVELS = new Set([
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+]);
+
 function googleThinking({
   reasoning,
   effort,
@@ -326,11 +348,12 @@ function googleThinking({
   if (!reasoning || !effort) return undefined;
 
   if (reasoning.via === 'effort') {
-    if (effort === 'none' || effort === 'off') {
-      return {thinkingBudget: 0};
-    }
+    if (effort === 'none' || effort === 'off') return undefined;
+    const level = effort === 'max' ? 'xhigh' : effort;
 
-    return {thinkingLevel: effort, includeThoughts: true};
+    return GOOGLE_THINKING_LEVELS.has(level)
+      ? {thinkingLevel: level, includeThoughts: true}
+      : undefined;
   }
 
   if (reasoning.via === 'budget') {
@@ -343,5 +366,69 @@ function googleThinking({
     return undefined;
   }
 
-  return effort === 'on' ? {includeThoughts: true} : {thinkingBudget: 0};
+  return effort === 'on' ? {includeThoughts: true} : undefined;
+}
+
+function deepseekReasoning({
+  reasoning,
+  effort,
+}: ModelConfig): JSONObject | undefined {
+  if (!reasoning || !effort) return undefined;
+
+  if (reasoning.via === 'effort') {
+    if (effort === 'off' || effort === 'none') {
+      return {thinking: {type: 'disabled'}};
+    }
+
+    const mapped =
+      effort === 'minimal' || effort === 'low'
+        ? 'low'
+        : effort === 'medium' || effort === 'high'
+          ? 'high'
+          : effort === 'xhigh' || effort === 'max'
+            ? 'max'
+            : undefined;
+
+    return mapped
+      ? {thinking: {type: 'enabled'}, reasoningEffort: mapped}
+      : undefined;
+  }
+
+  if (reasoning.via === 'budget') {
+    const budget = reasoning.budgets?.[reasoning.levels.indexOf(effort)];
+
+    if (budget !== undefined) {
+      return {thinking: {type: budget > 0 ? 'enabled' : 'disabled'}};
+    }
+
+    return undefined;
+  }
+
+  return {thinking: {type: effort === 'on' ? 'enabled' : 'disabled'}};
+}
+
+function openrouterReasoning({
+  reasoning,
+  effort,
+}: ModelConfig): JSONObject | undefined {
+  if (!reasoning || !effort) return undefined;
+
+  if (reasoning.via === 'effort') {
+    if (effort === 'off') return {effort: 'none'};
+    if (effort === 'max') return {effort: 'xhigh'};
+
+    return {effort};
+  }
+
+  if (reasoning.via === 'budget') {
+    const budget = reasoning.budgets?.[reasoning.levels.indexOf(effort)];
+
+    if (budget !== undefined) {
+      return budget > 0 ? {max_tokens: budget} : {enabled: false};
+    }
+
+    return undefined;
+  }
+
+  return {enabled: effort === 'on'};
 }

@@ -59,10 +59,11 @@ export function fileHandlers(
     AppContext,
     'store' | 'cloud' | 'env' | 'fileWatch' | 'previewStage'
   > &
-    Partial<Pick<AppContext, 'userEdits' | 'bots' | 'telemetry'>>,
+    Partial<Pick<AppContext, 'userEdits' | 'bots' | 'telemetry' | 'fileIndex'>>,
 ): Pick<
   Handlers,
   | 'findFile'
+  | 'findFiles'
   | 'filePath'
   | 'openFile'
   | 'pagePath'
@@ -78,6 +79,7 @@ export function fileHandlers(
   | 'watchFiles'
   | 'unwatchFiles'
   | 'searchFiles'
+  | 'warmFileSearch'
   | 'createEntry'
   | 'renamePath'
   | 'duplicatePath'
@@ -88,32 +90,50 @@ export function fileHandlers(
   const isCloud = (threadId: string | null) =>
     Boolean(ctx.env.cloudOnly) || store.placement(threadId) === 'cloud';
 
-  /** Resolves the active placement's WorkspaceFS, or null when no project is open. */
-  function activeWorkspaceFS(): WorkspaceFS | null {
-    const projectId = store.activeProjectId;
-    if (!projectId || !store.project(projectId)) return null;
+  /** Identifies the active checkout `activeWorkspaceFS()` resolves against, matching the renderer's `fileScope`. */
+  function activeFileScope(): string | null {
+    const workspaceId = store.activeWorkspaceId;
+    if (!workspaceId || !store.workspace(workspaceId)) return null;
     const threadId = store.activeThreadId;
 
-    if (!ctx.bots?.ofProject(projectId) && isCloud(threadId)) {
+    if (!ctx.bots?.ofWorkspace(workspaceId) && isCloud(threadId)) {
+      return `cloud:${workspaceId}:${threadId ?? 'main'}`;
+    }
+
+    const worktreeId = store.worktreeOf(workspaceId, threadId)?.id ?? null;
+
+    return `local:${workspaceId}:${worktreeId ?? 'main'}`;
+  }
+
+  /** Resolves the active placement's WorkspaceFS, or null when no project is open. */
+  function activeWorkspaceFS(): WorkspaceFS | null {
+    const workspaceId = store.activeWorkspaceId;
+    if (!workspaceId || !store.workspace(workspaceId)) return null;
+    const threadId = store.activeThreadId;
+
+    if (!ctx.bots?.ofWorkspace(workspaceId) && isCloud(threadId)) {
       return new CloudWorkspaceFS(
-        ctx.cloud.sandbox(projectId, threadId),
+        ctx.cloud.sandbox(workspaceId, threadId),
         ctx.previewStage,
+        ctx.fileIndex,
+        `cloud:${workspaceId}:${threadId ?? 'main'}`,
       );
     }
 
     return new LocalWorkspaceFS(
-      store.mounts(projectId, threadId),
+      store.mounts(workspaceId, threadId),
       ctx.previewStage,
+      ctx.fileIndex,
     );
   }
 
   /** A folder of the open local project, given as "folder-name/rest" ("" for none): its absolute path. */
   function folderPath(path: string) {
-    const projectId = store.activeProjectId;
-    if (!projectId || !store.project(projectId)) return undefined;
+    const workspaceId = store.activeWorkspaceId;
+    if (!workspaceId || !store.workspace(workspaceId)) return undefined;
     if (isCloud(store.activeThreadId))
       throw new Error("Browsing files in a cloud thread isn't supported yet.");
-    const mounts = store.mounts(projectId, store.activeThreadId);
+    const mounts = store.mounts(workspaceId, store.activeThreadId);
     const root = mounts.find(m => m.name === path)?.path;
     const abs = root ?? locateFile(mounts, path)?.absolute;
     if (!abs) throw new Error(`${path} isn't in this project.`);
@@ -126,9 +146,9 @@ export function fileHandlers(
    * project to a folder elsewhere would otherwise let the file tree create, move or delete files there.
    */
   function assertInProject(abs: string, path: string) {
-    const projectId = store.activeProjectId;
-    const mounts = projectId
-      ? store.mounts(projectId, store.activeThreadId)
+    const workspaceId = store.activeWorkspaceId;
+    const mounts = workspaceId
+      ? store.mounts(workspaceId, store.activeThreadId)
       : [];
 
     const real = realPath(dirname(abs));
@@ -147,23 +167,23 @@ export function fileHandlers(
 
   /** The folders a local watch covers: one given as for listDir, or (for "") every folder of the open project. */
   function watchDirs(path: string) {
-    const projectId = store.activeProjectId;
+    const workspaceId = store.activeWorkspaceId;
 
     return path
       ? [{name: path, abs: folderPath(path)}]
-      : projectId && store.project(projectId)
+      : workspaceId && store.workspace(workspaceId)
         ? store
-            .mounts(projectId, store.activeThreadId)
+            .mounts(workspaceId, store.activeThreadId)
             .map(m => ({name: m.name, abs: m.path}))
         : [];
   }
 
   /** The file in the open local project, or null; one that isn't there yet only with `missingToo`. */
   function findLocal(path: string, missingToo = false) {
-    const projectId = store.activeProjectId;
-    if (!projectId || !store.project(projectId)) return null;
+    const workspaceId = store.activeWorkspaceId;
+    if (!workspaceId || !store.workspace(workspaceId)) return null;
     if (isCloud(store.activeThreadId)) return null;
-    const mounts = store.mounts(projectId, store.activeThreadId);
+    const mounts = store.mounts(workspaceId, store.activeThreadId);
     const file = locateFile(mounts, path);
     if (!file || (!missingToo && !existsSync(file.absolute))) return null;
 
@@ -175,11 +195,11 @@ export function fileHandlers(
 
   /** One of the open local project's folders, given by its path or name: its absolute path, or undefined. */
   function projectFolder(path: string) {
-    const projectId = store.activeProjectId;
-    if (!projectId || !store.project(projectId)) return undefined;
+    const workspaceId = store.activeWorkspaceId;
+    if (!workspaceId || !store.workspace(workspaceId)) return undefined;
 
     return store
-      .mounts(projectId, store.activeThreadId)
+      .mounts(workspaceId, store.activeThreadId)
       .find(m => m.path === path || m.name === path)?.path;
   }
 
@@ -222,11 +242,40 @@ export function fileHandlers(
       return fs ? fs.findFile(path) : null;
     },
 
-    async readFile(path): Promise<FileArtifact> {
+    async findFiles(paths, scope) {
+      if (paths.length === 0) return [];
+
+      if (scope !== undefined && scope !== activeFileScope()) {
+        throw new Error(
+          'File lookup scope no longer matches the active checkout.',
+        );
+      }
+
+      const fs = activeWorkspaceFS();
+      if (!fs) return paths.map(() => null);
+
+      const unique = new Map<
+        string,
+        Promise<{folder: string; relative: string; dir?: boolean} | null>
+      >();
+
+      for (const path of paths) {
+        if (!unique.has(path)) {
+          unique.set(
+            path,
+            fs.findFile(path).catch(() => null),
+          );
+        }
+      }
+
+      return Promise.all(paths.map(path => unique.get(path) ?? null));
+    },
+
+    async readFile(path, mode): Promise<FileArtifact> {
       const fs = activeWorkspaceFS();
       if (!fs) throw new Error(`${path} isn't in this project.`);
 
-      return fs.readFile(path);
+      return fs.readFile(path, mode);
     },
 
     async saveFile(path, text, expected) {
@@ -297,6 +346,10 @@ export function fileHandlers(
       return fs ? fs.searchFiles(path, query) : [];
     },
 
+    warmFileSearch(path = ''): void {
+      activeWorkspaceFS()?.warmFiles?.(path);
+    },
+
     filePath(path) {
       return projectFolder(path) ?? findLocal(path, true)?.absolute ?? null;
     },
@@ -336,6 +389,8 @@ export function fileHandlers(
         await mkdir(dirname(abs), {recursive: true});
         await writeFile(abs, '', {flag: 'wx'});
       }
+
+      ctx.fileIndex?.notifyLocalChange(abs);
     },
 
     async renamePath(path, name) {
@@ -356,6 +411,7 @@ export function fileHandlers(
       if (existsSync(dest) && !sameFile(dest, file.absolute))
         throw new Error(`${name} already exists.`);
       await rename(file.absolute, dest);
+      ctx.fileIndex?.notifyLocalRename(file.absolute, dest);
     },
 
     async duplicatePath(path) {
@@ -371,7 +427,9 @@ export function fileHandlers(
       for (let n = 2; existsSync(join(dir, destName)); n++)
         destName = `${base} copy ${n}${ext}`;
 
-      await cp(file.absolute, join(dir, destName), {recursive: true});
+      const destAbs = join(dir, destName);
+      await cp(file.absolute, destAbs, {recursive: true});
+      ctx.fileIndex?.notifyLocalChange(destAbs);
 
       const slash = path.lastIndexOf('/');
 
@@ -386,6 +444,7 @@ export function fileHandlers(
 
       if (trash) await trash(file.absolute);
       else await rm(file.absolute, {recursive: true});
+      ctx.fileIndex?.notifyLocalChange(file.absolute);
     },
 
     pagePath(threadId, callId, page) {

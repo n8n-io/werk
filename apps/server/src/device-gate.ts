@@ -13,11 +13,19 @@ import {
 } from './respond';
 
 /** One person's server: devices pair with a code from the server's log, and all reach the same host. */
-export function deviceGate(devices: DeviceStore, host: Reached): Gate {
+export function deviceGate(
+  devices: DeviceStore,
+  host: Reached,
+  opts: {foldersRoot?: string} = {},
+): Gate {
   return {
     refusal: 'Pair this device first.',
     reach: token => (devices.authenticate(token) ? host : undefined),
-    capabilities: () => ({signIn: 'pairing'}),
+    capabilities: () => ({
+      signIn: 'pairing',
+      ownMachine: true,
+      ...(opts.foldersRoot && {serverFolders: opts.foldersRoot}),
+    }),
     async routes(req, res, path) {
       const method = req.method ?? 'GET';
 

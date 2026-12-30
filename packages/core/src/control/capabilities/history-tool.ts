@@ -544,9 +544,24 @@ function sliceTurnBySteps(
   ) {
     a = range[0];
     b = range[1];
+  } else if (
+    Array.isArray(range) &&
+    range.length > 2 &&
+    range.every(n => typeof n === 'number' && Number.isFinite(n))
+  ) {
+    const wanted = new Set(range);
+    const out: ModelMessage[] = [];
+    let curStep = 0;
+
+    for (const m of turnMessages) {
+      if (m.role !== 'tool') curStep++;
+      if (wanted.has(curStep)) out.push(m);
+    }
+
+    return out;
   } else {
     throw new Error(
-      'steps must be a step number or a [fromStep, toStep] numeric pair.',
+      'steps must be a step number, a [fromStep, toStep] pair, or a list of step numbers.',
     );
   }
 
@@ -793,10 +808,7 @@ export function createHistoryApi(
         opts.includeToolResults ?? opts.include_tool_results ?? hasSteps;
 
       return selected
-        .map(
-          m =>
-            `[${m.role}]\n${renderMessageCompact(m, includeToolResults, true)}`,
-        )
+        .map(m => `[${m.role}]\n${renderMessageCompact(m, includeToolResults)}`)
         .join('\n\n');
     },
   };
@@ -983,7 +995,6 @@ function page(text: string, offset: number, summary: string): ToolResult {
 function renderMessageCompact(
   message: ModelMessage,
   includeToolResults: boolean,
-  scriptMode = false,
 ): string {
   if (includeToolResults || typeof message.content === 'string') {
     return renderMessage(message, {
@@ -1006,7 +1017,7 @@ function renderMessageCompact(
 
       if (rendered.length > 240) {
         parts.push(
-          `[tool-result ${name}${id ? ` id=${id}` : ''}: ${rendered.length} chars omitted; pass ${scriptMode ? 'includeToolResults: true' : 'include_tool_results=true'} or toolCallId="${id}" to inspect]`,
+          `[tool-result ${name}${id ? ` id=${id}` : ''}: ${rendered.length} chars omitted; pass includeToolResults: true or toolCallId="${id}" to inspect]`,
         );
       } else {
         parts.push(rendered);

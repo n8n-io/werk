@@ -2,22 +2,15 @@ import {
   agentTools,
   appTools,
   askUserTools,
-  fail,
   harnessTools,
   memoryTools,
   mergeProviders,
   skillsForSession,
   subagentLimits,
-  threadAppTool,
-  worktreeAppTool,
   type SubagentModelRequest,
-  type Tool,
-  type ToolNamespace,
   type ToolProvider,
-  type Tools,
 } from '@n8n-werk/core';
 import {mcpAppTool} from '@n8n-werk/mcp';
-import {APP_TOOLS} from '@n8n-werk/protocol';
 
 import type {AppContext} from '../app-context';
 import {boardToolProvider} from '../board/board-tool';
@@ -31,11 +24,9 @@ import {pageTools} from '../canvas/page';
 import {viewTools} from '../canvas/view-tools';
 import {sandboxBrowser} from '../cloud/sandbox-browser';
 import {isPgStorage} from '../data/pg/pg-storage';
-import {projectOrchestratorContext} from '../issues/orchestrator-context';
-import {orchestratorFileTools} from '../issues/orchestrator-files';
-import {orchestratorHistoryTools} from '../issues/orchestrator-history';
+import {isBotWork, skipsCards} from '../full-access-gate';
 import {projectBriefTools} from '../issues/project-brief';
-import {projectsEnabled, requireProjects} from '../issues/projects-flag';
+import {projectsEnabled} from '../issues/projects-flag';
 import {
   memoryOn,
   projectMemoryScopes,
@@ -43,19 +34,23 @@ import {
   threadMemoryScopes,
 } from '../memory/long-term-memory';
 import {
-  MEMORY_SQL_GUIDANCE,
   memoryScriptNamespace,
-  memorySqlTool,
   SCRIPT_MEMORY_GUIDANCE,
 } from '../memory/memory-sql-tool';
 import {searchThreads} from '../memory/thread-search';
 import {modAppTool} from '../mods/mod-tool';
+import {
+  filterActiveModArtifacts,
+  workspaceLayoutProvider,
+} from '../panes/layout-context';
+import {paneAppTool} from '../panes/pane-tool';
 import {resolveRequestedSubagentModel, resolveSubagentModel} from '../runtime';
 import {scratchpadTools} from '../scratchpad/scratchpad-tool';
+import {NEW_THREAD_TITLE} from '../stores/workspace/thread-index';
 import type {ThreadRegistry} from '../threads/thread-registry';
 import {threadStarterHost} from '../threads/thread-starter';
 import {threadWorktreeHost} from '../worktrees/thread-move';
-import {threadProjectHost} from '../worktrees/thread-project';
+import {threadWorkspaceHost} from '../worktrees/thread-workspace';
 import {saveBot, usableApps} from './bots';
 import {toModBotInfo} from './mods';
 
@@ -82,255 +77,28 @@ const UNATTENDED: ToolProvider = {
 };
 
 /**
- * What a project Orchestrator does NOT get of a normal thread's tools. It is built by the same code as any thread
- * (`sessionTools`), so a tool added there reaches it unless it is named here. Besides these, it has no core file,
- * command or read_history tools (`omitBuiltins` here; `tools` and `loadThreadHistory` in thread-registry.ts), and
- * werk_threads, werk_mcp and werk_worktree are narrowed to the actions below.
+ * The number of the thread's turn in progress when a message the user wrote in the composer started it, for what the
+ * memory tool may save without asking. Only a turn marked `typed` counts, which the composer alone sets: not one an
+ * agent, a ticket or task launch, a bot, a schedule, a button of the app or an outside channel started, none saved
+ * before the mark was recorded, and none in a bot's conversation or a thread doing a bot's work.
  */
-export const ORCHESTRATOR_DENIED = {
-  /** Files and shell (its sandbox refuses both), memory across projects, and writing learned skills. */
-  tools: ['run_script', APP_TOOLS.memory, 'query_memory', 'skill'],
-  /** Org memory and other threads' history; and no MCP server may stand in for a namespace of the host's. */
-  namespaces: ['mem'],
-  /**
-   * Setup of the app and the workspace; and the board, which takes any workspace or thread id and so could start,
-   * move and remove threads outside the project.
-   */
-  werk: [
-    APP_TOOLS.settings,
-    APP_TOOLS.project,
-    APP_TOOLS.bot,
-    APP_TOOLS.board,
-    'werk_mods',
-  ],
-  /** A code guide reads the checkout, which it doesn't have, so the tool could only fail. */
-  display: ['show_code_guide'],
-  /** Of werk_threads, werk_mcp and werk_worktree, every action but these is refused. */
-  threadActions: ['plan', 'start', 'check', 'message'],
-  ownScheduleActions: ['schedule', 'schedules', 'unschedule'],
-  mcpActions: ['status', 'sign_in', 'events', 'follow', 'follows', 'unfollow'],
-  /**
-   * What those actions may put before the user. Looking at a server can turn into a card that trusts a repository's
-   * MCP config or re-saves a broken server: both are setup, so they are refused whatever action asked.
-   */
-  mcpProposals: ['mcp.signIn', 'mcp.follow', 'mcp.unfollow'],
-  /** It has no checkout to move itself to; the host lets it move worktrees only into or out of its own project. */
-  worktreeActions: ['move_to_project'],
-} as const;
-
-/** The host's own catalog namespaces, which no MCP server of the same name may replace for an Orchestrator. */
-const HOST_NAMESPACES = /^(werk|mem)$/i;
-
-/** A tool that refuses a call its `allow` gives a reason against, before approval or anything else. */
-function refusing(
-  tool: Tool,
-  description: string,
-  allow: (input: {action: string; thread?: string}) => string | undefined,
-): Tool {
-  const {parse} = tool.spec;
-
-  return {
-    ...tool,
-    spec: {
-      ...tool.spec,
-      description,
-      parse(raw) {
-        const result = parse(raw);
-        if (!result.ok) return result;
-        const error = allow(result.input as {action: string; thread?: string});
-
-        return error ? {ok: false, error} : result;
-      },
-    },
-  };
-}
-
-/** Keep the regular thread tool's approval flow, but don't expose arbitrary starts, messages, edits or schedules. */
-function orchestratorThreadTool(ctx: AppContext, threadId: string): Tool {
-  const host = threadStarterHost(ctx, threadId);
-  const allowed: readonly string[] = ORCHESTRATOR_DENIED.threadActions;
-  const own: readonly string[] = ORCHESTRATOR_DENIED.ownScheduleActions;
-
-  return refusing(
-    threadAppTool(host),
-    'Plan up to five child threads (plan with items), start one (start with title and prompt; include a fresh branch only in Git workspaces), check status (check with a project thread id, or omit for direct children), or message an existing project thread by id. Only direct children can report back automatically. To come back to something later, put a reminder on this conversation: schedule with prompt and schedule, schedules to list them, unschedule with schedule_id; leave thread out.',
-    ({action, thread}) => {
-      if (!host.orchestration?.())
-        return 'This project orchestrator is no longer active.';
-      if (allowed.includes(action) && (action !== 'message' || thread)) return;
-      // A reminder for itself only: another thread's schedules are that thread's.
-      if (
-        own.includes(action) &&
-        (!thread?.trim() || thread.trim() === threadId)
-      )
-        return;
-
-      return 'Only plan, start, check and message within the project are available, and schedules on this conversation itself (leave thread out).';
-    },
-  );
-}
-
-/** Checking a server, signing in again and following its events, but no change to the app's MCP setup. */
-function orchestratorMcpTool(tool: Tool): Tool {
-  const allowed: readonly string[] = ORCHESTRATOR_DENIED.mcpActions;
-  const proposals: readonly string[] = ORCHESTRATOR_DENIED.mcpProposals;
-  const {approval} = tool.policy;
-  // The calls whose card would be a setup change: no card is shown, and the call answers with why.
-  const setup = new WeakSet<object>();
-
-  const limited: Tool = {
-    ...tool,
-    policy: {
-      ...tool.policy,
-      ...(approval && {
-        async approval(input, ctx) {
-          const gate = await approval(input, ctx);
-          if (
-            gate?.action.kind !== 'app' ||
-            gate.action.proposal.domain !== 'mcp' ||
-            proposals.includes(gate.action.proposal.request.type)
-          )
-            return gate;
-          setup.add(input as object);
-
-          return null;
-        },
-      }),
-    },
-    run: async (input, ctx) =>
-      setup.has(input as object)
-        ? fail(
-            'This server needs its setup changed first (a repository MCP config to trust, or a server to fix), and a project orchestrator cannot start that. Tell the user to do it in Settings or in a regular thread.',
-          )
-        : tool.run(input, ctx),
-  };
-
-  return refusing(
-    limited,
-    `${tool.spec.description}\nProject orchestrator: only ${allowed.join(', ')} are available here. Adding, changing or removing servers is done in a regular thread or in Settings.`,
-    ({action}) =>
-      allowed.includes(action)
-        ? undefined
-        : `Only ${allowed.join(', ')} are available to a project orchestrator. Server setup is changed in a regular thread or in Settings.`,
-  );
-}
-
-/** Bringing an existing worktree into the project or letting one go, but no checkout of its own to create or switch. */
-function orchestratorWorktreeTool(ctx: AppContext, threadId: string): Tool {
-  const allowed: readonly string[] = ORCHESTRATOR_DENIED.worktreeActions;
-  const {orchestration} = threadStarterHost(ctx, threadId);
-  const tool = worktreeAppTool(threadWorktreeHost(ctx, threadId), {
-    projects: true,
-  });
-
-  const {approval} = tool.policy;
-
-  // What it may read follows project membership, so a move widens its own access: the user sees every one on a card,
-  // whatever the thread's policy, a saved "always allow" rule or the setting that lets a thread move itself without
-  // asking.
-  const asking: Tool = {
-    ...tool,
-    policy: {
-      ...tool.policy,
-      ...(approval && {
-        async approval(input, policyCtx) {
-          const gate = await approval(input, policyCtx);
-
-          return (
-            gate && {
-              ...gate,
-              decision: 'ask',
-              needsUser: true,
-              noRemember: true,
-            }
-          );
-        },
-      }),
-    },
-  };
-
-  return refusing(
-    asking,
-    "Moves a whole existing worktree into this project or out of it: action move_to_project with worktree (its name, branch or id, as project_brief lists them) and to (a project name or id in this workspace, or 'default' for No project). Only project membership changes: no Git, file or thread moves. The user approves each move on a card. No other action is available here: to start work in a new worktree, start a child thread with werk_threads and a branch.",
-    ({action}) => {
-      if (!orchestration?.())
-        return 'This project orchestrator is no longer active.';
-
-      return allowed.includes(action)
-        ? undefined
-        : 'Only move_to_project is available to a project orchestrator, with worktree and to. It has no checkout of its own: start a child thread with werk_threads and a branch for work in a new worktree.';
-    },
-  );
-}
-
-/** Applies `ORCHESTRATOR_DENIED` to the tools a normal thread would get. */
-function withoutDenied(
-  provider: ToolProvider,
-  ctx: AppContext,
+export function typedTurn(
+  ctx: Pick<AppContext, 'store' | 'threads' | 'bots'>,
   threadId: string,
-): ToolProvider {
-  const names: readonly string[] = ORCHESTRATOR_DENIED.tools;
-  const namespaces: readonly string[] = ORCHESTRATOR_DENIED.namespaces;
-  const setup: readonly string[] = ORCHESTRATOR_DENIED.werk;
-  const display: readonly string[] = ORCHESTRATOR_DENIED.display;
+): number | undefined {
+  if (isBotWork(ctx, threadId)) return undefined;
+  const turns = ctx.threads
+    .cachedEvents(threadId)
+    .filter(e => e.type === 'turn.started');
 
-  const without = (tools: Tools, denied: readonly string[]): Tools =>
-    Object.fromEntries(
-      Object.entries(tools).filter(([name]) => !denied.includes(name)),
-    );
+  const started = turns.at(-1);
 
-  return {
-    ...provider,
-    omitBuiltins: true,
-    tools: without(provider.tools, names),
-    deferred: (provider.deferred ?? []).flatMap(ns => {
-      if (namespaces.includes(ns.name)) return [];
-      if (ns.name === DISPLAY_NAMESPACE)
-        return [{...ns, tools: without(ns.tools, display)}];
-      if (ns.name !== 'werk') return [ns];
-      const tools = without(ns.tools, setup);
-
-      tools[APP_TOOLS.thread] = orchestratorThreadTool(ctx, threadId);
-      tools[APP_TOOLS.worktree] = orchestratorWorktreeTool(ctx, threadId);
-      const mcp = tools[APP_TOOLS.mcp];
-      if (mcp) tools[APP_TOOLS.mcp] = orchestratorMcpTool(mcp);
-
-      return [{...ns, tools}];
-    }),
-  };
-}
-
-/** The connected services without any that took the name of one of the host's own namespaces. */
-function withoutHostNamespaces(mcp: ToolProvider): ToolProvider {
-  const others = (list: readonly ToolNamespace[]) =>
-    list.filter(ns => !HOST_NAMESPACES.test(ns.name));
-
-  const {liveDeferred} = mcp;
-
-  return {
-    ...mcp,
-    ...(mcp.deferred && {deferred: others(mcp.deferred)}),
-    ...(liveDeferred && {liveDeferred: () => others(liveDeferred())}),
-  };
-}
-
-/** What only an Orchestrator has: readers that stay inside its project, and the project's status in its context. */
-function orchestratorProject(ctx: AppContext, threadId: string): ToolProvider {
-  return mergeProviders(
-    orchestratorHistoryTools(ctx, threadId),
-    orchestratorFileTools(ctx, threadId),
-    {
-      tools: {},
-      sections: [
-        {
-          slot: 'app',
-          title: 'Project status',
-          own: true,
-          refreshContext: () => projectOrchestratorContext(ctx, threadId),
-        },
-      ],
-    },
-  );
+  return started?.typed &&
+    !started.intent &&
+    !started.external &&
+    started.text.trim()
+    ? turns.length
+    : undefined;
 }
 
 /**
@@ -340,17 +108,12 @@ function orchestratorProject(ctx: AppContext, threadId: string): ToolProvider {
 export function sessionTools(ctx: AppContext): ExtraTools {
   const {store, settings, env} = ctx;
 
-  return async (projectId, threadId, sessionSandbox, opts) => {
-    // A project's Orchestrator gets what any thread gets, less ORCHESTRATOR_DENIED: each `!orchestrator` below leaves
-    // out one entry of that list, and nothing but orchestratorProject is offered to it by name.
-    const orchestrator = Boolean(store.thread(threadId)?.orchestratorGroupId);
-    if (orchestrator) requireProjects(ctx);
-
+  return async (workspaceId, threadId, sessionSandbox, opts) => {
     // An agent review reads, runs and reports findings; it has nobody to ask and nothing to show, and keeps no memory.
     const reviewer = !!store.thread(threadId)?.reviewOf;
 
-    const project = ctx.mcpProject(projectId, threadId) ?? {
-      id: projectId,
+    const project = ctx.mcpProject(workspaceId, threadId) ?? {
+      id: workspaceId,
       dirs: [],
     };
 
@@ -367,11 +130,8 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       (headless &&
         (store.thread(threadId)?.policy ?? settings.policy) === 'read-only');
 
-    // An Orchestrator writes no code, so it has no skills of its own to learn.
     const learned =
-      reviewer || headless || orchestrator
-        ? undefined
-        : ctx.learnedFor(projectId);
+      reviewer || headless ? undefined : ctx.learnedFor(workspaceId);
 
     // Use the same home as the Linux sandbox's global skill discovery.
     const home = process.platform === 'linux' ? env.homeDir : undefined;
@@ -406,6 +166,12 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             store.thread(threadId)?.mcpServers,
             mcpProject,
           ),
+      autoApproveRemote: () =>
+        skipsCards(
+          ctx,
+          threadId,
+          store.thread(threadId)?.policy ?? settings.policy,
+        ),
       extraGlobalRoots: () => ctx.skillSources.extraRoots(),
       excludeAppSkills: settings.featureFlag('mods')
         ? undefined
@@ -417,11 +183,14 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         ? ctx.follows?.forThread(threadId)
         : undefined;
 
-    // run_script is built around fs and sh, which an Orchestrator's sandbox refuses: it calls services through the
-    // tool catalog instead.
-    const scriptMode = settings.featureFlag('scriptMode') && !orchestrator;
+    // Subagents run on the model and effort picked for them, else the thread's, and save their progress with the
+    // thread so they can be resumed.
+    const runtime = ctx.runtime(workspaceId, threadId);
+    // One sandbox per thread: subagents and pages see the folders the session sees, including after it
+    // moves to a worktree mid-turn.
+    const sandbox = sessionSandbox ?? runtime.sandbox;
 
-    const [services, memory] = await Promise.all([
+    const [mcp, memory] = await Promise.all([
       // A bot's conversation gets only the apps it was given.
       ctx.mcp.forSession(
         store.thread(threadId)?.mcpServers,
@@ -429,12 +198,10 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         follows?.beforeCall ?? ctx.botEvents?.beforeCall(threadId),
         mcpProject,
       ),
-      // Memory and past threads cross projects; an Orchestrator has project-scoped readers (orchestratorProject).
-      memoryOn(store, projectId) && !reviewer && !orchestrator
+      memoryOn(store, workspaceId) && !reviewer
         ? memoryTools({
             store: ctx.memory,
             threadId,
-            scriptMode,
             askFirst: () => settings.memoryAskFirst,
             searchThreads: query =>
               searchThreads(ctx.storage, store, threadId, query),
@@ -456,12 +223,13 @@ export function sessionTools(ctx: AppContext): ExtraTools {
                 });
               }
             },
-            ...projectMemoryScopes(store, projectId),
+            ...projectMemoryScopes(store, workspaceId),
+            typedTurn: () => typedTurn(ctx, threadId),
             // Asked on every call: the thread or its worktree can move to another named project.
             group: () =>
               threadMemoryScopes(
                 store,
-                projectId,
+                workspaceId,
                 threadId,
                 projectsEnabled(ctx),
               ).group,
@@ -471,11 +239,6 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         : undefined,
     ]);
 
-    const mcp = orchestrator ? withoutHostNamespaces(services) : services;
-
-    // Subagents run on the model and effort picked for them, else the thread's, and save their progress with the
-    // thread so they can be resumed.
-    const runtime = ctx.runtime(projectId, threadId);
     const custom = resolveSubagentModel(settings, store.thread(threadId));
     const {
       model,
@@ -484,11 +247,8 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       providerOptions,
       modelHarness,
       contextWindow,
+      maxOutput,
     } = custom ?? runtime;
-
-    // One sandbox per thread: subagents and pages see the folders the session sees, including after it
-    // moves to a worktree mid-turn.
-    const sandbox = sessionSandbox ?? runtime.sandbox;
 
     // When the agent asks for one subagent on another model, effort or context limit, the rest stays the thread's.
     const chooseModel = (request: SubagentModelRequest) => {
@@ -503,11 +263,9 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         custom_model: customModel || Boolean(custom),
       });
 
-    // An Orchestrator makes no commits.
-    const attribution =
-      !reviewer && !orchestrator
-        ? ctx.commitAttributionFor(threadId)
-        : undefined;
+    const attribution = !reviewer
+      ? ctx.commitAttributionFor(threadId)
+      : undefined;
 
     const attributionNotes = attribution ? [attribution.noteSource()] : [];
 
@@ -518,6 +276,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       providerOptions,
       modelHarness,
       contextWindow,
+      maxOutput,
       chooseModel,
       sandbox,
       services: reviewer ? [] : (mcp.deferred ?? []),
@@ -558,13 +317,18 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       maxDepth: () => settings.botTeamMaxDepth,
       self: () => {
         const bot = ctx.bots.ofThread(threadId);
-        if (bot) ctx.botEvents?.describe([bot]);
+
+        if (bot) {
+          ctx.botEvents?.describe([bot]);
+          ctx.mods?.describeTriggers([bot]);
+        }
 
         return bot;
       },
       bots: () => {
         const bots = ctx.bots.all();
         ctx.botEvents?.describe(bots);
+        ctx.mods?.describeTriggers(bots);
 
         return bots;
       },
@@ -573,13 +337,29 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       apps: () => usableApps(ctx),
       appEvents: async () =>
         ctx.botEvents?.list(store.thread(threadId)?.mcpServers),
+      modEvents: () => {
+        if (!settings.featureFlag('mods')) return [];
+        const selfBot = ctx.bots.ofThread(threadId);
+
+        if (selfBot) {
+          return ctx.mods.listTriggerEvents({bot: selfBot});
+        }
+
+        const workspaceId = store.thread(threadId)?.workspaceId;
+
+        return ctx.mods.listTriggerEvents(
+          workspaceId ? {workspaceId} : undefined,
+        );
+      },
+      modEventDisplay: (modId, event) =>
+        ctx.mods.resolveTriggerDisplay(modId, event),
       knownModel: id => !!settings.model(id),
       rebuild: id => ctx.threads.invalidate(id),
       boardEnabled: boardOn,
       // Bots' own places aren't projects a trigger can watch.
       projects: () =>
-        store.projects
-          .filter(p => !ctx.bots.ofProject(p.id))
+        store.workspaces
+          .filter(p => !ctx.bots.ofWorkspace(p.id))
           .map(({id, name}) => ({id, name})),
     });
 
@@ -614,50 +394,60 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           }
         : undefined;
 
-    const memNamespace =
-      orgMemorySqlOpts && scriptMode
-        ? memoryScriptNamespace(
-            orgMemorySqlOpts,
-            ctx.threads.threadHistoryReader(),
-          )
-        : undefined;
+    const memNamespace = orgMemorySqlOpts
+      ? memoryScriptNamespace(
+          orgMemorySqlOpts,
+          ctx.threads.threadHistoryReader(),
+        )
+      : undefined;
 
-    // An Orchestrator coordinates through werk_threads wherever it runs.
-    const appProvider =
-      headless || (!orchestrator && (env.appTools === false || !ctx.mcpService))
+    const appProvider: ToolProvider =
+      headless || env.appTools === false || !ctx.mcpService
         ? {tools: {}}
         : appTools({
             ...(ctx.mcpService && {
               mcp: mcpAppTool({
                 service: ctx.mcpService,
-                project: mcpProject,
+                workspace: mcpProject,
                 onChanged,
                 follows,
               }),
             }),
-            // An Orchestrator has no setup of its own to change, and no checkout to move: its werk_worktree is the
-            // narrowed one withoutDenied gives it, so the prompt here says nothing about moving this thread.
-            ...(!orchestrator && {
-              settings: {host: ctx.settingsHost, threadId},
-              worktree: threadWorktreeHost(ctx, threadId),
-            }),
-            // Offering a project change waits on a card, which nobody answers while a bot works through a routine; and a
-            // bot's conversation stays in its own place, as an Orchestrator stays in its project.
-            ...(!isBot &&
-              !orchestrator && {
-                project: threadProjectHost(ctx, threadId),
-              }),
+            settings: {host: ctx.settingsHost, threadId},
+            worktree: threadWorktreeHost(ctx, threadId),
+            // Offering a workspace change waits on a card, which nobody answers while a bot works through a routine; and a
+            // bot's conversation stays in its own place.
+            ...(!isBot && {workspace: threadWorkspaceHost(ctx, threadId)}),
             threads: threadStarterHost(ctx, threadId),
-            ...(settings.featureFlag('mods') &&
-              !orchestrator && {
-                mods: modAppTool(ctx.mods, {bot: isBot}),
+            ...(settings.featureFlag('mods') && {
+              mods: modAppTool(ctx.mods, {
+                bot: isBot,
+                workspaceId: project.id,
+                inspect: env.desktop?.inspectPage,
               }),
+            }),
+            ...(!reviewer && {
+              panes: paneAppTool({
+                threadId,
+                getLayout: () => ctx.threadLayout(threadId),
+                modsEnabled: () => !headless && settings.featureFlag('mods'),
+                getActiveModArtifacts: () => {
+                  if (!settings.featureFlag('mods')) return [];
+                  const ui = ctx.mods.uiSnapshot();
+
+                  return filterActiveModArtifacts(
+                    ui.artifacts,
+                    ui.enabledWorkspaces,
+                    project.id,
+                  );
+                },
+                emitCommand: command => ctx.dispatchPaneCommand(command),
+                markAgentAction: () => ctx.markAgentLayoutAction(threadId),
+              }),
+            }),
             ...(!isBot && {
-              // Nor the board, which reaches threads in any workspace.
-              ...(!orchestrator && {
-                bots: botSettings.tools.werk_bots,
-                ...(boardTool && {board: boardTool.tools.werk_board}),
-              }),
+              bots: botSettings.tools.werk_bots,
+              ...(boardTool && {board: boardTool.tools.werk_board}),
             }),
             // A bot hands long work to a thread, which reports back to it; it starts without a card, since a routine may
             // run while nobody watches, and the thread asks the user itself before anything risky.
@@ -672,6 +462,21 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             },
           });
 
+    const modsEnabled = !headless && settings.featureFlag('mods');
+    const modToolCtx = {
+      threadId,
+      workspaceId: project.id,
+      projectId: project.id,
+      isBot,
+    };
+
+    const modNamespaces = modsEnabled
+      ? ctx.mods.toolNamespaces(modToolCtx)
+      : [];
+
+    const liveModNamespaces = () =>
+      modsEnabled ? ctx.mods.toolNamespaces(modToolCtx) : [];
+
     // The same subagents, skills, services and script mode the CLI gets (see core's harnessTools).
     const harness = await harnessTools({
       subagents: {
@@ -681,14 +486,11 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         providerOptions,
         modelHarness,
         contextWindow,
+        maxOutput,
         chooseModel,
         sandbox,
-        // A change rebuilds the session, so it applies from the thread's next message. An Orchestrator's subagents
-        // read connected services; like it, they have no checkout to work in.
-        fullAgents:
-          !readOnlyHeadless &&
-          !orchestrator &&
-          settings.subagentAccess === 'thread',
+        // A change rebuilds the session, so it applies from the thread's next message.
+        fullAgents: !readOnlyHeadless && settings.subagentAccess === 'thread',
         limits: settings,
         store: store.agentStore(threadId),
         parentId: threadId,
@@ -703,16 +505,17 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         namespaces: [
           ...(mcp.deferred ?? []),
           ...(memNamespace ? [memNamespace] : []),
+          ...modNamespaces,
         ],
         live: () => [
           ...(mcp.liveDeferred?.() ?? mcp.deferred ?? []),
           ...(memNamespace ? [memNamespace] : []),
+          ...liveModNamespaces(),
         ],
       },
       ...(appProvider.deferred?.length
         ? {scriptNamespaces: appProvider.deferred}
         : {}),
-      scriptMode,
     });
 
     // An ephemeral CLI run has no desktop surfaces or thread-specific Pages folder.
@@ -726,8 +529,60 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       );
     }
 
+    const readModThreadContext = () =>
+      modsEnabled
+        ? ctx.mods
+            .threadPromptAdditions({
+              threadId,
+              workspaceId: project.id,
+              projectId: project.id,
+              branch: store.worktreeOf(project.id, threadId)?.name,
+              workspaceDirs: store.mounts(project.id, threadId),
+              isBot,
+            })
+            .join('\n\n')
+        : '';
+
+    const initialModContext = readModThreadContext();
+
+    const modThreadProvider: ToolProvider = {
+      tools: {},
+      ...(modsEnabled
+        ? {
+            ...(modNamespaces.length ? {deferred: modNamespaces} : {}),
+            liveDeferred: liveModNamespaces,
+            sections: [
+              {
+                slot: 'app' as const,
+                title: 'Mod context',
+                context: initialModContext,
+                refreshContext: async () => readModThreadContext(),
+              },
+            ],
+            onChange: changed => ctx.mods.onToolsChanged(changed),
+          }
+        : {}),
+    };
+
+    const layoutProvider = workspaceLayoutProvider({
+      getLayout: () => ctx.threadLayout(threadId),
+      getActiveModArtifacts: () => {
+        if (headless || !settings.featureFlag('mods')) return [];
+        const ui = ctx.mods.uiSnapshot();
+
+        return filterActiveModArtifacts(
+          ui.artifacts,
+          ui.enabledWorkspaces,
+          project.id,
+        );
+      },
+      getAgentActionTime: () => ctx.agentLayoutActionTime(threadId),
+    });
+
     const tools = mergeProviders(
       harness,
+      modThreadProvider,
+      layoutProvider,
       ...(attribution
         ? [{tools: {}, notes: attributionNotes} as ToolProvider]
         : []),
@@ -736,7 +591,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       botGuidance(
         () => ctx.bots.ofThread(threadId),
         undefined,
-        id => store.projects.find(p => p.id === id)?.name,
+        id => store.workspaces.find(p => p.id === id)?.name,
         () => {
           const self = ctx.bots.ofThread(threadId);
           if (!self) return [];
@@ -764,6 +619,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           settings.featureFlag('mods')
             ? ctx.mods.botPromptAdditions(toModBotInfo(bot))
             : {sections: [], hasExternalChannel: false},
+        (modId, event) => ctx.mods.resolveTriggerDisplay(modId, event),
       ),
       // Only a bot's conversation gets it, from the start: the bots it can ask are looked up as it runs.
       botHandoffTools({
@@ -783,7 +639,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           const bot = ctx.bots.ofThread(threadId);
           if (bot) return bot.name;
           const title = store.thread(threadId)?.title?.trim();
-          if (title && title !== 'New thread') return title;
+          if (title && title !== NEW_THREAD_TITLE) return title;
 
           return `thread:${threadId.slice(0, 8)}`;
         },
@@ -791,25 +647,20 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           ctx.telemetry.track('scratchpad_used', {action, source: 'agent'}),
       }),
       displayTools({
-        // A code guide reads the checkout, which an Orchestrator doesn't have.
-        guide: orchestrator
-          ? {tools: {}}
-          : codeGuideTools({
-              threadId,
-              threadDir: store.attachmentsDir(threadId),
-              designDir: project.dirs[0],
-              projectKey: project.id,
-              choices: ctx.themeChoices,
-              blobs: ctx.storage.blobs,
-              deferred: true,
-              onShown: () =>
-                ctx.telemetry.track('artifact_shown', {
-                  kind: 'code_guide',
-                  source: 'agent',
-                }),
+        guide: codeGuideTools({
+          threadId,
+          threadDir: store.attachmentsDir(threadId),
+          designDir: project.dirs[0],
+          projectKey: project.id,
+          choices: ctx.themeChoices,
+          blobs: ctx.storage.blobs,
+          onShown: () =>
+            ctx.telemetry.track('artifact_shown', {
+              kind: 'code_guide',
+              source: 'agent',
             }),
+        }),
         view: viewTools({
-          deferred: !ctx.bots.ofThread(threadId),
           onShown: () =>
             ctx.telemetry.track('artifact_shown', {
               kind: 'view',
@@ -825,7 +676,6 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           choices: ctx.themeChoices,
           inspect: env.desktop?.inspectPage,
           blobs: ctx.storage.blobs,
-          deferred: true,
           onShown: kind =>
             ctx.telemetry.track('artifact_shown', {
               kind,
@@ -833,6 +683,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             }),
         }),
         directView: Boolean(ctx.bots.ofThread(threadId)),
+        canAskUser: !store.thread(threadId)?.unattended,
       }),
       commentTools({threadDir: store.attachmentsDir(threadId)}),
       ...(env.desktop?.browser
@@ -840,8 +691,10 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             browserTools({
               browser: env.desktop.browser.forThread(threadId),
               threadDir: store.attachmentsDir(threadId),
-              onOpen: () =>
-                ctx.telemetry.track('browser_opened', {source: 'agent'}),
+              onOpen: () => {
+                ctx.markAgentLayoutAction(threadId);
+                ctx.telemetry.track('browser_opened', {source: 'agent'});
+              },
             }),
           ]
         : ctx.isCloudThread(threadId)
@@ -855,51 +708,28 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             ]
           : []),
       appProvider,
-      ...(!isBot &&
-      !reviewer &&
-      (orchestrator || env.appTools !== false) &&
-      projectsEnabled(ctx)
-        ? [projectBriefTools(ctx, projectId, threadId)]
+      ...(!isBot && !reviewer && env.appTools !== false && projectsEnabled(ctx)
+        ? [projectBriefTools(ctx, workspaceId, threadId)]
         : []),
       ...(memory ? [memory] : []),
-      ...(orgMemorySqlOpts
-        ? memNamespace
-          ? [
-              {
-                tools: {},
-                deferred: [memNamespace],
-                sections: [
-                  {
-                    slot: 'memory' as const,
-                    title: 'Querying org memory',
-                    body: SCRIPT_MEMORY_GUIDANCE,
-                  },
-                ],
-              },
-            ]
-          : [
-              {
-                tools: {
-                  query_memory: memorySqlTool(orgMemorySqlOpts),
+      ...(memNamespace
+        ? [
+            {
+              tools: {},
+              deferred: [memNamespace],
+              sections: [
+                {
+                  slot: 'memory' as const,
+                  title: 'Querying org memory',
+                  body: SCRIPT_MEMORY_GUIDANCE,
                 },
-                sections: [
-                  {
-                    slot: 'memory' as const,
-                    title: 'Querying org memory',
-                    body: MEMORY_SQL_GUIDANCE,
-                  },
-                ],
-              },
-            ]
+              ],
+            },
+          ]
         : []),
     );
 
-    return orchestrator
-      ? mergeProviders(
-          withoutDenied(tools, ctx, threadId),
-          orchestratorProject(ctx, threadId),
-        )
-      : tools;
+    return tools;
   };
 }
 
@@ -916,11 +746,13 @@ export function displayTools({
   view,
   page,
   directView,
+  canAskUser = true,
 }: {
   guide: ToolProvider;
   view: ToolProvider;
   page: ToolProvider;
   directView: boolean;
+  canAskUser?: boolean;
 }): ToolProvider {
   const deferredTools = {
     ...guide.tools,
@@ -928,25 +760,41 @@ export function displayTools({
     ...page.tools,
   };
 
-  // Only what is offered: a thread without a checkout has no code guides.
-  const kinds = [
-    ...(directView ? [] : ['native info cards (show_view)']),
-    'interactive HTML pages and prototypes (show_page)',
-    ...(Object.keys(guide.tools).length
-      ? ['guided code walkthroughs (show_code_guide)']
-      : []),
-  ];
+  const viewWhere = directView
+    ? 'direct tool'
+    : "in the tool catalog's display namespace";
+
+  const displaySection = {
+    slot: 'app' as const,
+    title: 'Display',
+    body: [
+      'Several visual surfaces can render directly in the conversation instead of walls of text or ASCII art. Choose the one that fits what the user needs to see or do:',
+      `- \`show_view\` (${viewWhere}): a native inline card in the reply built from the app's own UI components (rows, stats, tables, charts, forms, choices, buttons). Non-blocking: buttons send a follow-up message or open a link (\`werk://thread/<id>\` or URL). Fits scannable lists, statuses, comparisons, numbers, or quick picks attached to data.`,
+      "- `show_page` with `html` (in the tool catalog's `display` namespace): renders inline directly inside your chat reply at chat width, auto-sized, following the app's light or dark theme via the canvas kit, with a pop-out button (do not open it in a separate pane unless needed). Load the `canvas` skill before calling it so you use the kit's helpers and theme variables instead of raw colours. Fits flows, diagrams (including Mermaid: raw markdown ```mermaid fences do not render in chat), charts, and visual explanations.",
+      "- `show_page` with `dir` (in the tool catalog's `display` namespace): renders as a UI thumbnail card in chat (does not auto-open in a pane; the card is enough unless opening it via `werk_panes` is helpful or asked for) from static files built into this thread's pages folder (sandboxed, no network). Load the `prototype` skill before calling it. Prefer showing a quick prototype over describing UI options in text or asking whether the user wants one, and show a working prototype after visible UI changes so the user can inspect and try them directly. For existing apps, render the project's real components, styles, and theme so the prototype looks identical to the real app rather than a hand-drawn mockup. Fits interactive prototypes, real component renders, before/after UI options, and rich standalone HTML pages.",
+      "- `show_code_guide` (in the tool catalog's `display` namespace): renders as a UI card in chat for a side-by-side interactive code walkthrough with snapshotted files, ordered line-range notes, a jump navigator, and optional per-step diagrams (does not auto-open in a pane; the card is enough unless asked). Fits explaining an implementation or walking through source files.",
+      ...(canAskUser
+        ? [
+            "- `ask_user`: a blocking mid-turn question card that waits for the user's answer before you continue. Fits decisions or missing details you need before acting.",
+          ]
+        : []),
+      'When you show a card, page, or guide, keep the surrounding text short and avoid repeating what the visual already shows.',
+    ].join('\n'),
+  };
 
   return {
     tools: directView ? {...view.tools} : {},
     deferred: [
       {
         name: DISPLAY_NAMESPACE,
-        summary: `Rich display artifacts shown in the chat: ${kinds.length > 2 ? `${kinds.slice(0, -1).join(', ')}, and ${kinds.at(-1)}` : kinds.join(' and ')}`,
+        summary: directView
+          ? 'Rich display artifacts shown in the chat: interactive HTML pages and prototypes (show_page) and guided code walkthroughs (show_code_guide)'
+          : 'Rich display artifacts shown in the chat: native info cards (show_view), interactive HTML pages and prototypes (show_page), and guided code walkthroughs (show_code_guide)',
         tools: deferredTools,
       },
     ],
     sections: [
+      displaySection,
       ...(guide.sections ?? []),
       ...(view.sections ?? []),
       ...(page.sections ?? []),

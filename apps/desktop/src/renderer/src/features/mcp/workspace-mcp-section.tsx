@@ -26,7 +26,6 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 import {ServerDialog} from './server-dialog';
 import {ServerRow, ServerTile} from './server-row';
 import {serverRowActions, type ServerRowActions} from './server-status';
-import {signInFileOf} from './sign-in-clients';
 import {useMcpView} from './use-mcp-view';
 
 const commandLine = (s: McpServerStatus) =>
@@ -34,14 +33,14 @@ const commandLine = (s: McpServerStatus) =>
 
 /** The global and repository MCP servers available in one workspace's main checkout. */
 export function WorkspaceMcpSection({
-  projectId,
-  projectDirs,
+  workspaceId,
+  workspaceDirs,
 }: {
-  projectId: string;
+  workspaceId: string;
   /** Unsaved folders, when the workspace form is being edited. */
-  projectDirs?: readonly string[];
+  workspaceDirs?: readonly string[];
 }): ReactElement | null {
-  const {view, error, send, run} = useMcpView({projectId, projectDirs});
+  const {view, error, send, run} = useMcpView({workspaceId, workspaceDirs});
   const [editing, setEditing] = useState<McpServerStatus | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -49,12 +48,10 @@ export function WorkspaceMcpSection({
 
   if (!view) return null;
 
-  const signInFile = signInFileOf(view, send);
-
   const entriesFor = (file: (typeof view.untrustedFiles)[number]) =>
     file.servers ??
     view.servers
-      .filter(s => s.scope === 'project' && s.file === file.file)
+      .filter(s => s.scope === 'workspace' && s.file === file.file)
       .map(s => ({name: s.name, config: s.config, shadowed: false}));
 
   const reviewEntries = view.untrustedFiles.flatMap(entriesFor);
@@ -63,7 +60,7 @@ export function WorkspaceMcpSection({
     const all = serverRowActions(s, run, () => setEditing(s));
 
     // Repository files are read-only. Their connections can still be retried and signed in here.
-    return s.scope === 'project'
+    return s.scope === 'workspace'
       ? {
           restart: all.restart,
           signIn: all.signIn,
@@ -80,7 +77,7 @@ export function WorkspaceMcpSection({
     try {
       await send({
         type: 'mcp.trust',
-        projectId,
+        workspaceId,
         files: view.untrustedFiles.map(({file, hash}) => ({file, hash})),
       });
 
@@ -102,7 +99,7 @@ export function WorkspaceMcpSection({
             MCP servers <SettingsCount>{view.servers.length}</SettingsCount>
           </SettingsGroupTitle>
           <SettingsGroupHint>
-            {projectDirs
+            {workspaceDirs
               ? 'Global connections and repository .mcp.json servers from the selected folders. Repository servers start after you save.'
               : 'Global connections and repository .mcp.json servers available in this workspace. Repository configs are read-only here.'}
           </SettingsGroupHint>
@@ -142,11 +139,10 @@ export function WorkspaceMcpSection({
             <ServerRow
               key={`${s.scope}:${s.name}`}
               server={s}
-              description={`${s.scope === 'project' ? 'Repository' : 'Global'} · ${commandLine(s)}`}
+              description={`${s.scope === 'workspace' ? 'Repository' : 'Global'} · ${commandLine(s)}`}
               actions={actions(s)}
               canSaveSecrets={view.canSaveSecrets}
-              signInFile={signInFile}
-              readOnly={Boolean(projectDirs)}
+              readOnly={Boolean(workspaceDirs)}
             />
           ))
         )}

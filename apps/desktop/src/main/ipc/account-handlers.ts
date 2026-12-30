@@ -20,8 +20,6 @@ type AccountHandlers = Pick<
 >;
 
 export interface AccountHandlerHooks {
-  beforeExportLocal: () => Promise<void>;
-  rollbackLocal: () => Promise<void>;
   onSignedIn: (session: StoredAccountSession) => Promise<void>;
   onSignedOut: () => Promise<void>;
 }
@@ -45,8 +43,6 @@ export function accountHandlers(
 
     accountSignIn(serverUrl) {
       return account.signIn(serverUrl, {
-        beforeExportLocal: hooks.beforeExportLocal,
-        rollbackLocal: hooks.rollbackLocal,
         onSignedIn: hooks.onSignedIn,
       });
     },
@@ -62,18 +58,11 @@ export function accountHandlers(
     },
 
     accountSyncUpload() {
-      return account.startSyncUpload({
-        beforeExportLocal: hooks.beforeExportLocal,
-        rollbackLocal: hooks.rollbackLocal,
-        onSignedIn: hooks.onSignedIn,
-      });
+      return account.startSyncUpload();
     },
 
     accountSyncDownload() {
-      return account.startSyncDownload({
-        beforeExportLocal: hooks.beforeExportLocal,
-        rollbackLocal: hooks.rollbackLocal,
-      });
+      return account.startSyncDownload();
     },
 
     accountCancelSync() {

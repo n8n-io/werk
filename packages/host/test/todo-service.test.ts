@@ -56,7 +56,7 @@ function makeMockCtx() {
     string,
     {
       id: string;
-      projectId: string;
+      workspaceId: string;
       title: string;
       worktreeId: string | null;
       workspaceGroupId?: string;
@@ -181,17 +181,17 @@ function makeMockCtx() {
       },
     },
     store: {
-      projects,
-      activeProjectId: 'proj-a',
+      workspaces: projects,
+      activeWorkspaceId: 'proj-a',
       activeThreadId: null as string | null,
-      project(id: string) {
+      workspace(id: string) {
         return projects.find(p => p.id === id);
       },
       thread(id: string) {
         return threads.get(id);
       },
       createThread(
-        projectId: string,
+        workspaceId: string,
         title: string,
         _model?: string,
         worktreeId = null,
@@ -201,7 +201,7 @@ function makeMockCtx() {
         const id = `thread-${nextThreadNum++}`;
         const meta = {
           id,
-          projectId,
+          workspaceId,
           title,
           worktreeId,
           ...(run?.workspaceGroupId && {
@@ -219,9 +219,9 @@ function makeMockCtx() {
       updateThread(threadId: string, patch: Record<string, unknown>) {
         Object.assign(threads.get(threadId) ?? {}, patch);
       },
-      setThreadProject(threadId: string, projectId: string) {
+      setThreadWorkspace(threadId: string, workspaceId: string) {
         const t = threads.get(threadId);
-        if (t) t.projectId = projectId;
+        if (t) t.workspaceId = workspaceId;
       },
     },
     threads: {
@@ -259,6 +259,7 @@ function makeMockCtx() {
       return 'local' as const;
     },
     broadcastWorkspace() {},
+    trackMessageSent() {},
     broadcastSession() {},
     activate() {},
   } as unknown as AppContext;
@@ -286,7 +287,7 @@ describe('TodoService', () => {
     const created = await svc.create({
       title: 'Draft launch notes',
       plannedFor: 'today',
-      projectId: 'proj-a',
+      workspaceId: 'proj-a',
     });
 
     assert.equal(created.source, 'local');
@@ -420,7 +421,7 @@ describe('TodoService', () => {
 
     threads.set('thread-old', {
       id: 'thread-old',
-      projectId: 'proj-a',
+      workspaceId: 'proj-a',
       title: '#10: Review me',
       worktreeId: null,
       placement: 'local',
@@ -458,7 +459,7 @@ describe('TodoService', () => {
             dismissed: true,
             linkedThreadId: 'thread-old',
             plannedFor: 'today',
-            projectId: 'proj-a',
+            workspaceId: 'proj-a',
             checklist: [{id: 'c1', text: 'Check tests', done: true}],
           },
           'github:11': {
@@ -483,7 +484,7 @@ describe('TodoService', () => {
     assert.equal(reviewMe.dismissed, true);
     assert.equal(reviewMe.linkedThreadId, 'thread-old');
     assert.equal(reviewMe.plannedFor, 'today');
-    assert.equal(reviewMe.projectId, 'proj-a');
+    assert.equal(reviewMe.workspaceId, 'proj-a');
     assert.deepEqual(reviewMe.checklist, [
       {id: 'c1', text: 'Check tests', done: true},
     ]);
@@ -540,17 +541,17 @@ describe('TodoService', () => {
 
     const task = await svc.create({
       title: 'Audit auth middleware',
-      projectId: 'proj-a',
+      workspaceId: 'proj-a',
     });
 
     const started = await svc.runInLoop(task.id);
     assert.ok(started.thread);
-    assert.equal(started.thread.projectId, 'proj-a');
+    assert.equal(started.thread.workspaceId, 'proj-a');
     assert.equal(queued.length, 1);
 
     // Inline workspace edit is blocked while thread is attached
     await assert.rejects(
-      () => svc.update({id: task.id, projectId: 'proj-b'}),
+      () => svc.update({id: task.id, workspaceId: 'proj-b'}),
       /locked/i,
     );
 
@@ -570,13 +571,13 @@ describe('TodoService', () => {
     // Moving while idle without a worktree succeeds
     threads.get(started.thread.id)!.worktreeId = null;
     const moved = await svc.moveThread(task.id, 'proj-b');
-    assert.equal(moved.thread?.projectId, 'proj-b');
+    assert.equal(moved.thread?.workspaceId, 'proj-b');
 
     // Unlinking detaches thread and unlocks workspace
     const unlinked = await svc.unlinkThread(task.id);
     assert.equal(unlinked.thread, null);
-    const repicked = await svc.update({id: task.id, projectId: 'proj-a'});
-    assert.equal(repicked.projectId, 'proj-a');
+    const repicked = await svc.update({id: task.id, workspaceId: 'proj-a'});
+    assert.equal(repicked.workspaceId, 'proj-a');
   });
 
   it('starts local and synced tasks directly in a named project or Default', async () => {
@@ -592,8 +593,8 @@ describe('TodoService', () => {
 
     const synced = todos.snapshot().tasks.find(t => t.source === 'github');
     assert.ok(synced);
-    Object.assign(ctx, {todos, bots: {ofProject: () => false}});
-    const project = ctx.store.project('proj-a');
+    Object.assign(ctx, {todos, bots: {ofWorkspace: () => false}});
+    const project = ctx.store.workspace('proj-a');
     assert.ok(project);
     Object.assign(project, {
       groups: [
@@ -643,9 +644,9 @@ describe('TodoService', () => {
 
   it('rechecks a Linear ticket before creating its linked direct thread', async () => {
     const {ctx, queued, threads} = makeMockCtx();
-    Object.assign(ctx, {bots: {ofProject: () => false}});
+    Object.assign(ctx, {bots: {ofWorkspace: () => false}});
     const issueId = 'ENG-412';
-    const project = ctx.store.project('proj-a');
+    const project = ctx.store.workspace('proj-a');
     assert.ok(project);
     Object.assign(project, {
       groups: [{id: 'g', issueIds: [issueId], linearProjectIds: []}],
@@ -711,8 +712,8 @@ describe('TodoService', () => {
     const task = await todos.create({title: 'Draft notes', notes: 'Keep me'});
     const other = await todos.create({title: 'Other'});
     const taskIds = [task.id];
-    Object.assign(ctx, {todos, bots: {ofProject: () => false}});
-    const project = ctx.store.project('proj-a');
+    Object.assign(ctx, {todos, bots: {ofWorkspace: () => false}});
+    const project = ctx.store.workspace('proj-a');
     assert.ok(project);
     Object.assign(project, {groups: [{id: 'g', taskIds}]});
     const moves: unknown[] = [];
@@ -723,9 +724,9 @@ describe('TodoService', () => {
     let creates = 0;
     const start = projectTaskStarter(ctx, {
       status: () => assert.fail('Unexpected status check'),
-      async create(projectId, input, activate) {
+      async create(workspaceId, input, activate) {
         creates++;
-        assert.equal(projectId, 'proj-a');
+        assert.equal(workspaceId, 'proj-a');
         assert.equal(input.branch, 'draft');
         assert.equal(activate, false);
 
@@ -775,6 +776,43 @@ describe('TodoService', () => {
     assert.deepEqual(mcpCalls, []);
   });
 
+  it('offers no status change for a Notion task cached without its status property', async () => {
+    const {ctx} = makeMockCtx();
+    const notStarted = {id: 'not-started', label: 'Not started'};
+
+    // Older versions cached Notion pages with the default statuses and no property to write.
+    await ctx.storage.documents.write(
+      'todos.json',
+      JSON.stringify({
+        version: 1,
+        localTasks: [],
+        sources: {notion: {id: 'notion', enabled: true}},
+        remoteCache: {
+          notion: [
+            {
+              externalId: 'n1',
+              title: 'Cached page',
+              remoteStatus: {...notStarted, type: 'unstarted'},
+              completed: false,
+              statusOptions: [
+                {...notStarted, type: 'unstarted'},
+                {id: 'done', label: 'Done', type: 'completed'},
+              ],
+              updatedAt: 1,
+            },
+          ],
+        },
+        overlays: {},
+      }),
+    );
+
+    const svc = new TodoService(ctx);
+    await svc.open();
+
+    const task = svc.snapshot().tasks.find(t => t.id === 'notion:n1');
+    assert.deepEqual(task?.capabilities.statusOptions, []);
+  });
+
   it('refuses todo handlers when the todos feature flag is off', async () => {
     const {ctx, setTodosEnabled} = makeMockCtx();
     const svc = new TodoService(ctx);
@@ -788,5 +826,275 @@ describe('TodoService', () => {
     setTodosEnabled(true);
     const snap = await handlers.todosSnapshot();
     assert.equal(snap.tasks.length, 0);
+  });
+
+  it('clears stale sync errors and triggers re-sync when source scope changes or source is disabled', async () => {
+    const {ctx, mcpCalls} = makeMockCtx();
+    let failPlain = true;
+
+    const origServer = ctx.mcpService!.server.bind(ctx.mcpService);
+    const origCall = ctx.mcpService!.callToolRaw.bind(ctx.mcpService);
+
+    ctx.mcpService!.server = (name: string) => {
+      if (name === 'plain') {
+        return {
+          name: 'plain',
+          state: 'connected',
+          signedIn: true,
+          tools: [{name: 'list_threads'}],
+        } as never;
+      }
+
+      return origServer(name);
+    };
+
+    ctx.mcpService!.callToolRaw = async (
+      server: string,
+      tool: string,
+      args: Record<string, unknown>,
+    ) => {
+      if (server === 'plain') {
+        mcpCalls.push({server, tool, args});
+
+        if (failPlain) {
+          return {ok: false, text: '', error: 'Plain sync failed'};
+        }
+
+        return {
+          ok: true,
+          text: JSON.stringify({
+            threads: [
+              {id: 'th_1', ref: 'T-1', title: 'Support ticket', status: 'TODO'},
+            ],
+          }),
+        };
+      }
+
+      return origCall(server, tool, args);
+    };
+
+    const svc = new TodoService(ctx);
+    await svc.open();
+
+    await svc.sync('plain');
+    let plainStatus = svc.snapshot().sources.find(s => s.id === 'plain');
+    assert.equal(plainStatus?.connectionState, 'error');
+    assert.equal(plainStatus?.error, 'Plain sync failed');
+
+    // Switching scope should clear the stale error immediately and trigger a fresh sync.
+    failPlain = false;
+    const afterScope = await svc.updateSource({
+      id: 'plain',
+      scope: 'assigned-to-me',
+    });
+
+    assert.equal(afterScope.connectionState, 'connected');
+
+    // Wait briefly for the async resync triggered by updateSource.
+    await new Promise(resolve => setTimeout(resolve, 20));
+    plainStatus = svc.snapshot().sources.find(s => s.id === 'plain');
+    assert.equal(plainStatus?.connectionState, 'connected');
+    assert.match(plainStatus?.error ?? '', /showing all threads/i);
+    assert.equal(
+      svc.snapshot().tasks.some(t => t.id === 'plain:th_1'),
+      true,
+    );
+
+    // Switching back to 'all' clears the fallback notice and syncs cleanly.
+    await svc.updateSource({id: 'plain', scope: 'all'});
+    await new Promise(resolve => setTimeout(resolve, 20));
+    plainStatus = svc.snapshot().sources.find(s => s.id === 'plain');
+    assert.equal(plainStatus?.connectionState, 'connected');
+    assert.equal(plainStatus?.error, undefined);
+
+    // Disabling a source with an error clears the error state.
+    failPlain = true;
+    await svc.sync('plain');
+    assert.equal(
+      svc.snapshot().sources.find(s => s.id === 'plain')?.connectionState,
+      'error',
+    );
+
+    const disabled = await svc.updateSource({id: 'plain', enabled: false});
+    assert.equal(disabled.config.enabled, false);
+    assert.equal(disabled.error, undefined);
+    assert.equal(disabled.connectionState, 'connected');
+  });
+
+  it('discards stale sync results and re-syncs latest scope on rapid scope changes', async () => {
+    const {ctx} = makeMockCtx();
+    let releaseFirstSync: (() => void) | null = null;
+    const firstSyncBlocked = new Promise<void>(resolve => {
+      releaseFirstSync = resolve;
+    });
+
+    let listCalls = 0;
+
+    const origServer = ctx.mcpService!.server.bind(ctx.mcpService);
+    const origCall = ctx.mcpService!.callToolRaw.bind(ctx.mcpService);
+
+    ctx.mcpService!.server = (name: string) => {
+      if (name === 'plain') {
+        return {
+          name: 'plain',
+          state: 'connected',
+          signedIn: true,
+          tools: [{name: 'get_current_user'}, {name: 'list_threads'}],
+        } as never;
+      }
+
+      return origServer(name);
+    };
+
+    ctx.mcpService!.callToolRaw = async (
+      server: string,
+      tool: string,
+      args: Record<string, unknown>,
+    ) => {
+      if (server === 'plain') {
+        if (tool === 'get_current_user') {
+          return {
+            ok: true,
+            text: JSON.stringify({user: {id: 'u_me', fullName: 'Sam'}}),
+          };
+        }
+
+        listCalls += 1;
+
+        if (listCalls === 1) {
+          await firstSyncBlocked;
+
+          return {
+            ok: true,
+            text: JSON.stringify({
+              threads: [
+                {
+                  id: 'th_other',
+                  title: 'Someone else thread',
+                  status: 'TODO',
+                  assignedTo: {id: 'u_other'},
+                },
+                {
+                  id: 'th_mine',
+                  title: 'My thread',
+                  status: 'TODO',
+                  assignedTo: {id: 'u_me'},
+                },
+              ],
+            }),
+          };
+        }
+
+        return {
+          ok: true,
+          text: JSON.stringify({
+            threads: [
+              {
+                id: 'th_mine',
+                title: 'My thread',
+                status: 'TODO',
+                assignedTo: {id: 'u_me'},
+              },
+            ],
+          }),
+        };
+      }
+
+      return origCall(server, tool, args);
+    };
+
+    const svc = new TodoService(ctx);
+    await svc.open();
+
+    // Start an initial 'all' sync that stays in flight.
+    const firstSync = svc.sync('plain');
+    await new Promise(resolve => setTimeout(resolve, 10));
+
+    // Rapidly switch scope to 'assigned-to-me' before the first sync finishes.
+    await svc.updateSource({id: 'plain', scope: 'assigned-to-me'});
+
+    // Finish the stale 'all' sync and let the queued 'assigned-to-me' sync complete.
+    releaseFirstSync!();
+    await firstSync;
+    await new Promise(resolve => setTimeout(resolve, 30));
+
+    assert.equal(listCalls, 2);
+    const plainIds = svc
+      .snapshot()
+      .tasks.filter(t => t.source === 'plain')
+      .map(t => t.id);
+
+    assert.deepEqual(plainIds, ['plain:th_mine']);
+  });
+
+  it('skips queued automatic sync when source is disabled before it starts', async () => {
+    const {ctx} = makeMockCtx();
+    let releaseBgSync: (() => void) | null = null;
+    const bgBlocked = new Promise<void>(resolve => {
+      releaseBgSync = resolve;
+    });
+
+    let plainCalls = 0;
+
+    const origServer = ctx.mcpService!.server.bind(ctx.mcpService);
+    const origCall = ctx.mcpService!.callToolRaw.bind(ctx.mcpService);
+
+    ctx.mcpService!.server = (name: string) => {
+      if (name === 'plain') {
+        return {
+          name: 'plain',
+          state: 'connected',
+          signedIn: true,
+          tools: [{name: 'list_threads'}],
+        } as never;
+      }
+
+      return origServer(name);
+    };
+
+    ctx.mcpService!.callToolRaw = async (
+      server: string,
+      tool: string,
+      args: Record<string, unknown>,
+    ) => {
+      if (server === 'plain') {
+        plainCalls += 1;
+
+        return {
+          ok: false,
+          text: '',
+          error: 'Plain should not have been called',
+        };
+      }
+
+      if (server === 'linear') {
+        await bgBlocked;
+
+        return {ok: true, text: JSON.stringify({issues: []})};
+      }
+
+      return origCall(server, tool, args);
+    };
+
+    const svc = new TodoService(ctx);
+    await svc.open();
+
+    // Start with Plain disabled so the background sync targets Linear only.
+    await svc.updateSource({id: 'plain', enabled: false});
+    const bgSync = svc.sync();
+    await new Promise(resolve => setTimeout(resolve, 10));
+
+    // Enable Plain during the background sync (queues an auto sync), then disable it before bg finishes.
+    await svc.updateSource({id: 'plain', enabled: true});
+    await svc.updateSource({id: 'plain', enabled: false});
+
+    releaseBgSync!();
+    await bgSync;
+    await new Promise(resolve => setTimeout(resolve, 30));
+
+    assert.equal(plainCalls, 0);
+    const plainStatus = svc.snapshot().sources.find(s => s.id === 'plain');
+    assert.equal(plainStatus?.config.enabled, false);
+    assert.equal(plainStatus?.error, undefined);
   });
 });

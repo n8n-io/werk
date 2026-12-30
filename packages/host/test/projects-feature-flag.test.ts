@@ -8,8 +8,8 @@ import {setImmediate} from 'node:timers/promises';
 import type {BranchPr} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../src/app-context';
-import {projectHandlers} from '../src/handlers/project-handlers';
 import {projectTaskStarter} from '../src/handlers/todo-handlers';
+import {projectHandlers} from '../src/handlers/workspace-handlers';
 import {createLinearTriggers} from '../src/issues/linear-triggers';
 import {projectCatchUpHandlers} from '../src/issues/project-catch-up';
 import {projectLauncher} from '../src/issues/project-launch';
@@ -22,8 +22,8 @@ test('projects feature flag off blocks group handlers, catch-up, launches, outco
 
   try {
     const store = await WorkspaceStore.open(dir, join(dir, 'data'));
-    const projectId = store.projects[0]!.id;
-    const thread = store.createThread(projectId, 'Work');
+    const workspaceId = store.workspaces[0]!.id;
+    const thread = store.createThread(workspaceId, 'Work');
     store.updateThread(thread.id, {issue: {id: 'APP-1', source: 'start'}});
 
     const ctx = {
@@ -66,47 +66,34 @@ test('projects feature flag off blocks group handlers, catch-up, launches, outco
     };
 
     await assert.rejects(
-      async () => handlers.saveWorkspaceGroup(projectId, group, 'create'),
+      async () => handlers.saveWorkspaceGroup(workspaceId, group, 'create'),
       /Projects is turned off/,
     );
 
     await assert.rejects(
-      async () => handlers.workspaceGroupImpact(projectId, 'g'),
+      async () => handlers.workspaceGroupImpact(workspaceId, 'g'),
       /Projects is turned off/,
     );
 
     await assert.rejects(
-      async () => handlers.deleteWorkspaceGroup(projectId, 'g', 'rev'),
+      async () => handlers.deleteWorkspaceGroup(workspaceId, 'g', 'rev'),
       /Projects is turned off/,
     );
 
     await assert.rejects(
-      async () => handlers.moveWorktreesToGroup(projectId, 'g', ['w']),
-      /Projects is turned off/,
-    );
-
-    await assert.rejects(
-      async () => handlers.openProjectOrchestrator(projectId, 'g'),
-      /Projects is turned off/,
-    );
-
-    await assert.rejects(
-      async () =>
-        handlers.setProjectOrchestration(projectId, 'g', {
-          autoReplies: false,
-          askBeforeStart: true,
-        }),
+      async () => handlers.moveWorktreesToGroup(workspaceId, 'g', ['w']),
       /Projects is turned off/,
     );
 
     const catchUp = projectCatchUpHandlers(ctx);
     await assert.rejects(
-      async () => catchUp.projectCatchUp(projectId, 'default'),
+      async () => catchUp.projectCatchUp(workspaceId, 'default'),
       /Projects is turned off/,
     );
 
     await assert.rejects(
-      async () => catchUp.replyProjectQuestions(projectId, 'default', [], 'ok'),
+      async () =>
+        catchUp.replyProjectQuestions(workspaceId, 'default', [], 'ok'),
       /Projects is turned off/,
     );
 
@@ -118,7 +105,7 @@ test('projects feature flag off blocks group handlers, catch-up, launches, outco
 
     await assert.rejects(
       async () =>
-        launch(projectId, 'default', [
+        launch(workspaceId, 'default', [
           {issueId: 'APP-1', branch: 'feat/app-1', revision: 'r1'},
         ]),
       /Projects is turned off/,
@@ -126,7 +113,8 @@ test('projects feature flag off blocks group handlers, catch-up, launches, outco
 
     const startTask = projectTaskStarter(ctx, {} as never);
     await assert.rejects(
-      async () => startTask(projectId, 'default', 'local:1', 'feat/1', 'Task'),
+      async () =>
+        startTask(workspaceId, 'default', 'local:1', 'feat/1', 'Task'),
       /Projects is turned off/,
     );
 

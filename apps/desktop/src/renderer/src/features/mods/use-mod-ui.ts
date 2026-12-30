@@ -2,36 +2,11 @@ import type {
   ModEventPayload,
   ModUiSnapshot,
 } from '@n8n-werk/protocol/host-api/mods';
-import {
-  ActivityIcon,
-  BellIcon,
-  BlocksIcon,
-  BotIcon,
-  BugIcon,
-  Code2Icon,
-  CpuIcon,
-  DatabaseIcon,
-  FolderIcon,
-  GaugeIcon,
-  GitBranchIcon,
-  GitPullRequestIcon,
-  GlobeIcon,
-  LayersIcon,
-  LayoutGridIcon,
-  type LucideIcon,
-  PlayIcon,
-  RadioIcon,
-  RocketIcon,
-  ServerIcon,
-  ShieldIcon,
-  SlidersHorizontalIcon,
-  SparklesIcon,
-  TerminalIcon,
-  WrenchIcon,
-  ZapIcon,
-} from 'lucide-react';
+import {BlocksIcon, type LucideIcon} from 'lucide-react';
 import {
   createContext,
+  createElement,
+  type CSSProperties,
   useCallback,
   useContext,
   useEffect,
@@ -41,16 +16,20 @@ import {
 } from 'react';
 
 import {host} from '@/lib/host';
+import {cn} from '@/lib/utils';
 
 import {keepDismissed} from './mod-banner';
+import {namedModIcon, pickedIcon} from './mod-icon-name';
 
 export const EMPTY_MOD_UI: ModUiSnapshot = {
   panels: [],
   railPages: [],
+  artifacts: [],
   commands: [],
   threadBadges: [],
   threadMenus: [],
   workspaceMenus: [],
+  worktreeMenus: [],
   sourceControlMenus: [],
   statusPills: [],
   composerBanners: [],
@@ -58,39 +37,15 @@ export const EMPTY_MOD_UI: ModUiSnapshot = {
 
 const NONE_DISMISSED: ReadonlySet<string> = new Set();
 
-const MOD_ICONS: Record<string, LucideIcon> = {
-  activity: ActivityIcon,
-  bell: BellIcon,
-  blocks: BlocksIcon,
-  bot: BotIcon,
-  bug: BugIcon,
-  code: Code2Icon,
-  cpu: CpuIcon,
-  database: DatabaseIcon,
-  folder: FolderIcon,
-  gauge: GaugeIcon,
-  'git-branch': GitBranchIcon,
-  'git-pull-request': GitPullRequestIcon,
-  globe: GlobeIcon,
-  layers: LayersIcon,
-  'layout-grid': LayoutGridIcon,
-  play: PlayIcon,
-  radio: RadioIcon,
-  rocket: RocketIcon,
-  server: ServerIcon,
-  shield: ShieldIcon,
-  sliders: SlidersHorizontalIcon,
-  sparkles: SparklesIcon,
-  terminal: TerminalIcon,
-  wrench: WrenchIcon,
-  zap: ZapIcon,
-};
-
 export interface ModUiContextValue {
   openBrowserTab?: (
     threadId: string | undefined,
     url: unknown,
   ) => Promise<void>;
+  /** Currently active workspace ID in the desktop shell, used to filter workspace-scoped mods. */
+  activeWorkspaceId?: string | null;
+  /** Opens the mod's overview in Settings → Mods. */
+  openModOverview?: (modId: string) => void;
   snapshot: ModUiSnapshot;
   /** True once the initial modsUiList() call has resolved. */
   loaded: boolean;
@@ -121,12 +76,128 @@ export function useModUiContext(): ModUiContextValue {
   return useContext(ModUiContext);
 }
 
-/** Resolves a mod's icon name to a Lucide icon, with developer-focused defaults and `BlocksIcon` fallback. */
-export function modIcon(name?: string): LucideIcon {
-  if (!name) return BlocksIcon;
-  const key = name.trim().toLowerCase();
+/** Whether a mod in the current UI snapshot is enabled for the given workspace. */
+export function isModEnabledForWorkspace(
+  snapshot: Pick<ModUiSnapshot, 'enabledWorkspaces'>,
+  modId: string,
+  workspaceId?: string | null,
+): boolean {
+  const scoped = snapshot.enabledWorkspaces?.[modId];
+  if (scoped === undefined) return true;
+  if (!workspaceId) return false;
 
-  return MOD_ICONS[key] ?? BlocksIcon;
+  return scoped.includes(workspaceId);
+}
+
+const SAFE_MONO_SVG_URI =
+  /^mono:(data:image\/svg\+xml;base64,[A-Za-z0-9+/=]+)$/;
+
+const SAFE_IMAGE_URI =
+  /^data:image\/(?:svg\+xml|png|webp);base64,[A-Za-z0-9+/=]+$/;
+
+const customModIconCache = new Map<string, LucideIcon>();
+const MAX_CUSTOM_ICON_CACHE = 256;
+
+function makeCustomModIcon(raw: string): LucideIcon | undefined {
+  const cached = customModIconCache.get(raw);
+  if (cached) return cached;
+
+  const monoMatch = SAFE_MONO_SVG_URI.exec(raw);
+  const isMono = Boolean(monoMatch);
+  const uri = monoMatch ? monoMatch[1] : SAFE_IMAGE_URI.test(raw) ? raw : null;
+  if (!uri) return undefined;
+
+  const CustomModIcon = (({
+    size,
+    className,
+    style,
+    color,
+    strokeWidth: _strokeWidth,
+    absoluteStrokeWidth: _absoluteStrokeWidth,
+    ...rest
+  }: {
+    size?: number | string;
+    className?: string;
+    style?: CSSProperties;
+    color?: string;
+    strokeWidth?: number | string;
+    absoluteStrokeWidth?: boolean;
+    [key: string]: unknown;
+  }) => {
+    const dim: CSSProperties | undefined =
+      size !== undefined ? {width: size, height: size} : undefined;
+
+    if (isMono) {
+      return createElement('span', {
+        ...rest,
+        'aria-hidden': true,
+        'data-mod-icon': 'mono',
+        className: cn(
+          'inline-block shrink-0 bg-current',
+          size === undefined && 'h-4 w-4',
+          className,
+        ),
+        style: {
+          ...dim,
+          ...(color ? {color} : undefined),
+          maskImage: `url("${uri}")`,
+          WebkitMaskImage: `url("${uri}")`,
+          maskRepeat: 'no-repeat',
+          WebkitMaskRepeat: 'no-repeat',
+          maskPosition: 'center',
+          WebkitMaskPosition: 'center',
+          maskSize: 'contain',
+          WebkitMaskSize: 'contain',
+          ...style,
+        },
+      });
+    }
+
+    return createElement('img', {
+      ...rest,
+      src: uri,
+      alt: '',
+      'aria-hidden': true,
+      'data-mod-icon': 'image',
+      draggable: false,
+      className: cn(
+        'inline-block shrink-0 rounded-[4px] object-contain',
+        size === undefined && 'h-4 w-4',
+        className,
+      ),
+      style: {
+        ...dim,
+        ...style,
+      },
+    });
+  }) as unknown as LucideIcon;
+
+  if (customModIconCache.size >= MAX_CUSTOM_ICON_CACHE) {
+    customModIconCache.clear();
+  }
+
+  customModIconCache.set(raw, CustomModIcon);
+
+  return CustomModIcon;
+}
+
+/**
+ * Resolves a mod's icon (either a host-validated custom SVG/PNG/WebP data URI or any
+ * Lucide kebab-case icon name) to a renderable icon component; falls back to `BlocksIcon`.
+ * Pass the whole mod, panel, page or pill to draw the icon the user picked for it: that is always a Lucide name,
+ * drawn as the picker showed it, without the older aliases kept for mods' own icons.
+ */
+export function modIcon(
+  nameOrItem?: string | {icon?: string; customIcon?: string},
+): LucideIcon {
+  const picked = typeof nameOrItem === 'object' && pickedIcon(nameOrItem);
+  if (picked) return picked;
+
+  const name = typeof nameOrItem === 'object' ? nameOrItem.icon : nameOrItem;
+  const trimmed = name?.trim();
+  if (!trimmed) return BlocksIcon;
+
+  return makeCustomModIcon(trimmed) ?? namedModIcon(trimmed) ?? BlocksIcon;
 }
 
 /** Subscribes to active mod UI contributions and live ctx.emit events from the host. */
@@ -143,10 +214,19 @@ export function useModUi(enabled = true): ModUiContextValue {
 
   const slotKey = (snap: ModUiSnapshot) =>
     [
-      ...snap.panels.map(p => `p:${p.modId}:${p.id}:${p.title}:${p.version}`),
-      ...snap.railPages.map(
-        p => `r:${p.modId}:${p.id}:${p.title}:${p.version}`,
+      ...snap.panels.map(
+        p => `p:${p.modId}:${p.id}:${p.title}:${p.railPage ?? ''}:${p.version}`,
       ),
+      ...snap.railPages.map(
+        p =>
+          `r:${p.modId}:${p.id}:${p.title}:${p.leftSidebar?.mode ?? ''}:${p.version}`,
+      ),
+      ...(snap.artifacts ?? []).map(
+        a => `a:${a.modId}:${a.id}:${a.title}:${a.version}`,
+      ),
+      ...Object.entries(snap.enabledWorkspaces ?? {})
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([modId, ids]) => `w:${modId}:${ids.join(',')}`),
     ].join('|');
 
   const syncSnapshot = useCallback(

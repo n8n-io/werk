@@ -1,7 +1,7 @@
 import type {
   Placement,
-  Project,
-  ProjectIssues,
+  Workspace,
+  WorkspaceIssues,
   ThreadSummary,
 } from '@n8n-werk/protocol/host-api/types';
 import {type ComponentProps, type ReactNode, useContext, useMemo} from 'react';
@@ -9,7 +9,7 @@ import {type ComponentProps, type ReactNode, useContext, useMemo} from 'react';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {groupByStatus} from '@/features/issues/group-by-status';
 import {StatusIcon} from '@/features/issues/linear';
-import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
+import {WorkspaceIssuesContext} from '@/features/issues/use-project-issues';
 import {cn} from '@/lib/utils';
 
 import {DraftItem} from './draft-item';
@@ -18,6 +18,7 @@ import {PlaceTree} from './place-tree';
 import {SidebarFold, SidebarFoldRow} from './sidebar-parts';
 import {ThreadGroupItems} from './thread-group-items';
 import {groupPlaceThreads} from './thread-groups';
+import {useMainDraft} from './use-main-draft';
 
 /**
  * A machine's places grouped by the status of their Linear issue: a caption per status (its icon, name and how many
@@ -30,9 +31,10 @@ export function StatusGroupedTree(
 ): ReactNode {
   const {shared, placement: pl} = props;
   const {project, threads, activeThreadId, draftPlace} = shared;
-  const issues = useContext(ProjectIssuesContext);
+  const issues = useContext(WorkspaceIssuesContext);
   const [folds, setFolded] = usePlaceFolds(project.id);
   const projectsOn = useFeatureFlag('projects');
+  const hasMainDraft = useMainDraft(shared, pl);
 
   const placementWorktrees = useMemo(
     () => shared.visibleWorktrees.filter(w => (w.placement ?? 'local') === pl),
@@ -53,9 +55,11 @@ export function StatusGroupedTree(
         .filter(t => t.worktreeId === null && t.placement === pl)
         .map(t => ({id: t.id, issueId: t.issue?.id ?? null})),
       issues: issues?.[pl] ?? null,
-      // Outside Default there is no main checkout to list, so an empty fallback group only stays for a worktree being made.
+      // Outside Default there is no main checkout to list, so an empty fallback group only stays for a thread being
+      // drafted in the project or a worktree being made.
       emptyFallback:
         shared.groupId === 'default' ||
+        hasMainDraft ||
         shared.creating.some(
           c => c.groupId === shared.groupId && c.placement === pl,
         ),
@@ -78,6 +82,7 @@ export function StatusGroupedTree(
     pl,
     shared.groupId,
     shared.creating,
+    hasMainDraft,
   ]);
 
   return (
@@ -182,14 +187,14 @@ export function PlainStatusGroupedList({
   issues,
   onOpenThread,
 }: {
-  project: Project;
+  project: Workspace;
   groupId: string;
   placement: Placement;
   threads: ThreadSummary[];
   activeThreadId: string | null;
   drafting: boolean;
   draftParentId: string | null;
-  issues: ProjectIssues | null;
+  issues: WorkspaceIssues | null;
   onOpenThread?: () => void;
 }): ReactNode {
   const [folds, setFolded] = usePlaceFolds(project.id);

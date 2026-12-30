@@ -15,17 +15,36 @@ export function errorSource(err: unknown): 'sandbox' | 'safety' | undefined {
 }
 
 /**
- * Whether the provider refused the request over thinking sent back to it: Anthropic's 400 for a block whose signature
- * no longer matches what comes before it.
+ * Whether the provider refused the request over signed thinking sent back to it: Anthropic's 400 for a thinking block
+ * whose signature no longer matches what comes before it, or Gemini's / OpenRouter's invalid or corrupted thought
+ * signature errors (which may arrive as HTTP 400 or as a streamed error).
  */
 export function staleThinking(err: unknown): boolean {
+  if (err instanceof ModelCallError) err = err.cause;
   if (RetryError.isInstance(err)) err = err.lastError;
 
-  return (
+  if (
     APICallError.isInstance(err) &&
-    err.statusCode === 400 &&
-    /thinking/i.test(err.message) &&
-    /signature|bound to a different conversation/i.test(err.message)
+    err.statusCode !== undefined &&
+    err.statusCode >= 500
+  ) {
+    return false;
+  }
+
+  const text = APICallError.isInstance(err)
+    ? `${providerMessage(err)} ${err.responseBody ?? ''}`
+    : errorMessage(err);
+
+  if (
+    /thinking/i.test(text) &&
+    /signature|bound to a different conversation/i.test(text)
+  ) {
+    return true;
+  }
+
+  return (
+    /thought[_ ]?signature/i.test(text) ||
+    /reasoning[_ ]?details.*preserved/i.test(text)
   );
 }
 
@@ -38,6 +57,23 @@ const OVERFLOW =
   /context[ _-]?(length|window)|maximum context|prompt is too long|input is too long|too many (tokens|images)|too much media|exceeds? the (maximum|max|context)|maximum number of tokens|reduce the length|request too large|payload too large|image content cannot exceed/i;
 
 /** Whether the provider refused the request for being too large for the model: more tokens or images than it takes. */
+const IMAGE_DECODE_ERROR =
+  /image_decode_failed|format error decoding|could not process image|invalid image|corrupt(?:ed)? image|failed to decode image|unsupported image format/i;
+
+/** Whether the provider rejected the request with a 4xx error because an attached image could not be decoded. */
+export function imageDecodeError(err: unknown): boolean {
+  if (err instanceof ModelCallError) err = err.cause;
+  if (RetryError.isInstance(err)) err = err.lastError;
+  if (!APICallError.isInstance(err)) return false;
+  if (err.statusCode !== undefined && err.statusCode >= 500) return false;
+  const data = err.data as {error?: {code?: unknown}} | undefined;
+  if (data?.error?.code === 'image_decode_failed') return true;
+
+  return IMAGE_DECODE_ERROR.test(
+    `${providerMessage(err)} ${err.responseBody ?? ''}`,
+  );
+}
+
 export function contextOverflow(err: unknown): boolean {
   if (err instanceof ModelCallError) err = err.cause;
   if (RetryError.isInstance(err)) err = err.lastError;
@@ -105,6 +141,8 @@ export interface CallTiming {
   quietMs: number;
   /** How many attempts were made when the session handled retries itself. */
   tries?: number;
+  /** The model that was called. */
+  modelId?: string;
   /** Set when our own first-response timeout aborted the attempt before any part arrived. */
   firstResponseTimeoutMs?: number;
   /** Set when our mid-stream stall timeout aborted the attempt after output stopped arriving. */
@@ -179,6 +217,12 @@ function networkReason(
       phase: true,
     };
   if (
+    codes.has('ETIMEDOUT') &&
+    (/\bread\b/i.test(text) ||
+      chain.some(e => (e as {syscall?: unknown} | null)?.syscall === 'read'))
+  )
+    return {text: 'The connection to the model provider timed out'};
+  if (
     codes.has('UND_ERR_CONNECT_TIMEOUT') ||
     codes.has('ETIMEDOUT') ||
     /connect timeout/i.test(text)
@@ -214,6 +258,26 @@ const TRANSIENT_STREAM_CODES = new Set([
   'ENOTFOUND',
   'ENETUNREACH',
 ]);
+
+const TIMEOUT_STREAM_CODES = new Set([
+  'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'ETIMEDOUT',
+]);
+
+/** Whether a transient stream/socket failure is specifically a timeout rather than a reset. */
+export function isConnectionTimeoutError(err: unknown): boolean {
+  const chain = causes(err);
+
+  for (const e of chain) {
+    const code = codeOf(e);
+    if (code && TIMEOUT_STREAM_CODES.has(code)) return true;
+  }
+
+  const text = chain.map(e => errorMessage(e)).join(' ');
+
+  return /body timeout|connect timeout|ETIMEDOUT/i.test(text);
+}
 
 const TRANSIENT_STREAM_PATTERN =
   /\bterminated\b|other side closed|socket hang up|body timeout|connect timeout|premature close|unexpected end of|stream\s+(?:was\s+)?(?:reset|closed|aborted|interrupted)/i;
@@ -295,16 +359,18 @@ export function turnErrorMessage(err: unknown): string {
   const policy = safetyPolicyError(err);
   if (policy) return policy.message;
 
+  const model = timing?.modelId ? ` for ${timing.modelId}` : '';
+
   if (timing?.firstResponseTimeoutMs !== undefined) {
     const tries = retries > 1 ? ` (tried ${retries} times)` : '';
 
-    return `The model provider did not respond within ${duration(timing.firstResponseTimeoutMs)}${tries}. The model may be overloaded - try again or switch models.`;
+    return `The model provider${model} did not respond within ${duration(timing.firstResponseTimeoutMs)}${tries}. The model may be overloaded - try again or switch models.`;
   }
 
   if (timing?.streamStallTimeoutMs !== undefined) {
     const tries = retries > 1 ? ` (tried ${retries} times)` : '';
 
-    return `The model provider stopped sending mid-reply for ${duration(timing.streamStallTimeoutMs)}${tries}. Try again or switch models.`;
+    return `The model provider${model} stopped sending mid-reply for ${duration(timing.streamStallTimeoutMs)}${tries}. Try again or switch models.`;
   }
 
   const chain = causes(err);

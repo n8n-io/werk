@@ -81,7 +81,11 @@ test('loop login signs in through the browser and saves cli-session.json; logout
   assert.equal(code, 0);
   assert.match(out, /Signed in as me@example.com/);
   const file = join(dataDir, 'cli-session.json');
-  assert.equal(statSync(file).mode & 0o777, 0o600);
+
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+  }
+
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), {
     serverUrl: account.url,
     token: 'tok',

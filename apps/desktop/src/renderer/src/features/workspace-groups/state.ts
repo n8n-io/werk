@@ -1,7 +1,7 @@
 import type {
-  Project,
-  WorkspaceGroup,
   Workspace,
+  WorkspaceGroup,
+  AppState,
 } from '@n8n-werk/protocol/host-api/types';
 import {useEffect, useSyncExternalStore} from 'react';
 
@@ -33,39 +33,39 @@ function notify() {
 
 const key = 'workspaceGroups';
 
-export function visitKey(projectId: string, groupId: string): string {
-  return 'visit.' + projectId + '.' + groupId;
+export function visitKey(workspaceId: string, groupId: string): string {
+  return 'visit.' + workspaceId + '.' + groupId;
 }
 
 /** Last conversation the user opened, not whichever agent finished most recently. */
-export function lastThreadKey(projectId: string, groupId: string): string {
-  return 'last.' + projectId + '.' + groupId;
+export function lastThreadKey(workspaceId: string, groupId: string): string {
+  return 'last.' + workspaceId + '.' + groupId;
 }
 
 function choices() {
   return (viewState.get(key) ?? {}) as Record<string, string>;
 }
 
-export function selectGroup(projectId: string, groupId: string): void {
-  if (choices()[projectId] === groupId) return;
-  viewState.set(key, {...choices(), [projectId]: groupId});
+export function selectGroup(workspaceId: string, groupId: string): void {
+  if (choices()[workspaceId] === groupId) return;
+  viewState.set(key, {...choices(), [workspaceId]: groupId});
   notify();
 }
 
-export function forgetGroup(projectId: string, groupId: string): void {
-  if (choices()[projectId] === groupId) selectGroup(projectId, 'default');
-  viewState.set(visitKey(projectId, groupId), undefined);
-  viewState.set(lastThreadKey(projectId, groupId), undefined);
+export function forgetGroup(workspaceId: string, groupId: string): void {
+  if (choices()[workspaceId] === groupId) selectGroup(workspaceId, 'default');
+  viewState.set(visitKey(workspaceId, groupId), undefined);
+  viewState.set(lastThreadKey(workspaceId, groupId), undefined);
 }
 
 /** The project selected in a workspace, read now: for a handler. A component uses `useWorkspaceGroup`. */
-export function selectedGroup(project: Project): WorkspaceGroup {
+export function selectedGroup(project: Workspace): WorkspaceGroup {
   const id = choices()[project.id] ?? 'default';
 
   return project.groups?.find(g => g.id === id) ?? defaultGroup;
 }
 
-export function useWorkspaceGroup(project?: Project): WorkspaceGroup {
+export function useWorkspaceGroup(project?: Workspace): WorkspaceGroup {
   return useSyncExternalStore(subscribe, () =>
     project ? selectedGroup(project) : defaultGroup,
   );
@@ -74,41 +74,41 @@ export function useWorkspaceGroup(project?: Project): WorkspaceGroup {
 // Project details are a subpage of the workspace overview, not a second checkout or a thread.
 let pageSeq = 0;
 let page: {
-  projectId: string;
+  workspaceId: string;
   create: boolean;
   seq: number;
   /** The section to show first, when what opened the page asked for one. */
   tab?: string;
 } | null = null;
 
-export function useGroupPage(projectId?: string): typeof page {
+export function useGroupPage(workspaceId?: string): typeof page {
   return useSyncExternalStore(subscribe, () =>
-    page?.projectId === projectId ? page : null,
+    page?.workspaceId === workspaceId ? page : null,
   );
 }
 
 export function openGroupPage(
-  projectId: string,
+  workspaceId: string,
   create = false,
   tab?: string,
 ): void {
-  void host.openOverview(projectId);
-  page = {projectId, create, seq: ++pageSeq, ...(tab && {tab})};
+  void host.openOverview(workspaceId);
+  page = {workspaceId, create, seq: ++pageSeq, ...(tab && {tab})};
   notify();
 }
 
 /** History has already opened the workspace overview, or is moving within it. */
 export function restoreGroupPage(
-  projectId: string,
+  workspaceId: string,
   groupId: string | null,
 ): void {
-  if (groupId) selectGroup(projectId, groupId);
-  page = groupId ? {projectId, create: false, seq: ++pageSeq} : null;
+  if (groupId) selectGroup(workspaceId, groupId);
+  page = groupId ? {workspaceId, create: false, seq: ++pageSeq} : null;
   notify();
 }
 
 export function useGroupNavigation(
-  workspace: Workspace | null | undefined,
+  workspace: AppState | null | undefined,
   enabled = true,
 ): void {
   useEffect(() => {
@@ -128,8 +128,8 @@ export function useGroupNavigation(
     };
   }, []);
 
-  const project = workspace?.projects.find(
-    p => p.id === workspace.activeProjectId,
+  const project = workspace?.workspaces.find(
+    p => p.id === workspace.activeWorkspaceId,
   );
 
   const thread = workspace?.activeThreadId
@@ -139,7 +139,6 @@ export function useGroupNavigation(
   const tree = thread ? thread.worktreeId : workspace?.activeWorktreeId;
 
   const owner =
-    thread?.orchestratorGroupId ??
     thread?.workspaceGroupId ??
     (!thread ? workspace?.activeDraftGroupId : undefined) ??
     project?.groups?.find(g => tree && g.worktreeIds.includes(tree))?.id ??
@@ -173,9 +172,9 @@ export function useGroupNavigation(
 }
 
 export async function assignWorktree(
-  projectId: string,
+  workspaceId: string,
   groupId: string,
   worktreeId: string,
 ): Promise<void> {
-  await host.moveWorktreesToGroup(projectId, groupId, [worktreeId]);
+  await host.moveWorktreesToGroup(workspaceId, groupId, [worktreeId]);
 }

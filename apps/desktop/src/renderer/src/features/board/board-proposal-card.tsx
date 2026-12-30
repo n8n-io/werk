@@ -2,15 +2,17 @@ import type {AppProposal} from '@n8n-werk/protocol';
 import {Columns3Icon} from 'lucide-react';
 import {useState} from 'react';
 
-import type {ProposalCardProps} from '@/components/proposal-card';
+import {AlertIcon, CheckIcon, SpinnerIcon, XIcon} from '@/components/icons';
+import {type ProposalCardProps, ProposalNote} from '@/components/proposal-card';
 import {Button} from '@/components/ui/button';
-import {cn} from '@/lib/utils';
+import {CARD_TARGET, cardAnswerTarget} from '@/features/vim/nav-targets';
+import {VimKeyHint} from '@/features/vim/vim-key-hint';
 
 type BoardProposal = Extract<AppProposal, {domain: 'board'}>;
 
 function proposalTitle(
   proposal: BoardProposal,
-  tense: 'pending' | 'approved' | 'rejected',
+  tense: 'pending' | 'running' | 'approved' | 'rejected' | 'failed',
 ): string {
   if (tense === 'pending') {
     if (proposal.action === 'send') {
@@ -26,6 +28,38 @@ function proposalTitle(
     }
 
     return `Move "${proposal.title}" to ${proposal.stage ?? 'next stage'}`;
+  }
+
+  if (tense === 'running') {
+    if (proposal.action === 'send') {
+      return `Sending "${proposal.title}" to board${proposal.stage ? ` (${proposal.stage})` : ''}…`;
+    }
+
+    if (proposal.action === 'send_back') {
+      return `Sending "${proposal.title}" back to ${proposal.stage ?? 'earlier stage'}…`;
+    }
+
+    if (proposal.action === 'remove') {
+      return `Removing "${proposal.title}" from board…`;
+    }
+
+    return `Moving "${proposal.title}" to ${proposal.stage ?? 'next stage'}…`;
+  }
+
+  if (tense === 'failed') {
+    if (proposal.action === 'send') {
+      return `Couldn't send "${proposal.title}" to board`;
+    }
+
+    if (proposal.action === 'send_back') {
+      return `Couldn't send "${proposal.title}" back to ${proposal.stage ?? 'earlier stage'}`;
+    }
+
+    if (proposal.action === 'remove') {
+      return `Couldn't remove "${proposal.title}" from board`;
+    }
+
+    return `Couldn't move "${proposal.title}" to ${proposal.stage ?? 'next stage'}`;
   }
 
   if (tense === 'rejected') {
@@ -63,10 +97,10 @@ export function BoardProposalCard({
   proposal,
   status,
   result,
+  attempts,
   onAnswer,
 }: ProposalCardProps<BoardProposal>) {
   const [answering, setAnswering] = useState(false);
-  const failed = status === 'approved' && result?.status === 'error';
 
   async function answer(approved: boolean) {
     if (answering) return;
@@ -79,9 +113,46 @@ export function BoardProposalCard({
     }
   }
 
+  if (status === 'rejected') {
+    return (
+      <ProposalNote icon={<XIcon size={12} />}>
+        {proposalTitle(proposal, 'rejected')}
+      </ProposalNote>
+    );
+  }
+
+  if (status === 'approved') {
+    if (result?.status === 'error') {
+      return (
+        <ProposalNote
+          icon={<AlertIcon size={12} />}
+          suffix={
+            attempts && attempts > 1 ? `(${attempts} attempts)` : undefined
+          }
+        >
+          {proposalTitle(proposal, 'failed')}
+          {result.summary ? `: ${result.summary}` : ''}
+        </ProposalNote>
+      );
+    }
+
+    const running = result?.status === 'running';
+
+    return (
+      <ProposalNote
+        icon={running ? <SpinnerIcon size={12} /> : <CheckIcon size={12} />}
+      >
+        {proposalTitle(proposal, running ? 'running' : 'approved')}
+      </ProposalNote>
+    );
+  }
+
   if (status === 'pending') {
     return (
-      <div className="overflow-hidden rounded-[16px] border border-hairline bg-surface-card">
+      <div
+        {...CARD_TARGET}
+        className="overflow-hidden rounded-[16px] border border-hairline bg-surface-card"
+      >
         <div className="flex items-start gap-2 px-4 pt-2.5 pb-1 type-small text-ink">
           <span className="flex h-5 w-[18px] shrink-0 items-center justify-center">
             <Columns3Icon size={14} className="text-muted-ink" />
@@ -103,47 +174,26 @@ export function BoardProposalCard({
             size="sm"
             variant="outline"
             disabled={answering}
+            {...cardAnswerTarget('reject')}
             onClick={() => void answer(false)}
           >
             Decline
+            <VimKeyHint command="card.reject" />
           </Button>
           <Button
             type="button"
             size="sm"
             disabled={answering}
+            {...cardAnswerTarget('allow')}
             onClick={() => void answer(true)}
           >
             Approve
+            <VimKeyHint command="card.allow" />
           </Button>
         </div>
       </div>
     );
   }
 
-  const heading = proposalTitle(
-    proposal,
-    status === 'rejected' ? 'rejected' : 'approved',
-  );
-
-  return (
-    <div
-      className={cn(
-        'overflow-hidden rounded-[14px] border border-hairline bg-surface-card px-3.5 py-2.5 type-small text-ink',
-        status === 'rejected' && 'opacity-65',
-      )}
-    >
-      <div className="flex items-center gap-2">
-        <Columns3Icon size={14} className="shrink-0 text-muted-ink" />
-        <span className="truncate font-medium">{heading}</span>
-      </div>
-      {proposal.reason && (
-        <p className="mt-1 pl-5.5 type-caption text-muted-ink">
-          {proposal.reason}
-        </p>
-      )}
-      {failed && result?.summary && (
-        <p className="mt-1 pl-5.5 type-caption text-danger">{result.summary}</p>
-      )}
-    </div>
-  );
+  return null;
 }

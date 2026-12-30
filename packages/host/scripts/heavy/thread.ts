@@ -156,7 +156,8 @@ class ThreadBuilder {
   }
 
   private tick(ms: number): void {
-    this.now += ms;
+    // Whole milliseconds, as Date.now() gives: the database refuses fractions.
+    this.now += Math.round(ms);
   }
 
   private marks(index: number): Record<string, unknown> {

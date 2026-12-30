@@ -6,9 +6,12 @@
 /**
  * Where a binding applies. `anywhere` also holds while typing in a plain field, so a pane can be left without going
  * to normal mode first; `composer` is insert mode in the composer; the rest are normal mode, by where the keyboard is.
+ * `card` is a card waiting for an answer (an approval) with the keyboard on it, but not in its note field: its keys
+ * come before the transcript's and normal mode's, so `a` there allows rather than starting a message.
  */
 export type VimContext =
   | 'anywhere'
+  | 'card'
   | 'composer'
   | 'normal'
   | 'sidebar'
@@ -66,6 +69,9 @@ export const DEFAULT_KEYMAP = {
     when: 'normal',
     label: 'Command palette',
   },
+  'tab.next': {keys: ['g t'], when: 'normal', label: 'Next tab'},
+  'tab.previous': {keys: ['g T'], when: 'normal', label: 'Previous tab'},
+  'worktree.new': {keys: ['Space a w'], when: 'normal', label: 'New worktree'},
   'file.find': {keys: ['Space f f'], when: 'normal', label: 'Find a file'},
   'terminal.toggle': {keys: ['Space ;'], when: 'normal', label: 'Terminal'},
   'sidebar.down': {keys: ['j'], when: 'sidebar', label: 'Next row'},
@@ -86,16 +92,29 @@ export const DEFAULT_KEYMAP = {
   'scroll.pageUp': {keys: ['C-b'], when: 'transcript', label: 'A page up'},
   'scroll.top': {keys: ['g g'], when: 'transcript', label: 'Top'},
   'scroll.bottom': {keys: ['G'], when: 'transcript', label: 'Bottom'},
+  'card.allow': {keys: ['a'], when: 'card', label: 'Allow'},
+  'card.always': {keys: ['A'], when: 'card', label: 'Always allow'},
+  'card.reject': {keys: ['r'], when: 'card', label: 'Reject'},
 } as const satisfies Record<string, VimBinding>;
 
 export type VimCommand = keyof typeof DEFAULT_KEYMAP;
-export type VimKeymap = Readonly<Record<VimCommand, VimBinding>>;
+
+/**
+ * A command a mod adds (`ctx.ui.registerCommand`), by its mod's id and its own: `mod:rig-panel/refresh`. Only the
+ * user's `keymap.json` gives one keys; a mod can't take keys itself.
+ */
+export type ModCommand = `mod:${string}/${string}`;
+
+/** Every command that has keys: the app's own, and the mods' the user gave some to. */
+export type VimKeymap = Readonly<Record<VimCommand, VimBinding>> & {
+  readonly [id: ModCommand]: VimBinding;
+};
 
 /** The platforms keys can differ on, as Node names them; the user's `keymap.json` has a part for each too. */
 export type VimPlatform = 'darwin' | 'linux' | 'win32';
 
 /**
- * Off macOS the app's own shortcuts are Ctrl chords (Ctrl+K the palette, Ctrl+L the side panel, Ctrl+D a split, Ctrl+F
+ * Off macOS the app's own shortcuts are Ctrl chords (Ctrl+K the palette, Ctrl+D a split, Ctrl+F
  * find), which Vim-style navigation never takes. Panes move with Alt+h/j/k/l instead, as in Zellij and the usual tmux
  * and Neovim setups, and the transcript scrolls with d/u and f/b, as in less and Vimium. Alt is the left one alone:
  * Ctrl+Alt is AltGr on Windows, which types.

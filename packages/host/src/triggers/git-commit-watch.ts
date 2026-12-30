@@ -23,7 +23,7 @@ const COMMIT_REFLOG =
   /^(?:commit(?: \([^)]+\))?:|cherry-pick:|merge .+: Merge made\b)/;
 
 interface WatchedProjectFolder {
-  projectId: string;
+  workspaceId: string;
   folderPath: string;
 }
 
@@ -301,7 +301,7 @@ class RepoCommitWatch {
       if (!record || this.closed) return;
 
       this.onCommit({
-        projectId: this.repo.projectId,
+        workspaceId: this.repo.workspaceId,
         folderPath: this.repo.folderPath,
         branch,
         hash: record.hash,
@@ -438,7 +438,7 @@ export class GitCommitWatcher {
     }
 
     const list = this.deps.listRepos();
-    const key = list.map(r => `${r.projectId}\t${r.folderPath}`).join('\n');
+    const key = list.map(r => `${r.workspaceId}\t${r.folderPath}`).join('\n');
 
     if (key === this.lastKey) {
       await this.inflight;

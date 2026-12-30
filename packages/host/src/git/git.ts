@@ -2,6 +2,7 @@ import {isAbsolute, join} from 'node:path';
 
 import {type GitHost, localGit} from './git-host';
 import {porcelainCounts, porcelainV2Summary, UNMERGED_CODES} from './parse';
+import {byRefs, readLocalBranch, readLocalIntegration} from './ref-cache';
 
 export type Strategy = 'merge' | 'rebase';
 
@@ -37,6 +38,8 @@ export function cachesUntracked(version: string): boolean {
 }
 
 const untrackedCacheOk = new WeakMap<GitHost, Promise<boolean>>();
+/** Per-machine (`GitHost`) and per-repository (`--git-common-dir`) mutex serializing shared `refs/stash` mutations across all `Git` instances (Local and Cloud). */
+const stashTailsByHost = new WeakMap<GitHost, Map<string, Promise<void>>>();
 
 /**
  * Whether a git failure was another process holding a lock on a remote-tracking ref (or the packed refs) for a moment:
@@ -75,6 +78,41 @@ const REF_LOCK_RETRY_DELAYS_MS = [200, 600];
  */
 export class Git {
   constructor(readonly host: GitHost) {}
+
+  private async withStashLock<T>(
+    cwd: string,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    const common = await this.git(cwd, [
+      'rev-parse',
+      '--path-format=absolute',
+      '--git-common-dir',
+    ])
+      .then(out => out.trim())
+      .catch(() => cwd);
+
+    const key =
+      process.platform === 'win32' && !common.startsWith('/')
+        ? common.toLowerCase()
+        : common;
+
+    let tails = stashTailsByHost.get(this.host);
+    if (!tails) stashTailsByHost.set(this.host, (tails = new Map()));
+
+    const prev = tails.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const done = new Promise<void>(r => (release = r));
+    tails.set(key, done);
+
+    await prev;
+
+    try {
+      return await work();
+    } finally {
+      if (tails.get(key) === done) tails.delete(key);
+      release();
+    }
+  }
 
   /** git in a folder, with failures carrying git's own message. `env` adds to the environment, e.g. GIT_INDEX_FILE. */
   async git(
@@ -134,6 +172,11 @@ export class Git {
 
   /** The branch checked out, or null when HEAD is detached or the repository has no commits. */
   async currentBranch(cwd: string): Promise<string | null> {
+    if (this.host === localGit) {
+      const fast = readLocalBranch(cwd);
+      if (fast !== undefined) return fast;
+    }
+
     try {
       return (
         (
@@ -320,7 +363,8 @@ export class Git {
     base: string,
     branch: string,
   ): Promise<{ahead: number; behind: number}> {
-    try {
+    // Let errors reject out of byRefs() so transient git failures are never cached as {ahead: 0, behind: 0}.
+    const read = async () => {
       const [behind, ahead] = (
         await this.git(cwd, [
           'rev-list',
@@ -334,8 +378,44 @@ export class Git {
         .map(Number);
 
       return {ahead: ahead || 0, behind: behind || 0};
+    };
+
+    try {
+      return this.host === localGit
+        ? await byRefs(cwd, `aheadBehind:${base}...${branch}`, read)
+        : await read();
     } catch {
       return {ahead: 0, behind: 0};
+    }
+  }
+
+  /** Number of commits in `range` (e.g. `origin/feat..HEAD`), or `null` when either ref doesn't exist. */
+  async revListCount(cwd: string, range: string): Promise<number | null> {
+    const read = async () => {
+      try {
+        const out = await this.git(cwd, ['rev-list', '--count', range]);
+        const n = Number.parseInt(out.trim(), 10);
+
+        return Number.isNaN(n) ? null : n;
+      } catch (err) {
+        // Exit 128 ("unknown revision") is a deterministic ref-state answer (ref absent); rethrow other errors so
+        // byRefs() doesn't cache transient failures.
+        const msg = err instanceof Error ? err.message : String(err);
+
+        if (/unknown revision|bad revision|ambiguous argument/i.test(msg)) {
+          return null;
+        }
+
+        throw err;
+      }
+    };
+
+    try {
+      return this.host === localGit
+        ? await byRefs(cwd, `revListCount:${range}`, read)
+        : await read();
+    } catch {
+      return null;
     }
   }
 
@@ -352,31 +432,33 @@ export class Git {
    * Stashes are shared by a repository's worktrees, so the commit is how it is found again.
    */
   async stash(cwd: string, message: string): Promise<string | null> {
-    const before = await this.stashTip(cwd);
+    return this.withStashLock(cwd, async () => {
+      const before = await this.stashTip(cwd);
 
-    try {
-      await this.git(cwd, [
-        'stash',
-        'push',
-        '--include-untracked',
-        '-m',
-        message,
-      ]);
-    } catch {
-      // Another git process, such as an editor refreshing its status, can hold the index for a moment.
-      await new Promise(resolve => setTimeout(resolve, 400));
-      await this.git(cwd, [
-        'stash',
-        'push',
-        '--include-untracked',
-        '-m',
-        message,
-      ]);
-    }
+      try {
+        await this.git(cwd, [
+          'stash',
+          'push',
+          '--include-untracked',
+          '-m',
+          message,
+        ]);
+      } catch {
+        // Another git process, such as an editor refreshing its status, can hold the index for a moment.
+        await new Promise(resolve => setTimeout(resolve, 400));
+        await this.git(cwd, [
+          'stash',
+          'push',
+          '--include-untracked',
+          '-m',
+          message,
+        ]);
+      }
 
-    const after = await this.stashTip(cwd);
+      const after = await this.stashTip(cwd);
 
-    return after && after !== before ? after : null;
+      return after && after !== before ? after : null;
+    });
   }
 
   /** Applies a stash made by `stash`; false when it conflicts, in which case the stash is kept either way. */
@@ -440,12 +522,15 @@ export class Git {
   }
 
   async stashDrop(cwd: string, sha: string): Promise<void> {
-    const list = (await this.git(cwd, ['stash', 'list', '--format=%H'])).split(
-      '\n',
-    );
+    return this.withStashLock(cwd, async () => {
+      const list = (
+        await this.git(cwd, ['stash', 'list', '--format=%H'])
+      ).split('\n');
 
-    const index = list.indexOf(sha);
-    if (index >= 0) await this.git(cwd, ['stash', 'drop', `stash@{${index}}`]);
+      const index = list.indexOf(sha);
+      if (index >= 0)
+        await this.git(cwd, ['stash', 'drop', `stash@{${index}}`]);
+    });
   }
 
   /** Local branches, the most recently committed to first. */
@@ -470,34 +555,60 @@ export class Git {
   }
 
   /** Removes a worktree whatever it holds, or just forgets one whose folder is already gone. */
-  async removeWorktree(cwd: string, path: string): Promise<void> {
-    const real = await this.host.realpath(path).catch(() => path);
+  async removeWorktree(
+    cwd: string,
+    path: string,
+    options?: {expectCanonical?: boolean},
+  ): Promise<void> {
+    const [realCwd, real] = await Promise.all([
+      this.host.realpath(cwd).catch(() => cwd),
+      this.host.realpath(path).catch(() => path),
+    ]);
+
+    const key = (p: string) =>
+      process.platform === 'win32' && !p.startsWith('\\\\wsl')
+        ? p.toLowerCase()
+        : p;
+
+    if (options?.expectCanonical && key(real) !== key(path)) {
+      throw new Error(
+        'The worktree path changed on disk and no longer points to the same folder.',
+      );
+    }
+
+    const target = options?.expectCanonical ? path : real;
+
+    if (key(real) === key(realCwd) || key(target) === key(realCwd)) {
+      throw new Error("Can't remove the checkout that git is running from.");
+    }
 
     try {
-      await this.git(cwd, ['worktree', 'remove', '--force', real]);
+      await this.git(cwd, ['worktree', 'remove', '--force', target]);
     } catch (err) {
       await this.git(cwd, ['worktree', 'prune']);
 
       if (
         (await this.listWorktrees(cwd)).some(
-          w => w.path === real || w.path === path,
+          w => key(w.path) === key(target) || key(w.path) === key(path),
         )
       )
         throw err;
     }
   }
 
-  /** Every checkout of the repository: the main one and its worktrees. */
+  /** Every checkout of the repository: the main one (always first, `isMain: true`) and its linked worktrees. */
   async listWorktrees(
     cwd: string,
-  ): Promise<{path: string; branch: string | null}[]> {
-    const out = await this.git(cwd, ['worktree', 'list', '--porcelain']);
+  ): Promise<{path: string; branch: string | null; isMain: boolean}[]> {
+    const out = (
+      await this.git(cwd, ['worktree', 'list', '--porcelain'])
+    ).replace(/\r\n/g, '\n');
 
     return Promise.all(
       out
         .split('\n\n')
         .filter(b => b.trim())
-        .map(async block => {
+        .map(async (block, index) => {
           const lines = block.split('\n');
           const path =
             lines.find(l => l.startsWith('worktree '))?.slice(9) ?? '';
@@ -507,6 +618,7 @@ export class Git {
           return {
             path: await this.host.realpath(path),
             branch: ref?.replace(/^refs\/heads\//, '') ?? null,
+            isMain: index === 0,
           };
         }),
     );
@@ -549,6 +661,11 @@ export class Git {
 
   /** The merge or rebase waiting to be finished in a checkout, if any. */
   async integrationInProgress(cwd: string): Promise<Strategy | null> {
+    if (this.host === localGit) {
+      const fast = readLocalIntegration(cwd);
+      if (fast !== undefined) return fast;
+    }
+
     try {
       // One git call for the three paths, then the checks side by side.
       const out = await this.git(cwd, [

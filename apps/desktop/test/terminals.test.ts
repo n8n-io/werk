@@ -23,6 +23,9 @@ import {
   setTerminalSettings,
 } from '../src/renderer/src/lib/terminal-settings.ts';
 
+/** How long a shell may take to start. PowerShell usually needs 3 seconds on CI's Windows, and sometimes over 10. */
+const SHELL_MS = 60_000;
+
 test('parseShellArgs handles whitespace, quotes, and escapes', () => {
   assert.deepEqual(parseShellArgs(''), []);
   assert.deepEqual(parseShellArgs('  -l   -i  '), ['-l', '-i']);
@@ -157,7 +160,7 @@ test('what is written before the shell starts is typed once it does', async () =
   terminals.resize(id, 80, 24);
 
   try {
-    const deadline = Date.now() + 10_000;
+    const deadline = Date.now() + SHELL_MS;
     while (!out.includes('ran-42') && Date.now() < deadline)
       await new Promise(r => setTimeout(r, 50));
     assert.match(out, /ran-42/);
@@ -174,19 +177,28 @@ test('configured shell, env vars, and startup command are applied on spawn', asy
       onData: (_id, data) => void (out += data),
       onExit: () => undefined,
     },
-    () => ({
-      shell: '/bin/sh',
-      args: '',
-      startupCommand: 'echo "boot:$LOOP_CUSTOM:$TERM_PROGRAM"',
-      env: [{key: 'LOOP_CUSTOM', value: 'hello-hook'}],
-    }),
+    () =>
+      process.platform === 'win32'
+        ? {
+            shell: 'powershell.exe',
+            args: '-NoProfile',
+            startupCommand:
+              'Write-Output "boot:${env:LOOP_CUSTOM}:${env:TERM_PROGRAM}"',
+            env: [{key: 'LOOP_CUSTOM', value: 'hello-hook'}],
+          }
+        : {
+            shell: '/bin/sh',
+            args: '',
+            startupCommand: 'echo "boot:$LOOP_CUSTOM:$TERM_PROGRAM"',
+            env: [{key: 'LOOP_CUSTOM', value: 'hello-hook'}],
+          },
   );
 
   const id = terminals.start(mkdtempSync(join(tmpdir(), 'loop-term-')));
   terminals.resize(id, 80, 24);
 
   try {
-    const deadline = Date.now() + 10_000;
+    const deadline = Date.now() + SHELL_MS;
     while (!out.includes('boot:hello-hook:n8n Werk') && Date.now() < deadline)
       await new Promise(r => setTimeout(r, 50));
     assert.match(out, /boot:hello-hook:n8n Werk/);

@@ -1,8 +1,9 @@
 import {FileIcon, FolderIcon, MessageSquareIcon, PlugIcon} from 'lucide-react';
 import type {ReactElement} from 'react';
 
+import {FileThemeIcon} from '@/components/file-theme-icon';
 import {BotFace} from '@/features/bots/bot-face';
-import {ProjectGlyph} from '@/features/projects/project-icon';
+import {ProjectGlyph} from '@/features/workspaces/project-icon';
 
 import {type Mention, mentionText} from './mention';
 import {
@@ -56,6 +57,15 @@ export function MentionIcon({
       />
     );
   const Icon = KIND_ICON[m.kind];
+  if (m.kind === 'file' || m.kind === 'folder')
+    return (
+      <FileThemeIcon
+        name={m.target}
+        dir={m.kind === 'folder'}
+        size={size}
+        fallback={<Icon size={size} className="opacity-80" />}
+      />
+    );
 
   return <Icon size={size} className="opacity-80" />;
 }
@@ -84,6 +94,7 @@ export function MentionChip({m}: {m: Mention}): ReactElement {
 
   return (
     <span
+      dir="ltr"
       className={chipClass}
       style={chipStyle(m, dir)}
       title={chipTitle(m)}

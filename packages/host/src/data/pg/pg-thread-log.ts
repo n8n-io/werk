@@ -7,15 +7,21 @@ import {
   packHistoryFrom,
   unpackHistory,
 } from '../../stores/thread-packing';
+import {MAX_TAIL_BYTES} from '../../stores/workspace/event-compaction';
 import {
   compactEvents,
+  normalizeCallId,
+  projectEventsForView,
   type ThreadLog,
   type ThreadLogPatch,
   type ThreadLogPatchResult,
   type ThreadLogRecoverResult,
+  trimTailToByteBudget,
 } from '../../stores/workspace/thread-log';
 import type {History, ThreadData} from '../../stores/workspace/types';
 import {type JournalEntry, recoverThread} from '../../threads/thread-recovery';
+import type {LogEntry} from '../runs/log-entry';
+import {isRunning, type ThreadWriter} from '../runs/thread-runs';
 import {
   bodyJson,
   LOCAL_ACCOUNT_ID,
@@ -23,6 +29,7 @@ import {
   pgTextArray,
   UNNEST_CHUNK,
 } from './pg-helpers';
+import {PgThreadRuns} from './pg-thread-runs';
 import {
   buildOrTsQuery,
   computeMessageOccurredAt,
@@ -79,18 +86,93 @@ function spliceCachedJson(
 }
 
 /** Max threads whose incremental write-prefix state is retained in memory (LRU). */
-const MAX_WRITTEN_STATE = 16;
+const MAX_WRITTEN_STATE = 6;
+/** Total JSON size cap for retained written states; the most recently written thread is always kept. */
+const WRITTEN_STATE_BUDGET = 64 * 1024 * 1024;
+const MAX_KEPT_HASHES = 64;
+
+/** The hashes of a thread's rows. */
+interface RowHashes {
+  messages: string[];
+  events: string[];
+}
 
 interface WrittenState {
+  /** The saved version this describes: it says nothing about any other. */
+  version: number;
+  /** Approximate JSON byte size of the thread, for bounding retained heap. */
+  size: number;
   historyRefs: readonly unknown[];
   msgLengths: number[];
   userCounts: number[];
+  /** The events as saved, so compacted: what a read would give. */
   eventRefs: readonly CoreEvent[];
   evtLengths: number[];
-  compactedCount: number;
-  lastCompactedEvent: CoreEvent | undefined;
-  openToolOutputCallIds: Set<string>;
-  finishedToolCallIds: Set<string>;
+  calls: SavedCalls;
+}
+
+/** What the saved events hold of tool calls that an event still to come can change, by call id. */
+interface SavedCalls {
+  /** With output streamed by a call that hasn't finished with one. */
+  output: Set<string>;
+  /** Finished with an output, which replaces any that comes late. */
+  finished: Set<string>;
+  /** Started without an input yet, which the real start replaces. */
+  placeholder: Set<string>;
+}
+
+/** `before`, if any, with what `events` add to it. */
+function savedCalls(
+  events: readonly CoreEvent[],
+  before?: SavedCalls,
+): SavedCalls {
+  const calls: SavedCalls = {
+    output: new Set(before?.output),
+    finished: new Set(before?.finished),
+    placeholder: new Set(before?.placeholder),
+  };
+
+  for (const e of events) {
+    if (e.type === 'tool.output') calls.output.add(e.callId);
+    else if (e.type === 'tool.started' && e.input === undefined)
+      calls.placeholder.add(e.callId);
+    else if (endsWithOutput(e)) calls.finished.add(e.callId);
+  }
+
+  return calls;
+}
+
+const endsWithOutput = (
+  e: CoreEvent,
+): e is Extract<CoreEvent, {type: 'tool.finished' | 'job.updated'}> =>
+  (e.type === 'tool.finished' ||
+    (e.type === 'job.updated' && e.state !== 'running')) &&
+  e.output !== undefined;
+
+/** Whether compacting `tail` by itself gives what compacting it together with the saved events before it would. */
+function compactsAlone(tail: readonly CoreEvent[], calls: SavedCalls): boolean {
+  const started = new Set<string>();
+
+  return tail.every(e => {
+    if (
+      e.type === 'agent.tool' &&
+      normalizeCallId(e.toolCallId) !== e.toolCallId &&
+      !started.has(e.toolCallId)
+    )
+      return false;
+    if (!('callId' in e) || e.callId === undefined) return true;
+    const id = normalizeCallId(e.callId);
+    if (e.type === 'tool.started') started.add(e.callId);
+    // Whether a long id is kept as it is depends on the call's start.
+    else if (id !== e.callId && !started.has(e.callId)) return false;
+    const has = (ids: Set<string>) => ids.has(id) || ids.has(e.callId!);
+    if (e.type === 'tool.started')
+      return e.input === undefined || !has(calls.placeholder);
+    if (e.type === 'tool.output')
+      return !has(calls.finished) && !has(calls.output);
+
+    return !endsWithOutput(e) || !has(calls.output);
+  });
 }
 
 const rowsOf = (items: readonly unknown[]): Row[] =>
@@ -120,6 +202,8 @@ const textCharsOf = (text: CachedText): number =>
 /** How much conversation text the read cache holds by default, in characters (about bytes: it's mostly ASCII). */
 const THREAD_TEXT_BUDGET = 48 * 1024 * 1024;
 
+const NOW_MS = 'floor(extract(epoch from clock_timestamp()) * 1000)::bigint';
+
 const NO_META: ThreadMeta = {version: 0, journal: 0, size: 0};
 
 /**
@@ -134,11 +218,8 @@ const NO_META: ThreadMeta = {version: 0, journal: 0, size: 0};
  * parses, like reading a file. Text rather than parsed objects, so every read hands out its own copy to change.
  */
 export class PgThreadLog implements ThreadLog {
-  /** The hashes of each thread's kept rows, as last read or written. */
-  private readonly kept = new Map<
-    string,
-    {messages: string[]; events: string[]}
-  >();
+  /** The hashes of each thread's kept rows as last written, and the saved version that has them. */
+  private readonly kept = new Map<string, RowHashes & {version: number}>();
 
   /** Bounded LRU of last-written element references for O(tail) incremental `write()` in single-writer mode. */
   private readonly written = new Map<string, WrittenState>();
@@ -154,6 +235,7 @@ export class PgThreadLog implements ThreadLog {
   private textChars = 0;
   /** Threads whose `thread_journal` is known to be empty, so repeated reads don't scan the journal table. */
   private readonly emptyJournals = new Set<string>();
+  readonly runs: PgThreadRuns;
 
   constructor(
     private readonly sql: Sql,
@@ -161,7 +243,28 @@ export class PgThreadLog implements ThreadLog {
     private readonly accountId: string = LOCAL_ACCOUNT_ID,
     /** When true (e.g. multi-instance Cloud Run), re-validates thread metadata against Postgres so caches stay fresh. */
     private readonly sharedWriter = false,
-  ) {}
+  ) {
+    this.runs = new PgThreadRuns(
+      sql,
+      accountId,
+      {
+        read: id => this.read(id),
+        latest: id => this.latest(id),
+        prepare: (id, data) => this.prepare(id, data),
+        journal: id => this.journal(id),
+        dropJournal: async (tx, id) => {
+          await this.dropJournal(tx, id);
+          await this.bumpJournal(tx, id);
+        },
+        journalDropped: async id => {
+          this.emptyJournals.add(id);
+          this.metas = undefined;
+          this.metasLoading = undefined;
+        },
+      },
+      sharedWriter,
+    );
+  }
 
   async read(id: string): Promise<ThreadData> {
     const [history, events] = await Promise.all([
@@ -170,6 +273,22 @@ export class PgThreadLog implements ThreadLog {
     ]);
 
     return {history, events};
+  }
+
+  /**
+   * The saved conversation, for a fold to add to. When this process wrote it last, it's made of the very objects it
+   * wrote: `prepare` then tells what's new by reference, and the end of a turn costs the turn rather than the thread.
+   * They're shared, so nothing may change them. Events are the compacted ones, as a read gives them.
+   */
+  private async latest(id: string): Promise<ThreadData> {
+    const {version} = await this.meta(id);
+    const written = this.sharedWriter ? undefined : this.written.get(id);
+    if (!written || written.version !== version) return this.read(id);
+
+    return {
+      history: written.historyRefs as History,
+      events: written.eventRefs as CoreEvent[],
+    };
   }
 
   async readEvents(id: string): Promise<CoreEvent[]> {
@@ -191,6 +310,146 @@ export class PgThreadLog implements ThreadLog {
     return JSON.parse(events) as CoreEvent[];
   }
 
+  /**
+   * Executes the single-CTE tail query (including thread_logs metadata and thread_journal check) in one SQL round-trip.
+   * Turn alignment starts on a `turn.started` boundary without splitting turns: if walking backward from `first_idx`
+   * would drag an oversized older turn (> 1.5× `limit` total events) and a later `turn.started` exists, start at that
+   * later turn instead so the latest turn(s) stay fast while "Load earlier" fetches the giant older turn on demand.
+   */
+  private async queryEventTailRaw(
+    id: string,
+    limit: number,
+  ): Promise<{
+    bodyJson: string;
+    total: number;
+    omittedFinishedTurns: number;
+    hasJournal: boolean;
+    version: number;
+    size: number;
+  }> {
+    const checkJournal = this.sharedWriter || !this.emptyJournals.has(id);
+    const maxAlignedEvents = Math.max(limit, Math.floor((limit * 3) / 2));
+
+    const rows = await this.sql.query<{
+      body: string;
+      total: number;
+      omitted: number;
+      has_journal: boolean;
+      version: string;
+      size: string;
+    }>(
+      `with meta as (
+         select
+           coalesce((select version from thread_logs where account_id = $1 and thread_id = $2), 0) as version,
+           coalesce((select size from thread_logs where account_id = $1 and thread_id = $2), 0) as size
+       ),
+       tail_bounds as (
+         select
+           coalesce(max(idx) + 1, 0)::int as total,
+           min(idx)::int as first_idx
+         from (
+           select idx
+           from thread_events
+           where account_id = $1 and thread_id = $2
+           order by idx desc
+           limit $3
+         ) sub
+       ),
+       back as (
+         select
+           tb.total,
+           tb.first_idx,
+           case
+             when tb.first_idx is null or tb.first_idx = 0 then 0
+             when exists (
+               select 1 from thread_events
+               where account_id = $1 and thread_id = $2 and idx = tb.first_idx
+                 and (body->>'type') = 'turn.started'
+             ) then tb.first_idx
+             else coalesce((
+               select max(idx)::int
+               from thread_events
+               where account_id = $1 and thread_id = $2 and idx < tb.first_idx
+                 and (body->>'type') = 'turn.started'
+             ), 0)
+           end as back_idx
+         from tail_bounds tb
+       ),
+       aligned as (
+         select
+           b.total,
+           case
+             when b.total - b.back_idx > $4 and b.first_idx is not null then coalesce((
+               select min(idx)::int
+               from thread_events
+               where account_id = $1 and thread_id = $2 and idx > b.first_idx
+                 and (body->>'type') = 'turn.started'
+             ), b.back_idx)
+             else b.back_idx
+           end as start_idx
+         from back b
+       )
+       select
+         case
+           when m.version = 0 then '[]'
+           else '[' || coalesce((
+             select string_agg(body::text, ',' order by idx)
+             from thread_events
+             where account_id = $1 and thread_id = $2 and idx >= a.start_idx
+           ), '') || ']'
+         end as body,
+         case when m.version = 0 then 0 else a.total end as total,
+         case
+           when m.version > 0 and a.start_idx > 0 then (
+             select count(*)::int
+             from thread_events
+             where account_id = $1 and thread_id = $2 and idx < a.start_idx
+               and (body->>'type') = 'turn.finished'
+           )
+           else 0
+         end as omitted,
+         case
+           when $5::boolean then exists (
+             select 1 from thread_journal
+             where account_id = $1 and thread_id = $2
+           )
+           else false
+         end or exists (
+           select 1 from thread_runs
+           where account_id = $1 and thread_id = $2 and next_seq > folded_seq
+         ) as has_journal,
+         m.version::text as version,
+         m.size::text as size
+       from meta m, aligned a`,
+      [this.accountId, id, limit, maxAlignedEvents, checkJournal],
+    );
+
+    const row = rows[0];
+    const hasJournal = row?.has_journal ?? false;
+    if (!hasJournal && !this.sharedWriter) this.emptyJournals.add(id);
+
+    return {
+      bodyJson: row?.body ?? '[]',
+      total: row?.total ?? 0,
+      omittedFinishedTurns: row?.omitted ?? 0,
+      hasJournal,
+      version: Number(row?.version ?? 0),
+      size: Number(row?.size ?? 0),
+    };
+  }
+
+  private async hasUnsavedSteps(id: string): Promise<boolean> {
+    if ((await this.runs.entries(id)).length > 0) return true;
+
+    return !this.emptyJournals.has(id) && (await this.journal(id)).length > 0;
+  }
+
+  async readEventTailRaw(id: string, limit: number): Promise<string> {
+    const parsed = await this.readEventTail(id, limit);
+
+    return JSON.stringify(parsed);
+  }
+
   async readEventTail(
     id: string,
     limit: number,
@@ -202,13 +461,32 @@ export class PgThreadLog implements ThreadLog {
     version: number;
     size: number;
   }> {
+    if (this.sharedWriter) {
+      const r = await this.queryEventTailRaw(id, limit);
+      const rawEvents = JSON.parse(r.bodyJson) as CoreEvent[];
+      const projected = projectEventsForView(rawEvents);
+      const trimmed = trimTailToByteBudget(projected);
+      const hasEarlier =
+        r.total > rawEvents.length || trimmed.events.length < projected.length;
+
+      return {
+        events: trimmed.events,
+        total: hasEarlier
+          ? Math.max(r.total, trimmed.events.length + 1)
+          : trimmed.events.length,
+        omittedFinishedTurns:
+          r.omittedFinishedTurns + trimmed.omittedFinishedTurns,
+        hasJournal: r.hasJournal,
+        version: r.version,
+        size: r.size,
+      };
+    }
+
     const m = await this.meta(id);
     const {version, size} = m;
 
     if (version === 0) {
-      const hasJournal = this.emptyJournals.has(id)
-        ? false
-        : (await this.journal(id)).length > 0;
+      const hasJournal = await this.hasUnsavedSteps(id);
 
       return {
         events: [],
@@ -224,10 +502,23 @@ export class PgThreadLog implements ThreadLog {
 
     if (cached?.events !== undefined) {
       const all = JSON.parse(cached.events) as CoreEvent[];
-      let start = Math.max(0, all.length - limit);
+      const firstIdx = Math.max(0, all.length - limit);
+      let start = firstIdx;
 
       while (start > 0 && all[start]!.type !== 'turn.started') {
         start--;
+      }
+
+      const maxAlignedEvents = Math.max(limit, Math.floor((limit * 3) / 2));
+
+      if (all.length - start > maxAlignedEvents && firstIdx > 0) {
+        let fwd = firstIdx + 1;
+
+        while (fwd < all.length && all[fwd]!.type !== 'turn.started') {
+          fwd++;
+        }
+
+        if (fwd < all.length) start = fwd;
       }
 
       let omittedFinishedTurns = 0;
@@ -236,110 +527,46 @@ export class PgThreadLog implements ThreadLog {
         if (all[i]!.type === 'turn.finished') omittedFinishedTurns++;
       }
 
-      const hasJournal = this.emptyJournals.has(id)
-        ? false
-        : (await this.journal(id)).length > 0;
+      const hasJournal = await this.hasUnsavedSteps(id);
+
+      const projected = projectEventsForView(
+        start > 0 ? all.slice(start) : all,
+      );
+
+      const trimmed = trimTailToByteBudget(projected);
+      const hasEarlier = start > 0 || trimmed.events.length < projected.length;
 
       return {
-        events: start > 0 ? all.slice(start) : all,
-        total: all.length,
-        omittedFinishedTurns,
+        events: trimmed.events,
+        total: hasEarlier
+          ? Math.max(all.length, trimmed.events.length + 1)
+          : trimmed.events.length,
+        omittedFinishedTurns:
+          omittedFinishedTurns + trimmed.omittedFinishedTurns,
         hasJournal,
         version,
         size,
       };
     }
 
-    const runTail = async (q: Sql) => {
-      const [tailRows, journalRows] = await Promise.all([
-        q.query<{body: string; total: number; first_idx: number | null}>(
-          `select
-             '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body,
-             coalesce(max(idx) + 1, 0)::int as total,
-             min(idx)::int as first_idx
-           from (
-             select idx, body
-             from thread_events
-             where account_id = $1 and thread_id = $2
-             order by idx desc
-             limit $3
-           ) sub`,
-          [this.accountId, id, limit],
-        ),
-        !this.sharedWriter && this.emptyJournals.has(id)
-          ? Promise.resolve([{has_journal: false}])
-          : q.query<{has_journal: boolean}>(
-              `select exists (
-                 select 1 from thread_journal
-                 where account_id = $1 and thread_id = $2
-               ) as has_journal`,
-              [this.accountId, id],
-            ),
-      ]);
+    const r = await this.queryEventTailRaw(id, limit);
+    const rawEvents = JSON.parse(r.bodyJson) as CoreEvent[];
+    const projected = projectEventsForView(rawEvents);
+    const trimmed = trimTailToByteBudget(projected);
+    const hasEarlier =
+      r.total > rawEvents.length || trimmed.events.length < projected.length;
 
-      const row = tailRows[0];
-      const hasJournal = journalRows[0]?.has_journal ?? false;
-      if (!hasJournal && !this.sharedWriter) this.emptyJournals.add(id);
-      let events = JSON.parse(row?.body ?? '[]') as CoreEvent[];
-      let firstIdx = row?.first_idx ?? 0;
-
-      // Never cut a turn in half: if the window starts mid-turn, extend backward to its turn.started.
-      if (
-        firstIdx > 0 &&
-        events.length > 0 &&
-        events[0]!.type !== 'turn.started'
-      ) {
-        const turnRows = await q.query<{start_idx: number | null}>(
-          `select max(idx)::int as start_idx
-           from thread_events
-           where account_id = $1 and thread_id = $2 and idx < $3
-             and (body->>'type') = 'turn.started'`,
-          [this.accountId, id, firstIdx],
-        );
-
-        const alignedIdx = turnRows[0]?.start_idx ?? 0;
-
-        if (alignedIdx < firstIdx) {
-          const prefixRows = await q.query<{body: string}>(
-            `select '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body
-             from thread_events
-             where account_id = $1 and thread_id = $2 and idx >= $3 and idx < $4`,
-            [this.accountId, id, alignedIdx, firstIdx],
-          );
-
-          const prefix = JSON.parse(prefixRows[0]?.body ?? '[]') as CoreEvent[];
-          if (prefix.length > 0) events = [...prefix, ...events];
-          firstIdx = alignedIdx;
-        }
-      }
-
-      let omittedFinishedTurns = 0;
-
-      if (firstIdx > 0) {
-        const omittedRows = await q.query<{omitted: number}>(
-          `select count(*)::int as omitted
-           from thread_events
-           where account_id = $1 and thread_id = $2 and idx < $3
-             and (body->>'type') = 'turn.finished'`,
-          [this.accountId, id, firstIdx],
-        );
-
-        omittedFinishedTurns = omittedRows[0]?.omitted ?? 0;
-      }
-
-      return {
-        events,
-        total: row?.total ?? 0,
-        omittedFinishedTurns,
-        hasJournal,
-        version,
-        size,
-      };
+    return {
+      events: trimmed.events,
+      total: hasEarlier
+        ? Math.max(r.total, trimmed.events.length + 1)
+        : trimmed.events.length,
+      omittedFinishedTurns:
+        r.omittedFinishedTurns + trimmed.omittedFinishedTurns,
+      hasJournal: r.hasJournal,
+      version,
+      size,
     };
-
-    return this.sharedWriter
-      ? this.sql.transaction(tx => runTail(tx))
-      : runTail(this.sql);
   }
 
   async readEventsBefore(
@@ -382,82 +609,132 @@ export class PgThreadLog implements ThreadLog {
         if (all[i]!.type === 'turn.finished') omittedFinishedTurns++;
       }
 
+      const projected = projectEventsForView(all.slice(start, end));
+      const trimmed = trimTailToByteBudget(projected);
+
       return {
-        events: all.slice(start, end),
+        events: trimmed.events,
         total: all.length,
-        hasMore: start > 0,
-        omittedFinishedTurns,
+        hasMore: start > 0 || trimmed.events.length < projected.length,
+        omittedFinishedTurns:
+          omittedFinishedTurns + trimmed.omittedFinishedTurns,
       };
     }
 
     const runBefore = async (q: Sql) => {
-      const [totalRows, pageRows] = await Promise.all([
-        q.query<{total: number}>(
-          `select coalesce((
-             select idx + 1 from thread_events
-             where account_id = $1 and thread_id = $2
-             order by idx desc
-             limit 1
-           ), 0)::int as total`,
-          [this.accountId, id],
-        ),
-        q.query<{body: string; first_idx: number | null; row_count: number}>(
-          `select
-             '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body,
-             min(idx)::int as first_idx,
-             count(*)::int as row_count
-           from (
-             select idx, body
+      const totalRows = await q.query<{total: number}>(
+        `select coalesce((
+           select idx + 1 from thread_events
+           where account_id = $1 and thread_id = $2
+           order by idx desc
+           limit 1
+         ), 0)::int as total`,
+        [this.accountId, id],
+      );
+
+      // Read complete turns newest-to-oldest in growing batches and stop once the projected page
+      // reaches MAX_TAIL_BYTES or the raw row limit, avoiding re-reading large discarded turns.
+      const projectedBatches: CoreEvent[][] = [];
+      let projectedBytes = 0;
+      let rawCount = 0;
+      let firstIdx: number | null = null;
+      let hasMore = false;
+      let batchSize = Math.min(limit, 32);
+
+      while (rawCount < limit && projectedBytes < MAX_TAIL_BYTES) {
+        const remaining = limit - rawCount;
+        const fetchLimit = Math.min(batchSize, remaining);
+        const pageRows: Array<{body: string; first_idx: number | null}> =
+          firstIdx === null
+            ? await q.query<{body: string; first_idx: number | null}>(
+                `select
+                   '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body,
+                   min(idx)::int as first_idx
+                 from (
+                   select idx, body
+                   from thread_events
+                   where account_id = $1 and thread_id = $2
+                     and ((seq is not null and seq < $3) or (seq is null and (body->>'seq')::int < $3))
+                   order by idx desc
+                   limit $4
+                 ) sub`,
+                [this.accountId, id, beforeSeq, fetchLimit + 1],
+              )
+            : await q.query<{body: string; first_idx: number | null}>(
+                `select
+                   '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body,
+                   min(idx)::int as first_idx
+                 from (
+                   select idx, body
+                   from thread_events
+                   where account_id = $1 and thread_id = $2 and idx < $3
+                   order by idx desc
+                   limit $4
+                 ) sub`,
+                [this.accountId, id, firstIdx, fetchLimit + 1],
+              );
+
+        const parsed = JSON.parse(pageRows[0]?.body ?? '[]') as CoreEvent[];
+        if (parsed.length === 0) break;
+
+        const batchHasMore = parsed.length > fetchLimit;
+        let batch = batchHasMore
+          ? parsed.slice(parsed.length - fetchLimit)
+          : parsed;
+
+        const rawFirstIdx = pageRows[0]?.first_idx ?? 0;
+        let batchFirstIdx = batchHasMore ? rawFirstIdx + 1 : rawFirstIdx;
+
+        // Never cut a turn in half: if the batch starts mid-turn, extend backward to its turn.started.
+        if (
+          batchFirstIdx > 0 &&
+          batch.length > 0 &&
+          batch[0]!.type !== 'turn.started'
+        ) {
+          const turnRows = await q.query<{start_idx: number | null}>(
+            `select max(idx)::int as start_idx
              from thread_events
-             where account_id = $1 and thread_id = $2
-               and ((seq is not null and seq < $3) or (seq is null and (body->>'seq')::int < $3))
-             order by idx desc
-             limit $4
-           ) sub`,
-          [this.accountId, id, beforeSeq, limit + 1],
-        ),
-      ]);
-
-      const parsed = JSON.parse(pageRows[0]?.body ?? '[]') as CoreEvent[];
-      let hasMore = parsed.length > limit;
-      let events = hasMore ? parsed.slice(parsed.length - limit) : parsed;
-      const rawFirstIdx = pageRows[0]?.first_idx ?? 0;
-      let firstIdx = hasMore ? rawFirstIdx + 1 : rawFirstIdx;
-
-      // Never cut a turn in half: if the page starts mid-turn, extend backward to its turn.started.
-      if (
-        firstIdx > 0 &&
-        events.length > 0 &&
-        events[0]!.type !== 'turn.started'
-      ) {
-        const turnRows = await q.query<{start_idx: number | null}>(
-          `select max(idx)::int as start_idx
-           from thread_events
-           where account_id = $1 and thread_id = $2 and idx < $3
-             and (body->>'type') = 'turn.started'`,
-          [this.accountId, id, firstIdx],
-        );
-
-        const alignedIdx = turnRows[0]?.start_idx ?? 0;
-
-        if (alignedIdx < firstIdx) {
-          const prefixRows = await q.query<{body: string}>(
-            `select '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body
-             from thread_events
-             where account_id = $1 and thread_id = $2 and idx >= $3 and idx < $4`,
-            [this.accountId, id, alignedIdx, firstIdx],
+             where account_id = $1 and thread_id = $2 and idx < $3
+               and (body->>'type') = 'turn.started'`,
+            [this.accountId, id, batchFirstIdx],
           );
 
-          const prefix = JSON.parse(prefixRows[0]?.body ?? '[]') as CoreEvent[];
-          if (prefix.length > 0) events = [...prefix, ...events];
-          firstIdx = alignedIdx;
-          hasMore = firstIdx > 0;
+          const alignedIdx = turnRows[0]?.start_idx ?? 0;
+
+          if (alignedIdx < batchFirstIdx) {
+            const prefixRows = await q.query<{body: string}>(
+              `select '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body
+               from thread_events
+               where account_id = $1 and thread_id = $2 and idx >= $3 and idx < $4`,
+              [this.accountId, id, alignedIdx, batchFirstIdx],
+            );
+
+            const prefix = JSON.parse(
+              prefixRows[0]?.body ?? '[]',
+            ) as CoreEvent[];
+
+            if (prefix.length > 0) batch = [...prefix, ...batch];
+            batchFirstIdx = alignedIdx;
+          }
         }
+
+        const batchProjected = projectEventsForView(batch);
+        projectedBatches.push(batchProjected);
+        rawCount += batch.length;
+        firstIdx = batchFirstIdx;
+        hasMore = batchFirstIdx > 0;
+
+        for (const ev of batchProjected) {
+          projectedBytes += Buffer.byteLength(JSON.stringify(ev), 'utf8') + 1;
+        }
+
+        if (!hasMore) break;
+        batchSize = Math.min(batchSize * 2, 256);
       }
 
       let omittedFinishedTurns = 0;
 
-      if (firstIdx > 0) {
+      if (firstIdx !== null && firstIdx > 0) {
         const omittedRows = await q.query<{omitted: number}>(
           `select count(*)::int as omitted
            from thread_events
@@ -469,17 +746,58 @@ export class PgThreadLog implements ThreadLog {
         omittedFinishedTurns = omittedRows[0]?.omitted ?? 0;
       }
 
+      const projected = projectedBatches.reverse().flat();
+      const trimmed = trimTailToByteBudget(projected);
+
       return {
-        events,
+        events: trimmed.events,
         total: totalRows[0]?.total ?? 0,
-        hasMore,
-        omittedFinishedTurns,
+        hasMore: hasMore || trimmed.events.length < projected.length,
+        omittedFinishedTurns:
+          omittedFinishedTurns + trimmed.omittedFinishedTurns,
       };
     };
 
     return this.sharedWriter
       ? this.sql.transaction(tx => runBefore(tx))
       : runBefore(this.sql);
+  }
+
+  async readEventsBySeqs(
+    id: string,
+    seqs: readonly number[],
+  ): Promise<CoreEvent[]> {
+    if (seqs.length === 0) return [];
+
+    if (!this.sharedWriter) {
+      const version = (await this.meta(id)).version;
+      if (version === 0) return [];
+      const cached = this.cachedText(id, version);
+
+      if (cached?.events !== undefined) {
+        const want = new Set(seqs);
+        const all = JSON.parse(cached.events) as CoreEvent[];
+
+        return all.filter(e => want.has(e.seq));
+      }
+    }
+
+    const valid = seqs.filter(s => Number.isInteger(s) && s >= 0);
+    if (valid.length === 0) return [];
+    const placeholders = valid.map((_, i) => `$${i + 3}`).join(', ');
+    const rows = await this.sql.query<{body: CoreEvent}>(
+      `select body
+       from thread_events
+       where account_id = $1 and thread_id = $2
+         and (
+           (seq is not null and seq in (${placeholders}))
+           or (seq is null and (body->>'seq')::bigint in (${placeholders}))
+         )
+       order by idx`,
+      [this.accountId, id, ...valid],
+    );
+
+    return rows.map(r => r.body);
   }
 
   async readHistory(id: string): Promise<History> {
@@ -525,6 +843,8 @@ export class PgThreadLog implements ThreadLog {
   }
 
   private keepText(id: string, text: CachedText): void {
+    const now = this.texts.get(id);
+    if (now && now.version > text.version) return;
     this.dropText(id);
     const chars = textCharsOf(text);
     // Nothing saved yet, or bigger than the whole budget: not worth holding.
@@ -567,29 +887,119 @@ export class PgThreadLog implements ThreadLog {
     return row.body;
   }
 
-  private rememberWritten(id: string, state: WrittenState): void {
-    this.written.delete(id);
-    this.written.set(id, state);
+  private rememberKept(id: string, entry: RowHashes & {version: number}): void {
+    const now = this.kept.get(id);
+    if (now && now.version > entry.version) return;
+    this.kept.delete(id);
+    this.kept.set(id, entry);
 
-    while (this.written.size > MAX_WRITTEN_STATE) {
-      const oldest = this.written.keys().next().value;
+    while (this.kept.size > MAX_KEPT_HASHES) {
+      const oldest = this.kept.keys().next().value;
       if (oldest === undefined) break;
-      this.written.delete(oldest);
+      this.kept.delete(oldest);
     }
   }
 
-  async write(id: string, data: ThreadData): Promise<void> {
-    const prev = !this.sharedWriter ? this.written.get(id) : undefined;
-    const prevKept = prev ? this.kept.get(id) : undefined;
+  private rememberWritten(id: string, state: WrittenState): void {
+    const now = this.written.get(id);
+    if (now && now.version > state.version) return;
+    this.written.delete(id);
+    this.written.set(id, state);
+
+    let bytes = 0;
+    for (const s of this.written.values()) bytes += s.size;
+
+    for (const [oldest, s] of this.written) {
+      if (
+        oldest === id ||
+        (this.written.size <= MAX_WRITTEN_STATE &&
+          bytes <= WRITTEN_STATE_BUDGET)
+      )
+        break;
+      this.written.delete(oldest);
+      bytes -= s.size;
+    }
+  }
+
+  async write(
+    id: string,
+    data: ThreadData,
+    writer?: ThreadWriter,
+  ): Promise<void> {
+    const change = this.prepare(id, data);
+    await this.runs.change([id], async tx => {
+      await this.runs.check(tx, id, writer);
+      await change.save(tx);
+    });
+
+    await change.saved();
+  }
+
+  /** What to change for the thread to hold `data`: `save` does it in a transaction, `saved` follows its commit. */
+  private prepare(
+    id: string,
+    data: ThreadData,
+  ): {save(tx: Sql): Promise<void>; saved(): Promise<void>} {
+    let plan = this.plan(id, data);
+
+    return {
+      save: async tx => {
+        const version = (await this.lockSaved(tx, [id])).get(id) ?? 0;
+
+        // Another change came first, so what this one was to leave as it is may be different now.
+        if (plan.prev && plan.prev.version !== version)
+          plan = this.plan(id, data, version);
+
+        await plan.save(tx, version);
+      },
+      saved: () => plan.saved(),
+    };
+  }
+
+  /**
+   * Makes other changes to these threads wait for this one, and gives the version each has now. What's remembered of a
+   * thread is only right for its own version: a change can hear of its commit after a later one did. Everything that
+   * changes a thread's rows does this first, but for its run, which comes before: in another order, two of them could
+   * wait for each other.
+   */
+  private async lockSaved(
+    tx: Sql,
+    ids: readonly string[],
+  ): Promise<Map<string, number>> {
+    const rows = await tx.query<{thread_id: string; version: string}>(
+      `select thread_id, version::text as version from thread_logs
+       where account_id = $1 and thread_id = any($2::text[])
+       order by thread_id for update`,
+      [this.accountId, pgTextArray(ids)],
+    );
+
+    return new Map(rows.map(r => [r.thread_id, Number(r.version)]));
+  }
+
+  /** `version` is the one to go on from, once it's known for certain; until then it's the last one written here. */
+  private plan(
+    id: string,
+    data: ThreadData,
+    version?: number,
+  ): {
+    /** What it goes on from: only right for as long as that is what's saved. */
+    prev: WrittenState | undefined;
+    save(tx: Sql, from: number): Promise<void>;
+    saved(): Promise<void>;
+  } {
+    const written = this.sharedWriter ? undefined : this.written.get(id);
+    const prev =
+      version === undefined || written?.version === version
+        ? written
+        : undefined;
+
+    const kept = this.kept.get(id);
+    const prevKept = kept?.version === prev?.version ? kept : undefined;
 
     // Messages: reuse unchanged reference-identical prefix (packHistory, search text, JSON, SHA-1).
     let msgPrefix = 0;
 
-    if (
-      prev &&
-      prevKept &&
-      prevKept.messages.length === prev.historyRefs.length
-    ) {
+    if (prev && prevKept) {
       const maxMsg = Math.min(data.history.length, prev.historyRefs.length);
 
       while (
@@ -603,7 +1013,6 @@ export class PgThreadLog implements ThreadLog {
     const tailHistory =
       msgPrefix === 0 ? data.history : data.history.slice(msgPrefix);
 
-    const tailSearchTexts = tailHistory.map(extractMessageSearchText);
     const allOccurredAt = computeMessageOccurredAt(data.history);
     const tailOccurredAt =
       msgPrefix === 0 ? allOccurredAt : allOccurredAt.slice(msgPrefix);
@@ -641,105 +1050,38 @@ export class PgThreadLog implements ThreadLog {
         ? [...prev.userCounts.slice(0, msgPrefix), ...tailUserCounts]
         : tailUserCounts;
 
-    // Events: incremental append fast-path when all previous raw event references match and the new tail
-    // neither finishes an open tool.output, adds a late tool.output for an already-finished tool,
-    // nor merges into a trailing assistant.delta after compaction.
+    // Events: when all that were saved are still the same ones and what follows can be compacted by itself, only that is.
     let evtPrefix = 0;
-    let compactedTail: CoreEvent[] | null = null;
-    let openToolOutputCallIds = new Set<string>();
-    let finishedToolCallIds = new Set<string>();
-    let lastCompactedEvent: CoreEvent | undefined;
+    let compactedTail: CoreEvent[] | undefined;
 
-    const canTryAppendEvents = (() => {
-      if (
-        !prev ||
-        !prevKept ||
-        prevKept.events.length !== prev.compactedCount ||
-        data.events.length < prev.eventRefs.length
-      ) {
-        return false;
-      }
+    if (
+      prev &&
+      prevKept &&
+      data.events.length >= prev.eventRefs.length &&
+      prev.eventRefs.every((e, i) => e === data.events[i])
+    ) {
+      const tail = data.events.slice(prev.eventRefs.length);
 
-      for (let i = 0; i < prev.eventRefs.length; i++) {
-        if (data.events[i] !== prev.eventRefs[i]) return false;
-      }
+      if (compactsAlone(tail, prev.calls)) {
+        const compacted = compactEvents(tail);
 
-      const tailStart = prev.eventRefs.length;
-
-      if (
-        prev.openToolOutputCallIds.size > 0 ||
-        prev.finishedToolCallIds.size > 0
-      ) {
-        for (let i = tailStart; i < data.events.length; i++) {
-          const e = data.events[i]!;
-
-          if (
-            e.type === 'tool.finished' &&
-            e.output !== undefined &&
-            prev.openToolOutputCallIds.has(e.callId)
-          ) {
-            return false;
-          }
-
-          if (
-            e.type === 'tool.output' &&
-            prev.finishedToolCallIds.has(e.callId)
-          ) {
-            return false;
-          }
+        // Text that goes on from the last saved event is one with it, and a start without an input may have come late.
+        if (
+          (prev.eventRefs.at(-1)?.type !== 'assistant.delta' ||
+            compacted[0]?.type !== 'assistant.delta') &&
+          !compacted.some(
+            e => e.type === 'tool.started' && e.input === undefined,
+          )
+        ) {
+          evtPrefix = prev.eventRefs.length;
+          compactedTail = compacted;
         }
-      }
-
-      return true;
-    })();
-
-    if (canTryAppendEvents && prev) {
-      const rawTail =
-        prev.eventRefs.length === data.events.length
-          ? []
-          : data.events.slice(prev.eventRefs.length);
-
-      const candidateTail = rawTail.length === 0 ? [] : compactEvents(rawTail);
-
-      if (
-        !(
-          prev.lastCompactedEvent?.type === 'assistant.delta' &&
-          candidateTail[0]?.type === 'assistant.delta'
-        )
-      ) {
-        evtPrefix = prev.compactedCount;
-        compactedTail = candidateTail;
-        openToolOutputCallIds = new Set(prev.openToolOutputCallIds);
-        finishedToolCallIds = new Set(prev.finishedToolCallIds);
-
-        for (const e of compactedTail) {
-          if (e.type === 'tool.output') openToolOutputCallIds.add(e.callId);
-          else if (e.type === 'tool.finished' && e.output !== undefined)
-            finishedToolCallIds.add(e.callId);
-        }
-
-        lastCompactedEvent =
-          compactedTail.length > 0
-            ? compactedTail[compactedTail.length - 1]
-            : prev.lastCompactedEvent;
       }
     }
 
-    if (compactedTail === null) {
-      compactedTail = compactEvents(data.events);
-      openToolOutputCallIds = new Set<string>();
-      finishedToolCallIds = new Set<string>();
-
-      for (const e of compactedTail) {
-        if (e.type === 'tool.output') openToolOutputCallIds.add(e.callId);
-        else if (e.type === 'tool.finished' && e.output !== undefined)
-          finishedToolCallIds.add(e.callId);
-      }
-
-      lastCompactedEvent = compactedTail[compactedTail.length - 1];
-    }
-
-    const tailEvtRows = rowsOf(compactedTail);
+    compactedTail ??= compactEvents(data.events);
+    const savedTail = compactedTail;
+    const tailEvtRows = rowsOf(savedTail);
     const evtHashes =
       evtPrefix > 0 && prevKept
         ? [...prevKept.events, ...tailEvtRows.map(e => e.hash)]
@@ -754,92 +1096,103 @@ export class PgThreadLog implements ThreadLog {
     for (let i = 0; i < msgLengths.length; i++) size += msgLengths[i]!;
     for (let i = 0; i < evtLengths.length; i++) size += evtLengths[i]!;
 
-    let version = 0;
+    let newVersion = 0;
     let journal = 0;
-    const prevText = this.texts.get(id);
-    this.dropText(id);
+    // A read that started before the last save can have left the text from before it here.
+    const text = this.texts.get(id);
+    const prevText = text?.version === prev?.version ? text : undefined;
 
-    try {
-      await this.sql.transaction(async tx => {
-        version = await this.writeRows(
-          tx,
-          id,
-          msgPrefix,
-          tailMsgRows,
-          tailSearchTexts,
-          tailTurnNums,
-          tailOccurredAt,
-          evtPrefix,
-          tailEvtRows,
-          compactedTail,
-          size,
-        );
+    const save = async (tx: Sql, from: number) => {
+      newVersion = await this.writeRows(
+        tx,
+        id,
+        from,
+        msgPrefix,
+        tailMsgRows,
+        tailHistory,
+        tailTurnNums,
+        tailOccurredAt,
+        evtPrefix,
+        tailEvtRows,
+        savedTail,
+        size,
+      );
 
-        // Saving the whole thread folds in any running turn's journal; clear it atomically so a crash or RPC hiccup
-        // between save and clearJournal can never leave an orphan journal behind.
-        const cleared = await tx.query<{idx: number}>(
-          'delete from thread_journal where account_id = $1 and thread_id = $2 returning idx',
-          [this.accountId, id],
-        );
-
-        if (cleared.length > 0) journal = await this.bumpJournal(tx, id);
-      });
-    } catch (err) {
-      // Rolled back; to be safe, the next write reads what's kept from the database instead of trusting the hashes.
+      // Until this is known to be saved, the next write reads what's kept from the database.
+      this.dropText(id);
       this.kept.delete(id);
       this.written.delete(id);
-      throw err;
-    }
 
-    this.kept.set(id, {
-      messages: msgHashes,
-      events: evtHashes,
-    });
+      // What an app from before logs left of a running turn is in the thread now.
+      if (await this.dropJournal(tx, id))
+        journal = await this.bumpJournal(tx, id);
+    };
 
-    if (!this.sharedWriter) {
-      this.rememberWritten(id, {
-        historyRefs: [...data.history],
-        msgLengths,
-        userCounts,
-        eventRefs: [...data.events],
-        evtLengths,
-        compactedCount: evtHashes.length,
-        lastCompactedEvent,
-        openToolOutputCallIds,
-        finishedToolCallIds,
+    const saved = async () => {
+      this.rememberKept(id, {
+        version: newVersion,
+        messages: msgHashes,
+        events: evtHashes,
       });
-    }
 
-    this.emptyJournals.add(id);
-    const prevMeta = await this.meta(id);
-    await this.setMeta(id, {
-      ...prevMeta,
-      version,
-      ...(journal > 0 && {journal}),
-      size,
-    });
+      if (!this.sharedWriter) {
+        this.rememberWritten(id, {
+          version: newVersion,
+          size,
+          historyRefs: [...data.history],
+          msgLengths,
+          userCounts,
+          eventRefs:
+            prev && evtPrefix > 0
+              ? [...prev.eventRefs, ...savedTail]
+              : savedTail,
+          evtLengths,
+          calls: savedCalls(savedTail, evtPrefix > 0 ? prev?.calls : undefined),
+        });
+      }
 
-    const nextMessagesText = spliceCachedJson(
-      prevText?.messages,
-      msgPrefix,
-      prev?.msgLengths,
-      tailMsgRows,
+      this.emptyJournals.add(id);
+      const prevMeta = await this.meta(id);
+      await this.setMeta(id, {
+        ...prevMeta,
+        version: newVersion,
+        ...(journal > 0 && {journal}),
+        size,
+      });
+
+      const nextMessagesText = spliceCachedJson(
+        prevText?.messages,
+        msgPrefix,
+        prev?.msgLengths,
+        tailMsgRows,
+      );
+
+      const nextEventsText = spliceCachedJson(
+        prevText?.events,
+        evtPrefix,
+        prev?.evtLengths,
+        tailEvtRows,
+      );
+
+      if (nextMessagesText !== undefined || nextEventsText !== undefined) {
+        this.keepText(id, {
+          version: newVersion,
+          ...(nextMessagesText !== undefined && {messages: nextMessagesText}),
+          ...(nextEventsText !== undefined && {events: nextEventsText}),
+        });
+      }
+    };
+
+    return {prev, save, saved};
+  }
+
+  private async dropJournal(tx: Sql, id: string): Promise<boolean> {
+    const dropped = await tx.query<{idx: number}>(
+      'delete from thread_journal where account_id = $1 and thread_id = $2 returning idx',
+      [this.accountId, id],
     );
 
-    const nextEventsText = spliceCachedJson(
-      prevText?.events,
-      evtPrefix,
-      prev?.evtLengths,
-      tailEvtRows,
-    );
-
-    if (nextMessagesText !== undefined || nextEventsText !== undefined) {
-      this.keepText(id, {
-        version,
-        ...(nextMessagesText !== undefined && {messages: nextMessagesText}),
-        ...(nextEventsText !== undefined && {events: nextEventsText}),
-      });
-    }
+    return dropped.length > 0;
   }
 
   /**
@@ -849,6 +1202,7 @@ export class PgThreadLog implements ThreadLog {
   async writePatch(
     id: string,
     patch: ThreadLogPatch,
+    writer?: ThreadWriter,
   ): Promise<ThreadLogPatchResult> {
     if (
       !Number.isSafeInteger(patch.msgFrom) ||
@@ -882,20 +1236,17 @@ export class PgThreadLog implements ThreadLog {
     this.dropText(id);
 
     try {
-      await this.sql.transaction(async tx => {
-        if (patch.baseVersion !== undefined) {
-          const cur = await tx.query<{version: string}>(
-            'select version::text as version from thread_logs where account_id = $1 and thread_id = $2 for update',
-            [this.accountId, id],
-          );
+      await this.runs.change([id], async tx => {
+        await this.runs.check(tx, id, writer);
+        const currentVersion = (await this.lockSaved(tx, [id])).get(id) ?? 0;
 
-          const currentVersion = cur[0] ? Number(cur[0].version) : 0;
+        if (
+          patch.baseVersion !== undefined &&
+          currentVersion !== patch.baseVersion
+        ) {
+          applied = false;
 
-          if (currentVersion !== patch.baseVersion) {
-            applied = false;
-
-            return;
-          }
+          return;
         }
 
         await tx.query(
@@ -1037,16 +1388,19 @@ export class PgThreadLog implements ThreadLog {
     this.written.delete(id);
 
     if (patch.msgFrom === 0 && patch.evtFrom === 0) {
-      this.kept.set(id, {
+      this.rememberKept(id, {
+        version,
         messages: msgRows.map(r => r.hash),
         events: evtRows.map(r => r.hash),
       });
     } else if (
       prevKept &&
+      prevKept.version === patch.baseVersion &&
       patch.msgFrom <= prevKept.messages.length &&
       patch.evtFrom <= prevKept.events.length
     ) {
-      this.kept.set(id, {
+      this.rememberKept(id, {
+        version,
         messages: [
           ...prevKept.messages.slice(0, patch.msgFrom),
           ...msgRows.map(r => r.hash),
@@ -1078,12 +1432,14 @@ export class PgThreadLog implements ThreadLog {
    */
   async recover(
     id: string,
-    options?: {eventsOnly?: boolean},
+    options?: {eventsOnly?: boolean; owner?: string},
   ): Promise<ThreadLogRecoverResult> {
     const eventsOnly = Boolean(options?.eventsOnly);
+    const owner = options?.owner;
+    const {version: seen} = await this.meta(id);
     const journal = await this.journal(id);
 
-    if (journal.length === 0 || (await this.writtenElsewhere(id))) {
+    if (journal.length === 0 || (!owner && (await isRunning(this.runs, id)))) {
       const [m, events, history] = await Promise.all([
         this.meta(id),
         eventsOnly ? this.readEvents(id) : Promise.resolve(null),
@@ -1103,7 +1459,7 @@ export class PgThreadLog implements ThreadLog {
     const {recovered, ...data} = recoverThread(saved, journal);
 
     if (recovered) {
-      await this.write(id, data);
+      await this.write(id, data, owner ? {owner} : {version: seen});
     } else if (journal.length > 0) {
       await this.clearJournal(id);
     }
@@ -1124,7 +1480,7 @@ export class PgThreadLog implements ThreadLog {
    * reducing dozens of round-trips per batch to a handful of statements.
    */
   async writeBatch(
-    entries: readonly {id: string; data: ThreadData}[],
+    entries: readonly {id: string; data: ThreadData; writer?: ThreadWriter}[],
   ): Promise<void> {
     if (entries.length === 0) return;
 
@@ -1157,8 +1513,12 @@ export class PgThreadLog implements ThreadLog {
     const versions = new Map<string, number>();
 
     try {
-      await this.sql.transaction(async tx => {
-        const ids = prepared.map(e => e.id);
+      const ids = prepared.map(e => e.id);
+      await this.runs.change(ids, async tx => {
+        const writers = new Map(entries.map(e => [e.id, e.writer]));
+        for (const id of [...ids].sort())
+          await this.runs.check(tx, id, writers.get(id));
+        await this.lockSaved(tx, ids);
         const idsArray = pgTextArray(ids);
 
         await tx.query(
@@ -1282,7 +1642,8 @@ export class PgThreadLog implements ThreadLog {
     for (const entry of prepared) {
       const version = versions.get(entry.id) ?? 0;
       this.written.delete(entry.id);
-      this.kept.set(entry.id, {
+      this.rememberKept(entry.id, {
+        version,
         messages: entry.messages.map(m => m.hash),
         events: entry.events.map(e => e.hash),
       });
@@ -1301,13 +1662,14 @@ export class PgThreadLog implements ThreadLog {
     }
   }
 
-  /** Replaces what changed of a thread's rows; gives its new version. */
+  /** Replaces what changed of a thread's rows since version `from`, the one it has; gives its new version. */
   private async writeRows(
     tx: Sql,
     id: string,
+    from: number,
     msgPrefix: number,
     tailMessages: readonly Row[],
-    tailSearchTexts: readonly string[],
+    tailHistory: History,
     tailTurnNums: readonly number[],
     tailOccurredAt: readonly (number | null)[],
     evtPrefix: number,
@@ -1315,8 +1677,11 @@ export class PgThreadLog implements ThreadLog {
     compactedTail: readonly CoreEvent[],
     size: number,
   ): Promise<number> {
-    const kept = this.kept.get(id) ?? (await this.keptHashes(tx, id));
-    await this.rewrite(
+    const known = this.kept.get(id);
+    const kept =
+      known?.version === from ? known : await this.keptHashes(tx, id);
+
+    const replaced = await this.rewrite(
       tx,
       'thread_messages',
       id,
@@ -1324,11 +1689,20 @@ export class PgThreadLog implements ThreadLog {
       msgPrefix,
       tailMessages,
       i => [
-        tailSearchTexts[i - msgPrefix] ?? '',
+        extractMessageSearchText(tailHistory[i - msgPrefix]!),
         tailTurnNums[i - msgPrefix] ?? 1,
         tailOccurredAt[i - msgPrefix] ?? null,
       ],
     );
+
+    if (replaced !== undefined)
+      await this.renumber(
+        tx,
+        id,
+        replaced + 1,
+        tailTurnNums.slice(replaced + 1 - msgPrefix),
+        tailOccurredAt.slice(replaced + 1 - msgPrefix),
+      );
 
     await this.rewrite(
       tx,
@@ -1376,17 +1750,30 @@ export class PgThreadLog implements ThreadLog {
   }
 
   async appendJournal(id: string, entry: JournalEntry): Promise<void> {
-    let journal = 0;
+    const journal = await this.runs.change([id], async tx => {
+      await this.runs.check(tx, id, undefined);
+      await this.lockSaved(tx, [id]);
 
-    await this.sql.transaction(async tx => {
-      await tx.query(
-        'insert into thread_journal (account_id, thread_id, body) values ($1, $2, $3)',
-        [this.accountId, id, bodyJson(entry)],
-      );
-
-      journal = await this.bumpJournal(tx, id);
+      return this.insertJournal(tx, id, entry);
     });
 
+    await this.journalGrew(id, journal);
+  }
+
+  private async insertJournal(
+    tx: Sql,
+    id: string,
+    entry: JournalEntry,
+  ): Promise<number> {
+    await tx.query(
+      'insert into thread_journal (account_id, thread_id, body) values ($1, $2, $3)',
+      [this.accountId, id, bodyJson(entry)],
+    );
+
+    return this.bumpJournal(tx, id);
+  }
+
+  private async journalGrew(id: string, journal: number): Promise<void> {
     this.emptyJournals.delete(id);
     await this.setMeta(id, {...(await this.meta(id)), journal});
   }
@@ -1394,7 +1781,9 @@ export class PgThreadLog implements ThreadLog {
   async clearJournal(id: string): Promise<void> {
     let journal = 0;
 
-    await this.sql.transaction(async tx => {
+    await this.runs.change([id], async tx => {
+      await this.runs.check(tx, id, undefined);
+      await this.lockSaved(tx, [id]);
       await tx.query(
         'delete from thread_journal where account_id = $1 and thread_id = $2',
         [this.accountId, id],
@@ -1417,29 +1806,24 @@ export class PgThreadLog implements ThreadLog {
     ttlMs: number,
     now?: number,
   ): Promise<boolean> {
-    const rows =
-      now !== undefined
-        ? await this.sql.query<{owner: string}>(
-            `insert into thread_leases (account_id, thread_id, owner, expires_at) values ($1, $2, $3, $4)
-             on conflict (account_id, thread_id) do update
-               set owner = excluded.owner, expires_at = excluded.expires_at
-               where thread_leases.owner = $3 or thread_leases.expires_at <= $5
-             returning owner`,
-            [this.accountId, id, owner, now + ttlMs, now],
-          )
-        : await this.sql.query<{owner: string}>(
-            `with t as (select floor(extract(epoch from clock_timestamp()) * 1000)::bigint as now_ms)
-             insert into thread_leases (account_id, thread_id, owner, expires_at)
-             select $1, $2, $3, t.now_ms + $4 from t
-             on conflict (account_id, thread_id) do update
-               set owner = excluded.owner, expires_at = excluded.expires_at
-               where thread_leases.owner = $3
-                  or thread_leases.expires_at <= (select now_ms from t)
-             returning owner`,
-            [this.accountId, id, owner, ttlMs],
-          );
+    const rows = await this.sql.query<{owner: string}>(
+      `with t as (select coalesce($5::bigint, ${NOW_MS}) as now_ms)
+       insert into thread_leases (account_id, thread_id, owner, expires_at)
+       select $1, $2, $3, t.now_ms + $4 from t
+       where not exists (
+         select 1 from thread_runs
+         where account_id = $1 and thread_id = $2 and owner_until > t.now_ms
+           and split_part(owner, '/', 1) <> $3
+       )
+       on conflict (account_id, thread_id) do update
+         set owner = excluded.owner, expires_at = excluded.expires_at
+         where thread_leases.owner = $3
+            or thread_leases.expires_at <= (select now_ms from t)
+       returning owner`,
+      [this.accountId, id, owner, ttlMs, now ?? null],
+    );
 
-    return rows.length > 0 && rows[0]!.owner === owner;
+    return rows[0]?.owner === owner;
   }
 
   async releaseLease(id: string, owner: string): Promise<void> {
@@ -1449,24 +1833,21 @@ export class PgThreadLog implements ThreadLog {
     );
   }
 
+  /** Who has the thread, by host: a run's owner, or the holder of an older app's lease. */
   async leaseOwner(id: string, now?: number): Promise<string | null> {
-    const rows =
-      now !== undefined
-        ? await this.sql.query<{owner: string}>(
-            'select owner from thread_leases where account_id = $1 and thread_id = $2 and expires_at > $3',
-            [this.accountId, id, now],
-          )
-        : await this.sql.query<{owner: string}>(
-            `select owner from thread_leases
-             where account_id = $1 and thread_id = $2
-               and expires_at > floor(extract(epoch from clock_timestamp()) * 1000)::bigint`,
-            [this.accountId, id],
-          );
+    const rows = await this.sql.query<{owner: string}>(
+      `select owner from thread_runs
+       where account_id = $1 and thread_id = $2 and owner_until > coalesce($3::bigint, ${NOW_MS})
+       union all
+       select owner from thread_leases
+       where account_id = $1 and thread_id = $2 and expires_at > coalesce($3::bigint, ${NOW_MS})`,
+      [this.accountId, id, now ?? null],
+    );
 
-    return rows[0]?.owner ?? null;
+    return rows[0]?.owner.split('/')[0] ?? null;
   }
 
-  /** Whether another host currently holds an unexpired write lease for this thread. */
+  /** Whether somebody runs this thread, or an older app holds its lease. */
   async writtenElsewhere(id: string): Promise<boolean> {
     return (await this.leaseOwner(id)) !== null;
   }
@@ -1476,9 +1857,9 @@ export class PgThreadLog implements ThreadLog {
   }
 
   async eventsVersion(id: string): Promise<string> {
-    const m = await this.meta(id);
+    const [m, run] = await Promise.all([this.meta(id), this.runs.run(id)]);
 
-    return `${m.version}:${m.journal}`;
+    return `${m.version}:${m.journal}:${run?.nextSeq ?? 0}`;
   }
 
   async size(id: string): Promise<number> {
@@ -1487,12 +1868,22 @@ export class PgThreadLog implements ThreadLog {
 
   async remove(id: string): Promise<void> {
     await this.sql.transaction(async tx => {
+      await tx.query(
+        'select 1 from thread_runs where account_id = $1 and thread_id = $2 for update',
+        [this.accountId, id],
+      );
+
+      await this.lockSaved(tx, [id]);
+
       for (const table of [
         'thread_messages',
         'thread_events',
         'thread_journal',
         'thread_leases',
+        'thread_inbox',
+        'thread_log_entries',
         'thread_logs',
+        'thread_runs',
       ])
         await tx.query(
           `delete from ${table} where account_id = $1 and thread_id = $2`,
@@ -1500,6 +1891,7 @@ export class PgThreadLog implements ThreadLog {
         );
     });
 
+    this.runs.forget(id);
     this.kept.delete(id);
     this.written.delete(id);
     this.dropText(id);
@@ -1509,6 +1901,7 @@ export class PgThreadLog implements ThreadLog {
 
   /** Drops what it remembers, after the tables were changed behind its back. */
   forget(): void {
+    this.runs.forget();
     this.kept.clear();
     this.written.clear();
     this.texts.clear();
@@ -1519,38 +1912,51 @@ export class PgThreadLog implements ThreadLog {
     this.sharedMetaPending.clear();
   }
 
+  /**
+   * The saved events, and the steps they don't hold yet. Those are read first: when the turn ends meanwhile, they're in
+   * both, which folding them allows for, rather than in neither.
+   */
   async readEventsWithMeta(id: string): Promise<{
     events: CoreEvent[];
     journal: JournalEntry[];
+    entries: LogEntry[];
     version: number;
     size: number;
   }> {
     if (!this.sharedWriter) {
+      const entries = await this.runs.entries(id);
       const [m, events, journal] = await Promise.all([
         this.meta(id),
         this.readEvents(id),
         this.journal(id),
       ]);
 
-      return {events, journal, version: m.version, size: m.size};
+      return {events, journal, entries, version: m.version, size: m.size};
     }
 
     // In shared-writer mode (Cloud Run / Postgres), read metadata, journal, and (on cache miss) events inside one
     // transaction so we pay one BEGIN/SET LOCAL/COMMIT instead of 3-4 separate transactions.
     return this.sql.transaction(async tx => {
       const metaRows = await tx.query<{
+        entries: LogEntry[] | null;
         version: string;
         journal_version: string;
         size: string;
         has_journal: boolean;
       }>(
+        // Before the events: when the turn ends meanwhile, its steps are in both rather than in neither.
         `select l.version::text as version, l.journal_version::text as journal_version, l.size::text as size,
-                exists (select 1 from thread_journal j where j.account_id = l.account_id and j.thread_id = l.thread_id) as has_journal
-         from thread_logs l where l.account_id = $1 and l.thread_id = $2`,
+                exists (select 1 from thread_journal j where j.account_id = l.account_id and j.thread_id = l.thread_id) as has_journal,
+                (select json_agg(e.entry order by e.seq)
+                 from thread_runs r
+                 join thread_log_entries e on e.account_id = r.account_id and e.thread_id = r.thread_id and e.seq >= r.folded_seq
+                 where r.account_id = $1 and r.thread_id = $2) as entries
+         from (select 1) one left join thread_logs l on l.account_id = $1 and l.thread_id = $2`,
         [this.accountId, id],
       );
 
-      const row = metaRows[0];
+      const entries = metaRows[0]?.entries ?? [];
+      const row = metaRows[0]?.version ? metaRows[0] : undefined;
       const version = row ? Number(row.version) : 0;
       const journalVersion = row ? Number(row.journal_version) : 0;
       const size = row ? Number(row.size) : 0;
@@ -1610,7 +2016,7 @@ export class PgThreadLog implements ThreadLog {
 
       if (journal.length === 0) this.emptyJournals.add(id);
 
-      return {events, journal, version, size};
+      return {events, journal, entries, version, size};
     });
   }
 
@@ -1730,7 +2136,14 @@ export class PgThreadLog implements ThreadLog {
 
   private async setMeta(id: string, meta: ThreadMeta): Promise<void> {
     if (this.sharedWriter) return;
-    (await this.allMetas()).set(id, meta);
+    const metas = await this.allMetas();
+    const now = metas.get(id);
+    // Changes can hear of their commits in another order than they were made in.
+    const latest = now && now.version > meta.version ? now : meta;
+    metas.set(id, {
+      ...latest,
+      journal: Math.max(now?.journal ?? 0, meta.journal),
+    });
   }
 
   private async allMetas(): Promise<Map<string, ThreadMeta>> {
@@ -1785,10 +2198,7 @@ export class PgThreadLog implements ThreadLog {
     return Number(rows[0]!.v);
   }
 
-  private async keptHashes(
-    tx: Sql,
-    id: string,
-  ): Promise<{messages: string[]; events: string[]}> {
+  private async keptHashes(tx: Sql, id: string): Promise<RowHashes> {
     const hashes = async (table: string) => {
       const rows = await tx.query<{hash: string}>(
         `select hash from ${table} where account_id = $1 and thread_id = $2 order by idx`,
@@ -1804,7 +2214,11 @@ export class PgThreadLog implements ThreadLog {
     };
   }
 
-  /** Replaces a thread's rows from the first that differs from what's kept. */
+  /**
+   * Makes a thread's rows from `prefixOffset` on be `tailRows`, writing only those that differ from what's kept: one
+   * message changed early in a long thread doesn't write, and index for search, every one after it again. Gives the
+   * position of the first row it replaced, if any.
+   */
   private async rewrite(
     tx: Sql,
     table: 'thread_messages' | 'thread_events',
@@ -1813,29 +2227,30 @@ export class PgThreadLog implements ThreadLog {
     prefixOffset: number,
     tailRows: readonly Row[],
     extra: (i: number) => SqlValue[],
-  ): Promise<void> {
-    let tailIdx = 0;
+  ): Promise<number | undefined> {
+    const total = prefixOffset + tailRows.length;
+    /** The rows to write, by position: those that changed, then those that are new. */
+    const toInsert: {idx: number; row: Row}[] = [];
+    const replaced: number[] = [];
 
-    while (
-      tailIdx < tailRows.length &&
-      prefixOffset + tailIdx < kept.length &&
-      tailRows[tailIdx]!.hash === kept[prefixOffset + tailIdx]
-    ) {
-      tailIdx++;
+    for (let idx = prefixOffset; idx < total; idx++) {
+      const row = tailRows[idx - prefixOffset]!;
+      if (idx < kept.length && row.hash === kept[idx]) continue;
+      if (idx < kept.length) replaced.push(idx);
+      toInsert.push({idx, row});
     }
 
-    const from = prefixOffset + tailIdx;
-    const total = prefixOffset + tailRows.length;
-    if (from === total && from === kept.length) return;
-
-    if (from < kept.length)
+    if (total < kept.length)
       await tx.query(
         `delete from ${table} where account_id = $1 and thread_id = $2 and idx >= $3`,
-        [this.accountId, id, from],
+        [this.accountId, id, total],
       );
 
-    const toInsert = tailIdx === 0 ? tailRows : tailRows.slice(tailIdx);
-    if (toInsert.length === 0) return;
+    if (replaced.length > 0)
+      await tx.query(
+        `delete from ${table} where account_id = $1 and thread_id = $2 and idx = any($3::int[])`,
+        [this.accountId, id, pgIntArray(replaced)],
+      );
 
     if (table === 'thread_events') {
       for (let i = 0; i < toInsert.length; i += UNNEST_CHUNK) {
@@ -1845,9 +2260,7 @@ export class PgThreadLog implements ThreadLog {
         const bodies: string[] = [];
         const seqs: (number | null)[] = [];
 
-        for (let j = 0; j < chunk.length; j++) {
-          const r = chunk[j]!;
-          const idx = from + i + j;
+        for (const {idx, row: r} of chunk) {
           idxs.push(idx);
           hashes.push(r.hash);
           bodies.push(r.json);
@@ -1879,9 +2292,7 @@ export class PgThreadLog implements ThreadLog {
         const turns: (number | null)[] = [];
         const occurredAts: (number | null)[] = [];
 
-        for (let j = 0; j < chunk.length; j++) {
-          const r = chunk[j]!;
-          const idx = from + i + j;
+        for (const {idx, row: r} of chunk) {
           idxs.push(idx);
           hashes.push(r.hash);
           bodies.push(r.json);
@@ -1908,13 +2319,42 @@ export class PgThreadLog implements ThreadLog {
         );
       }
     }
+
+    return replaced[0];
+  }
+
+  /**
+   * Which turn a message is in and when it was sent follow from the messages ahead of it, so one that stays as it is
+   * can still need new ones after a message before it changed. Sets them from position `from` on, where they differ.
+   */
+  private async renumber(
+    tx: Sql,
+    id: string,
+    from: number,
+    turnNums: readonly number[],
+    occurredAt: readonly (number | null)[],
+  ): Promise<void> {
+    if (turnNums.length === 0) return;
+    await tx.query(
+      `update thread_messages m set turn_num = u.turn_num, occurred_at = u.occurred_at
+       from unnest($3::int[], $4::int[], $5::bigint[]) as u(idx, turn_num, occurred_at)
+       where m.account_id = $1 and m.thread_id = $2 and m.idx = u.idx
+         and (m.turn_num, m.occurred_at) is distinct from (u.turn_num, u.occurred_at)`,
+      [
+        this.accountId,
+        id,
+        pgIntArray(turnNums.map((_, i) => from + i)),
+        pgIntArray(turnNums),
+        pgIntArray(occurredAt),
+      ],
+    );
   }
 
   /**
    * Full-text search over `thread_messages` using strict `websearch_to_tsquery` first, falling back to ranked OR
    * matching (requiring >= 2 matching terms for multi-term queries so single stop/generic words don't return junk).
    * Deduplicates to the highest-ranked hit per thread inside Postgres and returns `turn_num` so callers can jump
-   * straight to `read_history(thread_id, turn)`. Scoped by `account_id` (and RLS).
+   * straight to `mem.read_history({ thread_id, turn })`. Scoped by `account_id` (and RLS).
    */
   async search(options: ThreadSearchOptions): Promise<ThreadSearchHit[]> {
     const limit = Math.max(1, Math.min(options.limit ?? 20, 50));

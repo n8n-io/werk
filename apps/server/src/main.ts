@@ -2,10 +2,13 @@ import {readFileSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import {hostTelemetry} from '@n8n-werk/host';
+import {hostTelemetry, installStdioEpipeGuard} from '@n8n-werk/host';
 
 import {readConfig} from './env';
 import {createCloudServer} from './server';
+
+// Guard stdout/stderr against EPIPE if a wrapper or log pipe closes.
+installStdioEpipeGuard();
 
 function resolveAppVersion(): string | undefined {
   if (process.env.APP_VERSION) return process.env.APP_VERSION;
@@ -41,6 +44,8 @@ const server = await createCloudServer(config, {telemetry});
 server.http.listen(config.port, config.host, () => {
   console.log(`n8n Werk cloud host on http://${config.host}:${config.port}`);
   console.log(`Data in ${config.dataDir}`);
+  if (config.foldersRoot)
+    console.log(`Workspace folders in ${config.foldersRoot}`);
 
   if (server.accounts) {
     console.log(

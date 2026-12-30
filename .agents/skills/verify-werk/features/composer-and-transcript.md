@@ -73,6 +73,22 @@ printf '# Notes\n\n- Keep **bold** and `code`.' | cmp - <(LC_ALL=en_US.UTF-8 pbp
 `cmp` exits 0 for an exact match. Check the system clipboard, not `navigator.clipboard.readText()`: n8n Werk permits
 writes but not reads.
 
+A Mermaid block, drawn (`scripts/mermaid.json`). Start in a new thread:
+
+```sh
+pnpm werkctl model .agents/skills/verify-werk/scripts/mermaid.json --task t
+pnpm werkctl send 'Show the flow' --task t
+pnpm werkctl wait-for image "Mermaid diagram" --task t
+pnpm werkctl click button "Expand diagram" --task t
+pnpm werkctl click button "Zoom in" --task t
+pnpm werkctl press Escape --task t
+pnpm werkctl click button "Show code" --task t
+```
+
+End state: the diagram, then a window-sized dialog, then the source. A `.md` file's Document view has the same block
+(`.loop-mermaid`): clicking its buttons or the diagram must not put the cursor in the code, and an edit to the code
+shows in the diagram and saves with `Meta+S`.
+
 Right-click a link in a reply and copy its address (`scripts/markdown-link.json`). This replaces the system clipboard.
 Start in a new thread:
 
@@ -106,6 +122,20 @@ pnpm werkctl click menuitem Right --task t
 End state: `browserTabs` lists a tab per open at `https://example.com/releases/v2?ref=loop`; after Right there are two
 `[data-pane]`, the new one holding only the browser tab. The page itself may screenshot as white (no GPU); its tab
 title "Example Domain" shows it loaded.
+
+Escape twice, within 1.5 seconds (`scripts/long-stream.json`):
+
+```sh
+pnpm werkctl model .agents/skills/verify-werk/scripts/long-stream.json --task t
+pnpm werkctl send "Write a long story" --task t
+pnpm werkctl press Escape --task t             # hint: "Press Esc again to stop"
+pnpm werkctl press "Escape Escape" --task t    # after the hint goes: stops the turn
+```
+
+A draft in the composer stays. With nothing running, Escape twice does nothing. An Escape that closes something (the
+`/` list, the focus editor, a side question) doesn't count as the first press, nor does the one that leaves Vim's insert
+mode. Another key, a click, another thread or a new turn in between starts over, and with a tool tab over the chat
+(New tab > New terminal, focus on the page) nothing stops.
 
 ask_user (`scripts/ask-user.json`):
 

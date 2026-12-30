@@ -35,18 +35,11 @@ test('thread project IPC keeps the fourth argument for the parent and the fifth 
   assert.equal(move.safeParse(['p', 'bad id', 'thread']).success, false);
 });
 
-test('orchestrator IPC requires a project, group and explicit boolean settings', () => {
-  const open = invokes.openProjectOrchestrator.args;
-  const set = invokes.setProjectOrchestration.args;
-  const settings = {autoReplies: false, askBeforeStart: true};
-  assert.deepEqual(open.parse(['p', 'g']), ['p', 'g']);
-  assert.equal(open.safeParse(['p', '']).success, false);
-  assert.deepEqual(set.parse(['p', 'g', settings])[2], settings);
-  assert.equal(set.safeParse(['p', 'g', {autoReplies: true}]).success, false);
-  assert.equal(
-    set.safeParse(['p', 'g', {...settings, autoReplies: 1}]).success,
-    false,
-  );
+test('pinThread takes a thread id and an explicit boolean', () => {
+  const pin = invokes.pinThread.args;
+  assert.deepEqual(pin.parse(['t', true]), ['t', true]);
+  assert.equal(pin.safeParse(['t']).success, false);
+  assert.equal(pin.safeParse(['t', 1]).success, false);
 });
 
 test('workspace group IPC trims names, normalizes issue keys and rejects malformed groups', () => {
@@ -287,7 +280,7 @@ test('repository MCP trust proposals carry the checkout and exact file hashes', 
       domain: 'mcp',
       request: {
         type: 'mcp.trust',
-        projectId: 'p1',
+        workspaceId: 'p1',
         worktreeId: 'w1',
         files: [{file: '/repo/.mcp.json', hash: 'a'.repeat(64)}],
       },
@@ -547,4 +540,149 @@ test('BotInput distinguishes omitted parentId from explicit null', () => {
   assert.equal(BotInput.parse({...base, parentId: 'mgr-1'}).parentId, 'mgr-1');
   assert.equal(BotInput.parse({...base, parentId: null}).parentId, null);
   assert.equal(BotInput.safeParse({...base, parentId: ''}).success, false);
+});
+
+test('memoryApply defaults omitted confidence to observed on add without affecting update', () => {
+  const schema = invokes.memoryApply.args;
+
+  const added = schema.parse([
+    {kind: 'user'},
+    {kind: 'add', fields: {text: 'Use pnpm'}},
+  ]);
+
+  assert.equal(added[1].kind, 'add');
+
+  if (added[1].kind === 'add') {
+    assert.equal(added[1].fields.confidence, 'observed');
+  }
+
+  const inferred = schema.parse([
+    {kind: 'user'},
+    {
+      kind: 'add',
+      fields: {text: 'Prefers short replies', confidence: 'inferred'},
+    },
+  ]);
+
+  if (inferred[1].kind === 'add') {
+    assert.equal(inferred[1].fields.confidence, 'inferred');
+  }
+
+  assert.equal(
+    schema.safeParse([
+      {kind: 'user'},
+      {kind: 'add', fields: {text: 'Bad', confidence: 'high'}},
+    ]).success,
+    false,
+  );
+
+  const updated = schema.parse([
+    {kind: 'user'},
+    {kind: 'update', entryId: 'm_1', fields: {text: 'Updated'}},
+  ]);
+
+  assert.equal(updated[1].kind, 'update');
+
+  if (updated[1].kind === 'update') {
+    assert.equal(updated[1].fields.confidence, undefined);
+  }
+});
+
+test('a proposal names the project a new thread or worktree goes to, within the limits of its fields', () => {
+  const name = 'P'.repeat(200);
+  const thread = AppProposal.parse({
+    domain: 'thread',
+    threadId: 't1',
+    title: 'Fix it',
+    prompt: 'Fix.',
+    workspaceId: 'p1',
+    worktreeId: null,
+    placement: 'local',
+    places: [],
+    newWorktree: {branch: 'fix/x', base: 'main'},
+    groupName: name,
+  });
+
+  assert.equal(
+    describeProposal(thread),
+    `Start a new thread in a new worktree on fix/x in the project ${name}: Fix it`,
+  );
+
+  // The longest branch with the longest project name: `to` carries only the branch.
+  const worktree = AppProposal.parse({
+    domain: 'worktree',
+    action: 'create',
+    branch: 'b'.repeat(180),
+    base: 'main',
+    from: 'main',
+    to: `a new worktree on ${'b'.repeat(180)}`,
+    changes: [],
+    carry: false,
+    groupId: 'g1',
+    groupName: name,
+  });
+
+  assert.match(describeProposal(worktree), /in the project P+$/);
+});
+
+test('AppProposal normalizes legacy pre-rename project proposals and places', () => {
+  const legacyWs = AppProposal.parse({
+    domain: 'project',
+    action: 'move',
+    projectId: 'ws-1',
+    from: 'Alpha',
+    to: 'Beta',
+    folders: ['/tmp/beta'],
+  });
+
+  assert.equal(legacyWs.domain, 'workspace');
+  assert.equal(legacyWs.workspaceId, 'ws-1');
+  assert.match(
+    describeProposal(legacyWs),
+    /Move this thread to the Beta workspace/,
+  );
+
+  const legacyThread = AppProposal.parse({
+    domain: 'thread',
+    action: 'start',
+    threadId: 't-1',
+    title: 'Investigate',
+    prompt: 'Check logs',
+    projectId: 'ws-1',
+    worktreeId: null,
+    placement: 'local',
+    places: [
+      {
+        projectId: 'ws-1',
+        projectName: 'Alpha',
+        worktreeId: null,
+        placement: 'local',
+        name: 'main',
+      },
+    ],
+  });
+
+  assert.equal(legacyThread.domain, 'thread');
+  assert.equal(legacyThread.workspaceId, 'ws-1');
+  assert.equal(legacyThread.places[0]?.workspaceId, 'ws-1');
+  assert.equal(legacyThread.places[0]?.workspaceName, 'Alpha');
+
+  const legacyMoveGroup = AppProposal.parse({
+    domain: 'worktree',
+    action: 'move_to_project',
+    projectId: 'ws-1',
+    worktreeId: 'wt-1',
+    worktreeName: 'feat-x',
+    branches: ['feat-x'],
+    fromGroupId: 'default',
+    groupId: 'grp-1',
+    from: 'No project',
+    to: 'v2 Rewrite',
+  });
+
+  assert.equal(legacyMoveGroup.domain, 'worktree');
+
+  if (legacyMoveGroup.action === 'move_to_project') {
+    assert.equal(legacyMoveGroup.workspaceId, 'ws-1');
+  }
 });

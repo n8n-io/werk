@@ -166,7 +166,7 @@ test('converts a Claude Code session into a .loopthread accepted by readThreadBu
   mkdirSync(bobRepo, {recursive: true});
 
   const store = await WorkspaceStore.open(null, path.join(bobHome, 'data'));
-  const project = store.createProject({
+  const project = store.createWorkspace({
     name: 'webapp',
     sources: [{kind: 'folder', path: bobRepo}],
   });

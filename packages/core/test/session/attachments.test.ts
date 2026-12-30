@@ -19,7 +19,13 @@ import {
 import {type ModelInputs, Session, type Tool} from '../../src/index.ts';
 import {callsStep, tempSandbox, textStep} from '../helpers.ts';
 
-const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+const PNG = new Uint8Array(
+  Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+    'base64',
+  ),
+);
+
 const files: Record<string, Uint8Array> = {
   'img.png': PNG,
   'notes.txt': new TextEncoder().encode('remember the milk'),
@@ -115,6 +121,17 @@ test('images reach the model as bytes while history keeps only a reference', asy
   );
 });
 
+test('a turn records that the user typed its message only when the message says so', async () => {
+  const {events, session} = setup({image: false, pdf: false}, 2);
+  await session.handle({type: 'session.message', text: 'hi', typed: true});
+  await session.handle({type: 'session.message', text: 'generated'});
+  const started = events.filter(e => e.type === 'turn.started');
+  assert.deepEqual(
+    started.map(e => e.typed),
+    [true, undefined],
+  );
+});
+
 test("text files are inlined and files the model can't read are named with their path", async () => {
   const {model, session} = setup({image: false, pdf: false});
   await session.handle({
@@ -134,7 +151,7 @@ test("text files are inlined and files the model can't read are named with their
 
   assert.match(
     text,
-    /attached img\.png \(image\/png, 7 B\) at \/home\/me\/img\.png/,
+    /attached img\.png \(image\/png, 70 B\) at \/home\/me\/img\.png/,
   );
 
   assert.equal(

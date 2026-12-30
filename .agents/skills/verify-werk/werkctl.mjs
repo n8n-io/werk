@@ -26,6 +26,8 @@ import {click, drag, hover, insertText, press} from './lib/input.mjs';
 import {
   cleanup,
   doctor,
+  forceQuit,
+  quit,
   launch,
   logs,
   WerkctlError,
@@ -48,7 +50,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const HELP = {
   launch:
-    '[--fresh] [--show]  start the fake model and the dev build (window hidden unless --show), seed the fake profile, run doctor',
+    '[--fresh] [--show] [--sound] [--model script.json]  start the fake model and the dev build (window hidden unless --show, muted unless --sound), seed the fake profile, run doctor; --model loads turns before the app starts, for a run it goes on with by itself',
+  'force-quit':
+    'kill the app mid-work as a crash would, keeping its data; launch starts it again',
+  quit: 'quit the app as the user does, keeping its data; launch starts it again',
   doctor: 'check the instance is ours, healthy and on its own data folder',
   status: 'whether the instance is running',
   logs: '[--tail n] [--grep re] [--file app|fake]  app or fake-model output',
@@ -183,7 +188,7 @@ async function composer(cdp) {
 }
 
 async function threadsBusy(cdp) {
-  const ws = await call(cdp, 'getWorkspace');
+  const ws = await call(cdp, 'getAppState');
 
   return ws.threads
     .filter(t => t.status === 'running')
@@ -205,6 +210,8 @@ const commands = {
     const result = await launch({
       fresh: Boolean(flags.fresh),
       show: Boolean(flags.show),
+      sound: Boolean(flags.sound),
+      script: typeof flags.model === 'string' ? flags.model : undefined,
     });
 
     if (result.already) return ok({already: true, doctor: result.doctor});
@@ -244,6 +251,10 @@ const commands = {
   },
 
   status: () => status(),
+
+  'force-quit': () => forceQuit(),
+
+  quit: () => quit(),
 
   logs: ({flags}) =>
     logs({
@@ -499,7 +510,7 @@ const commands = {
     withPage(async cdp => {
       const prompt = need(positionals.join(' '), '<prompt>');
       const before = new Set(
-        (await call(cdp, 'getWorkspace')).threads.map(t => t.id),
+        (await call(cdp, 'getAppState')).threads.map(t => t.id),
       );
 
       const box = await boxOf(cdp, await composer(cdp));
@@ -511,7 +522,7 @@ const commands = {
       let thread = null;
 
       for (let i = 0; i < 20 && !thread; i++) {
-        const ws = await call(cdp, 'getWorkspace');
+        const ws = await call(cdp, 'getAppState');
         const fresh = ws.threads.find(t => !before.has(t.id));
         if (fresh || (ws.activeThreadId && before.has(ws.activeThreadId)))
           thread = fresh?.id ?? ws.activeThreadId;

@@ -21,8 +21,11 @@ import {
   CommandSearch,
 } from '@/components/ui/command';
 import {Dialog, DialogContent} from '@/components/ui/dialog';
+import {COMPOSER_INPUT} from '@/lib/focus';
 import {keyHint} from '@/lib/shortcut-labels';
 import {telemetry} from '@/lib/telemetry';
+
+import {MAX_SHOWN, matchCommands, selectedIndex} from './match-commands';
 
 /** One row of the palette. Give `items` instead of `run` to open a nested list (e.g. the model picker). */
 export interface PaletteCommand {
@@ -39,7 +42,17 @@ export interface PaletteCommand {
    */
   searchMeta?: ReactNode;
   keywords?: string;
+  /**
+   * Why it can't run now. Such a row is left out until its name is typed, and then shows this in place of `meta` and
+   * can't be chosen.
+   */
+  unavailable?: string;
   run?: () => void;
+  /**
+   * Where to send focus when this command closes the palette, instead of restoring what had focus before.
+   * Return `false` to leave focus where `run` put it.
+   */
+  finalFocus?: () => HTMLElement | boolean;
   /** In a nested list: after `run`, go back to the list above instead of closing the palette. */
   back?: boolean;
   items?: () => PaletteCommand[] | Promise<PaletteCommand[]>;
@@ -75,31 +88,16 @@ export const paletteContentClass =
   'top-[18%] translate-y-0 bg-white/75 bg-linear-to-b from-white/40 to-transparent shadow-[inset_0_1px_0_rgb(255_255_255/0.6),0_24px_64px_-12px_rgb(0_0_0/0.25)] ring-black/10 backdrop-blur-2xl backdrop-saturate-150 sm:max-w-160 dark:bg-black/50 dark:from-white/[0.04] dark:shadow-[inset_0_1px_0_rgb(255_255_255/0.12),0_24px_64px_-12px_rgb(0_0_0/0.45)] dark:ring-white/12';
 
 export const paletteItemClass =
-  'data-active:bg-ink/12 data-active:text-ink data-active:shadow-[inset_0_1px_0_rgb(255_255_255/0.06)] data-active:[&_svg]:text-ink';
+  'data-active:bg-ink/12 data-active:text-ink data-active:shadow-[inset_0_1px_0_rgb(255_255_255/0.06)] data-active:[&_svg]:text-ink data-active:[&_[data-mod-icon=mono]]:text-ink';
 
 export const paletteFooterClass = 'bg-black/[0.03] dark:bg-white/[0.03]';
 
-/**
- * Subsequence match, scored so prefix and word-start hits rank first. Returns -1 for no match. `whole` drops the
- * subsequence fallback: only a match of what's typed as one piece counts.
- */
-function score(q: string, text: string, whole = false): number {
-  if (!q) return 0;
-  const t = text.toLowerCase();
-  const at = t.indexOf(q);
-  if (at === 0) return 1000;
-  if (at > 0) return (/\s|\//.test(t[at - 1]!) ? 800 : 500) - at;
-  if (whole) return -1;
-  let i = 0;
-  let s = 0;
+/** What Enter does on a row: nothing on one that can't run. A row with a list opens on either key, so one hint names both. */
+function enterHint(c: PaletteCommand | undefined): [string, string][] {
+  if (c?.unavailable) return [];
+  if (c?.items) return [['↵ / tab', 'Open']];
 
-  for (let j = 0; j < t.length && i < q.length; j++)
-    if (t[j] === q[i]) {
-      s += j === 0 || /\s|\//.test(t[j - 1]!) ? 10 : 1;
-      i++;
-    }
-
-  return i === q.length ? s : -1;
+  return [['↵', c?.expand ? 'Open' : 'Run']];
 }
 
 export interface PaletteHandle {
@@ -141,7 +139,8 @@ export function CommandPalette({
 
   const [query, setQuery] = useState('');
   const [stack, setStack] = useState<PaletteCommand[]>([]);
-  const [active, setActive] = useState(0);
+  // The row the user went to, by its id: rows found later can come in above it. Null for the first one.
+  const [picked, setPicked] = useState<string | null>(null);
   // Rows opened with Tab or their chevron, and what each shows once loaded.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [details, setDetails] = useState<ReadonlyMap<string, ReactNode>>(
@@ -153,9 +152,11 @@ export function CommandPalette({
   // given focus to something of its own (the file tree's name field).
   const isOpen = useRef(open);
   const lastFocused = useRef<HTMLElement | null>(null);
+  const chosenFinalFocus = useRef<(() => HTMLElement | boolean) | null>(null);
 
   useEffect(() => {
     if (open && !isOpen.current) {
+      chosenFinalFocus.current = null;
       telemetry.track('command_palette_used', {mode: 'commands'});
     }
 
@@ -205,7 +206,7 @@ export function CommandPalette({
 
       setQuery('');
       setStack(start ? [start] : []);
-      setActive(0);
+      setPicked(null);
       setExpanded(new Set());
       setDetails(new Map());
     }
@@ -293,52 +294,13 @@ export function CommandPalette({
 
   const searching = Boolean(searchKey) && !results;
 
-  const MAX_SHOWN = 120;
+  const {shown, truncatedCount} = useMemo(
+    () => matchCommands(source, term, Array.isArray(results) ? results : []),
+    [source, term, results],
+  );
 
-  const {shown, truncatedCount} = useMemo(() => {
-    if (!term) {
-      const visible: PaletteCommand[] = [];
-      let total = 0;
-
-      for (let i = 0; i < source.length; i++) {
-        const c = source[i]!;
-        if (c.searchOnly) continue;
-        total++;
-        if (visible.length < MAX_SHOWN) visible.push(c);
-      }
-
-      return {
-        shown: visible,
-        truncatedCount: Math.max(0, total - visible.length),
-      };
-    }
-
-    const needle = term.toLowerCase();
-    const matches: {c: PaletteCommand; s: number}[] = [];
-
-    for (let i = 0; i < source.length; i++) {
-      const c = source[i]!;
-      const s = score(needle, `${c.label} ${c.keywords ?? ''}`, c.wholeWords);
-      if (s >= 0) matches.push({c, s});
-    }
-
-    matches.sort((a, b) => b.s - a.s);
-    const ranked = matches.slice(0, MAX_SHOWN).map(x => x.c);
-    const truncated = Math.max(0, matches.length - ranked.length);
-
-    let merged = ranked;
-
-    if (Array.isArray(results) && results.length > 0) {
-      const seen = new Set(ranked.map(c => c.id));
-      const extra = results.filter(c => !seen.has(c.id));
-      if (extra.length > 0) merged = [...ranked, ...extra];
-    }
-
-    return {
-      shown: merged,
-      truncatedCount: truncated,
-    };
-  }, [source, term, results]);
+  const active = selectedIndex(shown, picked);
+  const pick = (i: number) => setPicked(shown[i]?.id ?? null);
 
   const searchGroups = new Set(
     Array.isArray(results) ? results.map(r => r.group) : [],
@@ -354,7 +316,7 @@ export function CommandPalette({
   }, [open, startAt]);
 
   useEffect(() => {
-    if (!reselect.current) setActive(0);
+    if (!reselect.current) setPicked(null);
   }, [query, parent]);
 
   useEffect(() => {
@@ -366,7 +328,7 @@ export function CommandPalette({
     if (list.current && rescroll.current !== undefined)
       list.current.scrollTop = rescroll.current;
     rescroll.current = undefined;
-    setActive(i);
+    setPicked(shown[i]!.id);
   }, [shown]);
 
   useEffect(() => {
@@ -376,7 +338,7 @@ export function CommandPalette({
   }, [active]);
 
   const choose = (c: PaletteCommand | undefined) => {
-    if (!c) return;
+    if (!c || c.unavailable) return;
 
     if (c.items) {
       // Cut to the stack's depth: a fresh opening starts with an empty stack but keeps the old trail.
@@ -401,6 +363,7 @@ export function CommandPalette({
       return;
     }
 
+    chosenFinalFocus.current = c.finalFocus ?? null;
     isOpen.current = false;
     setOpen(false);
     c.run?.();
@@ -453,10 +416,10 @@ export function CommandPalette({
       toggle(shown[active]);
     } else if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) {
       e.preventDefault();
-      setActive(a => (n ? (a + 1) % n : 0));
+      if (n) pick((active + 1) % n);
     } else if (e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'p')) {
       e.preventDefault();
-      setActive(a => (n ? (a - 1 + n) % n : 0));
+      if (n) pick((active - 1 + n) % n);
     } else if (e.key === 'Enter') {
       e.preventDefault();
       choose(shown[active]);
@@ -480,13 +443,15 @@ export function CommandPalette({
         flush
         showCloseButton={false}
         finalFocus={() => {
-          const prev = lastFocused.current;
-          if (prev?.isConnected) return prev;
+          const custom = chosenFinalFocus.current;
+          chosenFinalFocus.current = null;
+          if (custom) return custom();
 
-          return (
-            document.querySelector<HTMLElement>('[data-composer-input]') ??
-            false
-          );
+          const prev = lastFocused.current;
+          if (prev?.isConnected && !prev.closest('[inert], [hidden]'))
+            return prev;
+
+          return document.querySelector<HTMLElement>(COMPOSER_INPUT) ?? false;
         }}
         overlayClassName={paletteOverlayClass}
         className={paletteContentClass}
@@ -544,17 +509,23 @@ export function CommandPalette({
           {shown.map((c, i) => {
             const prevGroup = i > 0 ? shown[i - 1]?.group : undefined;
             const header =
-              (!term || searchGroups.has(c.group)) && c.group !== prevGroup
+              c.group !== prevGroup &&
+              // Rows after a headed group need a heading too, or they'd seem to belong to it.
+              (!term ||
+                searchGroups.has(c.group) ||
+                (prevGroup !== undefined && searchGroups.has(prevGroup)))
                 ? c.group
                 : undefined;
 
-            const meta = term ? (c.searchMeta ?? c.meta) : c.meta;
+            const meta =
+              c.unavailable ?? (term ? (c.searchMeta ?? c.meta) : c.meta);
 
             const item = (
               <CommandItem
                 role="option"
                 id={`${listId}-${i}`}
                 aria-selected={i === active}
+                aria-disabled={c.unavailable ? true : undefined}
                 tabIndex={-1}
                 data-index={i}
                 active={i === active}
@@ -562,8 +533,9 @@ export function CommandPalette({
                   paletteItemClass,
                   c.detail && 'h-auto py-1.5',
                   c.expand && 'relative pr-9',
+                  c.unavailable && 'cursor-default [&_svg]:opacity-50',
                 )}
-                onMouseMove={() => setActive(i)}
+                onMouseMove={() => setPicked(c.id)}
                 // Focus stays in the search box, so typing still filters after a click opens or leaves a list.
                 onMouseDown={e => e.preventDefault()}
                 title={
@@ -594,12 +566,23 @@ export function CommandPalette({
                   </span>
                 ) : (
                   <span
-                    className={cn('min-w-0 flex-1 truncate', c.labelClassName)}
+                    className={cn(
+                      'min-w-0 flex-1 truncate',
+                      c.labelClassName,
+                      c.unavailable && 'opacity-50',
+                    )}
                   >
                     {c.label}
                   </span>
                 )}
-                {meta && <CommandMeta>{meta}</CommandMeta>}
+                {meta && (
+                  // The reason is what's worth reading on a row that can't run.
+                  <CommandMeta
+                    className={c.unavailable ? 'text-muted-ink' : undefined}
+                  >
+                    {meta}
+                  </CommandMeta>
+                )}
                 {c.items && (
                   <ChevronRightIcon className="size-3.5 text-muted-ink" />
                 )}
@@ -607,7 +590,7 @@ export function CommandPalette({
                   <span
                     aria-hidden="true"
                     data-expand=""
-                    className="absolute top-1.5 right-1.5 rounded-(--radius-xs) p-1.5 text-muted-ink hover:bg-ink/10 hover:text-ink"
+                    className="absolute top-1.5 right-1.5 rounded-(--radius-xs) p-1.5 text-muted-ink hover:bg-floor-hover hover:text-ink"
                   >
                     <ChevronDownIcon
                       className={cn(
@@ -648,10 +631,7 @@ export function CommandPalette({
           className={paletteFooterClass}
           keys={[
             ['↑↓', 'Navigate'],
-            // A row with a list opens on either key, so one hint names both.
-            shown[active]?.items
-              ? ['↵ / tab', 'Open']
-              : ['↵', shown[active]?.expand ? 'Open' : 'Run'],
+            ...enterHint(shown[active]),
             ...(shown[active]?.expand && !shown[active]?.items
               ? [['tab', 'Expand'] as [string, string]]
               : []),

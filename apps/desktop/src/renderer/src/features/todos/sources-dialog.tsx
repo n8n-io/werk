@@ -15,6 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {Switch} from '@/components/ui/switch';
 import {useMcpView} from '@/features/mcp';
 
 function SettingRow({
@@ -80,22 +81,7 @@ function TogglePill({
   onChange: (next: boolean) => void;
 }) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors disabled:opacity-40 ${
-        checked ? 'bg-cta' : 'bg-surface-strong ring-1 ring-hairline-strong'
-      }`}
-    >
-      <span
-        className={`inline-block h-3.5 w-3.5 rounded-full transition-transform ${
-          checked ? 'translate-x-4.5 bg-on-cta' : 'translate-x-0.5 bg-muted-ink'
-        }`}
-      />
-    </button>
+    <Switch checked={checked} disabled={disabled} onCheckedChange={onChange} />
   );
 }
 
@@ -109,13 +95,90 @@ function sourceSubtitle(src: TodoSourceStatus): string {
       return 'Syncs lists from Apple Reminders on this Mac.';
     case 'linear':
       return 'Brings your assigned issues into Tasks with workflow status.';
+    case 'plain':
+      return 'Brings support threads into Tasks and links them beside Linear.';
     case 'github':
       return 'Pulls open issues and PR reviews into your list.';
     case 'notion':
-      return 'Shows pages from your Notion workspace and updates status.';
+      return 'Shows database tasks assigned to you, with their status.';
     case 'gmail':
       return 'Triage starred threads and save reply drafts from n8n Werk.';
   }
+}
+
+function NotionScopeSettings({
+  scope,
+  onSave,
+}: {
+  scope: string | undefined;
+  onSave: (scope: string) => void;
+}) {
+  const isCustomSaved = Boolean(scope && scope !== 'assigned-to-me');
+  const [mode, setMode] = useState<'assigned-to-me' | 'custom'>(
+    isCustomSaved ? 'custom' : 'assigned-to-me',
+  );
+
+  const [draft, setDraft] = useState(isCustomSaved ? (scope ?? '') : '');
+
+  const commitDraft = () => {
+    const trimmed = draft.trim();
+
+    if (!trimmed) {
+      setMode('assigned-to-me');
+      if (isCustomSaved) onSave('assigned-to-me');
+
+      return;
+    }
+
+    if (trimmed !== scope) onSave(trimmed);
+  };
+
+  return (
+    <>
+      <SettingRow
+        label="Tasks to include"
+        hint="Pull assigned database rows or target a specific database"
+      >
+        <Segmented
+          value={mode}
+          options={[
+            {value: 'assigned-to-me', label: 'Assigned to me'},
+            {value: 'custom', label: 'URL or search'},
+          ]}
+          onChange={next => {
+            if (next === 'assigned-to-me') {
+              setMode('assigned-to-me');
+              setDraft('');
+              if (isCustomSaved) onSave('assigned-to-me');
+            } else {
+              setMode('custom');
+            }
+          }}
+        />
+      </SettingRow>
+      {mode === 'custom' && (
+        <SettingRow
+          label="Database URL or keywords"
+          hint="Paste a Notion database or view URL, or search pages"
+        >
+          <input
+            dir="auto"
+            type="text"
+            value={draft}
+            placeholder="https://notion.so/… or keywords"
+            onChange={e => setDraft(e.target.value)}
+            onBlur={commitDraft}
+            onKeyDown={e => {
+              if (e.key === 'Enter') {
+                e.currentTarget.blur();
+              }
+            }}
+            className="w-52 rounded-md border border-hairline bg-surface px-2 py-1 text-[11px] text-ink outline-none focus:border-cta"
+          />
+        </SettingRow>
+      )}
+    </>
+  );
 }
 
 function statusPill(src: TodoSourceStatus): {
@@ -126,11 +189,11 @@ function statusPill(src: TodoSourceStatus): {
     case 'built-in':
       return {label: 'Built-in', tone: 'text-muted-ink bg-surface'};
     case 'connected':
-      return {label: 'Connected', tone: 'text-emerald-400 bg-emerald-500/10'};
+      return {label: 'Connected', tone: 'bg-success-soft text-success-ink'};
     case 'needs-auth':
       return {label: 'Needs sign-in', tone: 'text-warning-ink bg-warning-soft'};
     case 'error':
-      return {label: 'Sync error', tone: 'text-rose-400 bg-rose-500/10'};
+      return {label: 'Sync error', tone: 'bg-error-soft text-error-ink'};
     case 'unavailable':
       return {label: 'Mac only', tone: 'text-muted-soft bg-surface'};
     default:
@@ -175,6 +238,9 @@ export function SourcesDialog({
             const pill = statusPill(src);
             const isOpen = expanded === src.id;
             const isLocal = src.id === 'local';
+            const canConfigure =
+              src.connected || src.connectionState === 'error';
+
             const canToggle = !isLocal && src.connectionState !== 'unavailable';
 
             return (
@@ -196,7 +262,7 @@ export function SourcesDialog({
                         </span>
                       </div>
                       <div className="truncate text-[11px] text-muted-ink">
-                        {src.error ? src.error : sourceSubtitle(src)}
+                        {sourceSubtitle(src)}
                       </div>
                     </div>
                   </div>
@@ -226,7 +292,7 @@ export function SourcesDialog({
                         </Button>
                       )}
 
-                    {!isLocal && src.connected && (
+                    {!isLocal && canConfigure && (
                       <Button
                         size="xs"
                         variant="ghost"
@@ -236,7 +302,7 @@ export function SourcesDialog({
                       </Button>
                     )}
 
-                    {canToggle && (src.connected || src.id === 'reminders') && (
+                    {canToggle && (canConfigure || src.id === 'reminders') && (
                       <TogglePill
                         checked={src.config.enabled}
                         onChange={next =>
@@ -246,6 +312,19 @@ export function SourcesDialog({
                     )}
                   </div>
                 </div>
+
+                {src.error && (
+                  <div
+                    role="status"
+                    className={`mt-2 rounded-md px-2.5 py-1.5 text-[11px] leading-relaxed ${
+                      src.connectionState === 'connected'
+                        ? 'bg-warning-soft text-warning-ink'
+                        : 'bg-error-soft text-error-ink'
+                    }`}
+                  >
+                    {src.error}
+                  </div>
+                )}
 
                 {isOpen && !isLocal && (
                   <div className="mt-3 space-y-1 border-t border-hairline/70 pt-2.5">
@@ -318,6 +397,37 @@ export function SourcesDialog({
                       </>
                     )}
 
+                    {src.id === 'plain' && (
+                      <>
+                        <SettingRow
+                          label="Threads to include"
+                          hint="Which Plain threads n8n Werk pulls into Tasks"
+                        >
+                          <Segmented
+                            value={src.config.scope ?? 'all'}
+                            options={[
+                              {
+                                value: 'assigned-to-me',
+                                label: 'Assigned to me',
+                              },
+                              {value: 'all', label: 'All threads'},
+                            ]}
+                            onChange={scope =>
+                              void onUpdateSource({id: 'plain', scope})
+                            }
+                          />
+                        </SettingRow>
+                        <SettingRow
+                          label="Notes"
+                          hint="Internal notes always preview before posting"
+                        >
+                          <span className="text-[11px] text-muted-ink">
+                            Draft before posting
+                          </span>
+                        </SettingRow>
+                      </>
+                    )}
+
                     {src.id === 'github' && (
                       <SettingRow
                         label="Items to include"
@@ -340,22 +450,13 @@ export function SourcesDialog({
                     )}
 
                     {src.id === 'notion' && (
-                      <SettingRow
-                        label="Search filter"
-                        hint="Pages matching this query appear in Tasks"
-                      >
-                        <input
-                          type="text"
-                          defaultValue={src.config.scope ?? 'assigned-to-me'}
-                          onBlur={e =>
-                            void onUpdateSource({
-                              id: 'notion',
-                              scope: e.target.value.trim() || 'assigned-to-me',
-                            })
-                          }
-                          className="w-44 rounded-md border border-hairline bg-surface px-2 py-1 text-[11px] text-ink outline-none focus:border-cta"
-                        />
-                      </SettingRow>
+                      <NotionScopeSettings
+                        key={src.config.scope ?? 'assigned-to-me'}
+                        scope={src.config.scope}
+                        onSave={scope =>
+                          void onUpdateSource({id: 'notion', scope})
+                        }
+                      />
                     )}
 
                     {src.id === 'gmail' && (
@@ -382,6 +483,7 @@ export function SourcesDialog({
                         hint="Leave blank to include all lists"
                       >
                         <input
+                          dir="auto"
                           type="text"
                           defaultValue={src.config.defaultList ?? ''}
                           placeholder="All lists"

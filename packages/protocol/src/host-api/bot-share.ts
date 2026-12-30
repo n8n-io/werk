@@ -1,7 +1,7 @@
 import {z} from 'zod';
 
 import {BROWSER_APP, BotInput, BotRoutineInput, type Bot} from './bots.ts';
-import {ProjectIconInput} from './inputs.ts';
+import {WorkspaceIconInput} from './inputs.ts';
 import {BotTriggerInput, LoopWhen} from './triggers.ts';
 
 export const BOT_SHARE_FORMAT = 'n8n-werk-bot';
@@ -19,7 +19,7 @@ const PortableBot = BotInput.pick({
   access: true,
 }).extend({
   job: BotInput.shape.job.default(''),
-  icon: ProjectIconInput.strip().optional(),
+  icon: WorkspaceIconInput.strip().optional(),
   mcpServers: BotInput.shape.mcpServers.default([]),
   routines: z
     .array(BotRoutineInput.pick({prompt: true, schedule: true, enabled: true}))
@@ -53,7 +53,8 @@ function portable(bot: z.infer<typeof PortableBot>) {
     if (!when.match) continue;
 
     for (const [key, values] of Object.entries(when.match)) {
-      if (key === 'project' || !values.length) delete when.match[key];
+      if (key === 'workspace' || key === 'project' || !values.length)
+        delete when.match[key];
     }
 
     if (!Object.keys(when.match).length) delete when.match;
@@ -180,9 +181,13 @@ export function parseBotShare(text: string): ParseResult {
     return {ok: false, error: `${label}: ${issue.message}`};
   }
 
-  if (parsed.data.triggers?.some(t => t.when.match?.project?.length)) {
+  if (
+    parsed.data.triggers?.some(
+      t => t.when.match?.workspace?.length || t.when.match?.project?.length,
+    )
+  ) {
     warnings.push(
-      'Removed local project filters. Review which projects each trigger should run on.',
+      'Removed local workspace filters. Review which workspaces each trigger should run on.',
     );
   }
 

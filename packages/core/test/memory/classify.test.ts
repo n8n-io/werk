@@ -16,7 +16,7 @@ test('labels come back in item order with sameAs as an entry id', () => {
       {
         index: 2,
         kind: 'measurement',
-        about: 'project',
+        about: 'workspace',
         sameAs: 0,
         why: ' one run ',
       },
@@ -34,7 +34,7 @@ test('labels come back in item order with sameAs as an entry id', () => {
 
   assert.deepEqual(labels, [
     {kind: 'convention', about: 'elsewhere', why: 'restates', sameAs: 'e2'},
-    {kind: 'measurement', about: 'project', why: 'one run'},
+    {kind: 'measurement', about: 'workspace', why: 'one run'},
   ]);
 });
 
@@ -42,7 +42,7 @@ test('a reply that misses, repeats or invents an item is refused', () => {
   const l = (index: number) => ({
     index,
     kind: 'convention' as const,
-    about: 'project' as const,
+    about: 'workspace' as const,
     sameAs: 0,
     why: '',
   });
@@ -58,7 +58,7 @@ test('a label keeps a mixed flag and a usable topic', () => {
       {
         index: 1,
         kind: 'structure',
-        about: 'project',
+        about: 'workspace',
         sameAs: 0,
         mixed: true,
         topic: 'Git Workflow',
@@ -67,7 +67,7 @@ test('a label keeps a mixed flag and a usable topic', () => {
       {
         index: 2,
         kind: 'convention',
-        about: 'project',
+        about: 'workspace',
         sameAs: 0,
         mixed: false,
         topic: ' -- ',
@@ -88,11 +88,11 @@ test('many statements are labelled in several calls, back in their order', async
   const model = new MockLanguageModelV4({
     doGenerate: async ({prompt}) => {
       const text = JSON.stringify(prompt);
-      const n = [...text.matchAll(/\\n(\d+)\. \[project\] s(\d+)/g)];
+      const n = [...text.matchAll(/\\n(\d+)\. \[workspace\] s(\d+)/g)];
       const labels = n.map(([, i, s]) => ({
         index: Number(i),
         kind: 'convention',
-        about: 'project',
+        about: 'workspace',
         system: '',
         sameAs: 0,
         relation: 'new',
@@ -119,7 +119,7 @@ test('many statements are labelled in several calls, back in their order', async
 
   const items = Array.from({length: 40}, (_, i) => ({
     text: `s${i}`,
-    scope: 'project' as const,
+    scope: 'workspace' as const,
   }));
 
   const result = await classifyCandidates({
@@ -143,11 +143,11 @@ test('a batch whose reply cannot be read is asked again in two halves', async ()
     doGenerate: async ({prompt}) => {
       calls++;
       const text = JSON.stringify(prompt);
-      const n = [...text.matchAll(/\\n(\d+)\. \[project\] s(\d+)/g)];
+      const n = [...text.matchAll(/\\n(\d+)\. \[workspace\] s(\d+)/g)];
       const labels = n.map(([, i, s]) => ({
         index: Number(i),
         kind: 'convention',
-        about: 'project',
+        about: 'workspace',
         system: '',
         sameAs: 0,
         relation: 'new',
@@ -183,7 +183,7 @@ test('a batch whose reply cannot be read is asked again in two halves', async ()
 
   const items = Array.from({length: 6}, (_, i) => ({
     text: `s${i}`,
-    scope: 'project' as const,
+    scope: 'workspace' as const,
   }));
 
   const failed: string[] = [];
@@ -204,7 +204,7 @@ test('a batch whose reply cannot be read is asked again in two halves', async ()
 
 test('a sameAs outside the memory list is ignored', () => {
   const [label] = alignLabels(
-    [{index: 1, kind: 'gotcha', about: 'project', sameAs: 9, why: ''}],
+    [{index: 1, kind: 'gotcha', about: 'workspace', sameAs: 9, why: ''}],
     1,
     memory,
   );

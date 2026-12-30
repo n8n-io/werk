@@ -4,6 +4,7 @@ export {
   type Host,
   type HostHandlers,
   type HostOptions,
+  isExpectedRpcError,
 } from './create-host.ts';
 export {
   defineHostMod,
@@ -20,7 +21,7 @@ export {
   type HostEdge,
   hostTelemetry,
 } from './boot.ts';
-export {readRunSkills} from '@n8n-werk/core';
+export {discoverOpenAICompatibleModels, readRunSkills} from '@n8n-werk/core';
 export {AppContext, type LocalPlaces, type Place} from './app-context.ts';
 export {
   abortConflicts,
@@ -44,6 +45,7 @@ export {
   threadPagesRoot,
 } from './canvas/preview-files.ts';
 export {codeGuideTools, readCodeGuide} from './canvas/code-guide.ts';
+export {insideFoldersRoot} from './folders-root.ts';
 export {sandboxMounts} from './sources.ts';
 export {threadUsage} from './usage.ts';
 export {
@@ -51,6 +53,7 @@ export {
   type DispatchOptions,
   type Handlers,
   ProjectNotFoundError,
+  WorktreeNotFoundError,
 } from './dispatcher.ts';
 export {type TerminalHandlers} from './handlers/terminal-handlers.ts';
 export {
@@ -103,6 +106,12 @@ export {
   appendBundledBinToPath,
   bundledBinDir,
 } from './platform.ts';
+export {
+  guardStdioStream,
+  installStdioEpipeGuard,
+  isEpipeError,
+  type StdioStreamLike,
+} from './stdio-guard.ts';
 export {findPersonalData} from './pii-scan.ts';
 export {findSecrets} from './secret-scan.ts';
 export {connectInMemory, type HostClient} from './memory/memory-transport.ts';
@@ -151,6 +160,9 @@ export {
   diffSyncManifests,
   exportSyncMeta,
   importSyncMeta,
+  foldOlderTurn,
+  exportSyncThreads,
+  syncThreadMarks,
   importSyncThreadBatch,
   isSafeSyncBlobKey,
   listBlobManifest,
@@ -169,6 +181,8 @@ export {
   type SyncMeta,
   type SyncMetaResult,
   type SyncThreadBatch,
+  type SyncFetchedThreads,
+  type SyncThreadMarks,
   type SyncThreadBatchResult,
   transformAuthJson,
   transformModSecretsJson,
@@ -203,9 +217,13 @@ export {
   BINDINGS,
   BindingBackend,
   type HostBinding,
-  splitProject,
+  splitWorkspace,
 } from './data/host-bindings.ts';
 export {migrate} from './data/pg/migrations.ts';
+export {accountsWithWork} from './data/pg/pg-thread-runs.ts';
+export type {InboxItem, RunStep, ThreadRuns} from './data/runs/thread-runs.ts';
+export type {ThreadLog} from './stores/workspace/thread-log.ts';
+export {CLOUD_PICKUP_MS} from './data/runs/run-rules.ts';
 export {
   LOCAL_ACCOUNT_ID,
   type PgStorage,

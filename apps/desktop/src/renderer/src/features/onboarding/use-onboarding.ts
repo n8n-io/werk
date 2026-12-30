@@ -157,50 +157,30 @@ export function useOnboarding({
    * for one (its projects are git repositories), so there Home starts with no project.
    */
   const finish = useCallback(
-    async (importedFrom?: string, options?: {skipped?: boolean}) => {
+    async (importedFrom?: string) => {
       if (!completedTrackedRef.current) {
         trackStarted();
         trackCurrentStepViewed();
         completedTrackedRef.current = true;
 
-        if (options?.skipped) {
-          telemetry.track('onboarding_skipped', {
-            at_step: current,
-            step_index: stepIndex,
-            providers_configured_count: settings.credentials.length,
-            mcp_servers_count: mcp.view?.servers.length ?? 0,
-          });
-        } else {
-          telemetry.track('onboarding_completed', {
-            imported_from: importedFrom || 'none',
-            providers_configured_count: settings.credentials.length,
-            mcp_servers_count: mcp.view?.servers.length ?? 0,
-          });
-        }
+        telemetry.track('onboarding_completed', {
+          imported_from: importedFrom || 'none',
+          providers_configured_count: settings.credentials.length,
+          mcp_servers_count: mcp.view?.servers.length ?? 0,
+        });
       }
 
-      if (local()) await host.createPersonalProject();
+      if (local()) await host.createPersonalWorkspace();
       if (mountedRef.current) onDone();
     },
     [
       trackStarted,
       trackCurrentStepViewed,
-      current,
-      stepIndex,
       onDone,
       settings.credentials.length,
       mcp.view?.servers.length,
     ],
   );
-
-  const skip = useCallback(async () => {
-    mc.abandon();
-    await run(() =>
-      finish(undefined, {skipped: true}).catch(() => {
-        if (mountedRef.current) onDone();
-      }),
-    );
-  }, [mc, run, finish, onDone]);
 
   const advanceFrom = useCallback(
     async (
@@ -292,13 +272,6 @@ export function useOnboarding({
     [mcp],
   );
 
-  const importSignInFile = useCallback(
-    async (file: string) => {
-      await mcp.send({type: 'mcp.importClients', file});
-    },
-    [mcp],
-  );
-
   const goBack = useCallback(() => {
     if (busy) return;
 
@@ -321,7 +294,6 @@ export function useOnboarding({
     goBack,
     advanceFrom,
     finish,
-    skip,
 
     // Theme
     mode,
@@ -342,7 +314,6 @@ export function useOnboarding({
     restartMcpServer,
     signOutMcpServer,
     removeMcpServer,
-    importSignInFile,
 
     // Import
     scan,

@@ -11,11 +11,12 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import {stringify} from 'yaml';
+import {parse, stringify} from 'yaml';
 
 import {
   filenames,
   hashStream,
+  parseUpdaterYaml,
   releaseContext,
   stagedHashes,
   verifyMetadata,
@@ -44,6 +45,8 @@ async function fixture(t, target = 'desktop', previous = legacyRepository) {
   write(names.zip, 'archive');
   write(names.map, 'map');
   write(names.linux, 'app');
+  write(names.win, 'nsis');
+  write(names.winMap, 'winmap');
 
   function manifest(files) {
     return stringify({
@@ -60,6 +63,7 @@ async function fixture(t, target = 'desktop', previous = legacyRepository) {
 
   write(names.macFeed, manifest([names.zip, names.dmg]));
   write(names.linuxFeed, manifest([names.linux]));
+  write(names.winFeed, manifest([names.win]));
   const hashes = await stagedHashes(dir, version);
   await verifyMetadata(version, hashes, read);
   const plan = {
@@ -257,7 +261,7 @@ test('a nightly stages, promotes and verifies the same native build in one run',
   const draft = await run('build');
   assert.equal(draft.draft, true);
   assert.equal(data.ref, null);
-  assert.equal(draft.assets.length, 11);
+  assert.equal(draft.assets.length, Object.keys(names).length);
   const writes = data.writes.length;
   const release = await run('promote');
   assert.equal(release.id, draft.id);
@@ -270,7 +274,7 @@ test('a nightly stages, promotes and verifies the same native build in one run',
 test('private draft → approval → public downloads uses identical bytes, no republish or public credentials', async t => {
   const {run, data, request, token} = await fixture(t);
   const draft = await run('build');
-  assert.equal(draft.assets.length, 11);
+  assert.equal(draft.assets.length, Object.keys(names).length);
   assert.equal(draft.draft, true);
   assert.equal(data.ref, null);
   assert.equal((await run('publish')).draft, true);
@@ -308,7 +312,7 @@ test('recover resumes a partial draft after an interrupted upload, never overwri
   await assert.rejects(run('publish'), /Missing release assets/);
   data.failUpload = null;
   await run('recover');
-  assert.equal(data.files.size, 11);
+  assert.equal(data.files.size, Object.keys(names).length);
   assert.equal(data.release.draft, true);
 });
 
@@ -348,8 +352,8 @@ test('only recovery can replace an empty starter left after a failed upload', as
 
   await run('recover');
   assert.equal(data.writes[before], '/releases/assets/500');
-  assert.equal(data.files.size, 11);
-  assert.equal(data.release.assets.length, 11);
+  assert.equal(data.files.size, Object.keys(names).length);
+  assert.equal(data.release.assets.length, Object.keys(names).length);
   assert(data.release.assets.every(a => a.state === 'uploaded'));
   const after = data.writes.length;
   await run('recover');
@@ -436,6 +440,18 @@ test('staging rejects stale feeds, mismatched aliases, empty files and unexpecte
   await assert.rejects(stagedHashes(dir, version), /Unexpected/);
 });
 
+test('stagedHashes materializes missing macOS DMG and CLI aliases from verified primaries', async t => {
+  const {dir, read} = await fixture(t);
+  rmSync(join(dir, names.installer));
+  rmSync(join(dir, names.loop));
+  rmSync(join(dir, names.loopCli));
+  const hashes = await stagedHashes(dir, version);
+  await verifyMetadata(version, hashes, read);
+  assert.deepEqual(hashes[names.installer], hashes[names.dmg]);
+  assert.deepEqual(hashes[names.loop], hashes[names.dmg]);
+  assert.deepEqual(hashes[names.loopCli], hashes[names.cli]);
+});
+
 test('a supplied Linux alias must already match, and can never redirect a write', async t => {
   const {read, write, dir} = await fixture(t);
   write(names.appImage, 'other');
@@ -458,6 +474,14 @@ test('both packaged apps need the native anonymous GitHub provider', async t => 
   write('app-update.yml', stringify(feed));
   await verifyPackagedFeed(file);
 
+  // Signed Windows builds include publisherName as a YAML list of strings.
+  write(
+    'app-update.yml',
+    stringify({...feed, publisherName: ['CN=n8n GmbH, O=n8n GmbH, C=DE']}),
+  );
+
+  await verifyPackagedFeed(file);
+
   for (const change of [
     {repo: 'werk-releases'},
     {private: true},
@@ -467,4 +491,32 @@ test('both packaged apps need the native anonymous GitHub provider', async t => 
     write('app-update.yml', stringify({...feed, ...change}));
     await assert.rejects(verifyPackagedFeed(file));
   }
+});
+
+test('parseUpdaterYaml matches yaml.parse on electron-builder manifests and fails closed on invalid input', () => {
+  const samples = [
+    stringify({
+      version: '0.1.114',
+      files: [
+        {url: 'n8n-Werk-0.1.114-mac.zip', sha512: 'abc==', size: 164487706},
+        {url: 'n8n-Werk-0.1.114-mac.dmg', sha512: 'def==', size: 170286493},
+      ],
+      path: 'n8n-Werk-0.1.114-mac.zip',
+      sha512: 'abc==',
+      releaseDate: '2026-12-29T21:58:36.784Z',
+    }),
+    stringify({
+      provider: 'github',
+      owner: 'n8n-io',
+      repo: 'werk',
+      private: false,
+    }),
+  ];
+
+  for (const sample of samples) {
+    assert.deepEqual(parseUpdaterYaml(sample), parse(sample));
+  }
+
+  assert.throws(() => parseUpdaterYaml('  orphan: true'));
+  assert.throws(() => parseUpdaterYaml('not-a-key-value'));
 });

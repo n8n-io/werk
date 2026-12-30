@@ -19,7 +19,13 @@ import {
   useState,
 } from 'react';
 
+import {
+  refreshClaudeCliStatus,
+  runClaudeCliUpdate,
+  useClaudeCliUpdateState,
+} from '@/app/claude-cli-update-store';
 import {PencilIcon, PlusIcon, XIcon} from '@/components/icons';
+import {ModelCapabilityBadges} from '@/components/model-capability-badges';
 import {
   SettingsCard,
   SettingsHeader,
@@ -36,19 +42,25 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {Input} from '@/components/ui/input';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-import {host, local} from '@/lib/host';
+import {host, local, subscriptionSignIn} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {capitalize, formatTokens, matchesModelSearch} from '@/lib/model-format';
+import {dismissNotice} from '@/lib/notify';
 
 import {AddModelDialog} from './add-model-dialog';
+import {ChatGptManualReconnectPanel} from './chatgpt-manual-sign-in';
 import {
   credentialStatus,
   hasCredentialAuth,
+  isClaudeCliConfigCredential,
+  isKeylessCredential,
+  isLocalProviderId,
   isSubscriptionCredential,
   subscriptionLabel,
   subscriptionProviderFor,
 } from './credential-state';
 import {CredentialStatusDot} from './credential-status';
+import {CustomHeadersRow} from './custom-headers-editor';
 import {EditModelDialog} from './edit-model-dialog';
 import {ModelControls} from './model-controls';
 import type {CredentialActions, ModelActions, Run} from './models-tab';
@@ -72,6 +84,7 @@ export function ProviderPage({
 }) {
   const [catalog, setCatalog] = useState<CatalogModelSummary[]>([]);
   const [reconnecting, setReconnecting] = useState(false);
+  const [manualReconnecting, setManualReconnecting] = useState(false);
   const activeReconnectRef = useRef<'anthropic' | 'openai' | null>(null);
   const reconnectCanceledRef = useRef(false);
   const onCancelSignInRef = useRef(onCredentials.cancelSignIn);
@@ -94,28 +107,57 @@ export function ProviderPage({
 
   const isBifrost = c.providerId === 'bifrost';
   const subscriptionProvider = subscriptionProviderFor(c);
+  const signIn = subscriptionProvider
+    ? subscriptionSignIn(subscriptionProvider)
+    : null;
+
+  /** Reconnect signs in on the host's machine; a pasted callback URL reconnects in the panel below instead. */
+  const isClaudeCliConfig = isClaudeCliConfigCredential(c);
+  const canSignInHere =
+    signIn === 'host' ||
+    (isClaudeCliConfig && subscriptionSignIn('anthropic') === 'host');
+
   const canDiscoverSubscription =
-    c.authKind === 'claude-subscription' && c.hasKey && Boolean(local());
+    (c.authKind === 'claude-subscription' || isClaudeCliConfig) &&
+    canSignInHere &&
+    c.hasKey;
+
+  const isKeylessOpenAICompatible = isKeylessCredential(c);
+
+  const canDiscoverOpenAICompatible =
+    !isBifrost &&
+    c.adapter === 'openai-compatible' &&
+    (c.hasKey || isKeylessOpenAICompatible);
 
   const [discovering, setDiscovering] = useState(
-    (isBifrost && c.hasKey && !!c.baseURL) || canDiscoverSubscription,
+    (isBifrost && c.hasKey && !!c.baseURL) ||
+      canDiscoverSubscription ||
+      canDiscoverOpenAICompatible,
   );
 
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const {status: cliStatus, updating: updatingCli} = useClaudeCliUpdateState();
+  const [cliUpdateError, setCliUpdateError] = useState<string | null>(null);
+  const isLocalClaudeSubscription =
+    (c.authKind === 'claude-subscription' || isClaudeCliConfig) &&
+    canSignInHere;
+
   const [query, setQuery] = useState('');
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<ModelSummary | null>(null);
+  const headersKey = JSON.stringify(c.headers ?? null);
 
   useEffect(() => {
     let cancelled = false;
 
-    if (isBifrost || canDiscoverSubscription) {
+    if (isBifrost || canDiscoverSubscription || canDiscoverOpenAICompatible) {
       if (isBifrost && (!c.hasKey || !c.baseURL)) return;
 
       void (async () => {
         await Promise.resolve();
         if (cancelled) return;
+        setCatalog([]);
         setDiscovering(true);
         setDiscoveryError(null);
 
@@ -124,7 +166,16 @@ export function ProviderPage({
           if (!cancelled) setCatalog(models);
         } catch (err) {
           if (!cancelled) {
-            setCatalog([]);
+            if (canDiscoverOpenAICompatible) {
+              const all = await host.getCatalog().catch(() => []);
+
+              if (!cancelled) {
+                setCatalog(all.find(p => p.id === c.providerId)?.models ?? []);
+              }
+            } else {
+              setCatalog([]);
+            }
+
             setDiscoveryError(ipcErrorMessage(err));
           }
         } finally {
@@ -149,16 +200,47 @@ export function ProviderPage({
     c.id,
     c.providerId,
     c.baseURL,
+    c.configDir,
     c.hasKey,
+    headersKey,
     isBifrost,
     canDiscoverSubscription,
+    canDiscoverOpenAICompatible,
   ]);
+
+  useEffect(() => {
+    if (!isLocalClaudeSubscription) return;
+    void refreshClaudeCliStatus();
+  }, [c.id, isLocalClaudeSubscription]);
+
+  const updateCli = () => {
+    if (updatingCli) return;
+    setCliUpdateError(null);
+
+    void (async () => {
+      try {
+        const next = await runClaudeCliUpdate(c.id);
+
+        if (!next.updateAvailable && next.installedVersion) {
+          dismissNotice('claude-cli-update');
+        }
+
+        if (canDiscoverSubscription) {
+          setDiscoveryError(null);
+          const models = await host.discoverCredentialModels(c.id);
+          setCatalog(models);
+        }
+      } catch (err) {
+        setCliUpdateError(ipcErrorMessage(err));
+      }
+    })();
+  };
 
   const refresh = () => {
     if (refreshing || discovering) return;
     setRefreshing(true);
 
-    if (isBifrost || canDiscoverSubscription) {
+    if (isBifrost || canDiscoverSubscription || canDiscoverOpenAICompatible) {
       setDiscoveryError(null);
       void host
         .discoverCredentialModels(c.id)
@@ -187,22 +269,29 @@ export function ProviderPage({
   );
 
   const catalogModelId = (id: string) =>
-    isSubscriptionCredential(c)
+    isSubscriptionCredential(c) || isClaudeCliConfig
       ? `${c.authKind}/${id}`
-      : `${c.providerId}/${id}`;
+      : c.providerId === 'custom'
+        ? `custom/${c.id}/${c.providerId}/${id}`
+        : isLocalProviderId(c.providerId)
+          ? `${c.providerId}/${c.id}/${id}`
+          : `${c.providerId}/${id}`;
 
   // Show the credential picker when more than one saved credential in the same billing family can serve this model.
   const hasCredentialChoice = (m: ModelSummary) => {
     const modelSubKind = m.id.startsWith('claude-subscription/')
       ? 'claude-subscription'
-      : m.id.startsWith('chatgpt-subscription/')
-        ? 'chatgpt-subscription'
-        : null;
+      : m.id.startsWith('claude-cli-config/')
+        ? 'claude-cli-config'
+        : m.id.startsWith('chatgpt-subscription/')
+          ? 'chatgpt-subscription'
+          : null;
 
     return (
       settings.credentials.filter(o => {
         if (modelSubKind) return o.authKind === modelSubKind;
-        if (isSubscriptionCredential(o)) return false;
+        if (isSubscriptionCredential(o) || isClaudeCliConfigCredential(o))
+          return false;
 
         return (
           o.adapter === m.adapter ||
@@ -283,72 +372,177 @@ export function ProviderPage({
       >
         <SettingsCard>
           {isSubscriptionCredential(c) && subscriptionProvider ? (
-            <SettingsRow
-              title={subscriptionLabel(c) ?? 'Subscription'}
-              description={
-                !c.hasKey
-                  ? local()
-                    ? 'Not connected on this device. Reconnect to use this subscription here.'
-                    : `This ${subscriptionLabel(c) ?? 'subscription'} is connected on a desktop device and isn't available on the web.`
-                  : [
-                      c.accountEmail
-                        ? `Signed in as ${c.accountEmail}`
-                        : 'Signed in',
-                      c.accountPlan
-                        ? `${capitalize(c.accountPlan)} plan`
-                        : null,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')
-              }
-            >
-              {local() ? (
-                reconnecting ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      reconnectCanceledRef.current = true;
-                      activeReconnectRef.current = null;
-                      void onCredentials.cancelSignIn(subscriptionProvider);
-                    }}
-                  >
-                    <Loader2Icon className="size-3.5 animate-spin" />
-                    Cancel
-                  </Button>
-                ) : (
+            <>
+              <SettingsRow
+                title={subscriptionLabel(c) ?? 'Subscription'}
+                description={
+                  !c.hasKey
+                    ? canSignInHere
+                      ? 'Not connected on this device. Reconnect to use this subscription here.'
+                      : signIn === 'callback-url'
+                        ? 'Not connected on this server. Reconnect to use this subscription here.'
+                        : `This ${subscriptionLabel(c) ?? 'subscription'} is connected on a desktop device and isn't available on the web.`
+                    : [
+                        c.accountEmail
+                          ? `Signed in as ${c.accountEmail}`
+                          : 'Signed in',
+                        c.accountPlan
+                          ? `${capitalize(c.accountPlan)} plan`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
+                }
+              >
+                {canSignInHere ? (
+                  reconnecting ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        reconnectCanceledRef.current = true;
+                        activeReconnectRef.current = null;
+                        void onCredentials.cancelSignIn(subscriptionProvider);
+                      }}
+                    >
+                      <Loader2Icon className="size-3.5 animate-spin" />
+                      Cancel
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        reconnectCanceledRef.current = false;
+                        activeReconnectRef.current = subscriptionProvider;
+                        setReconnecting(true);
+                        void run(async () => {
+                          try {
+                            await onCredentials.signInSubscription(
+                              subscriptionProvider,
+                              c.id,
+                            );
+                          } catch (err) {
+                            if (!reconnectCanceledRef.current) throw err;
+                          }
+                        }).finally(() => {
+                          if (
+                            activeReconnectRef.current === subscriptionProvider
+                          ) {
+                            activeReconnectRef.current = null;
+                          }
+
+                          setReconnecting(false);
+                        });
+                      }}
+                    >
+                      Reconnect
+                    </Button>
+                  )
+                ) : signIn === 'callback-url' && !manualReconnecting ? (
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => {
-                      reconnectCanceledRef.current = false;
-                      activeReconnectRef.current = subscriptionProvider;
-                      setReconnecting(true);
-                      void run(async () => {
-                        try {
-                          await onCredentials.signInSubscription(
-                            subscriptionProvider,
-                            c.id,
-                          );
-                        } catch (err) {
-                          if (!reconnectCanceledRef.current) throw err;
-                        }
-                      }).finally(() => {
-                        if (
-                          activeReconnectRef.current === subscriptionProvider
-                        ) {
-                          activeReconnectRef.current = null;
-                        }
-
-                        setReconnecting(false);
-                      });
-                    }}
+                    onClick={() => setManualReconnecting(true)}
                   >
                     Reconnect
                   </Button>
-                )
-              ) : null}
-            </SettingsRow>
+                ) : null}
+              </SettingsRow>
+              {isLocalClaudeSubscription && cliStatus?.installedVersion && (
+                <SettingsRow
+                  title="Claude CLI"
+                  description={
+                    cliUpdateError ? (
+                      <span className="text-destructive">{cliUpdateError}</span>
+                    ) : cliStatus.updateAvailable && cliStatus.latestVersion ? (
+                      `v${cliStatus.installedVersion} · Update to v${cliStatus.latestVersion} for the latest models`
+                    ) : cliStatus.latestVersion ? (
+                      `v${cliStatus.installedVersion} · Up to date`
+                    ) : (
+                      `v${cliStatus.installedVersion}`
+                    )
+                  }
+                >
+                  {cliStatus.updateAvailable && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={updatingCli}
+                      onClick={updateCli}
+                    >
+                      {updatingCli && (
+                        <Loader2Icon className="size-3.5 animate-spin" />
+                      )}
+                      {updatingCli ? 'Updating…' : 'Update'}
+                    </Button>
+                  )}
+                </SettingsRow>
+              )}
+              {signIn === 'callback-url' && manualReconnecting && (
+                <ChatGptManualReconnectPanel
+                  credentialId={c.id}
+                  onConnected={next => {
+                    onCredentials.applySettings(next);
+                    setManualReconnecting(false);
+                  }}
+                  onCancel={() => setManualReconnecting(false)}
+                />
+              )}
+            </>
+          ) : isClaudeCliConfig ? (
+            <>
+              <SettingsRow
+                title="Claude Code configuration"
+                description={
+                  !c.hasKey
+                    ? 'Connected on a desktop device and not available here.'
+                    : 'Reads ANTHROPIC_BASE_URL, credentials, and apiKeyHelper from your local Claude Code settings.'
+                }
+              />
+              <EditableRow
+                title="Config directory"
+                description={
+                  c.configDir ?? 'Default (~/.claude or CLAUDE_CONFIG_DIR)'
+                }
+                action="Edit"
+                initial={c.configDir ?? ''}
+                allowEmpty
+                onSave={configDir =>
+                  run(() => onCredentials.update(c.id, {configDir}))
+                }
+              />
+              {isLocalClaudeSubscription && cliStatus?.installedVersion && (
+                <SettingsRow
+                  title="Claude CLI"
+                  description={
+                    cliUpdateError ? (
+                      <span className="text-destructive">{cliUpdateError}</span>
+                    ) : cliStatus.updateAvailable && cliStatus.latestVersion ? (
+                      `v${cliStatus.installedVersion} · Update to v${cliStatus.latestVersion} for the latest models`
+                    ) : cliStatus.latestVersion ? (
+                      `v${cliStatus.installedVersion} · Up to date`
+                    ) : (
+                      `v${cliStatus.installedVersion}`
+                    )
+                  }
+                >
+                  {cliStatus.updateAvailable && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={updatingCli}
+                      onClick={updateCli}
+                    >
+                      {updatingCli && (
+                        <Loader2Icon className="size-3.5 animate-spin" />
+                      )}
+                      {updatingCli ? 'Updating…' : 'Update'}
+                    </Button>
+                  )}
+                </SettingsRow>
+              )}
+            </>
           ) : c.adapter === 'google-vertex' && !c.hasKey ? (
             <>
               <EditableRow
@@ -414,6 +608,8 @@ export function ProviderPage({
                   ) : (
                     'Saved encrypted in your account.'
                   )
+                ) : isKeylessOpenAICompatible ? (
+                  'Optional for local servers without authentication.'
                 ) : (
                   'No key saved yet.'
                 )
@@ -437,9 +633,11 @@ export function ProviderPage({
                       <InfoIcon size={13} />
                     </TooltipTrigger>
                     <TooltipContent className="max-w-64">
-                      {isSubscriptionCredential(c)
-                        ? 'Sends a one-word request to the provider. It uses a few tokens.'
-                        : 'Sends a one-word request to the provider. It uses a few tokens, usually well under a cent.'}
+                      {c.isLocal
+                        ? 'Checks connectivity to your local server. No external request is made.'
+                        : isSubscriptionCredential(c)
+                          ? 'Sends a one-word request to the provider. It uses a few tokens.'
+                          : 'Sends a one-word request to the provider. It uses a few tokens, usually well under a cent.'}
                     </TooltipContent>
                   </Tooltip>
                 </span>
@@ -447,7 +645,8 @@ export function ProviderPage({
               description={
                 c.status === 'untested' &&
                 c.modelCount === 0 &&
-                c.providerId === 'custom'
+                c.providerId === 'custom' &&
+                c.adapter !== 'openai-compatible'
                   ? 'Add a custom model to check this key.'
                   : credentialStatus(c).label
               }
@@ -462,19 +661,28 @@ export function ProviderPage({
               </Button>
             </SettingsRow>
           )}
-          {(c.adapter === 'openai-compatible' || c.baseURL) && (
-            <EditableRow
-              title={isBifrost ? 'Gateway URL' : 'Base URL'}
-              description={c.baseURL ?? 'The provider’s default endpoint.'}
-              action="Edit"
-              initial={c.baseURL ?? ''}
-              onSave={baseURL =>
-                run(() => onCredentials.update(c.id, {baseURL}))
-              }
+          {!subscriptionProvider &&
+            !isClaudeCliConfig &&
+            !(c.adapter === 'google-vertex' && !c.hasKey) && (
+              <EditableRow
+                title={isBifrost ? 'Gateway URL' : 'Base URL'}
+                description={c.baseURL ?? 'The provider’s default endpoint.'}
+                action="Edit"
+                initial={c.baseURL ?? ''}
+                allowEmpty={c.adapter !== 'openai-compatible'}
+                onSave={baseURL =>
+                  run(() => onCredentials.update(c.id, {baseURL}))
+                }
+              />
+            )}
+          {!isSubscriptionCredential(c) && !isClaudeCliConfig && (
+            <CustomHeadersRow
+              headers={c.headers}
+              onSave={headers => onCredentials.update(c.id, {headers})}
             />
           )}
           {/* A name only matters to tell several keys for one provider apart, or to label a custom endpoint. */}
-          {(siblings.length > 1 || c.providerId === 'custom') && (
+          {(siblings.length > 1 || c.providerId === 'custom' || c.isLocal) && (
             <EditableRow
               title="Name"
               description={`${c.name} · shown in each model’s key picker`}
@@ -524,7 +732,10 @@ export function ProviderPage({
         title="Models"
         actions={
           <>
-            {(catalog.length > 0 || isBifrost || canDiscoverSubscription) && (
+            {(catalog.length > 0 ||
+              isBifrost ||
+              canDiscoverSubscription ||
+              canDiscoverOpenAICompatible) && (
               <>
                 {catalog.length > 0 && (
                   <div className="relative flex-1">
@@ -605,6 +816,7 @@ export function ProviderPage({
                       menu.
                     </TooltipContent>
                   </Tooltip>
+                  <ModelCapabilityBadges capabilities={m.capabilities} />
                 </span>
               }
               icon={<ProviderAvatar providerId="" name={m.name} />}
@@ -653,7 +865,12 @@ export function ProviderPage({
           {attachedCatalogRows.map(m => (
             <SettingsRow
               key={m.id}
-              title={m.name}
+              title={
+                <span className="flex flex-wrap items-center gap-1.5">
+                  <span>{m.name}</span>
+                  <ModelCapabilityBadges capabilities={m.capabilities} />
+                </span>
+              }
               icon={<ProviderAvatar providerId={m.providerId} name={m.name} />}
               description={[
                 m.modelId,
@@ -672,7 +889,14 @@ export function ProviderPage({
             return (
               <SettingsRow
                 key={cm.id}
-                title={cm.name}
+                title={
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <span>{cm.name}</span>
+                    <ModelCapabilityBadges
+                      capabilities={m?.capabilities ?? cm.capabilities}
+                    />
+                  </span>
+                }
                 icon={
                   <ProviderAvatar providerId={cm.lab ?? ''} name={cm.name} />
                 }
@@ -695,7 +919,9 @@ export function ProviderPage({
               description={
                 canDiscoverSubscription
                   ? 'Querying Claude Code for models available on your plan.'
-                  : 'Querying your Bifrost gateway for models allowed by this virtual key.'
+                  : isBifrost
+                    ? 'Querying your Bifrost gateway for models allowed by this virtual key.'
+                    : 'Querying this endpoint’s /models list.'
               }
             />
           )}
@@ -704,7 +930,9 @@ export function ProviderPage({
               title={
                 canDiscoverSubscription
                   ? 'Could not load models from Claude Code'
-                  : 'Could not load models from Bifrost'
+                  : isBifrost
+                    ? 'Could not load models from Bifrost'
+                    : `Could not load models from ${c.name}`
               }
               description={discoveryError}
             >
@@ -719,7 +947,13 @@ export function ProviderPage({
               description={
                 isBifrost
                   ? 'No chat models were returned by your Bifrost gateway. You can still add one by ID.'
-                  : 'Add a custom model with the ID your endpoint expects.'
+                  : c.providerId === 'ollama'
+                    ? 'No models found in Ollama. Pull one with “ollama pull qwen3:8b” and click Refresh, or add one by ID.'
+                    : c.providerId === 'lmstudio'
+                      ? 'No models loaded in LM Studio. Load a model in LM Studio and click Refresh, or add one by ID.'
+                      : canDiscoverOpenAICompatible
+                        ? 'No chat models were returned by this endpoint. You can still add one by ID.'
+                        : 'Add a custom model with the ID your endpoint expects.'
               }
             />
           )}
@@ -772,6 +1006,7 @@ function EditableRow({
   action,
   initial = '',
   secret,
+  allowEmpty,
   onSave,
 }: {
   title: string;
@@ -779,14 +1014,17 @@ function EditableRow({
   action: string;
   initial?: string;
   secret?: boolean;
+  allowEmpty?: boolean;
   onSave: (value: string) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(initial);
 
+  const canSave = allowEmpty ? true : Boolean(value.trim());
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!value.trim()) return;
+    if (!canSave) return;
     void onSave(value.trim()).then(() => {
       setEditing(false);
       if (secret) setValue('');
@@ -811,9 +1049,13 @@ function EditableRow({
   }
 
   return (
-    <SettingsRow title={title} description={description}>
+    <SettingsRow
+      title={title}
+      description={description}
+      controlClassName="max-md:w-full"
+    >
       <form
-        className="flex items-center gap-2 max-md:w-full max-md:flex-wrap"
+        className="flex max-w-full flex-wrap items-center gap-2 max-md:w-full"
         onSubmit={submit}
       >
         <Input
@@ -830,7 +1072,7 @@ function EditableRow({
           aria-label={title}
           autoComplete="off"
           spellCheck={false}
-          className="h-8 w-60 max-md:min-w-0 max-md:flex-1"
+          className="h-8 w-60 min-w-[140px] max-md:flex-1"
         />
         <Button
           type="button"
@@ -840,7 +1082,7 @@ function EditableRow({
         >
           Cancel
         </Button>
-        <Button type="submit" size="sm" disabled={!value.trim()}>
+        <Button type="submit" size="sm" disabled={!canSave}>
           Save
         </Button>
       </form>

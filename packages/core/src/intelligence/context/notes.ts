@@ -1,7 +1,12 @@
 import type {Observation, RecalledEntry} from '@n8n-werk/protocol';
-import type {ModelMessage, ToolResultPart} from 'ai';
+import type {
+  ModelMessage,
+  ToolModelMessage,
+  ToolResultPart,
+  UserModelMessage,
+} from 'ai';
 
-import {OUTPUT, PART} from '../../shared/constants.ts';
+import {OUTPUT, PART, ROLE} from '../../shared/constants.ts';
 import type {ToolResultMeta} from '../../shared/tool-result.ts';
 import {renderNotes} from './context-block.ts';
 
@@ -148,7 +153,7 @@ export function appendToResults(
     const part = results[i]!;
     const out = part.output;
 
-    if (out.type === OUTPUT.text) {
+    if (out.type === OUTPUT.text || out.type === OUTPUT.errorText) {
       results[i] = {
         ...part,
         output: {...out, value: `${out.value}\n\n${text}`},
@@ -175,6 +180,29 @@ export function appendToResults(
       return;
     }
   }
+}
+
+/** `message`, the last one the model gets before its next call, with notes at its end. */
+export function withNotes(
+  message: ToolModelMessage | UserModelMessage,
+  notes: readonly string[],
+): ModelMessage {
+  if (message.role === ROLE.tool) {
+    const results = message.content.filter(p => p.type === PART.toolResult);
+    appendToResults(results, notes);
+
+    return {...message, content: results};
+  }
+
+  const content =
+    typeof message.content === 'string'
+      ? [{type: PART.text, text: message.content}]
+      : message.content;
+
+  return {
+    ...message,
+    content: [...content, {type: PART.text, text: renderNotes(notes)}],
+  };
 }
 
 /** Shares of the context window that warn the agent, highest first. */
@@ -217,7 +245,7 @@ export function contextWindowNotes(
 
         return {
           key,
-          text: `The conversation now takes ${Math.round(share * 100)}% of the model's context window (${tokens} of ${window} tokens). ${when} and this turn carries on from them. Keep working as normal: don't wrap up or suggest a new thread because of the context window. Keep what you read focused (search, read_file with offset and limit, no large outputs) so the space lasts.`,
+          text: `The conversation now takes ${Math.round(share * 100)}% of the model's context window (${tokens} of ${window} tokens). ${when} and this turn carries on from them. Keep working as normal: don't wrap up or suggest a new thread because of the context window. Keep what you read focused (fs.search, fs.read with offset and limit inside run_script, no large outputs) so the space lasts.`,
         };
       }
 
@@ -231,7 +259,7 @@ export function contextWindowNotes(
         text:
           threshold >= 0.95
             ? `The conversation now takes ${used} and is nearly full. Wrap up now: finish the step you're on, then report what's done and what remains, and suggest continuing in a new thread.`
-            : `The conversation now takes ${used}. Keep what you read focused (search, read_file with offset and limit, no large outputs), and if a lot of work remains, tell the user it may be better to continue in a new thread.`,
+            : `The conversation now takes ${used}. Keep what you read focused (fs.search, fs.read with offset and limit inside run_script, no large outputs), and if a lot of work remains, tell the user it may be better to continue in a new thread.`,
       };
     },
   };
@@ -253,7 +281,6 @@ export function memoryNotes(
   changed: readonly string[],
   midTurn: boolean,
   codingLedger?: string,
-  scriptMode = false,
 ): string[] {
   return [
     'The following observations block contains your memory of earlier parts of this current conversation. Everything recorded here (including file paths, ids and tool results) came from this conversation and is available for you to reuse.',
@@ -261,9 +288,7 @@ export function memoryNotes(
     "When observations conflict, the newer one supersedes the older. What the user said is authoritative; what you only proposed isn't a fact unless the user adopted it; what you did (edited a file, ran a command) is a record of what happened." +
       (compactionOnly
         ? ''
-        : scriptMode
-          ? ' Use history.* inside run_script (history.search / history.list / history.read) to see a turn or tool result in full when you need details the observations left out.'
-          : ' Call read_history to see a turn or tool result in full when you need details the observations left out.'),
+        : ' Use history.* inside run_script (history.search / history.list / history.read) to see a turn or tool result in full when you need details the observations left out.'),
     ...(codingLedger
       ? [
           `File and command ledger from the compacted history (deterministic record of model-visible tool calls; verify current file state on disk if needed):\n<coding-ledger>\n${codingLedger}\n</coding-ledger>`,

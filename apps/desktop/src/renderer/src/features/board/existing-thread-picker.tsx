@@ -1,4 +1,4 @@
-import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
+import type {Workspace, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 import {FileInputIcon} from 'lucide-react';
 import {useEffect, useMemo, useRef, useState} from 'react';
 
@@ -72,7 +72,7 @@ export function ExistingThreadPicker({
   threads,
   onSelect,
 }: {
-  project: Project;
+  project: Workspace;
   threads: ThreadSummary[];
   onSelect: (threadId: string) => void;
 }): React.JSX.Element {

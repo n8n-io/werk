@@ -17,7 +17,7 @@ export function notifySkillsChanged(): void {
  * worktree, the project's own skills are that worktree's, as its threads see them.
  */
 export function useSkills(
-  projectId: string | null,
+  workspaceId: string | null,
   worktreeId?: string | null,
   threadId?: string | null,
 ) {
@@ -30,8 +30,8 @@ export function useSkills(
     const refresh = async () => {
       try {
         const next = await host.skills({
-          ...(projectId ? {projectId} : {}),
-          ...(projectId && worktreeId ? {worktreeId} : {}),
+          ...(workspaceId ? {workspaceId} : {}),
+          ...(workspaceId && worktreeId ? {worktreeId} : {}),
           ...(threadId ? {threadId} : {}),
         });
 
@@ -54,7 +54,7 @@ export function useSkills(
       window.removeEventListener('focus', refresh);
       window.removeEventListener(SKILLS_CHANGED_EVENT, refresh);
     };
-  }, [projectId, worktreeId, threadId]);
+  }, [workspaceId, worktreeId, threadId]);
 
   return {view, error};
 }

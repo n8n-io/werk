@@ -43,7 +43,7 @@ test('every new thread is reported once with what started it, and bots have no w
 
   try {
     const {store} = host.context;
-    const project = store.createProject({
+    const project = store.createWorkspace({
       name: 'demo',
       sources: [{kind: 'folder', path: repo}],
     });
@@ -89,7 +89,7 @@ test('every new thread is reported once with what started it, and bots have no w
     assert.deepEqual(sources(), [], 'a failed import made no thread');
 
     await host.handlers.updateSettings({featureFlags: {board: true}});
-    await host.handlers.sendToBoard({projectId: project.id, title: 'Card'});
+    await host.handlers.sendToBoard({workspaceId: project.id, title: 'Card'});
     assert.deepEqual(sources(), ['board']);
     await host.handlers.sendToBoard({threadId: thread.id});
     assert.deepEqual(sources(), [], 'an existing thread is not a new one');
@@ -104,7 +104,7 @@ test('every new thread is reported once with what started it, and bots have no w
     });
 
     assert.deepEqual(sources(), ['bot']);
-    assert.equal(store.projects.length, 2);
+    assert.equal(store.workspaces.length, 2);
     assert.equal(host.context.projectCount(), 1);
   } finally {
     await host.dispose(100);

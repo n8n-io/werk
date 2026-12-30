@@ -8,8 +8,12 @@ import type {
 
 import {GitQueue, type GitPlace} from '../src/git/git-queue.ts';
 
-const W1: GitPlace = {projectId: 'p', worktreeId: 'w1', placement: 'local'};
-const LOCAL: GitPlace = {projectId: 'p', worktreeId: null, placement: 'local'};
+const W1: GitPlace = {workspaceId: 'p', worktreeId: 'w1', placement: 'local'};
+const LOCAL: GitPlace = {
+  workspaceId: 'p',
+  worktreeId: null,
+  placement: 'local',
+};
 
 const ok = (message: string): WorktreeResult => ({
   message,
@@ -37,7 +41,7 @@ function setup() {
   };
 
   const same = (x: GitPlace, y: GitPlace) =>
-    x.projectId === y.projectId && x.worktreeId === y.worktreeId;
+    x.workspaceId === y.workspaceId && x.worktreeId === y.worktreeId;
 
   const queue = new GitQueue({
     busy: place =>

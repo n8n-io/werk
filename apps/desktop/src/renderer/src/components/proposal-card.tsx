@@ -1,7 +1,5 @@
 import type {AppProposal} from '@n8n-werk/protocol';
-import type {ComponentProps, ReactNode} from 'react';
-
-import {cn} from '@/lib/utils';
+import type {ReactNode} from 'react';
 
 /** What every domain's card for an app proposal gets. */
 export interface ProposalCardProps<P extends AppProposal = AppProposal> {
@@ -11,29 +9,23 @@ export interface ProposalCardProps<P extends AppProposal = AppProposal> {
   live?: boolean;
   /** The tool call applying it: still running, or how it went. */
   result?: {status: 'running' | 'ok' | 'error'; summary?: string};
+  /** How many consecutive failed attempts were folded into this card. */
+  attempts?: number;
   /** Approves (with `revised` when the user changed the proposal) or declines it, with a note for the agent. */
   onAnswer: (approved: boolean, revised?: P, note?: string) => Promise<void>;
 }
 
-/** A keyboard key, for shortcut hints. */
-export function Kbd({className, ...props}: ComponentProps<'kbd'>) {
-  return (
-    <kbd
-      className={cn(
-        'inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-[4px] border border-hairline bg-surface px-1 font-sans text-[10.5px] font-medium text-muted-ink tabular-nums',
-        className,
-      )}
-      {...props}
-    />
-  );
-}
+export {Kbd} from '@/components/ui/kbd';
 
 /** One quiet line for a proposal that's done with, e.g. declined. */
 export function ProposalNote({
   icon,
+  suffix,
   children,
 }: {
   icon: ReactNode;
+  /** Non-truncating trailing metadata, e.g. "(4 attempts)". */
+  suffix?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -41,7 +33,8 @@ export function ProposalNote({
       <span className="flex size-3 shrink-0 items-center justify-center">
         {icon}
       </span>
-      <span className="min-w-0 flex-1 truncate">{children}</span>
+      <span className="min-w-0 truncate">{children}</span>
+      {suffix && <span className="shrink-0">{suffix}</span>}
     </div>
   );
 }

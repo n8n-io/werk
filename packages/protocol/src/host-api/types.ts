@@ -7,8 +7,10 @@ import type {
   CoreEvent,
   ExternalOrigin,
   MessageIntent,
+  ModelCapabilities,
   ModelReasoning,
   NetworkAccess,
+  ScriptStep,
   SettingsView,
   StepUsage,
   ThreadPlacementDefault,
@@ -21,18 +23,43 @@ export type {
   UsageFeature,
   CredentialSummary,
   FavoriteModel,
+  ModelCapabilities,
   ModelReasoning,
   ModelSummary,
 } from '../index.ts';
-import type {ProjectBoard, ThreadBoardState} from './board.ts';
-import type {ProjectHook, ProjectScript} from './scripts.ts';
+import type {ThreadBoardState, WorkspaceBoard} from './board.ts';
+import type {WorkspaceHook, WorkspaceScript} from './scripts.ts';
 import type {ImportedFrom} from './thread-bundle.ts';
+import type {TodoPlainMeta, TodoSourceId} from './todos.ts';
+import type {WorkflowStatusType} from './workflow-status.ts';
 
 /** Read-only status of an existing local CLI subscription session (e.g. Claude Code). */
 export interface SubscriptionCliStatus {
   email?: string;
   plan?: string;
 }
+
+/** Installed vs latest available version of the local Claude Code CLI. */
+export interface ClaudeCliUpdateStatus {
+  installedVersion: string | null;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  /** Set on update responses when a credential's models were refreshed after updating. */
+  modelsRefreshed?: boolean;
+  /** Error message when model refresh failed after updating the CLI. */
+  refreshError?: string;
+}
+
+/** Result of starting a two-step ChatGPT subscription sign-in for remote/web hosts. */
+export interface ChatGptSignInStart {
+  sessionId: string;
+  authorizeUrl: string;
+}
+
+/** Result of completing a two-step ChatGPT subscription sign-in with a pasted callback URL. */
+export type ChatGptSignInCompleteResult =
+  | {status: 'connected'; settings: AppSettings}
+  | {status: 'retry'; sessionId: string; authorizeUrl: string};
 
 /** A provider n8n Werk can connect to, for creating credentials. */
 export interface ProviderSummary {
@@ -44,6 +71,8 @@ export interface ProviderSummary {
   /** How many of its models n8n Werk can use, from the models.dev catalog. */
   modelCount: number;
   docUrl?: string;
+  /** True for first-class local inference providers (Ollama, LM Studio). */
+  local?: boolean;
 }
 
 export type AppSettings = SettingsView;
@@ -59,12 +88,24 @@ export interface CatalogModelSummary {
   releaseDate: string;
   /** models.dev id of the lab that made it, for its logo; absent when unknown. */
   lab?: string;
+  /** Detected or catalog model capabilities (tools, vision, reasoning, structuredOutput, streaming). */
+  capabilities?: ModelCapabilities;
 }
 
 export interface CatalogProviderSummary {
   id: string;
   name: string;
   adapter: AdapterId;
+  models: CatalogModelSummary[];
+}
+
+/** A local inference server (Ollama, LM Studio) probed on this machine. */
+export interface DetectedLocalProvider {
+  providerId: 'ollama' | 'lmstudio';
+  name: string;
+  baseURL: string;
+  running: boolean;
+  modelCount: number;
   models: CatalogModelSummary[];
 }
 
@@ -113,7 +154,7 @@ export type Source = FolderSource | RepoSource;
 export type SourceKind = Source['kind'];
 
 /** In the picker's order: two rows of eight, around the hue wheel, then the neutrals. */
-export const PROJECT_COLORS = [
+export const WORKSPACE_COLORS = [
   'red',
   'orange',
   'yellow',
@@ -131,16 +172,16 @@ export const PROJECT_COLORS = [
   'gray',
   'white',
 ] as const;
-export type ProjectColor = (typeof PROJECT_COLORS)[number];
+export type WorkspaceColor = (typeof WORKSPACE_COLORS)[number];
 
 /** An uploaded project icon is kept inline in workspace.json, so it stays small: about 150 KB once decoded. */
-export const MAX_PROJECT_IMAGE_CHARS = 200_000;
+export const MAX_WORKSPACE_IMAGE_CHARS = 200_000;
 
 /** Largest side, in pixels, a raster project icon is scaled down to; keeps tiles sharp on 2x/3x displays. */
-export const PROJECT_ICON_RASTER_SIZE = 128;
+export const WORKSPACE_ICON_RASTER_SIZE = 128;
 
 /** Data URLs allowed for a project's custom icon image (PNG, JPEG, WebP, GIF or SVG). */
-export const PROJECT_IMAGE_DATA_URL_RE =
+export const WORKSPACE_IMAGE_DATA_URL_RE =
   /^data:image\/(?:png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/]+=*$/;
 
 /** What new worktrees copy from the main checkout until the account-wide setting is changed. */
@@ -169,10 +210,10 @@ export function worktreeCopyPatterns(
 }
 
 /** How a project is shown in the sidebar and title bar. */
-export interface ProjectIcon {
-  /** An id from the renderer's icon set, or an emoji. */
+export interface WorkspaceIcon {
+  /** One of `PROJECT_GLYPHS`, any Lucide icon name in kebab-case, or an emoji; see `isProjectGlyph`. */
   glyph: string;
-  color: ProjectColor;
+  color: WorkspaceColor;
   /** An uploaded image as a data URL (PNG, JPEG, WebP, GIF or SVG); shown instead of the glyph when set. */
   image?: string;
   /** Draws the icon on a rounded tile filled with its color, like an app icon. */
@@ -227,7 +268,7 @@ export type WorktreeLocation = {kind: 'repo'} | {kind: 'folder'; path: string};
  * A project's Cloud: its own checkout and worktrees on one cloud machine per project, which mirrors Local. Null until
  * the user sets it up.
  */
-export interface ProjectCloud {
+export interface WorkspaceCloud {
   /** `setting-up` while the setup thread is getting the machine ready; `ready` once it has finished. */
   state: 'setting-up' | 'ready';
   /** The thread that set the machine up. */
@@ -355,22 +396,20 @@ export interface WorkspaceGroup {
   notes: string;
   /** Off only when the user turned it off: Loop moves linked tickets in Linear as agents work. */
   autoLinearStatus?: boolean;
-  /** Both options default to true when no settings have been saved. */
-  orchestration?: {autoReplies: boolean; askBeforeStart: boolean};
 }
 
 /** A folder without a Git checkout hosts project threads directly. */
-export function usesProjectThreads(project: {
+export function usesWorkspaceThreads(workspace: {
   sources: readonly Pick<Source, 'kind' | 'repo'>[];
   worktrees?: readonly Pick<Worktree, 'id'>[];
 }): boolean {
   return (
-    !project.worktrees?.length &&
-    !project.sources.some(s => s.kind === 'repo' || s.repo)
+    !workspace.worktrees?.length &&
+    !workspace.sources.some(s => s.kind === 'repo' || s.repo)
   );
 }
 
-export interface Project {
+export interface Workspace {
   /** The implicit 'default' group also contains every worktree not assigned to another group. */
   groups?: WorkspaceGroup[];
   id: string;
@@ -378,7 +417,7 @@ export interface Project {
   /** In order; the first folder is where shell commands run by default. */
   sources: Source[];
   /** Absent until the user picks one; the default stack icon is shown instead. */
-  icon?: ProjectIcon;
+  icon?: WorkspaceIcon;
   worktrees: Worktree[];
   createdAt: number;
   /** Before committing, show which files other threads changed too and ask what to do with them. Off when absent. */
@@ -397,13 +436,13 @@ export interface Project {
   /** Per-project override for cloud machine size; absent follows the account default. */
   machineSize?: CloudMachineSize;
   /** Its Cloud place; null until set up. */
-  cloud: ProjectCloud | null;
+  cloud: WorkspaceCloud | null;
   /** Named shell commands that can be run on demand from the Scripts panel. */
-  scripts?: ProjectScript[];
+  scripts?: WorkspaceScript[];
   /** Lifecycle hooks that run automatically on worktree or agent events. */
-  hooks?: ProjectHook[];
+  hooks?: WorkspaceHook[];
   /** Custom board stages; defaults to Plan -> Build -> Review -> Ship when absent. */
-  board?: ProjectBoard;
+  board?: WorkspaceBoard;
   /** Set on a bot's backing project; absent on user workspaces. */
   botId?: string;
 }
@@ -424,7 +463,36 @@ export interface ThreadTopic {
 export type IssueLinkSource = 'user' | 'start' | 'branch' | 'pr' | 'message';
 
 /** Which issue tracker a linked issue belongs to; defaults to 'linear' when omitted in older workspace data. */
-export type IssueProvider = 'linear' | 'github';
+export type IssueProvider = 'linear' | 'github' | 'plain';
+
+/** A link from a thread to a task/ticket in any Todo source (Linear, Plain, GitHub, Notion, Gmail, Todoist, Local, etc.). */
+export interface ThreadTaskLink {
+  source: TodoSourceId;
+  /** Source-specific identifier (e.g. `ENG-412`, `T-482`, `th_...`, or a `TodoItem.id`). */
+  id: string;
+  /** Short display key for compact chips (e.g. `ENG-412`, `T-482`, `#142`). */
+  key?: string;
+  origin: IssueLinkSource;
+  /** When true, the user explicitly unlinked this item so auto-detection won't re-add it. */
+  unlinked?: boolean;
+}
+
+/** A resolved task/ticket linked to a thread, from any Todo source, for sidebar chips and the right panel. */
+export interface LinkedTask {
+  source: TodoSourceId;
+  /** Matches `ThreadTaskLink.id`. */
+  id: string;
+  /** Display key shown in chips (e.g. `T-482`, `ENG-412`, `#42`, or short label). */
+  key: string;
+  title: string;
+  url?: string;
+  status?: {name: string; type: WorkflowStatusType};
+  assignee?: string;
+  priority?: string;
+  labels?: string[];
+  notes?: string;
+  plain?: TodoPlainMeta;
+}
 
 /**
  * The issue a thread works on. A source only replaces a link from a lower one; `id: null` with source `user`
@@ -460,24 +528,26 @@ export interface LinearIssue {
   attachments?: {title: string; url: string}[];
 }
 
-/** The Linear issues a project's threads link to, and the statuses of their teams. */
-export interface ProjectIssues {
+/** The Linear issues and linked tasks a workspace's threads link to, and the statuses of their teams. */
+export interface WorkspaceIssues {
   /** By issue identifier. */
   issues: Record<string, LinearIssue>;
   /** By team key, in the team's display order within each status type. */
   statuses: Record<string, LinearStatus[]>;
   /** False when Linear isn't connected (or needs sign-in, or failed): nothing to show, and links were left alone. */
   connected: boolean;
+  /** Resolved linked tasks across all Todo sources (Plain, GitHub, Notion, Gmail, Todoist, Local, etc.), keyed by `${source}:${id}`. */
+  linkedTasks?: Record<string, LinkedTask>;
 }
 
 export interface ThreadSummary {
   id: string;
-  projectId: string;
-  /** A named project's coordinator has no checkout, even though worktreeId is null. */
-  orchestratorGroupId?: string;
+  workspaceId: string;
   /** Named project for a thread without a worktree. Absent for Default. */
   workspaceGroupId?: string;
-  /** The worktree the thread works in, or null for Local on ordinary threads. */
+  /** The user pinned it: it stays at the top of its project. Any thread may be, several per project. */
+  pinned?: boolean;
+  /** The worktree the thread works in, or null for Local. */
   worktreeId: string | null;
   /** Where its files and commands are: this computer, or its own cloud sandbox. Fixed when it's created. */
   placement: Placement;
@@ -524,12 +594,14 @@ export interface ThreadSummary {
   topics?: ThreadTopic[];
   /** The Linear issue it works on, or that the user unlinked; absent until one is found. */
   issue?: ThreadIssueLink;
+  /** Linked tasks/tickets across all sources (Linear, Plain, GitHub, Notion, Gmail, Todoist, Local). */
+  links?: ThreadTaskLink[];
 }
 
-export interface Workspace {
-  projects: Project[];
+export interface AppState {
+  workspaces: Workspace[];
   threads: ThreadSummary[];
-  activeProjectId: string | null;
+  activeWorkspaceId: string | null;
   /** Null while a project is selected but its next thread hasn't started yet, or while its Overview or Board is open. */
   activeThreadId: string | null;
   /** The active project's Overview is open: no thread is, not even a blank one. */
@@ -564,7 +636,7 @@ export interface Workspace {
  */
 export interface GitJob {
   id: string;
-  projectId: string;
+  workspaceId: string;
   /** Its place: a worktree, or null for the main checkout on `placement`. */
   worktreeId: string | null;
   placement: Placement;
@@ -1019,7 +1091,7 @@ export interface UsageEntry {
   day: string;
   /** Absent for work that isn't any thread's, such as dreaming or reviewing threads for memory. */
   threadId?: string;
-  projectId?: string;
+  workspaceId?: string;
   /** The bot it was for (see `UsageRecord.botId`); such calls count under the bot, not its thread's project. */
   botId?: string;
   feature: UsageFeature;
@@ -1084,7 +1156,7 @@ export interface UsageHourlyEntry {
   hourStartMs: number;
   /** Absent for work that isn't any thread's, such as dreaming or reviewing threads for memory. */
   threadId?: string;
-  projectId?: string;
+  workspaceId?: string;
   /** The bot it was for (see `UsageRecord.botId`); such calls count under the bot, not its thread's project. */
   botId?: string;
   feature: UsageFeature;
@@ -1121,7 +1193,7 @@ export interface ThreadEventsSince {
 
 /** The agent context for the active project and thread. */
 export interface SessionInfo {
-  projectId: string | null;
+  workspaceId: string | null;
   threadId: string | null;
   modelLabel: string | null;
   /** The model this thread runs on, matching `ModelSummary.id`. */
@@ -1152,8 +1224,10 @@ export interface SessionInfo {
   sandbox: string | null;
   /** Why the agent can't run, e.g. a missing API key or source. */
   error: string | null;
-  /** Where the fix for `error` lives. */
-  errorSource: 'project' | 'settings' | 'cloud' | null;
+  /** Where the fix for `error` lives (`'thread'` when loading the thread itself failed). */
+  errorSource: 'workspace' | 'settings' | 'cloud' | 'thread' | null;
+  /** True when an out-of-range checkpoint was skipped while loading this thread; readable, but writes are blocked until repaired. */
+  historyIncomplete?: boolean;
   /** The thread's events so far, for rebuilding its transcript. */
   events: CoreEvent[];
   /**
@@ -1161,6 +1235,11 @@ export interface SessionInfo {
    * keeps its transcript instead of rebuilding it. One showing another thread asks for the whole session.
    */
   eventsOmitted?: boolean;
+  /**
+   * Set when events a window may already show were changed or taken out, rather than only new ones added. One that shows
+   * this thread builds its transcript again, asking for the whole session if the events were left out of this push.
+   */
+  eventsChanged?: boolean;
   /** True when older events precede `events[0]` and can be paged in via `getEarlierThreadEvents`. */
   hasEarlierEvents?: boolean;
   /** The `seq` of the earliest event included in `events`, used to page older events. */
@@ -1191,6 +1270,13 @@ export interface EarlierEventsPage {
   omittedFinishedTurns?: number;
 }
 
+/** Full input/output/steps fetched on demand when expanding a collapsed tool row whose details were omitted from the tail. */
+export interface ToolCallDetail {
+  input?: unknown;
+  output?: string;
+  scriptSteps?: ScriptStep[];
+}
+
 /** Why a thread's bot message queue is paused. */
 export type BotQueuePauseReason = 'working' | 'typing' | 'manual';
 
@@ -1202,6 +1288,8 @@ export interface QueuedMessage {
   attachments: Attachment[];
   intent?: MessageIntent;
   external?: ExternalOrigin;
+  /** The user wrote it themselves in the composer (see `turn.started`). */
+  typed?: true;
   /** Handed to the running turn to steer it; it leaves the queue once the agent takes it in. */
   steering: boolean;
   /** The running turn is being stopped to send it; it leaves the queue when it goes out. */
@@ -1234,7 +1322,7 @@ export interface TerminalTab {
 
 /** The tabs of one place: a project's Local (`worktreeId` null) or one of its worktrees. */
 export interface PlaceTabs {
-  projectId: string;
+  workspaceId: string;
   worktreeId: string | null;
   /** Whose tabs: this computer's (absent or `local`) or the project's cloud machine's. */
   placement?: Placement;
@@ -1337,28 +1425,27 @@ export type BtwEvent =
   | {threadId: string; id: string; type: 'done'}
   | {threadId: string; id: string; type: 'error'; message: string};
 
-/** Live progress reported during chunked sign-in upload or sign-out copy-down. */
+/** Live progress reported during background cloud sync. */
 export interface AccountSyncProgress {
-  direction: 'upload' | 'download';
+  direction: 'upload' | 'download' | 'sync';
   stage: 'preparing' | 'blobs' | 'threads' | 'meta';
-  /** Human-readable current step, e.g. "Uploading threads (412 / 1,420)". */
+  /** Human-readable current step, e.g. "Syncing threads (12 / 48)". */
   label: string;
   done: number;
   total: number;
   bytesDone: number;
   bytesTotal: number;
-  /** Number of threads skipped because the destination already had the latest version. */
+  /** Number of threads skipped because both sides already had the latest version. */
   alreadySynced?: number;
+  /** Thread IDs whose history is currently queued or actively syncing, for subtle per-thread UI indicators. */
+  syncingThreadIds?: string[];
 }
 
-/** Desktop cloud account state: signed out (all local) or signed in to an account server. */
+/** Desktop cloud account state: signed out (local only) or signed in (local-first with live cloud sync). */
 export interface AccountStatus {
   /** Whether the desktop is currently signed in to a cloud account. */
   signedIn: boolean;
-  /**
-   * True when the desktop is actively connected to the remote cloud host (signed in and initial sync completed).
-   * False when signed out or when signed in with `pendingInitialSync` (still running on the local host).
-   */
+  /** True when cloud features and sync are active (always true while signed in). */
   cloudActive: boolean;
   /** The configured account server URL (e.g. `http://localhost:4317`). */
   serverUrl: string;
@@ -1368,13 +1455,11 @@ export interface AccountStatus {
     email: string;
     name: string;
   };
-  /** Whether to automatically sync local and cloud data on sign-in and sign-out (default: false). */
-  autoSync?: boolean;
-  /** True when signed in while still running on the local host until an initial sync to the cloud completes. */
-  pendingInitialSync?: boolean;
-  /** Sign-in or sync activity currently in progress, if any. */
+  /** Background cloud sync state while signed in. */
+  syncState?: 'idle' | 'syncing' | 'offline' | 'error';
+  /** Sign-in or sign-out activity currently in progress, if any. */
   busy?: 'signing-in' | 'uploading' | 'signing-out';
-  /** Granular progress during sign-in upload, sign-out download, or manual background sync. */
+  /** Granular progress while background sync is transferring threads or blobs. */
   syncProgress?: AccountSyncProgress;
   /** Last error from sign-in or sync, if any. */
   error?: string;
@@ -1405,4 +1490,32 @@ export interface StorageOptimizeResult {
   turnsCompressed: number;
   previewAssetsRemoved: number;
   durationMs: number;
+}
+
+/** One repository returned from the user's connected GitHub CLI for cloning into a new workspace. */
+export interface GitHubRepoSummary {
+  fullName: string;
+  owner: string;
+  name: string;
+  url: string;
+  isPrivate: boolean;
+  updatedAt: string;
+}
+
+/** Result of searching GitHub by repository name for the New workspace picker. */
+export interface GitHubRepoSearchResult {
+  status: 'connected' | 'unauthenticated' | 'missing' | 'error';
+  repos: GitHubRepoSummary[];
+  error?: string;
+}
+
+/** Result of listing GitHub repositories for the New workspace picker, plus default App data locations. */
+export interface GitHubReposResult {
+  status: 'connected' | 'unauthenticated' | 'missing' | 'error';
+  repos: GitHubRepoSummary[];
+  /** Default App data directory where cloned repositories are stored. */
+  defaultCloneDir: string;
+  /** Default App data directory where newly created blank workspace folders are stored. */
+  defaultWorkspaceDir: string;
+  error?: string;
 }

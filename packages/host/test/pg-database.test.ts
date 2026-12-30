@@ -93,12 +93,12 @@ async function turn(
     host.events,
   );
 
-  if (host.context.store.projects.length === 0)
-    await client.invoke('createProject', {
+  if (host.context.store.workspaces.length === 0)
+    await client.invoke('createWorkspace', {
       name: 'demo',
       sources: [{kind: 'folder', path: work}],
     });
-  else await client.invoke('newThread', host.context.store.projects[0]!.id);
+  else await client.invoke('newThread', host.context.store.workspaces[0]!.id);
 
   const finished = new Promise<void>(resolve =>
     client.on('event', e => {
@@ -659,14 +659,14 @@ test('copyStorage removes destination rows deleted in the source when switching 
     }
 
     const specs = [
-      {kind: 'projects', scope: 'account', ordered: true},
+      {kind: 'workspaces', scope: 'account', ordered: true},
     ] as const;
 
-    // Seed project A in files and copy to Postgres.
+    // Seed workspace A in files and copy to Postgres.
     const fileStore = await DataStore.open(files.workspace, specs);
-    fileStore.records<Row>('projects').push({
+    fileStore.records<Row>('workspaces').push({
       id: 'p-a',
-      name: 'Project A',
+      name: 'Workspace A',
       sources: [],
     });
 
@@ -675,9 +675,9 @@ test('copyStorage removes destination rows deleted in the source when switching 
 
     await copyStorage(files, pg.storage);
 
-    // Delete project A in Postgres only (workspace.json still has it).
+    // Delete workspace A in Postgres only (workspace.json still has it).
     const pgStore = await DataStore.open(pg.storage.workspace, specs);
-    pgStore.records<Row>('projects').splice(0, 1);
+    pgStore.records<Row>('workspaces').splice(0, 1);
     pgStore.commit();
     await pgStore.flush();
 
@@ -685,7 +685,7 @@ test('copyStorage removes destination rows deleted in the source when switching 
     await copyStorage(pg.storage, files);
 
     const reloaded = await DataStore.open(files.workspace, specs);
-    assert.deepEqual(reloaded.records<Row>('projects'), []);
+    assert.deepEqual(reloaded.records<Row>('workspaces'), []);
   } finally {
     await pg.storage.close().catch(() => {});
     await files.close().catch(() => {});

@@ -25,9 +25,13 @@ import {
   parseDream,
   recallMemory,
   Session,
+  tools as builtinTools,
 } from '../../src/index.ts';
 import {alignLabels, cueWords} from '../../src/intelligence/memory/classify.ts';
-import {recallNote} from '../../src/intelligence/memory/recall.ts';
+import {
+  preActionSubject,
+  recallNote,
+} from '../../src/intelligence/memory/recall.ts';
 
 const repo: MemoryScope = {kind: 'repo', remote: 'github.com/acme/api'};
 const user: MemoryScope = {kind: 'user'};
@@ -707,6 +711,52 @@ test('the thread says which entries were brought up, and a message the app wrote
   assert.ok(events.indexOf(recalled[0]!) > started);
 });
 
+test('thread-started opening prompts guide memory recall, while follow-up thread intents do not', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-recall-started-'));
+  const commitRule = {...staged, when: ['commit' as const]};
+  const tools = await provider([
+    commitRule,
+    tables,
+    dmg,
+    hooks,
+    models,
+    dashboards,
+  ]);
+
+  const events: CoreEvent[] = [];
+  const session = new Session({
+    model: new MockLanguageModelV4({doStream: [reply('ok'), reply('ok')]}),
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    loadTools: async () => tools,
+    onEvent: e => events.push(e),
+  });
+
+  await session.handle({
+    type: 'session.message',
+    text: 'Please commit this fix',
+    intent: {kind: 'thread', threadId: 'parent', title: 'Triage'},
+  });
+
+  assert.equal(events.filter(e => e.type === 'memory.recalled').length, 0);
+
+  await session.handle({
+    type: 'session.message',
+    text: 'Please commit this fix',
+    intent: {
+      kind: 'thread',
+      threadId: 'parent',
+      title: 'Triage',
+      started: true,
+    },
+  });
+
+  const recalled = events.filter(e => e.type === 'memory.recalled');
+  assert.equal(recalled.length, 1);
+  assert.deepEqual(recalled[0]!.entries, [
+    {id: commitRule.id, text: commitRule.text, where: 'yours'},
+  ]);
+});
+
 test('a turn stopped before the agent does anything is still taken back when memory brought something up', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'loop-recall-'));
   const tools = await provider([
@@ -999,6 +1049,7 @@ test('a corrected commit rule and its undo each pause the action exactly once wi
       },
     }),
     policy: 'yolo',
+    tools: builtinTools,
     sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
     loadTools: async () => tools,
     onEvent(e) {
@@ -1027,6 +1078,7 @@ test('Layer 2 soft-blocks a pre-action call once before execution, preserves mix
   const events: CoreEvent[] = [];
 
   const session = new Session({
+    tools: builtinTools,
     model: new MockLanguageModelV4({
       doStream: [
         // Step 1: mixed batch - read_file should run, git commit should be soft-blocked once
@@ -1103,4 +1155,94 @@ test('Layer 2 soft-blocks a pre-action call once before execution, preserves mix
   assert.equal(finishedByCall.get('c2')?.ok, false);
   assert.equal(finishedByCall.get('c2')?.summary, 'Paused for memory rules');
   assert.notEqual(finishedByCall.get('c3')?.summary, 'Paused for memory rules');
+});
+
+test('momentsOf, callsSubject, and preActionSubject inspect run_script scriptSteps and code heuristics', () => {
+  // Post-step via meta.scriptSteps
+  const postCall = {
+    tool: 'run_script',
+    input: {title: 'edit and ship', code: 'return 1;'},
+    meta: {
+      scriptSteps: [
+        {
+          tool: 'edit_file',
+          subject: 'apps/desktop/src/renderer/Button.tsx',
+          status: 'ok' as const,
+        },
+        {
+          tool: 'run_command',
+          subject: 'git commit -m "feat: button"',
+          status: 'ok' as const,
+        },
+        {
+          tool: 'call_tool',
+          subject: 'linear.CreateIssue',
+          status: 'ok' as const,
+        },
+      ],
+    },
+  };
+
+  assert.deepEqual(momentsOf([postCall]).sort(), ['commit', 'ui-edit']);
+  const postSubj = callsSubject([postCall]);
+  assert.deepEqual(postSubj.systems, ['linear']);
+  assert.ok(postSubj.places.includes('desktop'));
+  assert.match(postSubj.text, /git commit/);
+
+  // Pre-step heuristics via input.code (no meta yet)
+  const preCommit = {
+    tool: 'run_script',
+    input: {
+      title: 'stage and commit',
+      code: `
+        const rows = [1, 2].map(x => x);
+        await fs.edit('apps/desktop/src/components/Card.tsx', 'a', 'b');
+        await sh(['git', 'commit', '-m', 'update card']);
+        await call('github', 'create_pull_request', {title: 't'});
+        await linear.ListIssues({first: 5});
+        return rows;
+      `,
+    },
+  };
+
+  assert.deepEqual(momentsOf([preCommit]).sort(), ['commit', 'pr', 'ui-edit']);
+  const preSubj = preActionSubject([preCommit]);
+  assert.deepEqual(preSubj.moments.sort(), ['commit', 'pr']);
+  assert.deepEqual(preSubj.systems.sort(), ['github', 'linear']);
+  assert.ok(preSubj.places.includes('desktop'));
+
+  // Preparatory sh('git add ...') triggers momentsOf but NOT preActionSubject
+  const prePrep = {
+    tool: 'run_script',
+    input: {
+      title: 'stage only',
+      code: "await sh('git add packages/core/src/a.ts');",
+    },
+  };
+
+  assert.deepEqual(momentsOf([prePrep]), ['commit']);
+  assert.deepEqual(preActionSubject([prePrep]).moments, []);
+
+  // Read-only PR MCP tools inside run_script should trigger post-step momentsOf, NOT pre-step pauses
+  const readonlyPr = {
+    tool: 'run_script',
+    input: {
+      title: 'inspect PR',
+      code: "await call('github', 'pull_request_read', {pullNumber: 42}); await call('github', 'list_pull_requests', {});",
+    },
+  };
+
+  assert.deepEqual(momentsOf([readonlyPr]), ['pr']);
+  assert.deepEqual(preActionSubject([readonlyPr]).moments, []);
+
+  // Mutating PR tools ending in _status/_comments/_reviews/_files must still trigger pre-step pauses
+  const mutatingPr = {
+    tool: 'run_script',
+    input: {
+      title: 'update PR status',
+      code: "await call('github', 'update_pull_request_status', {pullNumber: 42});",
+    },
+  };
+
+  assert.deepEqual(preActionSubject([mutatingPr]).moments, ['pr']);
 });

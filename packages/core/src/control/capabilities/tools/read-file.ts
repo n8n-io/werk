@@ -8,6 +8,7 @@ import {
   looksBinary,
   looksBinaryText,
 } from '../../../shared/file-kind.ts';
+import {validateImage} from '../../../shared/image-validation.ts';
 import {safeSlice} from '../../../shared/text.ts';
 import {toolFromDef, fail, ok, type ToolResult} from './define-tool.ts';
 
@@ -25,7 +26,7 @@ export const readFile = toolFromDef({
   description:
     'Read a file from the workspace. Text comes back as lines prefixed with 1-based line numbers; use offset/limit to ' +
     'page through large files. Images (PNG, JPEG, GIF, WebP) come back as the image itself, for you to look at. ' +
-    'Other binary files are refused: inspect them with run_command instead.',
+    'Other binary files are refused: inspect them with sh() in run_script instead.',
   readOnly: true,
   concurrent: true,
   schema: z.object({
@@ -80,14 +81,20 @@ async function readWorkspaceFile(
     if (bytes.byteLength > MAX_IMAGE_BYTES)
       return {
         result: fail(
-          `${p} is an image of ${size}, too big to look at (the limit is ${formatBytes(MAX_IMAGE_BYTES)}). Make a smaller copy with run_command (e.g. sips -Z 1568 on macOS, or ImageMagick's magick -resize) and read that.`,
+          `${p} is an image of ${size}, too big to look at (the limit is ${formatBytes(MAX_IMAGE_BYTES)}). Make a smaller copy with sh() in run_script (e.g. sips -Z 1568 on macOS, or ImageMagick's magick -resize) and read that.`,
         ),
+      };
+
+    const checked = validateImage(bytes, mediaType);
+    if (!checked.ok)
+      return {
+        result: fail(`${p} could not be read as an image: ${checked.reason}.`),
       };
 
     return {
       result: {
-        ...ok(`${p} (${mediaType}, ${size})`, `Viewed ${p}`),
-        images: [{data: bytes, mediaType}],
+        ...ok(`${p} (${checked.mediaType}, ${size})`, `Viewed ${p}`),
+        images: [{data: bytes, mediaType: checked.mediaType}],
       },
     };
   }
@@ -99,7 +106,7 @@ async function readWorkspaceFile(
 
 function binary(p: string, size: number): ToolResult {
   return fail(
-    `${p} is a binary file (${formatBytes(size)}), not text. Inspect it with run_command instead, e.g. file, xxd | head, or a tool for its format.`,
+    `${p} is a binary file (${formatBytes(size)}), not text. Inspect it with sh() in run_script instead, e.g. file, xxd | head, or a tool for its format.`,
   );
 }
 

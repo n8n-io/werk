@@ -89,10 +89,10 @@ export function loopHome(): string {
 }
 
 /** A repository's MCP servers live beside its root in this file. */
-export const PROJECT_MCP_FILE = '.mcp.json';
+export const WORKSPACE_MCP_FILE = '.mcp.json';
 
-export function projectMcpFiles(dirs: readonly string[]): string[] {
-  return dirs.map(dir => path.join(dir, PROJECT_MCP_FILE));
+export function workspaceMcpFiles(dirs: readonly string[]): string[] {
+  return dirs.map(dir => path.join(dir, WORKSPACE_MCP_FILE));
 }
 
 export function globalMcpFile(): string {
@@ -256,17 +256,17 @@ export function fileServers(file: McpFile): ResolvedServer[] {
 /** Global entries win name collisions; the first project directory wins among repository files. */
 export function mergeServers(
   global: McpFile,
-  project: readonly McpFile[],
+  workspace: readonly McpFile[],
 ): ResolvedServer[] {
   const merged = new Map<string, ResolvedServer>();
   for (const server of fileServers(global)) merged.set(server.name, server);
 
-  for (const file of project) {
+  for (const file of workspace) {
     for (const [name, config] of Object.entries(file.servers)) {
       if (merged.has(name)) continue;
       merged.set(name, {
         name,
-        scope: 'project',
+        scope: 'workspace',
         config,
         file: file.file,
         dir: path.dirname(file.file),
@@ -291,8 +291,11 @@ export function expandConfig(
       const value = lookup(name);
       if (value === undefined) missing.add(name);
 
-      if (isUrl && name === 'N8N_INSTANCE_URL' && value) {
-        return n8nInstanceUrl(value);
+      if (isUrl && value) {
+        if (name === 'N8N_INSTANCE_URL') return n8nInstanceUrl(value);
+        if (name === 'BROWSERBASE_API_KEY') return encodeURIComponent(value);
+        if (s.startsWith(`\${${name}}/`))
+          return value.trim().replace(/\/+$/, '');
       }
 
       return value ?? '';

@@ -1,4 +1,6 @@
-import {basename, dirname, join} from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {readdir, rmdir} from 'node:fs/promises';
+import {basename, dirname, join, posix, resolve} from 'node:path';
 
 import type {
   BranchStatus,
@@ -7,7 +9,9 @@ import type {
 } from '@n8n-werk/protocol/host-api/types';
 
 import {type Git, localRepos, type Strategy} from '../git/git';
+import type {GitHost} from '../git/git-host';
 import {logger} from '../log';
+import {osPlatform} from '../platform';
 
 const log = logger('worktrees');
 
@@ -20,6 +24,16 @@ const log = logger('worktrees');
 export interface Report {
   warnings: string[];
   conflicts: string[];
+}
+
+export interface CreateWorktreeOptions {
+  preferRemoteDefault?: boolean;
+  /** Skip `copyIgnored` inside `addWorktrees` so callers can run it outside the metadata lock. */
+  skipCopy?: boolean;
+  /** Optional pre-warmed detached worktree paths keyed by repoRoot to move + checkout instead of `git worktree add`. */
+  warmPaths?: ReadonlyMap<string, string>;
+  /** Lazy claimer invoked only after branch/plan validation succeeds so failed validation never consumes a warm slot. */
+  claimWarm?: () => ReadonlyMap<string, string> | undefined;
 }
 
 const name = (root: string) => basename(root);
@@ -50,15 +64,21 @@ async function restore(
  * Quietly fetches each repository's default branch from `origin` so new worktrees start from the latest remote commit
  * without touching the local checkout. Never prompts and never throws when offline or when no `origin` exists.
  */
+/** Default TTL for skipping redundant back-to-back `git fetch` round-trips on the same repo+branch. */
+export const DEFAULT_FETCH_TTL_MS = 45_000;
+
 export async function fetchDefaultBranches(
   roots: string[],
   g: Git = localRepos,
+  options?: {ttlMs?: number},
 ): Promise<void> {
+  const ttlMs = options?.ttlMs ?? 0;
+
   await Promise.all(
     roots.map(async root => {
       const def = await g.defaultBranch(root).catch(() => null);
       if (!def) return;
-      await sharedFetch(g, root, def);
+      await sharedFetch(g, root, def, ttlMs);
     }),
   );
 }
@@ -70,7 +90,10 @@ export async function fetchDefaultBranches(
 export async function fetchRemoteBranches(
   targets: readonly {root: string; branch: string}[],
   g: Git = localRepos,
+  options?: {ttlMs?: number},
 ): Promise<void> {
+  const ttlMs = options?.ttlMs ?? 0;
+
   await Promise.all(
     targets.map(({root, branch}) => {
       const remoteBranch = branch.startsWith('origin/')
@@ -79,23 +102,32 @@ export async function fetchRemoteBranches(
 
       if (!remoteBranch) return Promise.resolve();
 
-      return sharedFetch(g, root, remoteBranch);
+      return sharedFetch(g, root, remoteBranch, ttlMs);
     }),
   );
 }
 
-/** Fetches under way, per machine, by repository (its shared git folder) and branch. */
-const fetching = new WeakMap<Git, Map<string, Promise<void>>>();
+/** Fetches under way, per machine (`GitHost`), by repository (its shared git folder) and branch. */
+const fetching = new WeakMap<GitHost, Map<string, Promise<void>>>();
+/** Timestamps of last successful fetch, per machine (`GitHost`), by repository and branch. */
+const fetchedAt = new WeakMap<GitHost, Map<string, number>>();
+
+/** Clears the recent-fetch TTL cache for `g` (defaults to `localRepos`). */
+export function clearFetchCache(g: Git = localRepos): void {
+  fetchedAt.delete(g.host);
+}
 
 /**
  * Fetches a branch from `origin`, or joins the fetch of it already running for the same repository. Every checkout of
  * a repository (the main one and its worktrees) shares its remote-tracking refs, so two fetches of the same branch at
  * once would fight over the same ref lock; the second just waits for the first's result instead.
+ * When `ttlMs > 0`, skips redundant network fetches within `ttlMs` of the last successful fetch.
  */
 async function sharedFetch(
   g: Git,
   root: string,
   branch: string,
+  ttlMs = DEFAULT_FETCH_TTL_MS,
 ): Promise<void> {
   const repo = await g
     .git(root, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
@@ -103,17 +135,26 @@ async function sharedFetch(
     .catch(() => root);
 
   const key = `${repo}\0${branch}`;
-  let inFlight = fetching.get(g);
-  if (!inFlight) fetching.set(g, (inFlight = new Map()));
+  let inFlight = fetching.get(g.host);
+  if (!inFlight) fetching.set(g.host, (inFlight = new Map()));
 
   const running = inFlight.get(key);
   if (running) return running;
 
+  if (ttlMs > 0) {
+    const last = fetchedAt.get(g.host)?.get(key);
+    if (last !== undefined && Date.now() - last < ttlMs) return;
+  }
+
   const fetch = g
     .git(root, ['fetch', '-q', 'origin', branch], {GIT_TERMINAL_PROMPT: '0'})
-    // Offline or no `origin`: nothing to do, as before.
+    // Offline or no `origin`: nothing to do, as before; only cache timestamps on success so recovery is immediate.
     .then(
-      () => {},
+      () => {
+        let stamps = fetchedAt.get(g.host);
+        if (!stamps) fetchedAt.set(g.host, (stamps = new Map()));
+        stamps.set(key, Date.now());
+      },
       () => {},
     )
     .finally(() => inFlight.delete(key));
@@ -135,71 +176,85 @@ export async function createWorktrees(
   g: Git = localRepos,
   /** Patterns of files git ignores to copy in from each main checkout; see `copyIgnored`. */
   copy: readonly string[] = [],
-  options?: {preferRemoteDefault?: boolean},
+  options?: CreateWorktreeOptions,
 ): Promise<WorktreeRepo[]> {
-  return addWorktrees(g, roots, dir, copy, async root => {
-    const localFrom = from ? await g.branchExists(root, from) : false;
-    const remoteFrom =
-      from && !localFrom ? await g.remoteBranchExists(root, from) : false;
+  return addWorktrees(
+    g,
+    roots,
+    dir,
+    options?.skipCopy ? [] : copy,
+    async root => {
+      const localFrom = from ? await g.branchExists(root, from) : false;
+      const remoteFrom =
+        from && !localFrom ? await g.remoteBranchExists(root, from) : false;
 
-    // Starting somewhere else than asked would put the work on the wrong base without anyone noticing.
-    if (from && !localFrom && !remoteFrom)
-      throw new Error(`${name(root)} has no branch called ${from}.`);
+      // Starting somewhere else than asked would put the work on the wrong base without anyone noticing.
+      if (from && !localFrom && !remoteFrom)
+        throw new Error(`${name(root)} has no branch called ${from}.`);
 
-    let start: string | null = localFrom || remoteFrom ? from! : null;
-    let isRemote = Boolean(remoteFrom);
+      let start: string | null = localFrom || remoteFrom ? from! : null;
+      let isRemote = Boolean(remoteFrom);
 
-    if (!start && options?.preferRemoteDefault) {
-      const def = await g.defaultBranch(root);
-      const remoteDef = def ? `origin/${def}` : null;
+      if (!start && options?.preferRemoteDefault) {
+        const def = await g.defaultBranch(root);
+        const remoteDef = def ? `origin/${def}` : null;
 
-      if (remoteDef && (await g.remoteBranchExists(root, remoteDef))) {
-        start = remoteDef;
-        isRemote = true;
-      } else {
-        start = def ?? (await g.currentBranch(root));
+        if (remoteDef && (await g.remoteBranchExists(root, remoteDef))) {
+          start = remoteDef;
+          isRemote = true;
+        } else {
+          start = def ?? (await g.currentBranch(root));
+        }
       }
-    }
 
-    if (!start) {
-      start = (await g.currentBranch(root)) ?? (await g.defaultBranch(root));
-    }
+      if (!start) {
+        start = (await g.currentBranch(root)) ?? (await g.defaultBranch(root));
+      }
 
-    if (!start) throw new Error(`${name(root)} has no commits to branch from.`);
-    if (await g.branchExists(root, branch))
-      throw new Error(`${name(root)} already has a branch called ${branch}.`);
+      if (!start)
+        throw new Error(`${name(root)} has no commits to branch from.`);
+      if (await g.branchExists(root, branch))
+        throw new Error(`${name(root)} already has a branch called ${branch}.`);
 
-    // Cutting `branch` from its own remote ref (e.g. `origin/<branch>`) is really checking out that
-    // existing remote branch: track it and use the default branch as baseBranch, not `origin/<branch>`.
-    const remoteStart =
-      isRemote && start.endsWith(`/${branch}`)
-        ? await g.splitRemoteBranch(root, start)
-        : null;
+      // Cutting `branch` from its own remote ref (e.g. `origin/<branch>`) is really checking out that
+      // existing remote branch: track it and use the default branch as baseBranch, not `origin/<branch>`.
+      const remoteStart =
+        isRemote && start.endsWith(`/${branch}`)
+          ? await g.splitRemoteBranch(root, start)
+          : null;
 
-    const isSameRemoteBranch = remoteStart?.branch === branch;
-    let base: string | null = start;
+      const isSameRemoteBranch = remoteStart?.branch === branch;
+      let base: string | null = start;
 
-    if (isSameRemoteBranch) {
-      const main = await g.defaultBranch(root);
-      base = main && main !== branch ? main : null;
-    }
+      if (isSameRemoteBranch) {
+        const main = await g.defaultBranch(root);
+        base = main && main !== branch ? main : null;
+      }
 
-    return {
-      branch,
-      // --no-track keeps a new branch cut from another remote ref (e.g. origin/main) from tracking origin/main.
-      args: path => [
-        'worktree',
-        'add',
-        ...(isRemote ? [isSameRemoteBranch ? '--track' : '--no-track'] : []),
-        '-b',
+      const trackFlags = isRemote
+        ? [isSameRemoteBranch ? '--track' : '--no-track']
+        : [];
+
+      return {
         branch,
-        path,
-        start,
-      ],
-      created: true,
-      base,
-    };
-  });
+        // --no-track keeps a new branch cut from another remote ref (e.g. origin/main) from tracking origin/main.
+        args: path => [
+          'worktree',
+          'add',
+          ...trackFlags,
+          '-b',
+          branch,
+          path,
+          start,
+        ],
+        checkoutArgs: ['checkout', ...trackFlags, '-b', branch, start],
+        created: true,
+        base,
+      };
+    },
+    options?.warmPaths,
+    options?.claimWarm,
+  );
 }
 
 /**
@@ -213,6 +268,7 @@ export async function existingBranchWorktrees(
   existing: string,
   g: Git = localRepos,
   copy: readonly string[] = [],
+  options?: Pick<CreateWorktreeOptions, 'skipCopy' | 'warmPaths' | 'claimWarm'>,
 ): Promise<WorktreeRepo[]> {
   const first = roots[0];
   if (!first)
@@ -231,61 +287,75 @@ export async function existingBranchWorktrees(
     );
   }
 
-  return addWorktrees(g, roots, dir, copy, async root => {
-    const fallback = async () =>
-      (await g.currentBranch(root)) ?? (await g.defaultBranch(root));
+  return addWorktrees(
+    g,
+    roots,
+    dir,
+    options?.skipCopy ? [] : copy,
+    async root => {
+      const fallback = async () =>
+        (await g.currentBranch(root)) ?? (await g.defaultBranch(root));
 
-    const main = await g.defaultBranch(root);
-    const base = main && main !== branch ? main : null;
+      const main = await g.defaultBranch(root);
+      const base = main && main !== branch ? main : null;
 
-    if (!remote && (await g.branchExists(root, branch))) {
-      return {
-        branch,
-        args: path => ['worktree', 'add', path, branch],
-        created: false,
-        base,
-      };
-    }
-
-    if (
-      remote &&
-      !(await g.branchExists(root, branch)) &&
-      (await g.remoteBranchExists(root, existing))
-    ) {
-      return {
-        branch,
-        args: path => [
-          'worktree',
-          'add',
-          '--track',
-          '-b',
+      if (!remote && (await g.branchExists(root, branch))) {
+        return {
           branch,
-          path,
-          existing,
-        ],
+          args: path => ['worktree', 'add', path, branch],
+          checkoutArgs: ['checkout', branch],
+          created: false,
+          base,
+        };
+      }
+
+      if (
+        remote &&
+        !(await g.branchExists(root, branch)) &&
+        (await g.remoteBranchExists(root, existing))
+      ) {
+        return {
+          branch,
+          args: path => [
+            'worktree',
+            'add',
+            '--track',
+            '-b',
+            branch,
+            path,
+            existing,
+          ],
+          checkoutArgs: ['checkout', '--track', '-b', branch, existing],
+          created: true,
+          base,
+        };
+      }
+
+      const start = await fallback();
+      if (!start)
+        throw new Error(`${name(root)} has no commits to branch from.`);
+      if (await g.branchExists(root, branch))
+        throw new Error(`${name(root)} already has a branch called ${branch}.`);
+
+      return {
+        branch,
+        args: path => ['worktree', 'add', '-b', branch, path, start],
+        checkoutArgs: ['checkout', '-b', branch, start],
         created: true,
-        base,
+        base: start,
       };
-    }
-
-    const start = await fallback();
-    if (!start) throw new Error(`${name(root)} has no commits to branch from.`);
-    if (await g.branchExists(root, branch))
-      throw new Error(`${name(root)} already has a branch called ${branch}.`);
-
-    return {
-      branch,
-      args: path => ['worktree', 'add', '-b', branch, path, start],
-      created: true,
-      base: start,
-    };
-  });
+    },
+    options?.warmPaths,
+    options?.claimWarm,
+  );
 }
 
 interface WorktreePlan {
   branch: string;
   /** The `git worktree add` arguments for the folder it goes in. */
   args: (path: string) => string[];
+  /** The `git checkout` arguments when claiming a pre-warmed detached worktree. */
+  checkoutArgs: string[];
   /** The branch is new, so undoing a failure deletes it; an existing one is always kept. */
   created: boolean;
   base: string | null;
@@ -301,26 +371,78 @@ async function addWorktrees(
   dir: WorktreeDir,
   copy: readonly string[],
   plan: (root: string) => Promise<WorktreePlan>,
+  providedWarmPaths?: ReadonlyMap<string, string>,
+  claimWarm?: () => ReadonlyMap<string, string> | undefined,
 ): Promise<WorktreeRepo[]> {
   const done: {repo: WorktreeRepo; created: boolean}[] = [];
-  if (typeof dir === 'string') await g.host.mkdir(dir);
+  const consumedWarm = new Set<string>();
+  const emptyWarmParents = new Set<string>();
+  let warmPaths = providedWarmPaths;
+
+  // Validate and compute plans for every repo first so invalid branches never claim or consume a warm slot.
+  const plans = new Map<string, WorktreePlan>();
 
   try {
+    for (const root of roots) {
+      plans.set(root, await plan(root));
+    }
+
+    if (!warmPaths && claimWarm) {
+      warmPaths = claimWarm();
+    }
+
+    if (typeof dir === 'string') await g.host.mkdir(dir);
+
     const used = new Set<string>();
 
     for (const root of roots) {
-      const p = await plan(root);
+      const p = plans.get(root)!;
       const path =
         typeof dir === 'string'
           ? join(dir, uniqueName(name(root), used))
           : await dir(root);
 
       if (typeof dir !== 'string') await g.host.mkdir(dirname(path));
-      await g.git(root, p.args(path));
-      // Missing files only make the worktree less ready, so a copy that fails doesn't stop it being made.
-      await copyIgnored(g, root, path, copy).catch(
-        log.ignore(`Copying ignored files into ${path}`),
-      );
+
+      const warm = warmPaths?.get(root);
+      let usedWarm = false;
+
+      if (warm) {
+        consumedWarm.add(root);
+        emptyWarmParents.add(dirname(warm));
+
+        if (await g.exists(warm)) {
+          try {
+            await g.git(root, ['worktree', 'move', warm, path]);
+            usedWarm = true;
+          } catch (moveErr) {
+            log.warn(
+              `Couldn't move pre-warmed worktree ${warm}; falling back to git worktree add`,
+              moveErr,
+            );
+
+            await g.removeWorktree(root, warm).catch(() => {});
+          }
+        }
+      }
+
+      if (usedWarm) {
+        try {
+          await g.git(path, p.checkoutArgs);
+        } catch (checkoutErr) {
+          await g.removeWorktree(root, path).catch(() => {});
+          throw checkoutErr;
+        }
+      } else {
+        await g.git(root, p.args(path));
+      }
+
+      if (copy.length > 0) {
+        // Missing files only make the worktree less ready, so a copy that fails doesn't stop it being made.
+        await copyIgnored(g, root, path, copy).catch(
+          log.ignore(`Copying ignored files into ${path}`),
+        );
+      }
 
       // Where it started, so a snapshot or another host can rebuild the worktree from the repository alone.
       const baseCommit = (
@@ -355,6 +477,23 @@ async function addWorktrees(
     // Each checkout of its own was taken down above; only a shared folder is left to clear.
     if (typeof dir === 'string') await g.host.remove(dir);
     throw err;
+  } finally {
+    // Clean up any pre-warmed slots that were never consumed (e.g. plan() threw before reaching them)
+    // and remove now-empty .pool/<slotId> parent folders.
+    if (warmPaths) {
+      for (const [root, warm] of warmPaths) {
+        if (!consumedWarm.has(root)) {
+          emptyWarmParents.add(dirname(warm));
+          await g.removeWorktree(root, warm).catch(() => {});
+        }
+      }
+
+      if (g === localRepos) {
+        for (const parent of emptyWarmParents) {
+          await rmdir(parent).catch(() => {});
+        }
+      }
+    }
   }
 }
 
@@ -365,7 +504,9 @@ async function addWorktrees(
  * wins. Ignored folders git reports whole (node_modules/) are never looked inside, so this stays quick. Files already
  * in the worktree are kept. Returns the files copied, relative to the checkout.
  */
-async function copyIgnored(
+const COPY_CONCURRENCY = 16;
+
+export async function copyIgnored(
   g: Git,
   root: string,
   path: string,
@@ -395,9 +536,43 @@ async function copyIgnored(
     .filter(f => f && !f.endsWith('/'))
     .filter(f => rules.reduce((on, r) => (r.match(f) ? r.take : on), false));
 
-  for (const f of files) await g.host.copyFile(join(root, f), join(path, f));
+  let firstErr: unknown;
+
+  for (let i = 0; i < files.length; i += COPY_CONCURRENCY) {
+    const batch = files.slice(i, i + COPY_CONCURRENCY);
+    const settled = await Promise.allSettled(
+      batch.map(f => g.host.copyFile(join(root, f), join(path, f))),
+    );
+
+    if (firstErr === undefined) {
+      const rejected = settled.find(
+        (r): r is PromiseRejectedResult => r.status === 'rejected',
+      );
+
+      if (rejected) firstErr = rejected.reason;
+    }
+  }
+
+  if (firstErr !== undefined) throw firstErr;
 
   return files;
+}
+
+/** Copies ignored files for every repo checkout in `repos`, swallowing per-repo errors so creation never fails. */
+export async function copyIgnoredForRepos(
+  repos: readonly WorktreeRepo[],
+  patterns: readonly string[],
+  g: Git = localRepos,
+): Promise<void> {
+  if (!patterns.length || !repos.length) return;
+
+  await Promise.all(
+    repos.map(r =>
+      copyIgnored(g, r.repoRoot, r.path, patterns).catch(
+        log.ignore(`Copying ignored files into ${r.path}`),
+      ),
+    ),
+  );
 }
 
 /** Whether a path relative to the checkout matches one .gitignore-style pattern, itself or through a folder it's in. */
@@ -677,6 +852,12 @@ export async function mergeWorktrees(
     if (!(await g.exists(r.path)))
       throw new Error(`${name(r.repoRoot)}'s worktree folder is missing.`);
     await assertNoIntegrationInProgress(r, g);
+    // The merge happens in Local, so a merge or rebase already open there would be tangled up in it, or undone.
+    const open = await g.integrationInProgress(r.repoRoot);
+    if (open)
+      throw new Error(
+        `${name(r.repoRoot)} is in the middle of a ${open}. Finish or abort it first.`,
+      );
     const dirty = (await g.changedFiles(r.path)).length > 0;
     const here = await g.currentBranch(r.repoRoot);
 
@@ -716,21 +897,27 @@ export async function mergeWorktrees(
     // Uncommitted work in the main checkout travels with it to the other branch and back.
     const moving = here !== target;
     const mainDirty = moving && (await g.changedFiles(r.repoRoot)).length > 0;
-    const sha = mainDirty
-      ? await g.stash(
-          r.repoRoot,
-          `n8n-werk: merging ${r.branch} into ${target}`,
-        )
-      : null;
+    // A detached HEAD has no branch to go back to, so the commit is kept to detach at again.
+    const from =
+      moving && !here ? await g.headCommit(r.repoRoot).catch(() => null) : null;
+
+    const stashed = `n8n-werk: merging ${r.branch} into ${target}`;
+    const sha = mainDirty ? await g.stash(r.repoRoot, stashed) : null;
+    let conflicts: string[];
 
     try {
       if (moving) await g.checkout(r.repoRoot, target);
+      conflicts = await g.integrate(r.repoRoot, r.branch, 'merge');
     } catch (err) {
-      await restore(r.repoRoot, sha, 'Your uncommitted work', report, g);
-      throw err;
+      if (!moving) throw err;
+      throw await putBackAfterFailedMerge(
+        r.repoRoot,
+        err,
+        {branch: here, commit: from},
+        {sha, message: stashed},
+        g,
+      );
     }
-
-    const conflicts = await g.integrate(r.repoRoot, r.branch, 'merge');
 
     if (conflicts.length) {
       report.conflicts.push(...conflicts.map(f => `${name(r.repoRoot)}/${f}`));
@@ -746,6 +933,72 @@ export async function mergeWorktrees(
   }
 
   return report;
+}
+
+/**
+ * Puts the main checkout back as it was after a merge failed without conflicts: undoes a merge left half done, goes
+ * back to the branch (or detached commit) it was on, and applies the stashed work. The stash is only dropped once its
+ * work is back on disk. Gives the error to throw: the merge's own once everything is back, else one that also says
+ * what wasn't put back and where the stashed work is.
+ */
+async function putBackAfterFailedMerge(
+  root: string,
+  err: unknown,
+  was: {branch: string | null; commit: string | null},
+  stash: {sha: string | null; message: string},
+  g: Git,
+): Promise<unknown> {
+  const problem = await putBack(root, was, stash.sha, g);
+  if (!problem) return err;
+  const why = err instanceof Error ? err.message : String(err);
+  const kept = stash.sha
+    ? ` Your uncommitted work is kept in the stash list as "${stash.message}" (commit ${stash.sha.slice(0, 7)}); find it with git stash list.`
+    : '';
+
+  return new Error(`${why}\n\n${problem}${kept}`, {cause: err});
+}
+
+/** The steps of `putBackAfterFailedMerge`; says what couldn't be done, or null when everything is back. */
+async function putBack(
+  root: string,
+  was: {branch: string | null; commit: string | null},
+  sha: string | null,
+  g: Git,
+): Promise<string | null> {
+  // A rejected hook stops a merge with its result staged; `integrate` aborts it, but that can fail too. Only a merge is
+  // ours to undo: anything else open here wasn't started by this attempt.
+  if ((await g.integrationInProgress(root)) === 'merge')
+    await g.abortIntegration(root, 'merge');
+  const left = await g.integrationInProgress(root);
+  if (left)
+    return `The failed merge couldn't be undone in ${name(root)}: a ${left} is still in progress; finish it or abort it with git ${left} --abort.`;
+
+  const back = was.branch ?? was.commit;
+  if (!back)
+    return `${name(root)} couldn't be switched back: the commit it was on is unknown.`;
+
+  try {
+    if (was.branch) await g.checkout(root, was.branch);
+    else await g.git(root, ['checkout', '--detach', back]);
+  } catch {
+    // git also fails a checkout whose post-checkout hook fails, after switching; only a switch that didn't happen counts.
+    const switched = was.branch
+      ? (await g.currentBranch(root)) === was.branch
+      : (await g.currentBranch(root)) === null &&
+        (await g.headCommit(root).catch(() => null)) === back;
+
+    if (!switched)
+      return `${name(root)} couldn't be switched back to ${was.branch ?? `commit ${back.slice(0, 7)}`}.`;
+  }
+
+  if (!sha) return null;
+  // A failed apply can leave part of the work on disk, so the stash is kept as the full copy.
+  if (!(await g.stashApply(root, sha)))
+    return `Your uncommitted work in ${name(root)} couldn't be put back in full.`;
+  // The work is back either way; a stash that wouldn't drop is only clutter.
+  await g.stashDrop(root, sha).catch(() => undefined);
+
+  return null;
 }
 
 /**
@@ -856,17 +1109,327 @@ export async function mergeCurrent(
   return report;
 }
 
-/** Removes worktrees. Without `force`, one with uncommitted changes stops it before anything is removed. */
+const MISSING_REPO_RE =
+  /not a git repository|cannot change to .*:\s*(no such file or directory|not a directory)/i;
+
+/**
+ * Whether `repoRoot` is genuinely absent or no longer a git repository, as opposed to an operational failure
+ * (such as WSL stopping, permission denied, or a missing git binary), which is rethrown.
+ */
+async function isRepoMissing(g: Git, repoRoot: string): Promise<boolean> {
+  try {
+    await g.host.git(repoRoot, ['rev-parse', '--is-inside-work-tree']);
+
+    return false;
+  } catch (err) {
+    const detail = `${(err as {stderr?: string})?.stderr ?? ''}\n${err instanceof Error ? err.message : String(err)}`;
+    if (MISSING_REPO_RE.test(detail)) return true;
+    throw err;
+  }
+}
+
+/** Prefix for sibling trash folders created during fast worktree detach. */
+export const TRASH_PREFIX = '.werk-trash-';
+
+const pendingTrash = new Set<Promise<void>>();
+
+/** Computes a same-filesystem trash path for `targetPath` so `rename` is atomic O(1) and never hits EXDEV. */
+function trashPathFor(targetPath: string, trashRoot?: string): string {
+  const id = randomUUID();
+
+  // Cloud/POSIX paths on a Windows host start with '/' and must use posix path helpers.
+  if (targetPath.startsWith('/') && process.platform === 'win32') {
+    return posix.join(posix.dirname(targetPath), `${TRASH_PREFIX}${id}`);
+  }
+
+  if (trashRoot) {
+    const absTarget = resolve(targetPath);
+    const absParent = resolve(dirname(trashRoot));
+    const foldedTarget = osPlatform.pathKey(absTarget);
+    const foldedParent = osPlatform.pathKey(absParent);
+
+    if (
+      foldedTarget.startsWith(foldedParent + '/') ||
+      foldedTarget.startsWith(foldedParent + '\\')
+    ) {
+      return join(trashRoot, `${TRASH_PREFIX}${id}`);
+    }
+  }
+
+  return join(dirname(targetPath), `${TRASH_PREFIX}${id}`);
+}
+
+/**
+ * Detaches a worktree quickly by atomically renaming its folder into a same-filesystem trash path and running
+ * `git worktree prune`. Falls back to `git worktree remove --force` if rename fails (e.g. Windows file lock).
+ */
+/** Best-effort removal of an empty parent folder left behind after moving a worktree out of `<dataDir>/worktrees/<ws>/<id>/`. */
+async function removeEmptyWorktreeParent(
+  g: Git,
+  targetPath: string,
+  trashRoot?: string,
+): Promise<void> {
+  if (!trashRoot || g !== localRepos) return;
+  const parent = dirname(targetPath);
+  const worktreesRoot = dirname(trashRoot);
+  const foldedParent = osPlatform.pathKey(resolve(parent));
+  const foldedRoot = osPlatform.pathKey(resolve(worktreesRoot));
+
+  if (
+    foldedParent !== foldedRoot &&
+    (foldedParent.startsWith(foldedRoot + '/') ||
+      foldedParent.startsWith(foldedRoot + '\\'))
+  ) {
+    await rmdir(parent).catch(() => {});
+  }
+}
+
+function sameWorktreePath(a: string, b: string): boolean {
+  if (a === b) return true;
+
+  if (
+    process.platform === 'win32' &&
+    !a.startsWith('/') &&
+    !b.startsWith('/')
+  ) {
+    return a.toLowerCase() === b.toLowerCase();
+  }
+
+  return false;
+}
+
+/**
+ * Verifies via `git worktree list --porcelain` that `targetPath` is a registered linked worktree of `repoRoot`
+ * (never the main checkout, and never an unrelated repository cloned into a stale path) and checks whether Git
+ * has marked it locked.
+ */
+async function inspectRegisteredWorktree(
+  g: Git,
+  repoRoot: string,
+  targetPath: string,
+): Promise<{registered: boolean; locked: boolean; isMain: boolean}> {
+  const realTarget = await g.host.realpath(targetPath).catch(() => targetPath);
+  const out = await g.git(repoRoot, ['worktree', 'list', '--porcelain']);
+  const blocks = out.split('\n\n').filter(b => b.trim());
+
+  for (let i = 0; i < blocks.length; i++) {
+    const lines = blocks[i]!.split('\n');
+    const wtPath = lines.find(l => l.startsWith('worktree '))?.slice(9) ?? '';
+    if (!wtPath) continue;
+    const realWt = await g.host.realpath(wtPath).catch(() => wtPath);
+
+    if (
+      sameWorktreePath(realWt, realTarget) ||
+      sameWorktreePath(wtPath, targetPath)
+    ) {
+      const locked = lines.some(l => l === 'locked' || l.startsWith('locked '));
+
+      return {registered: true, locked, isMain: i === 0};
+    }
+  }
+
+  return {registered: false, locked: false, isMain: false};
+}
+
+/**
+ * Verifies that `targetPath`'s `.git` pointer actually points back into `repoRoot`'s common git directory,
+ * preventing deletion of an unrelated repository cloned at a stale path.
+ */
+async function isLinkedCheckoutOf(
+  g: Git,
+  repoRoot: string,
+  targetPath: string,
+): Promise<boolean> {
+  try {
+    const [repoCommon, targetCommon, targetGitDir] = await Promise.all([
+      g.git(repoRoot, [
+        'rev-parse',
+        '--path-format=absolute',
+        '--git-common-dir',
+      ]),
+      g.git(targetPath, [
+        'rev-parse',
+        '--path-format=absolute',
+        '--git-common-dir',
+      ]),
+      g.git(targetPath, ['rev-parse', '--path-format=absolute', '--git-dir']),
+    ]);
+
+    const realRepoCommon = await g.host
+      .realpath(repoCommon.trim())
+      .catch(() => repoCommon.trim());
+
+    const realTargetCommon = await g.host
+      .realpath(targetCommon.trim())
+      .catch(() => targetCommon.trim());
+
+    const realTargetGitDir = await g.host
+      .realpath(targetGitDir.trim())
+      .catch(() => targetGitDir.trim());
+
+    // A linked worktree shares repoCommon and has its own git-dir under <common>/worktrees/<name>.
+    return (
+      sameWorktreePath(realRepoCommon, realTargetCommon) &&
+      !sameWorktreePath(realTargetGitDir, realRepoCommon)
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function detachWorktree(
+  g: Git,
+  repoRoot: string,
+  targetPath: string,
+  trashRoot?: string,
+  expectCanonical?: boolean,
+): Promise<string | null> {
+  if (expectCanonical) {
+    const real = await g.host.realpath(targetPath).catch(() => null);
+
+    if (!real || !sameWorktreePath(real, targetPath)) {
+      throw new Error(
+        'The worktree path changed on disk and no longer points to the same folder.',
+      );
+    }
+  }
+
+  const info = await inspectRegisteredWorktree(g, repoRoot, targetPath);
+
+  if (info.locked) {
+    throw new Error(
+      `${name(repoRoot)}'s worktree is locked in git. Unlock it first with git worktree unlock.`,
+    );
+  }
+
+  // If the folder is not a registered linked worktree of this repo, never touch the folder on disk:
+  // an unrelated repository may now live at that stale path. Just prune stale git registrations.
+  if (!info.registered || info.isMain) {
+    await g.git(repoRoot, ['worktree', 'prune']).catch(() => {});
+
+    return null;
+  }
+
+  if (
+    g.host.rename &&
+    (await g.exists(targetPath)) &&
+    (await isLinkedCheckoutOf(g, repoRoot, targetPath))
+  ) {
+    const trash = trashPathFor(targetPath, trashRoot);
+    let renamed = false;
+
+    try {
+      await g.host.rename(targetPath, trash);
+      renamed = true;
+    } catch (err) {
+      // On Windows an open file handle (antivirus, shell, IDE) can reject directory rename with EBUSY/EPERM/EACCES,
+      // and cross-mount paths reject with EXDEV: fall back cleanly to git's own removal.
+      log.warn(
+        `Fast trash rename failed for ${targetPath}; falling back to git worktree remove`,
+        err,
+      );
+    }
+
+    if (renamed) {
+      await g.git(repoRoot, ['worktree', 'prune']).catch(() => {});
+      await removeEmptyWorktreeParent(g, targetPath, trashRoot);
+
+      return trash;
+    }
+  }
+
+  if (
+    !(await g.exists(targetPath)) ||
+    (await isLinkedCheckoutOf(g, repoRoot, targetPath))
+  ) {
+    await g.removeWorktree(repoRoot, targetPath, {expectCanonical});
+    await removeEmptyWorktreeParent(g, targetPath, trashRoot);
+  } else {
+    // Something else now occupies targetPath: prune any stale git metadata without deleting the unrelated folder.
+    await g.git(repoRoot, ['worktree', 'prune']).catch(() => {});
+  }
+
+  return null;
+}
+
+/** Schedules asynchronous removal of trashed worktree directories outside any git lock. */
+export function scheduleTrashRemoval(
+  g: Git,
+  trashPaths: readonly string[],
+): void {
+  if (!trashPaths.length) return;
+  const rm = (p: string) =>
+    g.host.removeAsync ? g.host.removeAsync(p) : g.host.remove(p);
+
+  for (const trash of trashPaths) {
+    const task = rm(trash)
+      .catch(log.ignore(`Removing trashed worktree folder ${trash}`))
+      .finally(() => {
+        pendingTrash.delete(task);
+      });
+
+    pendingTrash.add(task);
+  }
+}
+
+/** Waits for all in-flight background trash deletions to finish (or until `timeoutMs`). */
+export async function drainPendingTrash(timeoutMs = 5_000): Promise<void> {
+  if (pendingTrash.size === 0) return;
+  const all = Promise.all(pendingTrash).then(() => {});
+  if (timeoutMs <= 0) return all;
+
+  await Promise.race([all, new Promise<void>(r => setTimeout(r, timeoutMs))]);
+}
+
+/** Best-effort startup sweep of leftover trash directories under `worktreesRoot` from prior crashes. */
+export async function sweepStaleTrash(worktreesRoot: string): Promise<void> {
+  const trashDir = join(worktreesRoot, '.trash');
+
+  try {
+    const entries = await readdir(trashDir);
+
+    await Promise.all(
+      entries.map(entry =>
+        osPlatform
+          .rm(join(trashDir, entry), {recursive: true, force: true})
+          .catch(() => {}),
+      ),
+    );
+  } catch {
+    // No .trash folder yet.
+  }
+}
+
+/**
+ * Removes worktrees. Without `force`, one with uncommitted changes stops it before anything is removed.
+ * When `options.deferDelete` is true, directories are atomically moved to trash and returned in `trashPaths`
+ * so the caller can delete them asynchronously after releasing the git lock; otherwise deletion is scheduled
+ * in the background immediately.
+ */
 export async function removeWorktrees(
   repos: WorktreeRepo[],
-  options: {deleteBranch: boolean; force: boolean},
+  options: {
+    deleteBranch: boolean;
+    force: boolean;
+    expectCanonical?: boolean;
+    trashRoot?: string;
+    /** Called after pre-removal validation succeeds and right before detaching folders (e.g. to close Windows terminal handles). */
+    onBeforeDetach?: () => void;
+    /** When provided, trashed directories are handed to this callback instead of deleted immediately so callers can delete them outside the lock. */
+    onTrash?: (paths: string[]) => void;
+  },
   g: Git = localRepos,
 ): Promise<Report> {
   const report: Report = {warnings: [], conflicts: []};
+  const trashPaths: string[] = [];
 
   if (!options.force) {
     for (const r of repos) {
-      if ((await g.exists(r.path)) && (await g.changedFiles(r.path)).length) {
+      if (
+        r.path &&
+        (await g.exists(r.path)) &&
+        (await g.changedFiles(r.path)).length
+      ) {
         throw new Error(
           `${name(r.repoRoot)}'s worktree has uncommitted changes. Commit them or discard them first.`,
         );
@@ -874,8 +1437,40 @@ export async function removeWorktrees(
     }
   }
 
+  // Verify no target worktree is locked in git before closing terminals or detaching any repo.
   for (const r of repos) {
-    await g.removeWorktree(r.repoRoot, r.path);
+    if (!r.repoRoot || !r.path || (await isRepoMissing(g, r.repoRoot))) {
+      continue;
+    }
+
+    const info = await inspectRegisteredWorktree(g, r.repoRoot, r.path);
+
+    if (info.locked) {
+      throw new Error(
+        `${name(r.repoRoot)}'s worktree is locked in git. Unlock it first with git worktree unlock.`,
+      );
+    }
+  }
+
+  options.onBeforeDetach?.();
+
+  for (const r of repos) {
+    // A worktree synced from another computer has no local paths here, and a moved or deleted repo has nothing left
+    // for git to remove or prune: skip git cleanup so the worktree can still be removed from n8n Werk. Operational
+    // failures (e.g. WSL unreachable, permissions, I/O) still propagate so a healthy checkout isn't forgotten.
+    if (!r.repoRoot || !r.path || (await isRepoMissing(g, r.repoRoot))) {
+      continue;
+    }
+
+    const trashed = await detachWorktree(
+      g,
+      r.repoRoot,
+      r.path,
+      options.trashRoot,
+      options.expectCanonical,
+    );
+
+    if (trashed) trashPaths.push(trashed);
 
     // The default branch is never deleted: `-d` would allow it whenever it matches its upstream, e.g. for a worktree an
     // older version of the app left holding it.
@@ -905,6 +1500,11 @@ export async function removeWorktrees(
     }
   }
 
+  if (trashPaths.length > 0) {
+    if (options.onTrash) options.onTrash(trashPaths);
+    else scheduleTrashRemoval(g, trashPaths);
+  }
+
   return report;
 }
 
@@ -924,6 +1524,8 @@ export async function branchStatus(
   // The repositories side by side: one after another they add up to seconds in large repositories.
   const read = await Promise.all(
     repos.map(async r => {
+      if (!r.path || !r.repoRoot) return null;
+
       // Legacy worktrees created with `from: origin/<branch>` stored their own remote ref as baseBranch.
       // Compare against the default branch instead so ahead/behind and merged detection don't compare a branch to itself.
       let effectiveBase = r.baseBranch;
@@ -1019,12 +1621,8 @@ async function unpushedCount(
   if (upstreamAhead !== null) return upstreamAhead;
 
   if (branch) {
-    const fromOrigin = await g
-      .git(path, ['rev-list', '--count', `origin/${branch}..HEAD`])
-      .then(out => Number.parseInt(out.trim(), 10))
-      .catch(() => Number.NaN);
-
-    if (!Number.isNaN(fromOrigin)) return fromOrigin;
+    const fromOrigin = await g.revListCount(path, `origin/${branch}..HEAD`);
+    if (fromOrigin !== null) return fromOrigin;
   }
 
   return ahead;

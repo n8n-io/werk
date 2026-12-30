@@ -28,7 +28,7 @@ import type {ReviewProfile} from '../review-profile.ts';
 import type {MemoryMode} from './memory-scheduler.ts';
 import type {Middleware} from './middleware.ts';
 import type {ReadLoopOptions} from './read-loop-guard.ts';
-import type {Checkpoint} from './types.ts';
+import type {Checkpoint, OpenTurn} from './types.ts';
 
 /** Overrides for a single message, never inherited by later turns or subagents. */
 export interface TurnOptions {
@@ -80,6 +80,10 @@ export interface SessionOptions {
   id?: string;
   /** Conversation to resume, as previously read from `history`. */
   history?: ModelMessage[];
+  /** Provider-measured context size covering `history` from the last saved call, when still valid. */
+  initialContextTokens?: number | {tokens: number; messages: number};
+  /** The turn `history` stops in the middle of, for `resume` to go on with. Without it, calls left open are closed. */
+  open?: OpenTurn;
   /** `seq` of the first event, so a resumed session continues its numbering. */
   firstSeq?: number;
   /** The built-in tools to offer; all of them by default. */
@@ -111,6 +115,8 @@ export interface SessionOptions {
   saveImage?: (image: ToolImage) => Promise<{id: string; mediaType: string}>;
   /** The model's context window in tokens, so the agent can be told when the conversation nears it. */
   contextWindow?: number;
+  /** Maximum output tokens per reply; forwarded as `maxOutputTokens` when positive (clamped to remaining context). */
+  maxOutput?: number;
   /**
    * Answers a message the user steers the running turn with at once, as a chat does, rather than when the agent's
    * current step ends: a quick model's few lines from the conversation so far, or null to say nothing. The reply shows
@@ -142,12 +148,12 @@ export interface SessionOptions {
   permissions?: Permissions;
   /**
    * Max ms a single model attempt may sit without emitting any response part before aborting. Defaults to
-   * `FIRST_RESPONSE_TIMEOUT_MS` (90s). Mostly overridden in tests.
+   * `MODEL_SILENCE_TIMEOUT_MS`. Mostly overridden in tests.
    */
   firstResponseTimeoutMs?: number;
   /**
    * Max ms a stream may stay silent after output has started arriving before aborting and recovering. Defaults to
-   * `STREAM_STALL_TIMEOUT_MS` (120s); 0 disables. Mostly overridden in tests.
+   * `MODEL_SILENCE_TIMEOUT_MS`; 0 disables. Mostly overridden in tests.
    */
   streamStallTimeoutMs?: number;
   /**
@@ -161,6 +167,21 @@ export interface SessionOptions {
    * saves it before returning loses at most the step in progress if the app dies.
    */
   onCheckpoint?: (checkpoint: Checkpoint) => void;
+  /**
+   * Resolves once everything reported so far is saved, and rejects when it can't be. The next model call or tool waits
+   * for it, so no step builds on one that a crash could still lose.
+   */
+  saved?: () => Promise<void>;
+  /**
+   * Takes in what was sent to the running turn from anywhere (`steer`, `handle`), asked before each model call, so a
+   * message, an answer or a stop from another device reaches the turn at its next step.
+   */
+  takeIn?: () => Promise<void>;
+  /**
+   * Stops the turn when one of its own calls needs the user's answer, rather than waiting for it here: `resume` goes on
+   * once the answer is in, in this process or another. For hosts that save the turn as it goes.
+   */
+  pauses?: boolean;
   /** For a subagent, the policy of the thread that started it; see PolicyContext.parentPolicy. */
   parentPolicy?: ApprovalPolicy;
   /** Top-level thread id that owns the approval UI, inherited by spawned subagents. */
@@ -171,7 +192,7 @@ export interface SessionOptions {
    */
   askApproval?: AskApproval;
   /**
-   * Loads another thread's saved message history so `read_history(thread_id)` can inspect past threads returned by
+   * Loads another thread's saved message history so `history.*({threadId})` inside `run_script` can inspect past threads returned by
    * `memory(action: "search")`. Accepts either a simple full-history loader or a `ThreadHistoryReader` with windowed
    * SQL turn reads for giant threads.
    */

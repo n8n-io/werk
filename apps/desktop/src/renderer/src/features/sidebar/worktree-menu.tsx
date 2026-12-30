@@ -2,14 +2,16 @@ import type {
   BranchPr,
   BranchStatus,
   Placement,
-  Project,
+  Workspace,
   ThreadSummary,
+  ThreadTaskLink,
   Worktree,
   WorktreeStatus,
 } from '@n8n-werk/protocol/host-api/types';
 import {
   CloudIcon,
   CopyIcon,
+  EyeOffIcon,
   FolderOpenIcon,
   FolderInputIcon,
   GitCompareIcon,
@@ -17,8 +19,6 @@ import {
   GlobeIcon,
   KeyRoundIcon,
   LaptopIcon,
-  Link2OffIcon,
-  LinkIcon,
 } from 'lucide-react';
 import {Fragment, type ReactNode} from 'react';
 
@@ -30,17 +30,42 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
 } from '@/components/ui/dropdown-menu';
+import {menuMetaClass} from '@/components/ui/menu-styles';
+import {TaskSubmenu} from '@/features/issues/task-submenu';
 import {defaultGroup, assignWorktree} from '@/features/workspace-groups/state';
 import {host, local as localApi} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {showNotice} from '@/lib/notify';
 
+import type {PlaceAction} from './place-actions';
 import {hasConflicts} from './place-format';
 import type {Run} from './use-git-actions';
+import {WorktreeModItems} from './worktree-mod-items';
+
+/**
+ * A place's git actions as menu items. In a project's tree the row's icon, which opens them, gives way to the fold
+ * chevron under the pointer, so the menu offers them too.
+ */
+function actionItems(actions: PlaceAction[] | undefined): ReactNode {
+  if (!actions?.length) return null;
+
+  return actions.map(a => (
+    <DropdownMenuItem
+      key={a.key}
+      disabled={!!a.blocked}
+      title={a.blocked}
+      onClick={a.act}
+    >
+      <a.icon size={13} />
+      {a.label}
+      {a.hint && <span className={menuMetaClass}>{a.hint}</span>}
+    </DropdownMenuItem>
+  ));
+}
 
 /**
  * A worktree's menu: new thread, rename, its folder, resolving conflicts, removing it. Its git actions (merge from,
- * rebase, merge into) are in its row's actions picker.
+ * rebase, merge into) are in its row's actions picker, and here when `actions` is given.
  */
 export function worktreeMenu({
   project,
@@ -56,13 +81,18 @@ export function worktreeMenu({
   onSwap,
   placement,
   onRename,
+  onHide,
   onRemove,
   openConflicts,
   issueId,
+  taskLinks = [],
   onLinkIssue,
   onUnlinkIssue,
+  onUnlinkTask,
+  actions,
 }: {
-  project: Project;
+  actions?: PlaceAction[];
+  project: Workspace;
   worktree: Worktree;
   projectsOn?: boolean;
   /** Its branches, as shown. */
@@ -78,6 +108,8 @@ export function worktreeMenu({
   /** The machine it's on. */
   placement: Placement;
   onRename: () => void;
+  /** Hides the worktree from the sidebar without deleting its folder or threads. */
+  onHide?: () => void;
   /**
    * Removes it behind the scenes, its row saying so. Never held back by other git work: the host removes it once that's
    * done.
@@ -85,8 +117,10 @@ export function worktreeMenu({
   onRemove: (force: boolean) => void;
   openConflicts?: () => void;
   issueId?: string | null;
+  taskLinks?: ThreadTaskLink[];
   onLinkIssue?: () => void;
   onUnlinkIssue?: () => void;
+  onUnlinkTask?: (link: ThreadTaskLink) => void;
 }): ReactNode {
   const isLocal = Boolean(localApi());
   const usable = !busy && !worktree.problem;
@@ -167,7 +201,9 @@ export function worktreeMenu({
   return sections(
     <>
       <DropdownMenuItem
-        onClick={() => void host.newThread(project.id, worktree.id)}
+        onClick={() =>
+          void host.newThread(project.id, worktree.id).catch(() => {})
+        }
         disabled={!!worktree.problem}
       >
         <ComposeIcon size={13} />
@@ -228,29 +264,54 @@ export function worktreeMenu({
           Copy branch name
         </DropdownMenuItem>
       )}
-      {onLinkIssue && (
-        <DropdownMenuItem onClick={onLinkIssue}>
-          <LinkIcon size={13} />
-          {issueId ? 'Change issue…' : 'Link issue…'}
-        </DropdownMenuItem>
-      )}
-      {issueId && onUnlinkIssue && (
-        <DropdownMenuItem onClick={onUnlinkIssue}>
-          <Link2OffIcon size={13} />
-          Unlink issue
-        </DropdownMenuItem>
-      )}
+      <TaskSubmenu
+        onLink={onLinkIssue}
+        issueId={issueId}
+        onUnlinkIssue={onUnlinkIssue}
+        taskLinks={taskLinks}
+        onUnlinkTask={onUnlinkTask}
+      />
     </>,
-    placement === 'local' && reveal(project.id, worktree.id),
-    move,
-    merged && remove,
-    openConflicts && ws && hasConflicts(ws) && (
-      <DropdownMenuItem onClick={openConflicts}>
-        <GitMergeIcon size={13} />
-        Resolve conflicts…
-      </DropdownMenuItem>
+    actionItems(actions),
+    placement === 'local' && isLocal && (
+      <>
+        {reveal(project.id, worktree.id)}
+        <WorktreeModItems workspaceId={project.id} worktree={worktree} />
+      </>
     ),
-    !merged && remove,
+    move,
+    merged && (
+      <>
+        {onHide && (
+          <DropdownMenuItem onClick={onHide}>
+            <EyeOffIcon size={13} />
+            Hide worktree
+          </DropdownMenuItem>
+        )}
+        {remove}
+      </>
+    ),
+    // Its git actions, when listed above, already offer it.
+    !actions?.some(a => a.key === 'resolve') &&
+      openConflicts &&
+      ws &&
+      hasConflicts(ws) && (
+        <DropdownMenuItem onClick={openConflicts}>
+          <GitMergeIcon size={13} />
+          Resolve conflicts…
+        </DropdownMenuItem>
+      ),
+    !merged && (
+      <>
+        {onHide && (
+          <DropdownMenuItem onClick={onHide}>
+            <EyeOffIcon size={13} />
+            Hide worktree
+          </DropdownMenuItem>
+        )}
+        {remove}
+      </>
+    ),
   );
 }
 
@@ -279,8 +340,10 @@ export function mainMenu({
   openConflicts,
   onNewThread,
   onNewWorktree,
+  actions,
 }: {
-  project: Project;
+  actions?: PlaceAction[];
+  project: Workspace;
   placement: Placement;
   status: WorktreeStatus | null;
   /** Local's folder, for its folder items. */
@@ -318,18 +381,22 @@ export function mainMenu({
             </DropdownMenuItem>
           )}
         </>,
+        actionItems(actions),
         pl === 'local' && folder !== null && reveal(project.id, null),
       )}
       {pl === 'cloud' && cloudItems}
-      {openConflicts && status && hasConflicts(status.current) && (
-        <>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={openConflicts}>
-            <GitMergeIcon size={13} />
-            Resolve conflicts…
-          </DropdownMenuItem>
-        </>
-      )}
+      {!actions?.some(a => a.key === 'resolve') &&
+        openConflicts &&
+        status &&
+        hasConflicts(status.current) && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={openConflicts}>
+              <GitMergeIcon size={13} />
+              Resolve conflicts…
+            </DropdownMenuItem>
+          </>
+        )}
     </>
   );
 }
@@ -343,7 +410,7 @@ export function cloudMenuItems({
   onOpenCloudSettings,
   onError,
 }: {
-  project: Project;
+  project: Workspace;
   busy: boolean;
   onOpenPreview: () => void;
   onEditSecrets: () => void;
@@ -397,7 +464,7 @@ export function cloudMenuItems({
 }
 
 /** A place's folder, shown in the file manager; nothing where the app can't reach the computer's files. */
-function reveal(projectId: string, worktreeId: string | null): ReactNode {
+function reveal(workspaceId: string, worktreeId: string | null): ReactNode {
   const local = localApi();
   if (!local) return null;
   const files = host.platform === 'darwin' ? 'Finder' : 'file manager';
@@ -406,7 +473,7 @@ function reveal(projectId: string, worktreeId: string | null): ReactNode {
     <DropdownMenuItem
       onClick={() =>
         void local
-          .openPlace({projectId, worktreeId}, 'reveal')
+          .openPlace({workspaceId, worktreeId}, 'reveal')
           .catch(err => alert(ipcErrorMessage(err)))
       }
     >

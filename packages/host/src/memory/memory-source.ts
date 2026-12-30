@@ -20,14 +20,14 @@ function projectsOf(store: WorkspaceStore, scope: MemoryScope) {
   if (scope.kind === 'user' || scope.kind === 'system') return [];
 
   if (scope.kind === 'group') {
-    const project = store.project(scope.projectId);
+    const project = store.workspace(scope.workspaceId);
 
     return project?.groups?.some(g => g.id === scope.groupId) ? [project] : [];
   }
 
   const key = memoryScopeKey(scope);
 
-  return store.projects.filter(project => {
+  return store.workspaces.filter(project => {
     const s = projectMemoryScopes(store, project.id);
 
     return [s.project, ...s.alsoRead].some(x => memoryScopeKey(x) === key);
@@ -36,7 +36,7 @@ function projectsOf(store: WorkspaceStore, scope: MemoryScope) {
 
 /**
  * The thread a memory entry's source names (`thread:<id>`), when `scope` may read it to check the entry. A named
- * project's memory reads only threads that are in that project now, its Orchestrator's included: never one in
+ * project's memory reads only threads that are in that project now: never one in
  * another named project, in "No project" or in another workspace, and none while Projects or the workspace's memory
  * is off. Other scopes read any thread, as before.
  */
@@ -52,7 +52,7 @@ export function memorySourceThread(
   if (scope.kind !== 'group') return threadId;
   const group = threadMemoryScopes(
     store,
-    scope.projectId,
+    scope.workspaceId,
     threadId,
     projectsOn,
   ).group;

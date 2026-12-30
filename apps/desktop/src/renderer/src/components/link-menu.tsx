@@ -1,6 +1,7 @@
 import {
   CopyIcon,
   ExternalLinkIcon,
+  FileTextIcon,
   GlobeIcon,
   MessageSquareIcon,
 } from 'lucide-react';
@@ -35,7 +36,7 @@ export function LinkMenu({
   href: string | undefined;
   children: ReactElement;
 }): ReactElement {
-  const {openUrl, canSplit} = useArtifacts();
+  const {openUrl, openScratchpad, canSplit} = useArtifacts();
   const target = linkTarget(href);
   if (!target) return children;
   const {open} = target;
@@ -86,6 +87,14 @@ export function LinkMenu({
             <ContextMenuItem onClick={() => void host.openThread(open.id)}>
               <MessageSquareIcon />
               Open thread
+            </ContextMenuItem>
+          )}
+          {open?.kind === 'scratchpad' && openScratchpad && (
+            <ContextMenuItem
+              onClick={() => openScratchpad({padId: open.padId, key: open.key})}
+            >
+              <FileTextIcon />
+              Open in Scratchpad
             </ContextMenuItem>
           )}
         </ContextMenuGroup>

@@ -1,12 +1,25 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, mock, test} from 'node:test';
 
-import {listProviders, snapshotCatalog} from '@n8n-werk/core';
+import {
+  ClaudeCliError,
+  listProviders,
+  resetChatGptJwksCache,
+  snapshotCatalog,
+} from '@n8n-werk/core';
 
 import type {AppContext} from '../src/app-context.ts';
+import type {DesktopShell, HostEnv} from '../src/env.ts';
 import {testEnv} from './host-env.ts';
 
 const dirs: string[] = [];
@@ -103,6 +116,12 @@ function accepted() {
     usage: {input_tokens: 5, output_tokens: 1},
   });
 }
+
+/** A host in the desktop app, which can open a browser for sign-ins. */
+const desktopEnv = (dir: string): HostEnv => ({
+  ...testEnv(dir),
+  desktop: {openExternal: async () => {}} as unknown as DesktopShell,
+});
 
 test('Retry tests the candidate on the saved endpoint, then saves without reloading the transcript', async t => {
   const state = await setup();
@@ -487,3 +506,422 @@ for (const renewal of ['expired', 'rejected'] as const)
 
     await settings.flush();
   });
+
+function fakeClaudeCli(body: string): string {
+  const dir = mkdtempSync(join(tmpdir(), 'loop-host-claude-'));
+  dirs.push(dir);
+  const path = join(dir, 'claude.mjs');
+  writeFileSync(
+    path,
+    `#!${process.execPath}
+const args = process.argv.slice(2);
+if (args.includes('--version')) {
+  console.log('99.0.0 (Claude Code)');
+  process.exit(0);
+}
+${body}
+`,
+    'utf8',
+  );
+
+  chmodSync(path, 0o755);
+
+  return path;
+}
+
+test('signInSubscription does not save a credential or emit provider_connected when an expired Claude OAuth session cannot be renewed', async t => {
+  const {SettingsStore} = await import('../src/stores/settings-store.ts');
+  const {settingsHandlers} =
+    await import('../src/handlers/settings-handlers.ts');
+
+  const dir = mkdtempSync(join(tmpdir(), 'loop-claude-expired-host-'));
+  dirs.push(dir);
+  const env = desktopEnv(dir);
+  const settings = await SettingsStore.open(env);
+  const track = mock.fn();
+  const broadcastSettings = mock.fn();
+  const broadcastSession = mock.fn();
+  const invalidateAll = mock.fn();
+
+  const cli = fakeClaudeCli(`
+if (args[0] === 'auth' && args[1] === 'status') {
+  console.log(JSON.stringify({
+    loggedIn: true,
+    authMethod: 'claude.ai',
+    email: 'stale@example.com',
+    subscriptionType: 'pro',
+  }));
+  process.exit(0);
+}
+if (args[0] === '-p') {
+  console.log(JSON.stringify({
+    type: 'result',
+    subtype: 'success',
+    is_error: true,
+    api_error_status: 401,
+    api_error_type: 'authentication_error',
+    result: 'Failed to authenticate: OAuth session expired and could not be refreshed',
+  }));
+  process.exit(1);
+}
+if (args[0] === 'auth' && args[1] === 'login') {
+  process.exit(0);
+}
+`);
+
+  const previousCli = process.env.WERK_CLAUDE_PATH;
+  process.env.WERK_CLAUDE_PATH = cli;
+  t.after(() => {
+    if (previousCli === undefined) delete process.env.WERK_CLAUDE_PATH;
+    else process.env.WERK_CLAUDE_PATH = previousCli;
+  });
+
+  const ctx = {
+    settings,
+    catalog,
+    env,
+    threads: {invalidateAll},
+    broadcastSettings,
+    broadcastSession,
+    telemetry: {track},
+  } as unknown as AppContext;
+
+  await assert.rejects(
+    async () => settingsHandlers(ctx).signInSubscription('anthropic'),
+    (err: unknown) =>
+      err instanceof ClaudeCliError &&
+      err.problem === 'login-failed' &&
+      /OAuth session expired/.test(err.detail ?? ''),
+  );
+
+  assert.equal(settings.credentials.length, 0);
+  assert.equal(track.mock.callCount(), 0);
+  assert.equal(broadcastSettings.mock.callCount(), 0);
+  await settings.flush();
+});
+
+test('signInSubscription re-authenticates an expired Claude OAuth session and saves the refreshed credential', async t => {
+  const {SettingsStore} = await import('../src/stores/settings-store.ts');
+  const {settingsHandlers} =
+    await import('../src/handlers/settings-handlers.ts');
+
+  const dir = mkdtempSync(join(tmpdir(), 'loop-claude-renew-host-'));
+  dirs.push(dir);
+  const env = desktopEnv(dir);
+  const settings = await SettingsStore.open(env);
+  const marker = join(dir, 'logged-in');
+  const track = mock.fn();
+  const broadcastSettings = mock.fn();
+  const broadcastSession = mock.fn();
+  const invalidateAll = mock.fn();
+
+  const cli = fakeClaudeCli(`
+import {existsSync, writeFileSync} from 'node:fs';
+const renewed = existsSync(${JSON.stringify(marker)});
+if (args[0] === 'auth' && args[1] === 'status') {
+  console.log(JSON.stringify({
+    loggedIn: true,
+    authMethod: 'claude.ai',
+    email: renewed ? 'fresh@example.com' : 'stale@example.com',
+    subscriptionType: renewed ? 'max' : 'pro',
+  }));
+  process.exit(0);
+}
+if (args[0] === 'auth' && args[1] === 'login') {
+  writeFileSync(${JSON.stringify(marker)}, '1', 'utf8');
+  process.exit(0);
+}
+if (args[0] === '-p' && args.includes('json')) {
+  if (!renewed) {
+    console.log(JSON.stringify({
+      type: 'result',
+      subtype: 'success',
+      is_error: true,
+      api_error_status: 401,
+      api_error_type: 'authentication_error',
+      result: 'Failed to authenticate: OAuth session expired and could not be refreshed',
+    }));
+    process.exit(1);
+  }
+  console.log(JSON.stringify({
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    result: 'OK',
+  }));
+  process.exit(0);
+}
+process.exit(0);
+`);
+
+  const previousCli = process.env.WERK_CLAUDE_PATH;
+  process.env.WERK_CLAUDE_PATH = cli;
+  t.after(() => {
+    if (previousCli === undefined) delete process.env.WERK_CLAUDE_PATH;
+    else process.env.WERK_CLAUDE_PATH = previousCli;
+  });
+
+  const ctx = {
+    settings,
+    catalog,
+    env,
+    threads: {invalidateAll},
+    broadcastSettings,
+    broadcastSession,
+    telemetry: {track},
+  } as unknown as AppContext;
+
+  const pub = await settingsHandlers(ctx).signInSubscription('anthropic');
+  const saved = pub.credentials.find(c => c.authKind === 'claude-subscription');
+
+  assert.ok(saved);
+  assert.equal(saved.accountEmail, 'fresh@example.com');
+  assert.equal(saved.accountPlan, 'max');
+  assert.deepEqual(track.mock.calls[0]?.arguments, [
+    'provider_connected',
+    {provider: 'anthropic', billing: 'plan', source: 'user'},
+  ]);
+
+  await settings.flush();
+});
+
+test('signInSubscription on a one-person server takes the Claude Code session already there, without opening a browser', async t => {
+  const {SettingsStore} = await import('../src/stores/settings-store.ts');
+  const {settingsHandlers} =
+    await import('../src/handlers/settings-handlers.ts');
+
+  const dir = mkdtempSync(join(tmpdir(), 'loop-claude-server-'));
+  dirs.push(dir);
+  const env = {...testEnv(dir), cloudOnly: true, ownMachine: true};
+  const settings = await SettingsStore.open(env);
+  const loginMarker = join(dir, 'login-ran');
+  const signedIn = join(dir, 'signed-in');
+
+  const cli = fakeClaudeCli(`
+import {existsSync, writeFileSync} from 'node:fs';
+if (args[0] === 'auth' && args[1] === 'status') {
+  console.log(JSON.stringify(existsSync(${JSON.stringify(signedIn)})
+    ? {loggedIn: true, authMethod: 'claude.ai', email: 'me@example.com', subscriptionType: 'max'}
+    : {loggedIn: false}));
+  process.exit(0);
+}
+if (args[0] === 'auth' && args[1] === 'login') {
+  writeFileSync(${JSON.stringify(loginMarker)}, '1', 'utf8');
+  process.exit(0);
+}
+if (args[0] === '-p') {
+  console.log(JSON.stringify({type: 'result', subtype: 'success', is_error: false, result: 'OK'}));
+  process.exit(0);
+}
+process.exit(0);
+`);
+
+  const previousCli = process.env.WERK_CLAUDE_PATH;
+  process.env.WERK_CLAUDE_PATH = cli;
+  t.after(() => {
+    if (previousCli === undefined) delete process.env.WERK_CLAUDE_PATH;
+    else process.env.WERK_CLAUDE_PATH = previousCli;
+  });
+
+  const ctx = {
+    settings,
+    catalog,
+    env,
+    threads: {invalidateAll: mock.fn()},
+    broadcastSettings: mock.fn(),
+    broadcastSession: mock.fn(),
+    telemetry: {track: mock.fn()},
+  } as unknown as AppContext;
+
+  const handlers = settingsHandlers(ctx);
+
+  // Signed out on the server: says how to sign in there, and never starts a browser sign-in nobody can finish.
+  assert.equal(await handlers.subscriptionCliStatus('anthropic'), null);
+  await assert.rejects(
+    async () => await handlers.signInSubscription('anthropic'),
+    (err: unknown) =>
+      err instanceof ClaudeCliError && err.problem === 'signed-out',
+  );
+
+  assert.equal(existsSync(loginMarker), false);
+  assert.equal(settings.credentials.length, 0);
+
+  // Signed in on the server: connects with that session.
+  writeFileSync(signedIn, '1', 'utf8');
+  assert.deepEqual(await handlers.subscriptionCliStatus('anthropic'), {
+    email: 'me@example.com',
+    plan: 'max',
+  });
+
+  const pub = await handlers.signInSubscription('anthropic');
+  const saved = pub.credentials.find(c => c.authKind === 'claude-subscription');
+  assert.ok(saved);
+  assert.equal(saved.accountEmail, 'me@example.com');
+  assert.equal(saved.hasKey, true);
+  assert.equal(existsSync(loginMarker), false);
+
+  // ChatGPT has no browser to open on a server: it signs in there with a pasted callback URL instead.
+  await assert.rejects(
+    async () => await handlers.signInSubscription('openai'),
+    /requires the desktop app/,
+  );
+
+  await settings.flush();
+});
+
+test('startChatGptSignIn / completeChatGptSignIn / cancelChatGptSignIn work on cloudOnly hosts while Claude stays blocked', async t => {
+  const {generateKeyPairSync, sign: signData} = await import('node:crypto');
+  const {publicKey, privateKey} = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+  });
+
+  const jwk = publicKey.export({format: 'jwk'}) as Record<string, unknown>;
+  const {SettingsStore} = await import('../src/stores/settings-store.ts');
+  const {settingsHandlers} =
+    await import('../src/handlers/settings-handlers.ts');
+
+  const dir = mkdtempSync(join(tmpdir(), 'loop-settings-chatgpt-manual-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+
+  const env = {...testEnv(dir), cloudOnly: true};
+  const settings = await SettingsStore.open(env);
+
+  const track = mock.fn();
+  const broadcastSettings = mock.fn();
+  const broadcastSession = mock.fn();
+  const invalidateAll = mock.fn();
+
+  const ctx = {
+    settings,
+    catalog,
+    env,
+    threads: {invalidateAll},
+    broadcastSettings,
+    broadcastSession,
+    telemetry: {track},
+  } as unknown as AppContext;
+
+  const handlers = settingsHandlers(ctx);
+
+  // Claude subscription sign-in remains blocked on cloudOnly
+  await assert.rejects(
+    async () => await handlers.signInSubscription('anthropic'),
+    /only available on the local desktop app/,
+  );
+
+  const started = await handlers.startChatGptSignIn();
+  assert.ok(started.sessionId);
+  const authUrl = new URL(started.authorizeUrl);
+  assert.equal(authUrl.origin, 'https://auth.openai.com');
+  const state = authUrl.searchParams.get('state')!;
+  const nonce = authUrl.searchParams.get('nonce')!;
+
+  // Recoverable invalid callback URL keeps session alive
+  await assert.rejects(
+    async () =>
+      await handlers.completeChatGptSignIn(
+        started.sessionId,
+        'https://example.com',
+      ),
+    /Paste the full callback URL/,
+  );
+
+  const originalFetch = globalThis.fetch;
+  resetChatGptJwksCache();
+  t.after(() => {
+    resetChatGptJwksCache();
+    globalThis.fetch = originalFetch;
+  });
+
+  const signJwt = (payload: Record<string, unknown>) => {
+    const enc = (v: unknown) =>
+      Buffer.from(JSON.stringify(v)).toString('base64url');
+
+    const head = enc({alg: 'RS256', kid: 'kh1'});
+    const body = enc(payload);
+    const sig = signData(
+      'RSA-SHA256',
+      Buffer.from(`${head}.${body}`),
+      privateKey,
+    ).toString('base64url');
+
+    return `${head}.${body}.${sig}`;
+  };
+
+  globalThis.fetch = (async (input, init) => {
+    const url = typeof input === 'string' ? input : input.toString();
+
+    if (url === 'https://auth.openai.com/.well-known/jwks.json') {
+      return new Response(
+        JSON.stringify({
+          keys: [{...jwk, kid: 'kh1', use: 'sig', alg: 'RS256'}],
+        }),
+        {status: 200, headers: {'content-type': 'application/json'}},
+      );
+    }
+
+    if (url === 'https://auth.openai.com/api/accounts/oauth/token') {
+      const now = Math.floor(Date.now() / 1000);
+      const idToken = signJwt({
+        iss: 'https://auth.openai.com',
+        aud: 'oaiapp_cloud',
+        sub: 'user_cloud_1',
+        email: 'vps-user@example.com',
+        nonce,
+        exp: now + 300,
+      });
+
+      return new Response(
+        JSON.stringify({
+          access_token: 'cloud_access',
+          refresh_token: 'cloud_refresh',
+          id_token: idToken,
+          expires_in: 3600,
+          scope: 'openid chatgpt.tokens.use.direct',
+        }),
+        {status: 200, headers: {'content-type': 'application/json'}},
+      );
+    }
+
+    if (url === 'https://api.openai.com/v1/models') {
+      return new Response(JSON.stringify({data: []}), {
+        status: 200,
+        headers: {'content-type': 'application/json'},
+      });
+    }
+
+    return originalFetch(input, init);
+  }) as typeof fetch;
+
+  const completed = await handlers.completeChatGptSignIn(
+    started.sessionId,
+    `http://127.0.0.1:1455/auth/callback?code=code_cloud&state=${state}&client_id=oaiapp_cloud`,
+  );
+
+  assert.equal(completed.status, 'connected');
+  const saved = completed.settings.credentials.find(
+    c => c.authKind === 'chatgpt-subscription',
+  );
+
+  assert.ok(saved);
+  assert.equal(saved.accountEmail, 'vps-user@example.com');
+  assert.equal(saved.hasKey, true);
+  assert.deepEqual(track.mock.calls[0]?.arguments, [
+    'provider_connected',
+    {provider: 'openai', billing: 'plan', source: 'user'},
+  ]);
+
+  // Canceling a pending session invalidates it
+  const second = await handlers.startChatGptSignIn(saved.id);
+  await handlers.cancelChatGptSignIn(second.sessionId);
+  await assert.rejects(
+    async () =>
+      await handlers.completeChatGptSignIn(
+        second.sessionId,
+        'http://127.0.0.1:1455/auth/callback?code=x&state=y',
+      ),
+    /expired/,
+  );
+
+  await settings.flush();
+});

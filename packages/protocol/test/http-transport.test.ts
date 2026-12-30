@@ -39,14 +39,14 @@ describe('callRemoteHost', () => {
           );
         },
       },
-      'getWorkspace',
+      'getAppState',
       ['arg1', undefined, undefined],
     );
 
     assert.equal(seenUrl, 'https://cloud.test/api/call');
     assert.equal(seenHeaders.authorization, 'Bearer tok-1');
     assert.equal(seenHeaders[API_VERSION_HEADER], String(HOST_API_VERSION));
-    assert.deepEqual(seenBody, {name: 'getWorkspace', args: ['arg1']});
+    assert.deepEqual(seenBody, {name: 'getAppState', args: ['arg1']});
     assert.equal(result.count, 42);
     assert.deepEqual(Array.from(result.bytes), [1, 2, 3]);
   });
@@ -83,7 +83,7 @@ describe('callRemoteHost', () => {
             token: 'tok-1',
             fetch: async () => new Response('', {status: 401}),
           },
-          'getWorkspace',
+          'getAppState',
           [],
           {onUnauthorized: () => unauthorized++},
         ),
@@ -100,7 +100,7 @@ describe('callRemoteHost', () => {
             token: 'tok-1',
             fetch: async () => new Response('', {status: 426}),
           },
-          'getWorkspace',
+          'getAppState',
           [],
           {onOutdated: msg => (outdatedMsg = msg)},
         ),

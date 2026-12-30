@@ -54,7 +54,7 @@ function makeSeedRecords(projectCount: number, threadsPerProject: number) {
   const threads = projects.flatMap((proj, p) =>
     Array.from({length: threadsPerProject}, (_, t) => ({
       id: `thread-${p}-${t}`,
-      projectId: proj.id,
+      workspaceId: proj.id,
       title: `Thread ${p}.${t}`,
       placement: (t % 2 === 0 ? 'local' : 'cloud') as 'local' | 'cloud',
       createdAt: 1_700_000_000_000 + p * 10_000 + t * 100,

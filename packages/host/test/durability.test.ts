@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -16,12 +17,23 @@ import {LocalSandbox} from '@n8n-werk/sandbox';
 import {z} from 'zod';
 
 import {testEnv} from './host-env.ts';
+import {runBy} from './run-helper.ts';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'loop-durable-'));
 const work = mkdtempSync(path.join(tmpdir(), 'loop-work-'));
 writeFileSync(path.join(work, 'a.txt'), 'alpha\n');
 
 const env = testEnv(dir);
+
+/** The store as the app opens it once it knows that whoever ran the thread died. */
+async function reopened(id: string) {
+  const {WorkspaceStore} = await load();
+  const store = await WorkspaceStore.open(null, dir);
+  const owner = (await store.runs.run(id))?.owner;
+  if (owner) await store.runs.disown(owner.slice(0, owner.lastIndexOf('/')));
+
+  return store;
+}
 
 async function load() {
   const {WorkspaceStore} = await import('../src/stores/workspace-store.ts');
@@ -80,7 +92,7 @@ const finish = (unified: string) => ({
 test('MCP notices persist before push, retry failures and leave model history alone', async () => {
   const {WorkspaceStore, SettingsStore, ThreadRegistry} = await load();
   const store = await WorkspaceStore.open(null, dir);
-  const project = store.createProject({
+  const project = store.createWorkspace({
     name: 'updates',
     sources: [{kind: 'folder', path: work}],
   });
@@ -118,16 +130,16 @@ test('MCP notices persist before push, retry failures and leave model history al
   const append = (key: string) =>
     registry.appendMcpUpdate(id, key, 'Source: update', () => true);
 
-  const save = store.saveThread.bind(store);
+  const {appendIdle} = store.runs;
 
-  store.saveThread = async () => {
+  store.runs.appendIdle = async () => {
     throw new Error('disk full');
   };
 
   await assert.rejects(append('1'), /disk full/);
   assert.equal(pushed.length, 0);
   assert.equal(attention.length, 0);
-  store.saveThread = save;
+  store.runs.appendIdle = appendIdle;
   assert.deepEqual(await Promise.all([append('1'), append('1')]), [true, true]);
   assert.equal(registry.liveSession(id), null);
   registry.discard(id);
@@ -154,7 +166,7 @@ test('MCP notices persist before push, retry failures and leave model history al
 test('a turn that dies mid-step keeps its finished steps and is marked interrupted', async () => {
   const {WorkspaceStore, SettingsStore, ThreadRegistry} = await load();
   const store = await WorkspaceStore.open(null, dir);
-  const project = store.createProject({
+  const project = store.createWorkspace({
     name: 'p',
     sources: [{kind: 'folder', path: work}],
   });
@@ -186,7 +198,11 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
 
   const model = fakeModel([
     [
-      call('read_file', {path: 'a.txt'}, 'c1'),
+      call(
+        'run_script',
+        {title: 'Read a.txt', code: "return await fs.read('a.txt');"},
+        'c1',
+      ),
       call('hang', {}, 'c2'),
       finish('tool-calls'),
     ],
@@ -219,11 +235,11 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
   await new Promise(r => setTimeout(r, 50));
 
   // The app "crashes" here: nothing was saved at the end of the turn. A fresh start reads what's on disk.
-  const restarted = await WorkspaceStore.open(null, dir);
-  assert.equal(
-    restarted.thread(thread.id)?.interrupted,
-    true,
-    'the sidebar can flag the thread before it is opened',
+  const restarted = await reopened(thread.id);
+  assert.deepEqual(
+    (await restarted.runs.open()).map(o => o.id),
+    [thread.id],
+    'the app finds the turn to go on with',
   );
 
   const after = await restarted.loadThread(thread.id);
@@ -253,11 +269,7 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
     after.events.some(e => e.type === 'tool.finished' && e.callId === 'c1'),
   );
 
-  // Recovery is saved, and happens once.
-  assert.equal(
-    existsSync(path.join(dir, 'threads', `${thread.id}.journal.jsonl`)),
-    false,
-  );
+  // Reading it changes nothing: it's still there to go on with.
 
   assert.deepEqual(
     await (await WorkspaceStore.open(null, dir)).loadThread(thread.id),
@@ -273,8 +285,8 @@ test('a thread stays waiting while its card is open, whatever else the turn emit
   const {askUserTools} = await import('@n8n-werk/core');
   const store = await WorkspaceStore.open(null, dir);
   const project =
-    store.projects[0] ??
-    store.createProject({name: 'p', sources: [{kind: 'folder', path: work}]});
+    store.workspaces[0] ??
+    store.createWorkspace({name: 'p', sources: [{kind: 'folder', path: work}]});
 
   const thread = store.createThread(project.id, 'ask');
   const question = {type: 'confirm', prompt: 'Go on?'};
@@ -316,7 +328,9 @@ test('a thread stays waiting while its card is open, whatever else the turn emit
 
   const session = await registry.session(thread.id);
   const turn = session.handle({type: 'session.message', text: 'ask me'});
-  const requestId = await request;
+  await request;
+  assert.equal(registry.status(thread.id), 'waiting');
+  await turn;
   assert.equal(registry.status(thread.id), 'waiting');
 
   // A background command's output arrives while the card is open, as from a dev server started earlier.
@@ -333,185 +347,19 @@ test('a thread stays waiting while its card is open, whatever else the turn emit
   } as CoreEvent);
 
   assert.equal(registry.status(thread.id), 'waiting');
-
-  await session.handle({
-    type: 'approval.respond',
-    requestId,
-    decision: 'approve',
-    revised: {kind: 'question', questions: [question], answers: [{yes: true}]},
-  } as never);
-
-  await turn;
-  assert.equal(registry.status(thread.id), 'idle');
   registry.shutdown();
-});
-
-test('group deletion drains an orchestrator waiting for approval before discarding it', async t => {
-  t.mock.timers.enable({apis: ['setInterval']});
-  const {WorkspaceStore, SettingsStore, ThreadRegistry} = await load();
-  const {askUserTools} = await import('@n8n-werk/core');
-  const {AppContext} = await import('../src/app-context.ts');
-  const {projectHandlers} = await import('../src/handlers/project-handlers.ts');
-  const {fileStorage} = await import('../src/data/file-storage.ts');
-  const store = await WorkspaceStore.open(work, dir);
-  const project = store.projects[0];
-  assert.ok(project);
-  store.saveWorkspaceGroup(project.id, {
-    id: 'g',
-    name: 'Group',
-    description: '',
-    notes: '',
-    issueIds: [],
-    linearProjectIds: [],
-    worktreeIds: [],
-  });
-
-  const {id} = store.createThread(
-    project.id,
-    'orchestrator',
-    undefined,
-    undefined,
-    'local',
-    {orchestratorGroupId: 'g'},
-  );
-
-  // An earlier conversation of the same Orchestrator, archived when the user started a new one.
-  const earlier = store.createThread(
-    project.id,
-    'earlier',
-    undefined,
-    undefined,
-    'local',
-    {orchestratorGroupId: 'g'},
-  );
-
-  store.updateThread(earlier.id, {archivedAt: 1});
-
-  const question = {type: 'confirm', prompt: 'Go on?'};
-  const model = fakeModel([
-    [call('ask_user', {questions: [question]}, 'q1'), finish('tool-calls')],
-    [finish('stop')],
-  ]);
-
-  let asked!: () => void;
-  const request = new Promise<void>(r => {
-    asked = r;
-  });
-
-  let cleared = false;
-  const clearedIds: string[] = [];
-  const drained: string[] = [];
-  const threads = new ThreadRegistry({
-    settings: await SettingsStore.open(env),
-    store,
-    runtime: () =>
-      ({
-        model,
-        sandbox: new LocalSandbox({root: work, isolation: 'none'}),
-        inputs: {image: true, pdf: false},
-      }) as never,
-    extraTools: async () => ({tools: askUserTools().tools}),
-    onEvent: e => {
-      if (e.type === 'approval.request') asked();
-      if (e.type === 'turn.finished') assert.ok(cleared);
-    },
-    onTurnFinished() {},
-    onStatusChanged() {},
-    onThreadChanged() {},
-    onTurnWithdrawn() {},
-  });
-
-  const ctx = Object.assign(Object.create(AppContext.prototype), {
-    settings: {featureFlag: (id: string) => id === 'projects'},
-    store,
-    memory: {scopes: async () => [], deleteGroupMemory: async () => 0},
-    threads,
-    storage: fileStorage(dir),
-    queue: {
-      clear(threadId: string) {
-        cleared = true;
-        clearedIds.push(threadId);
-      },
-    },
-    orchestratorTurns: new Map(),
-    startingTurns: new Set<string>(),
-    turnLeases: new Map(),
-    pendingTurnTokens: new Map(),
-    activeTurns: new Map(),
-    activeToolCalls: new Map(),
-    nextTurnToken: 0,
-    async ensureCatalogForModel() {},
-    broadcastWorkspace() {},
-    activate() {},
-    telemetry: {captureError() {}},
-  });
-
-  const drain = ctx.drainOrchestrator.bind(ctx);
-
-  ctx.drainOrchestrator = async (threadId: string) => {
-    drained.push(threadId);
-    await drain(threadId);
-  };
-
-  const api = projectHandlers(ctx);
-  const message = {text: 'ask me', attachments: []};
-  // The earlier conversation is history: a turn there would bring it back beside the current one.
-  await assert.rejects(ctx.startTurn(earlier.id, message), /is archived/);
-  assert.ok(store.thread(earlier.id)?.archivedAt);
-  await ctx.startTurn(id, message);
-  await request;
-  const {revision} = await api.workspaceGroupImpact(project.id, 'g');
-  let release!: () => void;
-  const gate = new Promise<void>(r => {
-    release = r;
-  });
-
-  let releasing!: () => void;
-  const started = new Promise<void>(r => {
-    releasing = r;
-  });
-
-  store.releaseThreadLease = async () => {
-    releasing();
-    await gate;
-  };
-
-  let renewals = 0;
-
-  store.acquireThreadLease = async () => {
-    renewals++;
-
-    return true;
-  };
-
-  const deleting = api.deleteWorkspaceGroup(project.id, 'g', revision);
-  await started;
-  assert.ok(threads.liveSession(id));
-  await assert.rejects(ctx.startTurn(id, message), /no longer active/);
-  release();
-  await deleting;
-  assert.equal(threads.liveSession(id), null);
-  t.mock.timers.tick(60_000);
-  assert.equal(renewals, 0);
-  const last = (await store.loadThread(id)).events.at(-1);
-  assert.equal(last?.type === 'turn.finished' && last.status, 'cancelled');
-  assert.ok(store.thread(id)?.archivedAt);
-  // Every conversation of the group's Orchestrator goes with it, the earlier ones included.
-  assert.ok(store.thread(earlier.id)?.archivedAt);
-  assert.equal(store.thread(earlier.id)?.orchestratorGroupId, 'g');
-  assert.deepEqual(clearedIds.sort(), [id, earlier.id].sort());
-  assert.deepEqual(drained.sort(), [id, earlier.id].sort());
 });
 
 test('a call still waiting for approval is recorded as not run, and a torn last line is dropped', async () => {
   const {WorkspaceStore} = await load();
   const store = await WorkspaceStore.open(null, dir);
-  const project = store.projects[0]!;
+  const project = store.workspaces[0]!;
   const thread = store.createThread(project.id, 'approval');
   const ev = (seq: number, e: object) =>
     ({sessionId: thread.id, seq, ...e}) as CoreEvent;
 
-  await store.appendJournal(thread.id, {
+  const run = await runBy(store, thread.id);
+  await run.journal({
     checkpoint: {
       at: 0,
       messages: [{role: 'user', content: 'write it'}],
@@ -520,7 +368,7 @@ test('a call still waiting for approval is recorded as not run, and a torn last 
     events: [ev(0, {type: 'turn.started', text: 'write it'})],
   });
 
-  await store.appendJournal(thread.id, {
+  await run.journal({
     checkpoint: {
       at: 1,
       messages: [
@@ -560,9 +408,7 @@ test('a call still waiting for approval is recorded as not run, and a torn last 
     {flag: 'a'},
   );
 
-  const data = await (
-    await WorkspaceStore.open(null, dir)
-  ).loadThread(thread.id);
+  const data = await (await reopened(thread.id)).loadThread(thread.id);
 
   assert.equal(data.history.length, 3);
   assert.match(
@@ -579,7 +425,7 @@ test('a call still waiting for approval is recorded as not run, and a torn last 
 test('a leftover journal of a turn that was saved whole changes nothing', async () => {
   const {WorkspaceStore} = await load();
   const store = await WorkspaceStore.open(null, dir);
-  const thread = store.createThread(store.projects[0]!.id, 'stale');
+  const thread = store.createThread(store.workspaces[0]!.id, 'stale');
   const events = [
     {type: 'turn.started', sessionId: thread.id, seq: 0, text: 'hi'},
     {
@@ -600,11 +446,14 @@ test('a leftover journal of a turn that was saved whole changes nothing', async 
   ];
 
   await store.saveThread(thread.id, {history, events});
-  await store.appendJournal(thread.id, {
+  // As an app from before logs leaves it when it stops right there.
+  const journal = path.join(dir, 'threads', `${thread.id}.journal.jsonl`);
+  const entry = {
     checkpoint: {at: 0, messages: [history[0]!], pending: []},
     events: [events[0]!],
-  });
+  };
 
+  writeFileSync(journal, `${JSON.stringify(entry)}\n`);
   await store.flush();
   const reopened = await WorkspaceStore.open(null, dir);
   assert.equal(
@@ -628,7 +477,7 @@ test('a leftover journal of a turn that was saved whole changes nothing', async 
 test('boot self-heals a stale interrupted flag on a finished turn while keeping genuine ones', async () => {
   const {WorkspaceStore} = await load();
   const store = await WorkspaceStore.open(null, dir);
-  const project = store.projects[0]!;
+  const project = store.workspaces[0]!;
   const finished = store.createThread(project.id, 'finished');
   const genuine = store.createThread(project.id, 'genuine');
 
@@ -681,7 +530,7 @@ test('boot self-heals a stale interrupted flag on a finished turn while keeping 
 test('finishing a turn cleanly clears an interrupted flag set mid-turn', async () => {
   const {WorkspaceStore, SettingsStore, ThreadRegistry} = await load();
   const store = await WorkspaceStore.open(null, dir);
-  const project = store.projects[0]!;
+  const project = store.workspaces[0]!;
   const thread = store.createThread(project.id, 'mid-turn-flag');
 
   const model = fakeModel([
@@ -726,7 +575,7 @@ test('finishing a turn cleanly clears an interrupted flag set mid-turn', async (
   await registry.flush();
 
   assert.equal(
-    store.thread(thread.id)?.interrupted,
+    store.thread(thread.id)?.interrupted ?? false,
     false,
     'turn.finished heals an interrupted flag set mid-turn',
   );
@@ -737,7 +586,7 @@ test('finishing a turn cleanly clears an interrupted flag set mid-turn', async (
 test('a turn another running copy of the app is writing is left alone', async () => {
   const {WorkspaceStore} = await load();
   const store = await WorkspaceStore.open(null, dir);
-  const thread = store.createThread(store.projects[0]!.id, 'elsewhere');
+  const thread = store.createThread(store.workspaces[0]!.id, 'elsewhere');
   const file = path.join(dir, 'threads', `${thread.id}.journal.jsonl`);
   const entry = {
     events: [{type: 'turn.started', sessionId: thread.id, seq: 0, text: 'hi'}],
@@ -748,14 +597,14 @@ test('a turn another running copy of the app is writing is left alone', async ()
 
   const data = await store.loadThread(thread.id);
 
-  assert.equal(data.events.length, 0);
+  assert.equal(data.events[0]?.type, 'turn.started', 'its steps can be read');
   assert.ok(existsSync(file));
 });
 
 test("a thread file that can't be read is moved aside rather than overwritten", async () => {
   const {WorkspaceStore} = await load();
   const store = await WorkspaceStore.open(null, dir);
-  const thread = store.createThread(store.projects[0]!.id, 'corrupt');
+  const thread = store.createThread(store.workspaces[0]!.id, 'corrupt');
   writeFileSync(
     path.join(dir, 'threads', `${thread.id}.json`),
     '{"history":[{"role":"us',
@@ -785,7 +634,7 @@ test("a thread file that can't be read is moved aside rather than overwritten", 
 test('subagent records are kept per thread under safe names', async () => {
   const {WorkspaceStore} = await load();
   const store = await WorkspaceStore.open(null, dir);
-  const thread = store.createThread(store.projects[0]!.id, 'agents');
+  const thread = store.createThread(store.workspaces[0]!.id, 'agents');
   const agents = store.agentStore(thread.id);
   const record = {
     id: 'toolu_01',
@@ -812,6 +661,23 @@ test('subagent records are kept per thread under safe names', async () => {
   store.deleteThread(thread.id);
   await new Promise(r => setTimeout(r, 50));
   assert.equal(store.agentStore(thread.id).load('toolu_01'), undefined);
+});
+
+test('a file written twice within one tick of the clock has another version each time', async () => {
+  const {writeFileAtomicAsync} = await import('../src/stores/durable-file.ts');
+  const {fileVersion} = await import('../src/stores/file-version.ts');
+  const file = path.join(mkdtempSync(path.join(tmpdir(), 'loop-tick-')), 'a');
+  await writeFileAtomicAsync(file, 'one');
+  // As good as a clock that stands still.
+  const ahead = Date.now() / 1000 + 60;
+  utimesSync(file, ahead, ahead);
+  let last = fileVersion(file);
+
+  for (const text of ['two', 'three', 'four']) {
+    await writeFileAtomicAsync(file, text);
+    assert.ok(fileVersion(file) > last);
+    last = fileVersion(file);
+  }
 });
 
 test('writeFileAtomicAsync and appendLinesDurableAsync serialize concurrent writes per path', async () => {

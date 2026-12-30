@@ -1,4 +1,8 @@
-import type {AppDomain, AppProposal} from '@n8n-werk/protocol';
+import {
+  type AppDomain,
+  type AppProposal,
+  normalizeAppProposal,
+} from '@n8n-werk/protocol';
 import {type ComponentType, useContext} from 'react';
 
 import type {ProposalCardProps} from '@/components/proposal-card';
@@ -25,7 +29,7 @@ const CARDS: {
   settings: SettingsProposalCard,
   memory: MemoryProposalCard,
   worktree: WorktreeProposalCard,
-  project: ProjectProposalCard,
+  workspace: ProjectProposalCard,
   thread: ThreadProposalCard,
   bot: BotProposalCard,
   board: BoardProposalCard,
@@ -35,15 +39,17 @@ const CARDS: {
 export function ProposalCard({
   item,
   call,
+  attempts,
   onAnswer,
 }: {
   item: ApprovalItem;
   call?: ToolItem;
+  attempts?: number;
   onAnswer: Answer;
 }) {
   const live = useContext(LiveProposals);
   if (item.action.kind !== 'app') return null;
-  const {proposal} = item.action;
+  const proposal = normalizeAppProposal(item.action.proposal);
   // A thread saved by a newer build can hold a domain this build has no card for; skip it rather than crash.
   const Card = CARDS[proposal.domain] as
     | ComponentType<ProposalCardProps>
@@ -56,7 +62,10 @@ export function ProposalCard({
       proposal={proposal}
       status={item.status}
       live={live ? live.has(item.id) : true}
-      result={call && {status: call.status, summary: call.summary}}
+      result={
+        item.outcome ?? (call && {status: call.status, summary: call.summary})
+      }
+      attempts={attempts}
       onAnswer={(approved, revised, note) =>
         onAnswer(
           item.id,

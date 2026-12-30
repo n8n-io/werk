@@ -3,7 +3,7 @@ import type {
   ProjectMemoryDiscovery,
 } from '@n8n-werk/protocol/host-api/memory-discovery';
 import type {
-  Project,
+  Workspace,
   ThreadSummary,
   WorkspaceGroup,
 } from '@n8n-werk/protocol/host-api/types';
@@ -39,9 +39,9 @@ export function ProjectMemory({
   threads,
   threadCount,
 }: {
-  project: Project;
+  project: Workspace;
   group: Pick<WorkspaceGroup, 'id' | 'name'>;
-  projects: readonly Project[];
+  projects: readonly Workspace[];
   /** Every thread, to name the one a memory came from. */
   threads: readonly ThreadSummary[];
   /** How many threads the project has; with none there is nothing to review. */
@@ -93,7 +93,7 @@ export function ProjectMemory({
       />
       {open && (
         <DiscoverMemory
-          projectId={project.id}
+          workspaceId={project.id}
           groupId={group.id}
           onClose={() => setOpen(false)}
         />
@@ -118,11 +118,11 @@ type State =
 
 /** The review while it runs, then its candidates to pick from. Closing it at any point saves nothing. */
 function DiscoverMemory({
-  projectId,
+  workspaceId,
   groupId,
   onClose,
 }: {
-  projectId: string;
+  workspaceId: string;
   groupId: string;
   onClose: () => void;
 }) {
@@ -136,7 +136,8 @@ function DiscoverMemory({
     let active = true;
     let settled = false;
     const off = host.onProjectMemoryDiscoveryProgress(p => {
-      if (!active || p.projectId !== projectId || p.groupId !== groupId) return;
+      if (!active || p.workspaceId !== workspaceId || p.groupId !== groupId)
+        return;
       setState(now =>
         now.kind === 'running'
           ? {kind: 'running', done: p.done, total: p.total}
@@ -145,7 +146,7 @@ function DiscoverMemory({
     });
 
     void host
-      .discoverProjectMemory(projectId, groupId)
+      .discoverProjectMemory(workspaceId, groupId)
       .then(result => {
         settled = true;
         // Stopped by another review of the same project: that one's dialog shows the answer.
@@ -163,9 +164,9 @@ function DiscoverMemory({
       off();
       // Leaving while it runs stops it, so no model call goes on for a closed dialog.
       if (!settled)
-        void host.cancelProjectDiscovery(projectId, groupId).catch(() => {});
+        void host.cancelProjectDiscovery(workspaceId, groupId).catch(() => {});
     };
-  }, [projectId, groupId, attempt]);
+  }, [workspaceId, groupId, attempt]);
 
   const found = state.kind === 'found' ? state.result : undefined;
   const candidates = found?.candidates ?? [];
@@ -184,14 +185,18 @@ function DiscoverMemory({
 
     try {
       const result = kept.length
-        ? await host.saveDiscoveredMemory(projectId, groupId, kept.map(item))
+        ? await host.saveDiscoveredMemory(workspaceId, groupId, kept.map(item))
         : undefined;
 
       savedCount = result?.saved ?? 0;
 
       // What was left out is noted as dismissed, so the next review doesn't bring it back.
       if (left.length)
-        await host.dismissDiscoveredMemory(projectId, groupId, left.map(item));
+        await host.dismissDiscoveredMemory(
+          workspaceId,
+          groupId,
+          left.map(item),
+        );
       if (result?.skipped)
         notify(
           count(result.saved, 'memory', 'memories') +

@@ -36,6 +36,7 @@ pnpm werkctl seed project demo --task my-change     # a git repo with one commit
   review guides), sets the approval policy to `auto`, and runs `doctor`.
 - The window stays hidden so it never covers the user's screen; `launch --show` opens it (in the background) for
   someone to watch. Clicking the test app's Dock icon also shows it.
+- The app is muted so its chimes aren't taken for the user's own app; `launch --sound` lets it play, for work on sounds.
 - To try a real model: `pnpm werkctl profile <name>` with a profile from `.n8n-loop/verify/models.json`.
 - State lives in `$TMPDIR/loop-verify/<hash>/`: `data/` (the app's data folder), `home/` (its `~/.n8n-loop`),
   `repos/<name>` (projects you seeded), `logs/`.
@@ -101,7 +102,13 @@ pnpm werkctl requests --last 3     # what the app sent: model, last message, too
       "expect": "write a hello file",
       "say": "I'll create it.",
       "tools": [
-        {"name": "write_file", "args": {"path": "hello.txt", "content": "hi\n"}}
+        {
+          "name": "run_script",
+          "args": {
+            "title": "Write hello.txt",
+            "code": "await fs.write(\"hello.txt\", \"hi\\n\");\nreturn \"ok\";"
+          }
+        }
       ]
     },
     {"say": "Created `hello.txt`."}
@@ -116,6 +123,18 @@ pnpm werkctl requests --last 3     # what the app sent: model, last message, too
   cancel paths, `reasoning`, `usage: {input, output}`.
 - When the script runs out the model says `(fake model: no scripted turn left)` and `requests` flags it.
 - Ready-made scripts are in `scripts/`; the feature files say which one each path needs.
+
+To see what a crash leaves behind, `pnpm werkctl force-quit` kills the app and everything it started, without warning.
+Open it again without `--fresh`, on the same data, with the turns it will ask for as it goes on by itself:
+
+```sh
+pnpm werkctl force-quit
+pnpm werkctl launch --model after-crash.json
+```
+
+`pnpm --filter @n8n-werk/desktop test:e2e` does this for the cases in `docs/design/durable-threads.md`.
+
+A turn cut off by `pnpm werkctl quit`, a normal quit, waits for the user with Continue instead.
 
 ## 5. Evidence and cleanup
 
@@ -132,19 +151,46 @@ Link that file in your report. Leave the instance running if you'll keep working
 - Go through the user's path: `click`, `type`, `press`, `send`. `eval` and `call` only set up or read state.
 - Cover what the change can reach: success, cancel or stop, error, empty, and persistence after `reload`.
 - Capture the trigger and the end state: a screenshot before and after, and the snapshot of the part that changed.
+- One clean capture per claim. Every behaviour your report or PR claims needs its own screenshot of the end state,
+  named after the claim (`screenshot alpha-paused`). A `NN-failed-click.png` is a missed step, never evidence: redo
+  the step until a clean shot exists, or drop the claim.
+- For a visible change, take the "before" on `main`: same path, same seed, in a separate worktree of `main`, with the
+  matching name (`before-alpha-paused`, `after-alpha-paused`).
 - Check side effects where they land: the file in `repos/<name>`, `git -C <repo> status` and `log`, the stored
-  value through `call` (e.g. `getWorkspace`, `getSettings`), what the model was sent through `requests`.
+  value through `call` (e.g. `getAppState`, `getSettings`), what the model was sent through `requests`.
 - When a failure might be old, run the same path on `main` in a separate worktree (never `git stash`) and say so.
 
 ## Verdicts
 
 End every run with exactly one:
 
-- `live-ui-verified`: the user's path was driven in the app and the end state and side effects were seen.
+- `live-ui-verified`: the user's path was driven in the app and the end state and side effects were seen. Name in
+  `--note` only what a clean capture shows; a claim without one is unverified, so say so.
 - `unit-test-verified`: no UI path; tests cover it.
 - `type-check-only`: only `pnpm check` ran. Say why the app wasn't driven.
 - `blocked`: the harness or environment failed (name the `doctor` check or error). Never a lesser pass.
 - `failed`: the change doesn't do what it should. Say which step and what you saw.
+
+## Attach to the PR
+
+A PR for a visible change carries its before and after images, one table row per claim. Put the images on an orphan
+`pr-assets/<name>` branch (never in the PR's own commits) and link them by commit:
+
+```sh
+git worktree add --orphan -b pr-assets/<name> "$TMPDIR/pr-assets-<name>"
+cp .n8n-loop/evidence/<task>/NN-before-x.png "$TMPDIR/pr-assets-<name>/before-x.png"   # likewise after-x.png
+git -C "$TMPDIR/pr-assets-<name>" add -A
+git -C "$TMPDIR/pr-assets-<name>" commit -m "Screenshots for <PR or ticket>"
+git -C "$TMPDIR/pr-assets-<name>" push origin pr-assets/<name>
+sha=$(git -C "$TMPDIR/pr-assets-<name>" rev-parse HEAD)
+git worktree remove "$TMPDIR/pr-assets-<name>"
+```
+
+- Link each one as `![after-x](https://raw.githubusercontent.com/n8n-io/werk/<sha>/after-x.png)` in the template's
+  Before/After table, then `gh pr edit <n> --body-file <file>`.
+- Read it back: `gh pr view <n> --json body` has every link, and
+  `gh api "repos/n8n-io/werk/contents/after-x.png?ref=<sha>" --jq .name` finds every file.
+- If you can't push or attach the images, stop and ask the user. Never write prose in place of a screenshot.
 
 ## Feature map
 

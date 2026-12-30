@@ -92,9 +92,9 @@ export function markNeedsSignIn(store: AuthStore, key: string): void {
 
 /** Sign-in for one server URL, so the same server used by several projects is signed in once. */
 export const authKey = (url: string) => {
-  const u = new URL(url);
+  const u = URL.parse(url);
 
-  return `${u.origin}${u.pathname}`;
+  return u ? `${u.origin}${u.pathname}` : url;
 };
 
 /** A client made for the server ahead of time, used instead of registering n8n Loop with it. */
@@ -278,7 +278,7 @@ export class OAuthProvider implements OAuthClientProvider {
       clearRefreshCache(this.store, this.key);
     }
 
-    // A preset client can't be registered again: a rejected one needs a new sign-in file, not a new registration.
+    // A preset client can't be registered again: a rejected one can't be fixed with a new registration.
     if (scope === 'client' && !this.preset)
       this.save({tokens: saved.tokens, grant: saved.grant});
 

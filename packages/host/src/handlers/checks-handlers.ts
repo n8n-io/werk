@@ -11,10 +11,14 @@ import type {Place} from '@n8n-werk/protocol/host-api/inputs';
 import type {Placement} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
-import {type Handlers, ProjectNotFoundError} from '../dispatcher';
+import {
+  type Handlers,
+  ProjectNotFoundError,
+  WorktreeNotFoundError,
+} from '../dispatcher';
 import {currentBranch, defaultBranch, git, isRepo} from '../git/git';
 import {sandboxMounts} from '../sources';
-import type {StoredProject} from '../stores/workspace-store';
+import type {StoredWorkspace} from '../stores/workspace-store';
 import {smallThreadModel} from '../thread-model';
 import {
   appendPrFooter,
@@ -64,6 +68,10 @@ const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
           id
           isResolved
           path
+          line
+          diffSide
+          startLine
+          startDiffSide
           comments(first: 50) {
             nodes { databaseId body createdAt url author { login avatarUrl } }
           }
@@ -96,8 +104,8 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
   // set-default` shows after a restart. Only found repositories are kept, so signing in or installing gh shows at once.
   const repoOf = new Map<string, string>();
 
-  function project(id: string): StoredProject {
-    const p = store.project(id);
+  function project(id: string): StoredWorkspace {
+    const p = store.workspace(id);
     if (!p) throw new ProjectNotFoundError();
 
     return p;
@@ -106,18 +114,18 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
   function placementOf(place: Place): Placement {
     if (ctx.env.cloudOnly) return 'cloud';
     if (!place.worktreeId) return place.placement ?? 'local';
-    const w = project(place.projectId).worktrees?.find(
+    const w = project(place.workspaceId).worktrees?.find(
       x => x.id === place.worktreeId,
     );
 
-    if (!w) throw new Error('Worktree not found.');
+    if (!w) throw new WorktreeNotFoundError();
 
     return w.placement ?? 'local';
   }
 
   /** The place's repository folder on this machine: the first of its folders that is one. */
   async function repoDir(place: Place): Promise<string | null> {
-    const p = project(place.projectId);
+    const p = project(place.workspaceId);
     const w = place.worktreeId
       ? p.worktrees?.find(x => x.id === place.worktreeId)
       : undefined;
@@ -235,13 +243,17 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
     if (!pr.ok) {
       const fail = classifyGhError(pr.code, pr.stderr);
 
+      if (fail.kind === 'detached-head')
+        return {kind: 'unavailable', reason: 'detached-head'};
+
       if (fail.kind === 'no-pr') {
         const [current, base] = await Promise.all([
           currentBranch(dir),
           defaultBranch(dir),
         ]);
 
-        if (current && current === base)
+        if (!current) return {kind: 'unavailable', reason: 'detached-head'};
+        if (current === base)
           return {kind: 'unavailable', reason: 'default-branch'};
         const stack = await stackOf(dir, repo);
 

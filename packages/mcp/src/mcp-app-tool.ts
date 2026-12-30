@@ -23,7 +23,7 @@ import {
 import {z} from 'zod';
 
 import type {
-  McpProject,
+  McpWorkspace,
   McpServerStatus,
   McpService,
   McpView,
@@ -31,7 +31,7 @@ import type {
 
 export interface McpAppToolOptions {
   /** The checkout whose repository `.mcp.json` files are discovered; absent for global-only management. */
-  project?: McpProject;
+  workspace?: McpWorkspace;
   service: McpService;
   /** Only available on a thread that can receive events. */
   follows?: {
@@ -134,7 +134,7 @@ const ThreadInput = Input.extend({
 
 type Input = z.infer<typeof ThreadInput>;
 
-const DESCRIPTION = `Manages the MCP servers connected to n8n Werk, the app you run in, the way the user would in its settings. Use it whenever the user wants to set up, check, fix, change or remove an MCP server; never edit ~/.n8n-werk/mcp.json yourself. Discovers global servers, which are shared by projects, and repository servers from the current project's .mcp.json files. Repository config is read-only here: update/remove/enable/disable require editing its .mcp.json instead, though sign-in and secret storage still work.
+const DESCRIPTION = `Manages the MCP servers connected to n8n Werk, the app you run in, the way the user would in its settings. Use it whenever the user wants to set up, check, fix, change or remove an MCP server; never edit ~/.n8n-werk/mcp.json yourself. Discovers global servers, which are shared by workspaces, and repository servers from the current workspace's .mcp.json files. Repository config is read-only here: update/remove/enable/disable require editing its .mcp.json instead, though sign-in and secret storage still work.
 - list, and status with a name: what's configured, whether it's connected and its tools. These run right away.
 - search_catalog with a query: known servers and how to set them up. Runs right away.
 - When the user is asking about one server, always pass its name (list, status) or the service (search_catalog query). If that server isn't working, the call shows the user a card instead and you get the outcome only once it's fixed or they cancel: a remote server that needs signing in gets a sign-in card that stays open, through failed attempts, until it connects; one that couldn't connect or is missing a secret gets a card that saves it again and asks for the secret. A list with no name never waits. Adding a server that already exists but isn't working does the same.
@@ -157,18 +157,18 @@ Thread events:
 type Proposal = ProposalOf<'mcp'>;
 
 export function mcpAppTool(opts: McpAppToolOptions) {
-  const {service, project, follows} = opts;
+  const {service, workspace, follows} = opts;
   const connectTimeoutMs = opts.connectTimeoutMs ?? 20_000;
   const signInTimeoutMs = opts.signInTimeoutMs ?? 3 * 60_000;
 
   const checkout = () => ({
-    ...(project ? {projectId: project.id} : {}),
-    ...(project?.worktreeId ? {worktreeId: project.worktreeId} : {}),
+    ...(workspace ? {workspaceId: workspace.id} : {}),
+    ...(workspace?.worktreeId ? {worktreeId: workspace.worktreeId} : {}),
   });
 
   const find = (input: Input): McpServerStatus => {
     const name = needName(input);
-    const found = service.server(name, project);
+    const found = service.server(name, workspace);
     if (!found) throw new Error(`There's no MCP server named "${name}".`);
 
     return found;
@@ -190,14 +190,14 @@ export function mcpAppTool(opts: McpAppToolOptions) {
   };
 
   function trustProposal(): Proposal | null {
-    if (!project) return null;
-    const files = service.view(project).untrustedFiles;
+    if (!workspace) return null;
+    const files = service.view(workspace).untrustedFiles;
     if (files.length === 0) return null;
 
     return proposal({
       type: 'mcp.trust',
-      projectId: project.id,
-      ...(project.worktreeId ? {worktreeId: project.worktreeId} : {}),
+      workspaceId: workspace.id,
+      ...(workspace.worktreeId ? {worktreeId: workspace.worktreeId} : {}),
       files,
     });
   }
@@ -233,7 +233,7 @@ export function mcpAppTool(opts: McpAppToolOptions) {
     name: string,
   ): Promise<{ok: boolean; output: string; summary: string}> {
     const req = {type: 'mcp.signIn' as const, ...checkout(), name};
-    const signIn = service.signIn(name, project);
+    const signIn = service.signIn(name, workspace);
     signIn.then(
       () => changed(req),
       () => {},
@@ -263,7 +263,7 @@ export function mcpAppTool(opts: McpAppToolOptions) {
         summary: `Signing in to ${name}`,
       };
 
-    const status = service.server(name, project);
+    const status = service.server(name, workspace);
 
     return {
       ok: true,
@@ -298,7 +298,7 @@ export function mcpAppTool(opts: McpAppToolOptions) {
 
     if (req.type === 'mcp.trust') {
       try {
-        await service.handle(req, project);
+        await service.handle(req, workspace);
         changed(req);
 
         return ok(
@@ -320,8 +320,9 @@ export function mcpAppTool(opts: McpAppToolOptions) {
       req.type === 'mcp.remove' ||
       req.type === 'mcp.setDisabled'
     ) {
-      const current = service.server(name, project);
-      if (current?.scope === 'project') return fail(projectReadOnly(current));
+      const current = service.server(name, workspace);
+      if (current?.scope === 'workspace')
+        return fail(workspaceReadOnly(current));
     }
 
     const note = edited
@@ -330,7 +331,7 @@ export function mcpAppTool(opts: McpAppToolOptions) {
 
     switch (req.type) {
       case 'mcp.save': {
-        const before = service.server(name, project);
+        const before = service.server(name, workspace);
         // The card saves the server itself and approves once it connects (or the user can't go further there);
         // saving it again would only drop that connection.
         const savedByCard =
@@ -338,15 +339,15 @@ export function mcpAppTool(opts: McpAppToolOptions) {
           identical(before.config, req.config) &&
           ['connected', 'disabled'].includes(before.state);
 
-        if (!savedByCard) await service.handle(req, project);
+        if (!savedByCard) await service.handle(req, workspace);
         changed(req);
         const verb = savedByCard ? 'Saved' : before ? 'Updated' : 'Added';
 
         const status = savedByCard
           ? before
-          : await service.settle(name, connectTimeoutMs, project);
+          : await service.settle(name, connectTimeoutMs, workspace);
 
-        const view = service.view(project);
+        const view = service.view(workspace);
         const saved = mcpSecretRefs(req.config).filter(
           n => p.missingSecrets?.includes(n) && view.secrets.includes(n),
         );
@@ -375,7 +376,7 @@ export function mcpAppTool(opts: McpAppToolOptions) {
       }
 
       case 'mcp.remove':
-        await service.handle(req, project);
+        await service.handle(req, workspace);
         changed(req);
 
         return ok(
@@ -384,11 +385,11 @@ export function mcpAppTool(opts: McpAppToolOptions) {
         );
 
       case 'mcp.setDisabled': {
-        await service.handle(req, project);
+        await service.handle(req, workspace);
         changed(req);
         const status = req.disabled
           ? undefined
-          : await service.settle(name, connectTimeoutMs, project);
+          : await service.settle(name, connectTimeoutMs, workspace);
 
         const verb = req.disabled ? 'Turned off' : 'Turned on';
 
@@ -402,7 +403,7 @@ export function mcpAppTool(opts: McpAppToolOptions) {
 
       case 'mcp.signIn': {
         // The card stays open, signing in as often as the user tries, and approves itself once the server connects.
-        const current = service.server(name, project);
+        const current = service.server(name, workspace);
 
         if (current?.state === 'connected') {
           changed(req);
@@ -414,7 +415,12 @@ export function mcpAppTool(opts: McpAppToolOptions) {
         }
 
         if (current && !current.config.url) {
-          const status = await service.settle(name, connectTimeoutMs, project);
+          const status = await service.settle(
+            name,
+            connectTimeoutMs,
+            workspace,
+          );
+
           changed(req);
 
           return status?.state === 'connected'
@@ -470,14 +476,14 @@ export function mcpAppTool(opts: McpAppToolOptions) {
     const missing = service.missingSecrets(s.config);
     if (s.state !== 'error' && missing.length === 0) return null;
 
-    if (s.scope === 'project') {
+    if (s.scope === 'workspace') {
       if (missing.length > 0)
         return proposal(
           {type: 'mcp.signIn', ...checkout(), name: s.name},
           s.config,
         );
 
-      throw new Error(projectReadOnly(s));
+      throw new Error(workspaceReadOnly(s));
     }
 
     return proposal(
@@ -525,7 +531,7 @@ export function mcpAppTool(opts: McpAppToolOptions) {
         if (!term) return null;
         const wanted = term.toLowerCase();
 
-        for (const s of service.view(project).servers) {
+        for (const s of service.view(workspace).servers) {
           const name = s.name.toLowerCase();
           // Only a server the term names in full: "n8n" is a different server from "n8n-docs", so a search for one
           // mustn't turn into the other's sign-in card.
@@ -540,7 +546,7 @@ export function mcpAppTool(opts: McpAppToolOptions) {
       case 'add': {
         const entry = input.from_catalog ? catalogEntry(input) : undefined;
         const name = input.name ?? entry?.server ?? needName(input);
-        const existing = service.server(name, project);
+        const existing = service.server(name, workspace);
 
         // Setting up a server that's already there but not working is a repair: ask the user, and wait for them.
         if (existing) {
@@ -548,8 +554,8 @@ export function mcpAppTool(opts: McpAppToolOptions) {
           if (repair) return repair;
         }
 
-        if (existing?.scope === 'project')
-          throw new Error(projectReadOnly(existing));
+        if (existing?.scope === 'workspace')
+          throw new Error(workspaceReadOnly(existing));
 
         if (existing) {
           throw new Error(
@@ -582,7 +588,7 @@ export function mcpAppTool(opts: McpAppToolOptions) {
 
       case 'update': {
         const s = find(input);
-        if (s.scope === 'project') throw new Error(projectReadOnly(s));
+        if (s.scope === 'workspace') throw new Error(workspaceReadOnly(s));
         const base: Record<string, unknown> = {...s.config};
 
         if (input.command) {
@@ -620,7 +626,7 @@ export function mcpAppTool(opts: McpAppToolOptions) {
       case 'remove': {
         const s = find(input);
 
-        if (s.scope === 'project') throw new Error(projectReadOnly(s));
+        if (s.scope === 'workspace') throw new Error(workspaceReadOnly(s));
 
         return proposal({type: 'mcp.remove', ...checkout(), name: s.name});
       }
@@ -629,7 +635,7 @@ export function mcpAppTool(opts: McpAppToolOptions) {
 
       case 'disable': {
         const s = find(input);
-        if (s.scope === 'project') throw new Error(projectReadOnly(s));
+        if (s.scope === 'workspace') throw new Error(workspaceReadOnly(s));
         if (alreadyDone(input, s)) return null;
 
         return proposal({
@@ -712,7 +718,7 @@ export function mcpAppTool(opts: McpAppToolOptions) {
           'Listed events this thread follows',
         );
 
-      const view = service.view(project);
+      const view = service.view(workspace);
       if (input.action === 'trust')
         return ok(
           'No repository MCP config needs approval.',
@@ -745,7 +751,7 @@ export function mcpAppTool(opts: McpAppToolOptions) {
   });
 }
 
-function projectReadOnly(s: McpServerStatus): string {
+function workspaceReadOnly(s: McpServerStatus): string {
   return `"${s.name}" is configured in this repository at ${s.file}. Repository MCP servers are read-only here; edit the repository's .mcp.json instead.`;
 }
 
@@ -811,7 +817,7 @@ function formatCatalog(
 ): string {
   const lines = catalog.entries.map(e => {
     const setup = e.client
-      ? `the user signs in from the card with n8n's own ${e.client === 'google' ? 'Google client (one sign-in covers Gmail, Drive, Calendar, Docs and Sheets)' : e.client === 'github' ? 'GitHub app' : 'Slack app'}; ${view.clients.includes(e.client) ? 'ready to sign in' : `the card first asks for the n8n sign-in file`}`
+      ? `the user signs in from the card with n8n's own ${e.client === 'google' ? 'Google client (one sign-in covers Gmail, Drive, Calendar, Docs and Sheets)' : e.client === 'github' ? 'GitHub app' : e.client === 'hubspot' ? 'HubSpot connector' : e.client === 'asana' ? 'Asana app' : 'Slack app'}; ${view.clients.includes(e.client) ? 'ready to sign in' : 'OAuth broker is disabled'}`
       : e.auth === 'oauth'
         ? e.tokenAuth
           ? `the card asks for ${e.secrets.map(s => s.label).join(', ')} and signs in with OAuth by default; choose the MCP token tab to use an access token instead`

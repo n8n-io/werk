@@ -1,5 +1,7 @@
 import {z} from 'zod';
 
+import {LOOP_SCHEME_PREFIX, WERK_SCHEME_PREFIX} from './constants/index.ts';
+
 /** Maximum allowed TTL for scratchpad pads and entries: 7 days in milliseconds. */
 export const MAX_SCRATCHPAD_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -205,4 +207,131 @@ export function defaultPadTitle(id: string): string {
     .filter(Boolean)
     .map(part => part[0]!.toUpperCase() + part.slice(1))
     .join(' ');
+}
+
+/** A parsed `werk://scratchpad/<padId>` or `werk://scratchpad/<padId>/<key>` deep link target. */
+export interface ScratchpadLinkTarget {
+  padId: string;
+  key?: string;
+}
+
+const SCRATCHPAD_LINK_PREFIXES = [
+  `${WERK_SCHEME_PREFIX}scratchpad/`,
+  `${LOOP_SCHEME_PREFIX}scratchpad/`,
+] as const;
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+
+  return false;
+}
+
+/**
+ * Builds a `werk://scratchpad/<padId>` or `werk://scratchpad/<padId>/<encodedKey>` deep link.
+ * Dot-segment keys (`.` / `..`) are encoded in a `?key=` query parameter so URL parsers do not
+ * collapse them. Returns `null` when the pad id or key cannot be represented in a valid URL
+ * (for example, keys containing lone UTF-16 surrogates or control characters).
+ */
+export function scratchpadDeepLink(padId: string, key?: string): string | null {
+  if (!ScratchpadPadId.safeParse(padId).success) return null;
+
+  let encodedPad: string;
+
+  try {
+    encodedPad = encodeURIComponent(padId);
+  } catch {
+    return null;
+  }
+
+  const base = `${WERK_SCHEME_PREFIX}scratchpad/${encodedPad}`;
+  if (key === undefined || key.length === 0) return base;
+
+  if (hasControlChar(key) || !ScratchpadEntryKey.safeParse(key).success) {
+    return null;
+  }
+
+  let encodedKey: string;
+
+  try {
+    encodedKey = encodeURIComponent(key);
+  } catch {
+    return null;
+  }
+
+  if (key === '.' || key === '..') {
+    return `${base}?key=${encodedKey}`;
+  }
+
+  return `${base}/${encodedKey}`;
+}
+
+/**
+ * Parses and validates a `werk://scratchpad/<padId>`, `werk://scratchpad/<padId>/<key>`,
+ * or `werk://scratchpad/<padId>?key=<key>` (or legacy `loop://scratchpad/...`) deep link.
+ * Invalid or malformed URLs return `null`.
+ */
+export function parseScratchpadDeepLink(
+  link: string | undefined,
+): ScratchpadLinkTarget | null {
+  const trimmed = link?.trim();
+  if (!trimmed || hasControlChar(trimmed)) return null;
+
+  const lower = trimmed.toLowerCase();
+
+  if (!SCRATCHPAD_LINK_PREFIXES.some(prefix => lower.startsWith(prefix))) {
+    return null;
+  }
+
+  let parsed: URL;
+
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== 'werk:' && parsed.protocol !== 'loop:') return null;
+  if (parsed.hostname.toLowerCase() !== 'scratchpad') return null;
+
+  const rawPath = parsed.pathname.replace(/^\/+/, '');
+  if (!rawPath) return null;
+
+  const slashIdx = rawPath.indexOf('/');
+  const rawPadId = slashIdx === -1 ? rawPath : rawPath.slice(0, slashIdx);
+  const rawPathKey = slashIdx === -1 ? '' : rawPath.slice(slashIdx + 1);
+  const queryKey = parsed.searchParams.get('key');
+
+  let padId: string;
+
+  try {
+    padId = decodeURIComponent(rawPadId);
+  } catch {
+    return null;
+  }
+
+  const validPad = ScratchpadPadId.safeParse(padId);
+  if (!validPad.success) return null;
+
+  let key: string | null = null;
+
+  if (rawPathKey) {
+    try {
+      key = decodeURIComponent(rawPathKey);
+    } catch {
+      return null;
+    }
+  } else if (queryKey !== null) {
+    key = queryKey;
+  }
+
+  if (key === null) return {padId: validPad.data};
+  if (hasControlChar(key)) return null;
+
+  const validKey = ScratchpadEntryKey.safeParse(key);
+  if (!validKey.success) return null;
+
+  return {padId: validPad.data, key: validKey.data};
 }

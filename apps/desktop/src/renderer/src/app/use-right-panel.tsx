@@ -4,9 +4,9 @@ import type {
   ModRenderContext,
 } from '@n8n-werk/protocol/host-api/mods';
 import type {
-  Project,
-  ThreadSummary,
   Workspace,
+  ThreadSummary,
+  AppState,
 } from '@n8n-werk/protocol/host-api/types';
 import {type ComponentProps, useMemo} from 'react';
 
@@ -16,7 +16,7 @@ import {SourceControl} from '@/features/changes';
 import type {useFileDiffs} from '@/features/changes/use-file-diffs';
 import type {useGitState} from '@/features/changes/use-git-state';
 import {IssuePanel} from '@/features/issues/issue-panel';
-import {ModSlotRenderer} from '@/features/mods';
+import {ModSlotRenderer, slotHeading} from '@/features/mods';
 import type {Edge} from '@/features/panes';
 import {PortsPanel} from '@/features/ports/ports-panel';
 import {ScriptsPanel} from '@/features/scripts/scripts-panel';
@@ -43,7 +43,7 @@ export interface UseRightPanelOptions {
   panelBadges: Partial<Record<PanelTab, number>>;
   barPosition: BarPosition;
   setBarPosition: (position: BarPosition) => void;
-  panelDock: PanelDock;
+  panelDock?: PanelDock;
   setPanelDock: (dock: PanelDock) => void;
   workspaceGitKnown: boolean;
   workspaceHasGit: boolean;
@@ -54,16 +54,21 @@ export interface UseRightPanelOptions {
   onAskedNewFile: () => void;
   createFile: (path: string) => Promise<string | null>;
   selectedTreePath: string | null;
-  onSelectTreeFile: (path: string, newTab?: boolean, split?: Edge) => void;
+  onSelectTreeFile: (
+    path: string,
+    newTab?: boolean,
+    split?: Edge,
+    line?: number,
+  ) => void;
   fileSearch: number;
   place: Place | null;
   localTerminalRunner: ((command: string, split?: Edge) => void) | undefined;
   gitAt: Checkout | null;
-  currentProject: Project | undefined;
-  workspace: Workspace | null | undefined;
+  currentProject: Workspace | undefined;
+  workspace: AppState | null | undefined;
   localPlace: Place | null;
   changes: SourceControlProps['changes'];
-  diffs: ReturnType<typeof useFileDiffs>;
+  diffs: ReturnType<typeof useFileDiffs>['diffs'];
   statuses: SourceControlProps['statuses'];
   review: SourceControlProps['comments'];
   viewed: SourceControlProps['viewed'];
@@ -250,6 +255,7 @@ export function useRightPanel(opts: UseRightPanelOptions) {
             kind="panel"
             slotId={p.id}
             title={p.title}
+            heading={slotHeading(p)}
             context={modContext}
           />,
         ]),

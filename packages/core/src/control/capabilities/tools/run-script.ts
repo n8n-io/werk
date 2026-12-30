@@ -1,16 +1,20 @@
 import {createHash, randomBytes} from 'node:crypto';
 import {mkdir, writeFile as writeFsFile} from 'node:fs/promises';
-import {stripTypeScriptTypes} from 'node:module';
 import path from 'node:path';
-import {Script, createContext} from 'node:vm';
 
-import type {ScriptStep, ToolFileEdit} from '@n8n-werk/protocol';
+import type {
+  ScriptCatalogCall,
+  ScriptStep,
+  ScriptWorkerMetrics,
+  ToolFileEdit,
+} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import type {Job} from '../../../execution/jobs.ts';
 import {TOOL_OUTPUT_DIR, isToolOutput} from '../../../execution/tool-output.ts';
 import {imageType, looksBinaryText} from '../../../shared/file-kind.ts';
 import type {
+  ToolResult,
   ToolResultMeta,
   ToolSpillHint,
 } from '../../../shared/tool-result.ts';
@@ -28,44 +32,76 @@ import {listFiles} from './list-files.ts';
 import {multiEdit} from './multi-edit.ts';
 import {readFile} from './read-file.ts';
 import {runCommandTool, settleStopped} from './run-command.ts';
+import {
+  DEFAULT_CONTEXT_MAX_RESULTS,
+  MAX_SEARCH_CONTEXT,
+  type LineRange,
+  type ReadOptions,
+  type SearchMatch,
+  type SearchOptions,
+  formatRipgrepError,
+  isMissingPathError,
+  parseRipgrepJsonContext,
+  selectLines,
+  sliceLineRanges,
+} from './script/fs-helpers.ts';
+import {
+  INLINE_OUTPUT_BUDGET,
+  MAX_OUTPUT_CHARS,
+  formatBudgetedScriptOutput,
+  safeStringify,
+} from './script/output.ts';
+import {
+  normalizeShellCommand,
+  parseCommandFooter,
+  shellQuoteArg,
+} from './script/shell-helpers.ts';
+import {
+  type PausableTimeout,
+  clip,
+  createPausableTimeout,
+  scriptErrorLocation,
+  unwrapToolReturn,
+} from './script/vm-helpers.ts';
+import {runInIsolatedWorker} from './script/worker-runner.ts';
 import {search as searchTool} from './search.ts';
 import type {ToolNamespace} from './tool-catalog.ts';
 import {writeFile} from './write-file.ts';
 
+export type {SearchMatch};
+
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_TIMEOUT_MS = 300_000;
 const MAX_CALLS_PER_SCRIPT = 300;
-const MAX_OUTPUT_CHARS = 24_000;
 
 const MAX_SCRIPT_STEPS = 64;
+
+/** `run_script` step tool names that only read state without mutating workspace or external systems. */
+const READ_ONLY_SCRIPT_STEPS: ReadonlySet<string> = new Set([
+  'read_file',
+  'list_files',
+  'search',
+  'read_history',
+]);
+
 const MAX_STEP_SUBJECT_CHARS = 256;
 const MAX_STEP_OUTPUT_CHARS = 2_000;
 const MAX_TRACE_OUTPUT_CHARS = 12_000;
 /** How long before the script's own timeout a command it waits on moves to the background, so the timeout doesn't kill it. */
 const DEADLINE_MARGIN_MS = 3_000;
+/** Consecutive 1-op foreground scripts before emitting a batching hint in `meta.hint`. */
+const SINGLE_OP_STREAK_HINT_AT = 2;
 
-function clip(value: string, limit: number): string {
-  return value.length > limit ? value.slice(0, limit - 1) + '…' : value;
-}
-
-/** `sh()`: no `background` parameter, but a command still running at its timeout keeps running as a job. */
-const runCommandInScript = runCommandTool({
-  background: false,
-  waitHint: id =>
-    ` The user watches its output live. Wait for it with bg.wait("${id}", ms) in this or a later run_script; stop it with bg.stop("${id}") when you're done with it.`,
-});
+/** `sh()`: a command still running at its timeout keeps running as a background job. */
+const runCommandInScript = runCommandTool();
 
 export interface RunScriptOptions {
   /** Deferred/catalog namespaces accessible via `call(ns, tool, args)` and `ns.tool(args)`. */
   namespaces?: readonly ToolNamespace[];
   /** Live lookup for namespaces that connect mid-turn. */
   liveNamespaces?: () => readonly ToolNamespace[];
-}
-
-export interface SearchMatch {
-  path: string;
-  line: number;
-  text: string;
+  /** Optional shared session state object so `reloadTools()` preserves `state`. */
+  state?: Record<string, unknown>;
 }
 
 interface BgScriptRecord {
@@ -78,6 +114,7 @@ interface BgScriptRecord {
   logs: string[];
   fileEdits: ToolFileEdit[];
   images: ToolImage[];
+  detachedJobs: Job[];
   result?: unknown;
   error?: string;
   logFile: string;
@@ -87,107 +124,6 @@ interface BgScriptRecord {
 
 const countLines = (s: string) =>
   s === '' ? 0 : s.replace(/\n$/, '').split('\n').length;
-
-interface ReadOptions {
-  lineNumbers?: boolean;
-  offset?: number;
-  limit?: number;
-}
-
-function selectLines(text: string, opts?: ReadOptions): string {
-  const {lineNumbers, offset, limit} = opts ?? {};
-  if (!lineNumbers && offset === undefined && limit === undefined) return text;
-
-  const start = Math.max(1, offset ?? 1);
-  const end = limit === undefined ? undefined : start - 1 + limit;
-  const lines = text.split('\n').slice(start - 1, end);
-
-  return lineNumbers
-    ? lines.map((line, i) => `${start + i}|${line}`).join('\n')
-    : lines.join('\n');
-}
-
-function tryParseJson(value: unknown): unknown {
-  if (typeof value !== 'string') return value;
-  const trimmed = value.trim();
-  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return value;
-
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    return value;
-  }
-}
-
-function unwrapToolReturn(raw: unknown): unknown {
-  if (
-    raw &&
-    typeof raw === 'object' &&
-    'output' in raw &&
-    typeof (raw as {output?: unknown}).output === 'string'
-  ) {
-    const res = raw as {ok?: boolean; output: string};
-
-    if (res.ok === false) {
-      throw new Error(res.output);
-    }
-
-    return tryParseJson(res.output);
-  }
-
-  return tryParseJson(raw);
-}
-
-/** Strips the trailing `[exit code N]` / `[timed out]` / `[stopped]` footer added by `run_command` so `sh().output` is clean stdout/stderr. */
-function stripCommandFooter(raw: string): string {
-  const stripped = raw.replace(
-    /\n\n\[(?:exit code \d+|timed out|stopped)\](?=\n\[The sandbox|\n\[Next time|\s*$)/,
-    '',
-  );
-
-  return stripped === '(no output)' ? '' : stripped;
-}
-
-/** Extracts the user-script line:col from a VM stack trace (subtracting 1 for the async wrapper line). */
-function scriptErrorLocation(err: unknown): string {
-  const stack =
-    typeof err === 'object' &&
-    err !== null &&
-    'stack' in err &&
-    typeof err.stack === 'string'
-      ? err.stack
-      : '';
-
-  if (!stack) return '';
-  const m = /run_script\.js:(\d+):(\d+)/.exec(stack);
-  if (!m) return '';
-  const line = Math.max(1, Number(m[1]) - 1);
-
-  return ` (at line ${line}:${m[2]})`;
-}
-
-/** Compiles a wrapped script as JS, falling back to stripping TypeScript type annotations on SyntaxError. */
-function compileScript(wrapped: string): Script {
-  try {
-    return new Script(wrapped, {filename: 'run_script.js'});
-  } catch (err) {
-    if (!(err instanceof SyntaxError)) throw err;
-
-    try {
-      const stripped = stripTypeScriptTypes(wrapped, {mode: 'strip'});
-
-      return new Script(stripped, {filename: 'run_script.js'});
-    } catch {
-      throw err;
-    }
-  }
-}
-
-function formatScriptOutput(payload: unknown): string {
-  const serialized = JSON.stringify(payload);
-
-  return serialized === undefined ? String(payload) : serialized;
-}
 
 /**
  * Programmatic tool calling (`run_script`): runs an async JavaScript program in an isolated VM
@@ -202,10 +138,14 @@ export function runScriptTool(options: RunScriptOptions = {}) {
     (options.namespaces ?? []).map(ns => [ns.name, ns]),
   );
 
-  /** Persistent session-scoped heap shared across `run_script` calls so fetched datasets never need re-fetching. */
-  const sessionState: Record<string, unknown> = Object.create(null);
+  /** Fallback heap when invoked outside a Session (production Sessions pass `ctx.scriptState` across `reloadTools()`). */
+  const fallbackState: Record<string, unknown> =
+    options.state ?? Object.create(null);
+
   /** Background scripts started in this session. */
   const bgScripts = new Map<string, BgScriptRecord>();
+  /** Per-session consecutive 1-op foreground script counter (WeakMap keeps it out of script-visible `state`). */
+  const singleOpStreaks = new WeakMap<Record<string, unknown>, number>();
 
   const currentByName = () => {
     const live = options.liveNamespaces?.();
@@ -219,36 +159,48 @@ export function runScriptTool(options: RunScriptOptions = {}) {
   return toolFromDef({
     description:
       'Run an async JavaScript program to execute multi-step coding, search, edit, shell, or MCP workflows in ONE step so large raw payloads never bloat context. ' +
-      'All `fs.*`, `sh`, `call`, and `history.*` helpers are async - always `await` them. Inside the script you have: ' +
-      '`fs.list(dir?, glob?)` -> Promise<string[]> (workspace-relative paths, e.g. `fs.list("src")` returns `["src/a.ts"]` - pass directly to `fs.read`/`fs.edit` without prepending `dir`), ' +
-      '`fs.read(path, {lineNumbers?, offset?, limit?}?)` -> Promise<string> (whole file by default; 1-based line offset; guard speculative paths with `.catch(() => null)`), ' +
-      '`fs.readImage(path)` -> Promise<string> (attaches PNG/JPEG/GIF/WebP to view), ' +
-      '`fs.search(pattern, dir?, {glob?, ignoreCase?, literal?, maxResults?, filesOnly?}?)` -> Promise<Array<{path, line, text}>> (or Promise<string[]> with filesOnly), ' +
+      'All `fs.*`, `sh`, `call`, `bg.*`, and `history.*` helpers are async - always `await` them. Pure JS sandbox: no `process`, `fetch`, `require`, or `import` (use `sh()` for shell/env/network). Inside the script you have: ' +
+      '`fs.list(dir?, glob?, {optional?, maxDepth?}?)` -> Promise<string[] | null> (workspace-relative paths, e.g. `fs.list("src")` returns `["src/a.ts"]` - pass directly to `fs.read`/`fs.edit` without prepending `dir`; pass `{optional: true}` to return `null` if missing), ' +
+      '`fs.read(path, {lineNumbers?, offset?, limit?, optional?}?)` -> Promise<string | null> (whole file by default, or capped under reviewProfile with a continuation log; 1-based line offset; pass `{optional: true}` to return `null` instead of throwing ENOENT), ' +
+      '`fs.readRanges(path, [[start, end] | {start, end}, ...], {lineNumbers?, optional?}?)` -> Promise<Array<{start, end, text}> | null> (1-based line ranges; lineNumbers defaults to true), ' +
+      '`fs.readImage(path)` -> Promise<{path, mediaType, bytes, summary}> (attaches PNG/JPEG/GIF/WebP to view), ' +
+      '`fs.search(pattern, dir?, {glob?, ignoreCase?, literal?, maxResults?, filesOnly?, contextLines?, optional?}?)` -> Promise<Array<{path, line, text, context?: string}>> (or Promise<string[]> with filesOnly; contextLines defaults maxResults to 30; pass `{optional: true}` to return `[]` if `dir` is missing), ' +
       '`fs.edit(path, old_string, new_string, {replaceAll?}?)` -> Promise<{ok, path, output?, error?}> (never throws on mismatch; any failed edits are also returned in `failedEdits`), ' +
       '`fs.multiEdit(path, [{old_string, new_string, replace_all?}])` -> Promise<{ok, path, output?, error?}> (never throws on mismatch), ' +
       '`fs.batchEdit([{path, edits: [{old_string, new_string, replace_all?}]}])` -> Promise<{ok, applied, failed}> (preferred for multi-file edits), ' +
       '`fs.write(path, content)` -> Promise<string>, ' +
-      '`sh(command, {cwd?, timeoutMs?}?)` -> Promise<{ok, exitCode, output, running?, job?}> (clean stdout/stderr; `ok` is `exitCode === 0`; ' +
-      "a command still running at timeoutMs (default 120000) or near the script's own timeout keeps running as a background job and returns `{running: true, job}` instead of being killed: " +
+      "`sh(command | argv[], {cwd?, timeoutMs?, background?}?)` -> Promise<{ok, exitCode, output, running?, job?}> (pass a string for shell syntax like pipes/redirects/`&&`, or a `string[]` argv like `sh(['gh', 'pr', 'create', '--body', body])` to pass variables/multi-line text safely without shell escaping — never `JSON.stringify` into a shell string; clean stdout/stderr; `ok` is `exitCode === 0`; " +
+      "a command still running at timeoutMs (default: the script's remaining timeout_ms) or near the script's own timeout keeps running as a background job and returns `{running: true, job}` instead of being killed (check r.running before running dependent commands; any jobs left running are also listed in backgroundJobs): " +
       'for long test runs, builds and installs, wait on it with `bg.wait(job, ms)` in this or a later run_script rather than detaching with nohup or &), ' +
-      '`call(namespace, tool, args)` (and shorthand `ns.tool(args)` for any catalog/MCP namespace), ' +
+      '`call(namespace, tool, args)` (and shorthand `ns.tool(args)` for connected MCP servers, `mem`, and `werk` when available; use `call_tool` directly for built-in catalog namespaces like `browser` and `display`), ' +
       'persistent `state` object (kept in memory across `run_script` calls in this session), ' +
       "`bg.{list, status, wait, stop}` for background scripts and sh() jobs (`bg.wait(id, ms?)` returns a job's {status, exitCode, output since last read}), " +
       '`history.{list({turn?, threadId?, offset?, limit?, tail?}), search(pattern, {threadId?, role?, tool?, newestFirst?, limit?}), read({turn?, toolCallId?, steps?, threadId?, includeToolResults?})}` for compacted/past thread history (`history.read({toolCallId})` returns raw `{turn, step, toolCallId, tool, input, output}`), ' +
-      '`log(...args)`, and `Promise.all(...)`. ' +
+      '`cwd` (workspace root path), `remainingMs()` (ms left before `timeout_ms`), `log(...args)`, and `Promise.all(...)`. ' +
       'JSON MCP outputs are auto-parsed into JS objects. Store raw records in `state` and `return` only a compact summary.',
     concurrent: false,
     schema: z.object({
       title: z
         .string()
         .min(1)
-        .max(120)
+        .max(300)
         .describe('Short description of what this script does'),
       code: z
         .string()
-        .min(1)
+        .optional()
         .describe(
-          'Async JS function body (top-level `await` and `return` supported). Return a compact object/array/string.',
+          'Async JS function body (top-level `await` and `return` supported). Return a compact object/array/string. Optional when `files` is provided.',
+        ),
+      files: z
+        .array(
+          z.object({
+            path: z.string().min(1),
+            content: z.string(),
+          }),
+        )
+        .optional()
+        .describe(
+          'Optional list of `{path, content}` files to write verbatim before running `code`. Prefer this over template-literal `fs.write` for files containing backticks, `${...}`, or large TSX/HTML/JS blocks.',
         ),
       timeout_ms: z
         .number()
@@ -267,10 +219,28 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         ),
     }),
     async run(
-      {title, code, timeout_ms = DEFAULT_TIMEOUT_MS, background = false},
+      {
+        title,
+        code = '',
+        files,
+        timeout_ms = DEFAULT_TIMEOUT_MS,
+        background = false,
+      },
       ctx,
     ) {
+      const hasFiles = Boolean(files && files.length > 0);
+
+      if (!code.trim() && !hasFiles) {
+        return fail('run_script requires non-empty code or files.');
+      }
+
+      const sessionState: Record<string, unknown> =
+        options.state ?? ctx.scriptState ?? fallbackState;
+
       const scriptSteps: ScriptStep[] = [];
+      let scriptStepCount = 0;
+      const scriptCatalogCalls: ScriptCatalogCall[] = [];
+      const scriptSearches: string[] = [];
       let callCount = 0;
       let singleRead:
         | {path: string; startLine: number; text: string}
@@ -341,27 +311,41 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         if (background) return guarded(fn);
 
         return guarded(async (...args: Args): Promise<Result> => {
-          if (scriptSteps.length >= MAX_SCRIPT_STEPS) return fn(...args);
-          const label = subject(args);
-          const step: ScriptStep = {
-            tool,
-            subject:
-              typeof label === 'string'
-                ? clip(label, MAX_STEP_SUBJECT_CHARS)
-                : '',
-            status: 'running',
-          };
+          if (scriptStepCount < MAX_CALLS_PER_SCRIPT) {
+            scriptStepCount += 1;
+          }
 
-          scriptSteps.push(step);
+          const label = subject(args);
+          const subjectText =
+            typeof label === 'string'
+              ? clip(label, MAX_STEP_SUBJECT_CHARS)
+              : '';
+
+          const step: ScriptStep | undefined =
+            scriptSteps.length < MAX_SCRIPT_STEPS
+              ? {
+                  tool,
+                  subject: subjectText,
+                  status: 'running',
+                }
+              : undefined;
+
+          if (step) scriptSteps.push(step);
 
           try {
             const result = await fn(...args);
-            step.status = 'ok';
-            finish?.(step, result);
+
+            if (step) {
+              step.status = 'ok';
+              finish?.(step, result);
+            }
 
             return result;
           } catch (err) {
-            step.status = err instanceof StepDeniedError ? 'denied' : 'error';
+            if (step) {
+              step.status = err instanceof StepDeniedError ? 'denied' : 'error';
+            }
+
             throw err;
           }
         });
@@ -376,8 +360,14 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         inFlight?: Set<string>,
         onOutput?: (chunk: string) => void,
         failedEdits: Array<{path: string; error: string}> = [],
-        /** When the script's timeout ends it; background scripts have none. */
-        deadline?: number,
+        /** Pausable timeout controller for foreground scripts; background scripts have none. */
+        timeoutControl?: PausableTimeout,
+        /** Jobs detached by `sh()` during this script, so timeouts/returns/errors never hide them. */
+        detachedJobs: Job[] = [],
+        workerHooks?: {
+          isTimedOut?: () => boolean;
+          onMetrics?: (metrics: ScriptWorkerMetrics) => void;
+        },
       ): Promise<unknown> => {
         const track = async <T>(
           label: string,
@@ -393,12 +383,80 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           }
         };
 
+        const checkAborted = () => {
+          if (scriptSignal.aborted) {
+            throw new Error('run_script aborted');
+          }
+        };
+
+        /**
+         * Races an approval wait against scriptSignal so turn abort or bg.stop()
+         * cancels immediately even while the script timeout is paused on approval.
+         */
+        const awaitWithAbort = <T>(promise: Promise<T>): Promise<T> => {
+          checkAborted();
+
+          return new Promise<T>((resolve, reject) => {
+            const onAbort = () => reject(new Error('run_script aborted'));
+            scriptSignal.addEventListener('abort', onAbort, {once: true});
+            promise.then(
+              val => {
+                scriptSignal.removeEventListener('abort', onAbort);
+
+                if (scriptSignal.aborted) {
+                  reject(new Error('run_script aborted'));
+
+                  return;
+                }
+
+                resolve(val);
+              },
+              err => {
+                scriptSignal.removeEventListener('abort', onAbort);
+                reject(err);
+              },
+            );
+          });
+        };
+
+        const withApprovalPause = <T>(fn: () => Promise<T>): Promise<T> => {
+          checkAborted();
+          timeoutControl?.pause();
+
+          return awaitWithAbort(fn()).finally(() => {
+            timeoutControl?.resume();
+          });
+        };
+
+        const wrappedAuthorizeTool: RunContext['authorizeTool'] =
+          ctx.authorizeTool
+            ? (nestedDef, nestedInput, nestedToolName, opts) =>
+                awaitWithAbort(
+                  ctx.authorizeTool!(nestedDef, nestedInput, nestedToolName, {
+                    signal: opts?.signal ?? scriptSignal,
+                    onWait: opts?.onWait ?? withApprovalPause,
+                  }),
+                )
+            : undefined;
+
+        const wrappedAskApproval: RunContext['askApproval'] = ctx.askApproval
+          ? (gate, opts) =>
+              awaitWithAbort(
+                ctx.askApproval!(gate, {
+                  signal: opts?.signal ?? scriptSignal,
+                  onWait: opts?.onWait ?? withApprovalPause,
+                }),
+              )
+          : undefined;
+
         // Only sh() gets the thread's jobs (see shCtx); nested catalog tools run without them.
         const scriptCtx: RunContext = {
           ...ctx,
           signal: scriptSignal,
           jobs: undefined,
           onOutput: onOutput ?? (() => {}),
+          ...(wrappedAuthorizeTool && {authorizeTool: wrappedAuthorizeTool}),
+          ...(wrappedAskApproval && {askApproval: wrappedAskApproval}),
         };
 
         // sh() runs as a job, so a command still running at its timeout keeps running in the background rather than
@@ -411,51 +469,63 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           steered: undefined,
         };
 
-        /** Time left before the script's timeout, less a margin; Infinity for background scripts. */
-        const timeLeft = () =>
-          deadline === undefined
-            ? Infinity
-            : Math.max(1000, deadline - Date.now() - DEADLINE_MARGIN_MS);
+        const isBackground = timeoutControl === undefined;
+        // Scale the deadline reserve for short scripts (timeout_ms down to 1s) so they can still start a command,
+        // while normal scripts keep the full DEADLINE_MARGIN_MS buffer.
+        const deadlineMargin = Math.min(
+          DEADLINE_MARGIN_MS,
+          Math.max(0, Math.floor((timeout_ms - 1000) / 2)),
+        );
 
-        const checkAborted = () => {
-          if (scriptSignal.aborted) {
-            throw new Error('run_script aborted');
-          }
-        };
+        const minShRemaining = Math.min(1000, Math.floor(timeout_ms / 2));
+
+        /** Raw time left before the script's timeout, less a margin; Infinity for background scripts. */
+        const rawTimeLeft = () =>
+          timeoutControl === undefined
+            ? Infinity
+            : timeoutControl.timeRemainingMs() - deadlineMargin;
+
+        /** Time left before the script's timeout, less a margin, clamped to 1s for waits; Infinity for background scripts. */
+        const timeLeft = () => Math.max(1000, rawTimeLeft());
+
+        // Return early at most once per script for a pending user steer so a tight retry loop
+        // (e.g. while ((await bg.wait(id)).status === 'running') {}) cannot spin-block the host event loop.
+        let steerNotified = false;
+        const yieldMacrotask = () =>
+          new Promise<void>(resolve => setTimeout(resolve, 0));
 
         const bumpCalls = () => {
           checkAborted();
           onCall();
         };
 
-        const authorizeAndRun = async (
+        const authorizeNestedTool = async (
           tool: Tool,
+          parsedInput: unknown,
           name: string,
-          rawInput: Record<string, unknown>,
-          requireWriteAuth = false,
           baseCtx: RunContext = scriptCtx,
-        ) => {
-          const parsed = tool.spec.parse(rawInput);
-
-          if (!parsed.ok) {
-            throw new Error(`Invalid arguments for ${name}: ${parsed.error}`);
-          }
-
-          let nestedCtx = baseCtx;
-
+          requireWriteAuth = false,
+        ): Promise<{
+          ctx: RunContext;
+          finish?: (outcome: {ok: boolean; summary?: string}) => void;
+        }> => {
           if (baseCtx.authorizeTool) {
-            const auth = await baseCtx.authorizeTool(tool, parsed.input, name);
+            const auth = await baseCtx.authorizeTool(tool, parsedInput, name);
 
             if ('refused' in auth) {
               throw new StepDeniedError(auth.refused.reason);
             }
 
-            if (auth.approved) {
-              nestedCtx = {...baseCtx, approved: auth.approved};
-            }
-          } else if (
+            return {
+              ctx: auth.approved
+                ? {...baseCtx, approved: auth.approved}
+                : baseCtx,
+              ...(auth.finish ? {finish: auth.finish} : {}),
+            };
+          }
+
+          if (
             requireWriteAuth ||
-            // A read can still require approval for a path outside the workspace.
             tool.policy.paths ||
             tool.policy.approval ||
             !tool.policy.readOnly
@@ -465,7 +535,68 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             );
           }
 
-          return tool.run(parsed.input, nestedCtx);
+          return {ctx: baseCtx};
+        };
+
+        const finishResult = (
+          finish:
+            | ((outcome: {ok: boolean; summary?: string}) => void)
+            | undefined,
+          raw: ToolResult,
+        ) => {
+          finish?.({
+            ok: raw.ok,
+            summary:
+              raw.summary ||
+              (!raw.ok && raw.output
+                ? clip(raw.output, MAX_STEP_SUBJECT_CHARS)
+                : undefined),
+          });
+        };
+
+        const authorizeAndRun = async (
+          tool: Tool,
+          name: string,
+          rawInput: Record<string, unknown>,
+          requireWriteAuth = false,
+          baseCtx: RunContext = scriptCtx,
+          transformInputAfterAuth?: (
+            input: Record<string, unknown>,
+          ) => Record<string, unknown>,
+        ) => {
+          const parsed = tool.spec.parse(rawInput);
+
+          if (!parsed.ok) {
+            throw new Error(`Invalid arguments for ${name}: ${parsed.error}`);
+          }
+
+          const {ctx: nestedCtx, finish} = await authorizeNestedTool(
+            tool,
+            parsed.input,
+            name,
+            baseCtx,
+            requireWriteAuth,
+          );
+
+          try {
+            checkAborted();
+
+            const finalInput = transformInputAfterAuth
+              ? transformInputAfterAuth(parsed.input as Record<string, unknown>)
+              : parsed.input;
+
+            const raw = await tool.run(finalInput, nestedCtx);
+            finishResult(finish, raw);
+
+            return raw;
+          } catch (err) {
+            finish?.({
+              ok: false,
+              summary: err instanceof Error ? err.message : String(err),
+            });
+
+            throw err;
+          }
         };
 
         const runNamespaceTool = async (
@@ -474,71 +605,96 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           args: Record<string, unknown> = {},
         ): Promise<unknown> => {
           bumpCalls();
-          const byName = currentByName();
-          const ns =
-            byName.get(namespace) ??
-            [...byName.values()].find(n => n.aliases?.includes(namespace));
+          const target =
+            typeof namespace === 'string' && typeof toolName === 'string'
+              ? clip(`${namespace}.${toolName}`, MAX_STEP_SUBJECT_CHARS)
+              : '';
 
-          if (!ns) {
-            throw new Error(
-              `Unknown namespace "${namespace}". Available: ${[...currentByName().keys()].join(', ') || '(none)'}`,
-            );
-          }
+          const catalogEntry: ScriptCatalogCall | undefined = !background
+            ? {target, status: 'error'}
+            : undefined;
 
-          if (ns.ready) await ns.ready();
-          const canonicalTool = ns.toolAliases?.[toolName] ?? toolName;
-          const tool = ns.tools[canonicalTool];
+          if (catalogEntry) scriptCatalogCalls.push(catalogEntry);
 
-          if (!tool || typeof tool.run !== 'function') {
-            throw new Error(
-              `Unknown tool "${toolName}" in namespace "${namespace}". Available: ${Object.keys(ns.tools).join(', ')}`,
-            );
-          }
+          try {
+            const byName = currentByName();
+            const ns =
+              byName.get(namespace) ??
+              [...byName.values()].find(n => n.aliases?.includes(namespace));
 
-          const normalizedArgs =
-            args === undefined || args === null
-              ? {}
-              : (JSON.parse(JSON.stringify(args)) as Record<string, unknown>);
+            if (!ns) {
+              throw new Error(
+                `Unknown namespace "${namespace}". Available: ${[...currentByName().keys()].join(', ') || '(none)'}. For built-in catalog namespaces (e.g. browser, display, werk), use call_tool directly.`,
+              );
+            }
 
-          const parsed = tool.spec.parse(normalizedArgs);
+            if (ns.ready) await ns.ready();
+            const canonicalTool = ns.toolAliases?.[toolName] ?? toolName;
+            const tool = ns.tools[canonicalTool];
 
-          if (!parsed.ok) {
-            throw new Error(
-              `Invalid arguments for ${namespace}.${toolName}: ${parsed.error}. Schema: ${JSON.stringify(tool.spec.jsonSchema)}`,
-            );
-          }
+            if (!tool || typeof tool.run !== 'function') {
+              throw new Error(
+                `Unknown tool "${toolName}" in namespace "${namespace}". Available: ${Object.keys(ns.tools).join(', ')}`,
+              );
+            }
 
-          let nestedCtx = scriptCtx;
+            const normalizedArgs =
+              args === undefined || args === null
+                ? {}
+                : (JSON.parse(JSON.stringify(args)) as Record<string, unknown>);
 
-          if (scriptCtx.authorizeTool) {
-            const auth = await scriptCtx.authorizeTool(
+            const parsed = tool.spec.parse(normalizedArgs);
+
+            if (!parsed.ok) {
+              throw new Error(
+                `Invalid arguments for ${namespace}.${toolName}: ${parsed.error}. Schema: ${JSON.stringify(tool.spec.jsonSchema)}`,
+              );
+            }
+
+            const {ctx: nestedCtx, finish} = await authorizeNestedTool(
               tool,
               parsed.input,
               ns.displayName?.(toolName) ?? `${namespace}.${toolName}`,
+              scriptCtx,
             );
 
-            if ('refused' in auth) {
-              throw new Error(auth.refused.reason);
+            let raw: ToolResult;
+
+            try {
+              raw = await track(`${namespace}.${toolName}`, () =>
+                tool.run(parsed.input, nestedCtx),
+              );
+            } catch (err) {
+              finish?.({
+                ok: false,
+                summary: err instanceof Error ? err.message : String(err),
+              });
+
+              throw err;
             }
 
-            if (auth.approved) {
-              nestedCtx = {...scriptCtx, approved: auth.approved};
+            finishResult(finish, raw);
+
+            if (!raw.ok && raw.meta?.denied) {
+              throw new StepDeniedError(raw.output || raw.summary);
             }
-          } else if (tool.policy.approval || !tool.policy.readOnly) {
-            throw new Error(
-              `Tool ${namespace}.${toolName} requires approval and cannot run without session authorization`,
-            );
+
+            if (raw.images?.length) {
+              images.push(...raw.images);
+            }
+
+            const unwrapped = unwrapToolReturn(raw);
+            if (catalogEntry) catalogEntry.status = 'ok';
+
+            return unwrapped;
+          } catch (err) {
+            if (catalogEntry) {
+              catalogEntry.status =
+                err instanceof StepDeniedError ? 'denied' : 'error';
+            }
+
+            throw err;
           }
-
-          const raw = await track(`${namespace}.${toolName}`, () =>
-            tool.run(parsed.input, nestedCtx),
-          );
-
-          if (raw.images?.length) {
-            images.push(...raw.images);
-          }
-
-          return unwrapToolReturn(raw);
         };
 
         const callNamespaceTool = traced(
@@ -553,17 +709,44 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         const fsOps = Object.assign(
           Object.create(null) as Record<string, unknown>,
           {
-            list: async (dir?: string, glob?: string): Promise<string[]> => {
+            list: async (
+              dir?: string | null,
+              globOrOpts?: string | {optional?: boolean; maxDepth?: number},
+              optsArg?: {optional?: boolean; maxDepth?: number},
+            ): Promise<string[] | null> => {
               bumpCalls();
-              const res = await authorizeAndRun(listFiles, 'list_files', {
-                ...(dir !== undefined ? {path: dir} : {}),
-                ...(glob !== undefined ? {glob} : {}),
-              });
+              const effectiveDir = dir ?? undefined;
+              const glob =
+                typeof globOrOpts === 'string' ? globOrOpts : undefined;
 
-              if (!res.ok) throw new Error(res.output);
+              const listOpts =
+                typeof globOrOpts === 'object' && globOrOpts !== null
+                  ? globOrOpts
+                  : optsArg;
 
-              const cleanDir = dir
-                ? dir.replace(/^\.\//, '').replace(/\/+$/, '')
+              const optional = listOpts?.optional ?? false;
+              const maxDepth = listOpts?.maxDepth;
+
+              let res: Awaited<ReturnType<typeof authorizeAndRun>>;
+
+              try {
+                res = await authorizeAndRun(listFiles, 'list_files', {
+                  ...(effectiveDir !== undefined ? {path: effectiveDir} : {}),
+                  ...(glob !== undefined ? {glob} : {}),
+                  ...(maxDepth !== undefined ? {max_depth: maxDepth} : {}),
+                });
+              } catch (err) {
+                if (optional && isMissingPathError(err)) return null;
+                throw err;
+              }
+
+              if (!res.ok) {
+                if (optional && isMissingPathError(res.output)) return null;
+                throw new Error(res.output);
+              }
+
+              const cleanDir = effectiveDir
+                ? effectiveDir.replace(/^\.\//, '').replace(/\/+$/, '')
                 : '';
 
               const prefix =
@@ -587,16 +770,19 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             read: async (
               filePath: string,
               opts?: ReadOptions,
-            ): Promise<string> => {
+            ): Promise<string | null> => {
               bumpCalls();
               const normalizedOffset =
                 opts?.offset !== undefined
                   ? Math.max(1, Math.floor(opts.offset))
                   : undefined;
 
+              const rawLimit =
+                opts?.limit ?? scriptCtx.reviewProfile?.readLines;
+
               const normalizedLimit =
-                opts?.limit !== undefined
-                  ? Math.max(1, Math.floor(opts.limit))
+                rawLimit !== undefined
+                  ? Math.max(1, Math.floor(rawLimit))
                   : undefined;
 
               const parsed = readFile.spec.parse({
@@ -611,28 +797,30 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
               if (!parsed.ok) {
                 throw new Error(
-                  `Invalid arguments for read_file: ${parsed.error}`,
+                  `Invalid arguments for fs.read: ${parsed.error}`,
                 );
               }
 
-              if (scriptCtx.authorizeTool) {
-                const auth = await scriptCtx.authorizeTool(
-                  readFile,
-                  parsed.input,
-                  'read_file',
-                );
+              await authorizeNestedTool(
+                readFile,
+                parsed.input,
+                'read_file',
+                scriptCtx,
+              );
 
-                if ('refused' in auth) {
-                  throw new Error(auth.refused.reason);
-                }
+              let text: string;
+
+              try {
+                text = (await isToolOutput(
+                  filePath,
+                  scriptCtx.sandbox.toolOutputFiles,
+                ))
+                  ? await scriptCtx.sandbox.readAbsolute(filePath)
+                  : await scriptCtx.sandbox.readFile(filePath);
+              } catch (err) {
+                if (opts?.optional && isMissingPathError(err)) return null;
+                throw err;
               }
-
-              const text = (await isToolOutput(
-                filePath,
-                scriptCtx.sandbox.toolOutputFiles,
-              ))
-                ? await scriptCtx.sandbox.readAbsolute(filePath)
-                : await scriptCtx.sandbox.readFile(filePath);
 
               if (looksBinaryText(text)) {
                 if (scriptCtx.sandbox.readBytes) {
@@ -650,7 +838,31 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 throw new Error(`${filePath} is a binary file, not text.`);
               }
 
-              const result = selectLines(text, opts);
+              const result = selectLines(text, {
+                ...opts,
+                ...(normalizedOffset !== undefined
+                  ? {offset: normalizedOffset}
+                  : {}),
+                ...(normalizedLimit !== undefined
+                  ? {limit: normalizedLimit}
+                  : {}),
+              });
+
+              if (
+                opts?.limit === undefined &&
+                scriptCtx.reviewProfile?.readLines !== undefined &&
+                normalizedLimit !== undefined
+              ) {
+                const totalLines = text.split('\n').length;
+                const startLine = normalizedOffset ?? 1;
+                const endLine = startLine + normalizedLimit - 1;
+
+                if (totalLines > endLine && logs.length < 200) {
+                  logs.push(
+                    `[reviewProfile] fs.read(${JSON.stringify(filePath)}): returned lines ${startLine}-${endLine} of ${totalLines}; pass {offset: ${endLine + 1}, limit} to read more.`,
+                  );
+                }
+              }
 
               if (!background && callCount === 1) {
                 singleRead = {
@@ -661,6 +873,59 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               }
 
               return result;
+            },
+
+            readRanges: async (
+              filePath: string,
+              ranges: ReadonlyArray<LineRange>,
+              opts?: {lineNumbers?: boolean; optional?: boolean},
+            ): Promise<Array<{
+              start: number;
+              end: number;
+              text: string;
+            }> | null> => {
+              bumpCalls();
+
+              if (!Array.isArray(ranges)) {
+                throw new Error(
+                  'fs.readRanges expects an array of [start, end] or {start, end} ranges.',
+                );
+              }
+
+              const parsed = readFile.spec.parse({path: filePath});
+
+              if (!parsed.ok) {
+                throw new Error(
+                  `Invalid arguments for fs.readRanges: ${parsed.error}`,
+                );
+              }
+
+              await authorizeNestedTool(
+                readFile,
+                parsed.input,
+                'read_file',
+                scriptCtx,
+              );
+
+              let text: string;
+
+              try {
+                text = (await isToolOutput(
+                  filePath,
+                  scriptCtx.sandbox.toolOutputFiles,
+                ))
+                  ? await scriptCtx.sandbox.readAbsolute(filePath)
+                  : await scriptCtx.sandbox.readFile(filePath);
+              } catch (err) {
+                if (opts?.optional && isMissingPathError(err)) return null;
+                throw err;
+              }
+
+              if (looksBinaryText(text)) {
+                throw new Error(`${filePath} is a binary file, not text.`);
+              }
+
+              return sliceLineRanges(text, ranges, opts?.lineNumbers ?? true);
             },
 
             readImage: async (
@@ -697,45 +962,65 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
             search: async (
               pattern: string,
-              dir = '.',
-              opts?: {
-                glob?: string;
-                ignoreCase?: boolean;
-                literal?: boolean;
-                maxResults?: number;
-                filesOnly?: boolean;
-              },
+              dir?: string | null,
+              opts?: SearchOptions,
             ): Promise<SearchMatch[] | string[]> => {
               bumpCalls();
+              const effectiveDir = dir || '.';
+              const effectiveMaxResults =
+                opts?.maxResults ?? scriptCtx.reviewProfile?.searchMatches;
+
+              const reviewCappedSearch =
+                opts?.maxResults === undefined &&
+                scriptCtx.reviewProfile?.searchMatches !== undefined;
+
+              const contextLines =
+                opts?.contextLines !== undefined &&
+                Number.isFinite(opts.contextLines)
+                  ? Math.min(
+                      MAX_SEARCH_CONTEXT,
+                      Math.max(0, Math.floor(opts.contextLines)),
+                    )
+                  : 0;
+
+              if (!background && scriptSearches.length < MAX_SCRIPT_STEPS) {
+                scriptSearches.push(
+                  JSON.stringify([
+                    pattern,
+                    effectiveDir,
+                    opts?.glob ?? '',
+                    Boolean(opts?.ignoreCase),
+                    Boolean(opts?.literal),
+                    Boolean(opts?.filesOnly),
+                    contextLines,
+                  ]),
+                );
+              }
+
               const parsed = searchTool.spec.parse({
                 pattern,
-                path: dir,
+                path: effectiveDir,
                 ...(opts?.glob ? {glob: opts.glob} : {}),
                 ...(opts?.ignoreCase ? {ignore_case: true} : {}),
                 ...(opts?.literal ? {literal: true} : {}),
-                ...(opts?.maxResults !== undefined
-                  ? {max_results: opts.maxResults}
+                ...(effectiveMaxResults !== undefined
+                  ? {max_results: effectiveMaxResults}
                   : {}),
                 ...(opts?.filesOnly ? {files_only: true} : {}),
               });
 
               if (!parsed.ok) {
                 throw new Error(
-                  `Invalid arguments for search: ${parsed.error}`,
+                  `Invalid arguments for fs.search: ${parsed.error}`,
                 );
               }
 
-              if (scriptCtx.authorizeTool) {
-                const auth = await scriptCtx.authorizeTool(
-                  searchTool,
-                  parsed.input,
-                  'search',
-                );
-
-                if ('refused' in auth) {
-                  throw new Error(auth.refused.reason);
-                }
-              }
+              await authorizeNestedTool(
+                searchTool,
+                parsed.input,
+                'search',
+                scriptCtx,
+              );
 
               const args = [
                 '--no-heading',
@@ -753,25 +1038,47 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
               if (opts?.ignoreCase) args.push('-i');
               if (opts?.literal) args.push('-F');
-              if (opts?.glob) args.push('-g', opts.glob);
+
+              const fileFilterArgs = opts?.glob
+                ? ['-g', opts.glob]
+                : !/(?:pnpm-lock\.yaml|package-lock\.json|yarn\.lock|bun\.lock|Cargo\.lock)$/.test(
+                      effectiveDir,
+                    )
+                  ? [
+                      '-g',
+                      '!pnpm-lock.yaml',
+                      '-g',
+                      '!package-lock.json',
+                      '-g',
+                      '!yarn.lock',
+                      '-g',
+                      '!bun.lock',
+                      '-g',
+                      '!Cargo.lock',
+                    ]
+                  : [];
+
+              args.push(...fileFilterArgs);
 
               const multi = scriptCtx.sandbox.mounts.length > 1;
               const targets = (await isToolOutput(
-                dir,
+                effectiveDir,
                 scriptCtx.sandbox.toolOutputFiles,
               ))
                 ? [
                     {
-                      cwd: path.dirname(dir),
-                      target: path.basename(dir),
+                      cwd: path.dirname(effectiveDir),
+                      target: path.basename(effectiveDir),
                       name: '',
                     },
                   ]
-                : scriptCtx.sandbox.locate(dir).map(({mount, abs}) => ({
-                    cwd: mount.path,
-                    target: path.relative(mount.path, abs) || '.',
-                    name: mount.name,
-                  }));
+                : scriptCtx.sandbox
+                    .locate(effectiveDir)
+                    .map(({mount, abs}) => ({
+                      cwd: mount.path,
+                      target: path.relative(mount.path, abs) || '.',
+                      name: mount.name,
+                    }));
 
               if (opts?.filesOnly) {
                 const files: string[] = [];
@@ -786,10 +1093,13 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                   if (r.exitCode === 1) continue;
 
                   if (r.exitCode !== 0) {
-                    throw new Error(
-                      r.stderr.trim() ||
-                        `ripgrep exited with code ${r.exitCode}`,
-                    );
+                    if (opts?.optional && isMissingPathError(r.stderr)) {
+                      if (!r.stdout) continue;
+                    } else {
+                      throw new Error(
+                        formatRipgrepError(r.stderr, r.exitCode, opts?.literal),
+                      );
+                    }
                   }
 
                   for (const line of r.stdout.split('\n')) {
@@ -798,10 +1108,16 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                     files.push(multi && name ? `${name}/${trimmed}` : trimmed);
 
                     if (
-                      opts.maxResults !== undefined &&
-                      files.length >= opts.maxResults
+                      effectiveMaxResults !== undefined &&
+                      files.length > effectiveMaxResults
                     ) {
-                      return files;
+                      if (reviewCappedSearch && logs.length < 200) {
+                        logs.push(
+                          `[reviewProfile] fs.search(${JSON.stringify(pattern)}): capped at ${effectiveMaxResults} files; pass {maxResults} or narrow the directory/glob for more.`,
+                        );
+                      }
+
+                      return files.slice(0, effectiveMaxResults);
                     }
                   }
                 }
@@ -809,21 +1125,73 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 return files;
               }
 
+              const contextMaxResults =
+                contextLines > 0 && effectiveMaxResults === undefined
+                  ? DEFAULT_CONTEXT_MAX_RESULTS
+                  : effectiveMaxResults;
+
               const matches: SearchMatch[] = [];
 
               for (const {cwd, target, name} of targets) {
-                const r = await scriptCtx.sandbox.run(
-                  'rg',
-                  [...args, '-e', pattern, target],
-                  {cwd, signal: scriptSignal},
-                );
+                const runArgs =
+                  contextLines > 0
+                    ? [
+                        '--json',
+                        '-C',
+                        String(contextLines),
+                        '-g',
+                        '!.git',
+                        '--hidden',
+                        ...(opts?.ignoreCase ? ['-i'] : []),
+                        ...(opts?.literal ? ['-F'] : []),
+                        ...fileFilterArgs,
+                        '-e',
+                        pattern,
+                        target,
+                      ]
+                    : [...args, '-e', pattern, target];
+
+                const r = await scriptCtx.sandbox.run('rg', runArgs, {
+                  cwd,
+                  signal: scriptSignal,
+                });
 
                 if (r.exitCode === 1) continue;
 
                 if (r.exitCode !== 0) {
-                  throw new Error(
-                    r.stderr.trim() || `ripgrep exited with code ${r.exitCode}`,
-                  );
+                  if (opts?.optional && isMissingPathError(r.stderr)) {
+                    if (!r.stdout) continue;
+                  } else {
+                    throw new Error(
+                      formatRipgrepError(r.stderr, r.exitCode, opts?.literal),
+                    );
+                  }
+                }
+
+                if (contextLines > 0) {
+                  for (const entry of parseRipgrepJsonContext(
+                    r.stdout,
+                    multi,
+                    name,
+                    contextLines,
+                  )) {
+                    matches.push(entry);
+
+                    if (
+                      contextMaxResults !== undefined &&
+                      matches.length > contextMaxResults
+                    ) {
+                      if (reviewCappedSearch && logs.length < 200) {
+                        logs.push(
+                          `[reviewProfile] fs.search(${JSON.stringify(pattern)}): capped at ${contextMaxResults} matches; pass {maxResults} or narrow the directory/glob for more.`,
+                        );
+                      }
+
+                      return matches.slice(0, contextMaxResults);
+                    }
+                  }
+
+                  continue;
                 }
 
                 for (const rawLine of r.stdout.split('\n')) {
@@ -838,10 +1206,16 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                   });
 
                   if (
-                    opts?.maxResults !== undefined &&
-                    matches.length >= opts.maxResults
+                    effectiveMaxResults !== undefined &&
+                    matches.length > effectiveMaxResults
                   ) {
-                    return matches;
+                    if (reviewCappedSearch && logs.length < 200) {
+                      logs.push(
+                        `[reviewProfile] fs.search(${JSON.stringify(pattern)}): capped at ${effectiveMaxResults} matches; pass {maxResults} or narrow the directory/glob for more.`,
+                      );
+                    }
+
+                    return matches.slice(0, effectiveMaxResults);
                   }
                 }
               }
@@ -986,8 +1360,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               fsOps.list,
               ([dir = '.']) => dir,
               (step, files) => {
-                step.count = files.length;
-                captureListOutput(step, files);
+                step.count = files?.length ?? 0;
+                if (files) captureListOutput(step, files);
               },
             ),
             read: traced('read_file', fsOps.read, undefined, (step, text) => {
@@ -996,6 +1370,14 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                   (text.endsWith('\n') ? 0 : 1)
                 : 0;
             }),
+            readRanges: traced(
+              'read_file',
+              fsOps.readRanges,
+              ([filePath]) => filePath,
+              (step, ranges) => {
+                step.count = ranges?.length ?? 0;
+              },
+            ),
             readImage: traced('read_file', fsOps.readImage),
             search: traced(
               'search',
@@ -1071,8 +1453,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         );
 
         const runShell = async (
-          command: string,
-          opts?: {cwd?: string; timeoutMs?: number},
+          command: string | readonly string[],
+          opts?: {cwd?: string; timeoutMs?: number; background?: boolean},
         ): Promise<{
           ok: boolean;
           exitCode: number | null;
@@ -1081,48 +1463,99 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           job?: string;
         }> => {
           bumpCalls();
-          const label = `sh(${command.length > 48 ? `${command.slice(0, 48)}…` : command})`;
-          // With jobs, a command moves to the background before the script's own timeout would kill it.
-          const timeoutMs = ctx.jobs
-            ? Math.min(opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS, timeLeft())
-            : opts?.timeoutMs;
+          const cmd = normalizeShellCommand(command);
+          const label = `sh(${cmd.length > 48 ? `${cmd.slice(0, 48)}…` : cmd})`;
+
+          // Capture the caller's requested options once so mutating opts while approval is pending
+          // cannot bypass schema validation.
+          const requestedTimeoutMs = opts?.timeoutMs;
+          const requestedBackground = Boolean(opts?.background);
+
+          // With jobs, refuse to start a new command in the last few seconds before the script's timeout (which
+          // would immediately detach as an accidental background job), and honor the script's remaining budget when
+          // the caller didn't pass a shorter per-command timeoutMs.
+          const computeShTimeout = (): number | undefined => {
+            if (!ctx.jobs) return requestedTimeoutMs;
+            const remaining = rawTimeLeft();
+
+            if (remaining < minShRemaining) {
+              throw new Error(
+                'Not enough time left before run_script timeout_ms to start another command; return what you have and continue in the next step.',
+              );
+            }
+
+            const requested =
+              requestedTimeoutMs ??
+              (Number.isFinite(remaining) ? remaining : DEFAULT_TIMEOUT_MS);
+
+            return Math.floor(Math.max(1000, Math.min(requested, remaining)));
+          };
+
+          // Validate budget before prompting so we never show an approval card for a command that can't start,
+          // then recompute timeout_ms after approval resolves using the fresh post-approval remaining budget.
+          const preAuthTimeoutMs = computeShTimeout();
 
           const res = await track(label, () =>
             authorizeAndRun(
               runCommandInScript,
               'run_command',
               {
-                command,
+                command: cmd,
                 ...(opts?.cwd !== undefined ? {cwd: opts.cwd} : {}),
-                ...(timeoutMs !== undefined ? {timeout_ms: timeoutMs} : {}),
+                ...(preAuthTimeoutMs !== undefined
+                  ? {timeout_ms: preAuthTimeoutMs}
+                  : {}),
+                ...(requestedBackground ? {background: true} : {}),
               },
               true,
               shCtx,
+              input => {
+                const postAuthTimeoutMs = computeShTimeout();
+
+                return postAuthTimeoutMs !== undefined
+                  ? {...input, timeout_ms: postAuthTimeoutMs}
+                  : input;
+              },
             ),
           );
 
-          if (res.meta?.job)
+          if (res.meta?.job) {
+            const job = ctx.jobs?.get(res.meta.job);
+            if (job && !detachedJobs.includes(job)) detachedJobs.push(job);
+
             return {
-              ok: false,
+              ok: requestedBackground,
               exitCode: null,
               output: res.output,
               running: true,
               job: res.meta.job,
             };
+          }
 
           const exitCode = res.meta?.exitCode ?? null;
+          const parsedFooter = parseCommandFooter(res.output);
 
           return {
             ok: res.ok && exitCode === 0,
             exitCode,
-            output: stripCommandFooter(res.output),
+            output: parsedFooter.output,
+            ...(parsedFooter.sandboxHint
+              ? {sandboxHint: parsedFooter.sandboxHint}
+              : {}),
           };
         };
 
         const shFn = traced(
           'run_command',
           runShell,
-          ([command]) => command,
+          ([command]) =>
+            Array.isArray(command)
+              ? command
+                  .map(arg =>
+                    typeof arg === 'string' ? shellQuoteArg(arg) : String(arg),
+                  )
+                  .join(' ')
+              : command,
           (step, result) => {
             if (!result.ok && !result.running) step.status = 'error';
             if (result.exitCode !== null) step.exitCode = result.exitCode;
@@ -1154,14 +1587,23 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           // Once its ending has been read here, the next turn doesn't announce it again.
           if (!job.running) job.reported = true;
 
+          const stoppedNote =
+            job.stoppedBy === 'user'
+              ? "The user stopped it: don't restart it unless they ask."
+              : undefined;
+
+          const mergedNote =
+            [note, stoppedNote].filter(Boolean).join(' ') || undefined;
+
           return {
             id: job.id,
             command: job.command,
             status: job.running ? 'running' : job.state,
+            ...(job.stoppedBy ? {stoppedBy: job.stoppedBy} : {}),
             exitCode: job.exitCode,
             elapsedMs: (job.endedAt ?? Date.now()) - job.startedAt,
             output,
-            ...(note ? {note} : {}),
+            ...(mergedNote ? {note: mergedNote} : {}),
             logFile: job.logFile,
           };
         };
@@ -1171,16 +1613,25 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           let note: string | undefined;
 
           if (job.running) {
-            const limit = Math.min(waitMs, MAX_TIMEOUT_MS, timeLeft());
-            ctx.jobs!.update(job, {waiting: true});
-            const r = await job.wait(limit, scriptSignal);
-            if (job.running) ctx.jobs!.update(job, {waiting: false});
-            note =
-              r === 'woken'
-                ? 'Stopped waiting because the user sent a message: return and reply to it before waiting again.'
-                : r === 'quiet'
-                  ? "It has printed nothing for 2 minutes; it may be waiting for input it can't get."
-                  : undefined;
+            if (!isBackground && !steerNotified && ctx.steered?.()) {
+              steerNotified = true;
+              await yieldMacrotask();
+              note =
+                'Stopped waiting because the user sent a message: return and reply to it before waiting again.';
+            } else {
+              const limit = Math.min(waitMs, MAX_TIMEOUT_MS, timeLeft());
+              const allowWake = !isBackground && !steerNotified;
+              ctx.jobs!.update(job, {waiting: true});
+              const r = await job.wait(limit, scriptSignal, {wake: allowWake});
+              if (job.running) ctx.jobs!.update(job, {waiting: false});
+              if (r === 'woken') steerNotified = true;
+              note =
+                r === 'woken'
+                  ? 'Stopped waiting because the user sent a message: return and reply to it before waiting again.'
+                  : r === 'quiet'
+                    ? "It has printed nothing for 2 minutes; it may be waiting for input it can't get."
+                    : undefined;
+            }
           }
 
           return jobView(job, job.read(), note);
@@ -1197,9 +1648,46 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           return jobView(job, job.read());
         };
 
+        const scriptDetachedJobs = (s: BgScriptRecord) =>
+          s.detachedJobs
+            .filter(j => j.running)
+            .map(j => ({
+              id: j.id,
+              command: j.command,
+              elapsedMs: Date.now() - j.startedAt,
+              logFile: j.logFile,
+            }));
+
+        const stopBgScript = async (s: BgScriptRecord) => {
+          if (s.status === 'running') {
+            s.status = 'stopped';
+            s.endedAt = Date.now();
+            s.abort.abort();
+
+            let grace: ReturnType<typeof setTimeout> | undefined;
+            await Promise.race([
+              s.done,
+              new Promise<void>(resolve => {
+                grace = setTimeout(resolve, 3_000);
+                grace.unref();
+              }),
+            ]);
+
+            if (grace) clearTimeout(grace);
+          }
+
+          const backgroundJobs = scriptDetachedJobs(s);
+
+          return {
+            id: s.id,
+            status: s.status,
+            ...(backgroundJobs.length > 0 ? {backgroundJobs} : {}),
+          };
+        };
+
         const bgApi = Object.freeze(
           Object.assign(Object.create(null) as Record<string, unknown>, {
-            list: () => {
+            list: guarded(async () => {
               usedJobs = true;
 
               return [
@@ -1221,8 +1709,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                     logFile: j.logFile,
                   })),
               ];
-            },
-            status: (id: string) => {
+            }),
+            status: guarded(async (id: string) => {
               usedJobs = true;
 
               if (isJobId(id)) {
@@ -1232,9 +1720,14 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               }
 
               const s = bgScripts.get(id);
-              if (!s) throw new Error(`Unknown background script "${id}"`);
+              if (!s)
+                throw new Error(
+                  `Unknown background script "${id}" (if it was started before an app restart or settings change, it is no longer running).`,
+                );
               if (s.fileEdits.length) fileEdits.push(...s.fileEdits.splice(0));
               if (s.images.length) images.push(...s.images.splice(0));
+
+              const backgroundJobs = scriptDetachedJobs(s);
 
               return {
                 id: s.id,
@@ -1243,35 +1736,75 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 calls: s.calls,
                 elapsedMs: (s.endedAt ?? Date.now()) - s.startedAt,
                 logs: s.logs.slice(-50),
+                ...(backgroundJobs.length > 0 ? {backgroundJobs} : {}),
                 ...(s.status === 'completed' ? {result: s.result} : {}),
                 ...(s.error ? {error: s.error} : {}),
                 logFile: s.logFile,
               };
-            },
+            }),
             wait: traced(
               'bg_wait',
               async (id: string, waitMs: number = 60_000) => {
                 usedJobs = true;
                 if (isJobId(id)) return waitJob(id, waitMs);
                 const s = bgScripts.get(id);
-                if (!s) throw new Error(`Unknown background script "${id}"`);
+                if (!s)
+                  throw new Error(
+                    `Unknown background script "${id}" (if it was started before an app restart or settings change, it is no longer running).`,
+                  );
+
+                let note: string | undefined;
 
                 if (s.status === 'running') {
-                  let t: ReturnType<typeof setTimeout> | undefined;
-                  await Promise.race([
-                    s.done,
-                    new Promise<void>(resolve => {
-                      t = setTimeout(resolve, Math.min(waitMs, MAX_TIMEOUT_MS));
-                      t.unref();
-                    }),
-                  ]);
+                  if (!isBackground && !steerNotified && ctx.steered?.()) {
+                    steerNotified = true;
+                    await yieldMacrotask();
+                    note =
+                      'Stopped waiting because the user sent a message: return and reply to it before waiting again.';
+                  } else {
+                    const limit = Math.min(waitMs, MAX_TIMEOUT_MS, timeLeft());
+                    const allowWake = !isBackground && !steerNotified;
+                    let t: ReturnType<typeof setTimeout> | undefined;
+                    let offWake: (() => void) | undefined;
+                    let onAbort: (() => void) | undefined;
 
-                  if (t) clearTimeout(t);
+                    const reason = await Promise.race([
+                      s.done.then(() => 'done' as const),
+                      new Promise<'timeout' | 'woken' | 'aborted'>(resolve => {
+                        t = setTimeout(() => resolve('timeout'), limit);
+                        t.unref();
+
+                        if (allowWake) {
+                          offWake = ctx.jobs?.onWake(() => resolve('woken'));
+                        }
+
+                        onAbort = () => resolve('aborted');
+                        scriptSignal.addEventListener('abort', onAbort, {
+                          once: true,
+                        });
+                      }),
+                    ]);
+
+                    if (t) clearTimeout(t);
+                    offWake?.();
+
+                    if (onAbort) {
+                      scriptSignal.removeEventListener('abort', onAbort);
+                    }
+
+                    if (reason === 'woken') {
+                      steerNotified = true;
+                      note =
+                        'Stopped waiting because the user sent a message: return and reply to it before waiting again.';
+                    }
+                  }
                 }
 
                 if (s.fileEdits.length)
                   fileEdits.push(...s.fileEdits.splice(0));
                 if (s.images.length) images.push(...s.images.splice(0));
+
+                const backgroundJobs = scriptDetachedJobs(s);
 
                 return {
                   id: s.id,
@@ -1280,6 +1813,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                   calls: s.calls,
                   elapsedMs: (s.endedAt ?? Date.now()) - s.startedAt,
                   logs: s.logs.slice(-50),
+                  ...(note ? {note} : {}),
+                  ...(backgroundJobs.length > 0 ? {backgroundJobs} : {}),
                   ...(s.status === 'completed' ? {result: s.result} : {}),
                   ...(s.error ? {error: s.error} : {}),
                   logFile: s.logFile,
@@ -1287,39 +1822,34 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               },
               ([id]) => id,
             ),
-            stop: (id: string) => {
+            stop: guarded(async (id: string) => {
               usedJobs = true;
 
-              if (!background && scriptSteps.length < MAX_SCRIPT_STEPS) {
-                scriptSteps.push({
-                  tool: 'bg_stop',
-                  subject: clip(String(id), MAX_STEP_SUBJECT_CHARS),
-                  status: 'ok',
-                });
+              if (!background) {
+                if (scriptStepCount < MAX_CALLS_PER_SCRIPT) {
+                  scriptStepCount += 1;
+                }
+
+                if (scriptSteps.length < MAX_SCRIPT_STEPS) {
+                  scriptSteps.push({
+                    tool: 'bg_stop',
+                    subject: clip(String(id), MAX_STEP_SUBJECT_CHARS),
+                    status: 'ok',
+                  });
+                }
               }
 
-              if (isJobId(id)) return guarded(stopJob)(id);
+              if (isJobId(id)) return stopJob(id);
               const s = bgScripts.get(id);
-              if (!s) throw new Error(`Unknown background script "${id}"`);
+              if (!s)
+                throw new Error(
+                  `Unknown background script "${id}" (if it was started before an app restart or settings change, it is no longer running).`,
+                );
 
-              if (s.status === 'running') {
-                s.status = 'stopped';
-                s.endedAt = Date.now();
-                s.abort.abort();
-              }
-
-              return {id: s.id, status: s.status};
-            },
+              return stopBgScript(s);
+            }),
           }),
         );
-
-        const logFn = (...args: unknown[]) => {
-          const line = args
-            .map(a => (typeof a === 'string' ? a : JSON.stringify(a)))
-            .join(' ');
-
-          if (logs.length < 200) logs.push(line);
-        };
 
         const rawHistoryApi = ctx.history
           ? createHistoryApi(
@@ -1396,67 +1926,70 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             )
           : undefined;
 
-        const globals: Record<string, unknown> = Object.assign(
-          Object.create(null) as Record<string, unknown>,
-          {
-            call: callNamespaceTool,
-            fs: fsApi,
-            sh: shFn,
-            bg: bgApi,
-            ...(historyApi ? {history: historyApi} : {}),
-            state: sessionState,
-            log: logFn,
-            setTimeout,
-            clearTimeout,
-            atob,
-            btoa,
-            TextEncoder,
-            TextDecoder,
-            URL,
-            URLSearchParams,
-            structuredClone,
-            console: Object.freeze(
-              Object.assign(Object.create(null) as Record<string, unknown>, {
-                log: logFn,
-                warn: logFn,
-                error: logFn,
-              }),
-            ),
-          },
-        );
-
-        const bindNamespaceGlobal = (name: string) => {
-          if (/^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(name) && !(name in globals)) {
-            globals[name] = new Proxy(
-              Object.create(null) as Record<string, unknown>,
-              {
-                get(_target, prop) {
-                  if (typeof prop !== 'string') return undefined;
-
-                  return (args?: Record<string, unknown>) =>
-                    callNamespaceTool(name, prop, args ?? {});
-                },
-              },
-            );
-          }
-        };
+        const namespaces: string[] = [];
 
         for (const ns of currentByName().values()) {
-          bindNamespaceGlobal(ns.name);
+          namespaces.push(ns.name);
 
           for (const alias of ns.aliases ?? []) {
-            bindNamespaceGlobal(alias);
+            namespaces.push(alias);
           }
         }
 
-        const vmContext = createContext(globals);
-        const wrapped = `(async () => {\n${code}\n})()`;
-        checkAborted();
-        const script = compileScript(wrapped);
+        const writtenFiles: string[] = [];
 
-        return script.runInContext(vmContext, {
-          timeout: Math.min(timeout_ms, 5_000),
-        }) as Promise<unknown>;
+        if (files) {
+          for (const entry of files) {
+            checkAborted();
+            await fsApi.write(entry.path, entry.content);
+            writtenFiles.push(entry.path);
+          }
+        }
+
+        if (!code.trim()) {
+          return {written: writtenFiles};
+        }
+
+        checkAborted();
+
+        return runInIsolatedWorker({
+          code,
+          timeoutMs: timeout_ms,
+          cwd: scriptCtx.sandbox.mounts[0]?.path ?? '',
+          state: sessionState,
+          namespaces,
+          handlers: {
+            fs: fsApi as unknown as Record<
+              string,
+              (...args: never[]) => Promise<unknown>
+            >,
+            sh: shFn as unknown as (...args: never[]) => Promise<unknown>,
+            bg: bgApi as unknown as Record<
+              string,
+              (...args: never[]) => Promise<unknown>
+            >,
+            ...(historyApi
+              ? {
+                  history: historyApi as unknown as Record<
+                    string,
+                    (...args: never[]) => Promise<unknown>
+                  >,
+                }
+              : {}),
+            call: callNamespaceTool,
+          },
+          onLog: line => {
+            if (logs.length < 200) logs.push(line);
+          },
+          signal: scriptSignal,
+          timeoutControl,
+          deadlineMarginMs: isBackground ? 0 : deadlineMargin,
+          unref: isBackground,
+          ...(workerHooks?.isTimedOut
+            ? {isTimedOut: workerHooks.isTimedOut}
+            : {}),
+          ...(workerHooks?.onMetrics ? {onMetrics: workerHooks.onMetrics} : {}),
+        });
       };
 
       if (background) {
@@ -1476,6 +2009,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           logs: [],
           fileEdits: [],
           images: [],
+          detachedJobs: [],
           logFile,
           abort,
           done: Promise.resolve(),
@@ -1523,6 +2057,11 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           record.logs,
           record.fileEdits,
           record.images,
+          undefined,
+          undefined,
+          [],
+          undefined,
+          record.detachedJobs,
         ).then(
           async value => {
             if (record.status === 'running') {
@@ -1568,15 +2107,52 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       const fileEdits: ToolFileEdit[] = [];
       const failedEdits: Array<{path: string; error: string}> = [];
       const images: ToolImage[] = [];
+      let workerMetrics: ScriptWorkerMetrics | undefined;
 
       // Pending operations can settle after timeout or a parallel rejection.
       const metadata = (spill?: ToolSpillHint, value?: unknown) => {
-        if (!scriptSteps.length && !fileEdits.length && !spill) return {};
+        if (
+          !scriptSteps.length &&
+          !scriptStepCount &&
+          !scriptCatalogCalls.length &&
+          !workerMetrics &&
+          !fileEdits.length &&
+          !spill
+        ) {
+          return {};
+        }
+
         const meta: ToolResultMeta = {};
         if (spill) meta.spill = spill;
         if (fileEdits.length) meta.fileEdits = fileEdits;
-        if (scriptSteps.length)
+
+        if (scriptSearches.length) {
+          meta.scriptSearches = [...scriptSearches];
+        }
+
+        if (
+          scriptStepCount > 0 ||
+          scriptCatalogCalls.length > 0 ||
+          workerMetrics !== undefined
+        ) {
+          meta.scriptTelemetry = {
+            stepCount: scriptStepCount,
+            catalogCalls: scriptCatalogCalls.map(entry => ({...entry})),
+            ...(workerMetrics ? {worker: workerMetrics} : {}),
+          };
+        }
+
+        if (scriptSteps.length) {
           meta.scriptSteps = scriptSteps.map(step => ({...step}));
+
+          if (
+            !fileEdits.length &&
+            callCount <= MAX_SCRIPT_STEPS &&
+            scriptSteps.every(step => READ_ONLY_SCRIPT_STEPS.has(step.tool))
+          ) {
+            meta.readOnly = true;
+          }
+        }
 
         // Only compare reads when the script returns the file text unchanged.
         if (
@@ -1597,13 +2173,43 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       };
 
       const inFlight = new Set<string>();
+      const detachedJobs: Job[] = [];
+      const runningDetachedJobs = () =>
+        detachedJobs
+          .filter(j => j.running)
+          .map(j => ({
+            id: j.id,
+            command: j.command,
+            elapsedMs: Date.now() - j.startedAt,
+            logFile: j.logFile,
+          }));
+
       const runAbort = new AbortController();
       const onParentAbort = () => runAbort.abort();
       ctx.signal.addEventListener('abort', onParentAbort, {once: true});
 
-      let timer: ReturnType<typeof setTimeout> | undefined;
       let timedOut = false;
       let settled = false;
+      let resolveTimeout: (() => void) | undefined;
+      let rejectAbort: ((err: Error) => void) | undefined;
+      const timeoutRace = new Promise<undefined>((resolve, reject) => {
+        resolveTimeout = () => resolve(undefined);
+        rejectAbort = reject;
+      });
+
+      const timeoutControl = createPausableTimeout(timeout_ms, () => {
+        timedOut = true;
+        runAbort.abort();
+        resolveTimeout?.();
+      });
+
+      const onRaceAbort = () => {
+        timeoutControl.stop();
+        rejectAbort?.(new Error('run_script aborted'));
+      };
+
+      ctx.signal.addEventListener('abort', onRaceAbort, {once: true});
+
       const forwardOutput = ctx.onOutput
         ? (chunk: string) => {
             if (!settled && !runAbort.signal.aborted) {
@@ -1632,43 +2238,41 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           inFlight,
           forwardOutput,
           failedEdits,
-          startedAt + timeout_ms,
+          timeoutControl,
+          detachedJobs,
+          {
+            isTimedOut: () => timedOut,
+            onMetrics: metrics => {
+              workerMetrics = metrics;
+            },
+          },
         );
 
-        const value = await Promise.race([
-          promise,
-          new Promise<undefined>((resolve, reject) => {
-            timer = setTimeout(() => {
-              timedOut = true;
-              runAbort.abort();
-              resolve(undefined);
-            }, timeout_ms);
+        // Prevent unhandled rejections if timeoutRace settles before the terminated worker rejects.
+        void promise.catch(() => undefined);
 
-            timer.unref();
-            ctx.signal.addEventListener(
-              'abort',
-              () => reject(new Error('run_script aborted')),
-              {once: true},
-            );
-          }),
-        ]);
+        const value = await Promise.race([promise, timeoutRace]);
 
         settled = true;
         runAbort.abort();
 
         const durationMs = Date.now() - startedAt;
 
+        const backgroundJobs = runningDetachedJobs();
+
         if (timedOut) {
+          singleOpStreaks.set(sessionState, 0);
           const payload = {
             timedOut: true,
             timeoutMs: timeout_ms,
             ...(inFlight.size > 0 ? {inFlight: [...inFlight]} : {}),
+            ...(backgroundJobs.length > 0 ? {backgroundJobs} : {}),
             logs,
             meta: {calls: callCount, durationMs},
           };
 
           const res = ok(
-            formatScriptOutput(payload),
+            safeStringify(payload),
             `${title} (timed out after ${durationMs}ms, ${callCount} calls)`,
           );
 
@@ -1679,29 +2283,72 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           };
         }
 
-        const payload = {
-          result: value,
-          ...(failedEdits.length > 0 ? {failedEdits} : {}),
-          ...(logs.length > 0 ? {logs} : {}),
-          meta: {calls: callCount, durationMs},
-        };
+        const singleOpStreak =
+          !hasFiles && callCount === 1
+            ? (singleOpStreaks.get(sessionState) ?? 0) + 1
+            : 0;
+
+        singleOpStreaks.set(sessionState, singleOpStreak);
+
+        const batchHint =
+          singleOpStreak >= SINGLE_OP_STREAK_HINT_AT
+            ? `${singleOpStreak} consecutive 1-op scripts. Combine independent reads, searches, edits, or edit+test verification into one run_script using Promise.all / fs.batchEdit.`
+            : undefined;
+
+        const formatted = formatBudgetedScriptOutput(
+          {
+            result: value,
+            backgroundJobs,
+            failedEdits,
+            logs,
+            meta: {
+              calls: callCount,
+              durationMs,
+              ...(batchHint ? {hint: batchHint} : {}),
+            },
+          },
+          sessionState,
+        );
 
         const res = ok(
-          formatScriptOutput(payload),
+          formatted.rawText,
           `${title} (${callCount} calls, ${durationMs}ms)`,
         );
 
         return {
           ...res,
-          ...metadata({maxChars: MAX_OUTPUT_CHARS}, value),
+          ...metadata(
+            {
+              maxChars: INLINE_OUTPUT_BUDGET,
+              ...(formatted.previewText !== undefined
+                ? {previewText: formatted.previewText}
+                : {}),
+            },
+            value,
+          ),
           ...(images.length ? {images} : {}),
         };
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
+        singleOpStreaks.set(sessionState, 0);
+        const rawMsg = err instanceof Error ? err.message : String(err);
+        const sandboxHint = /\bfetch is not defined\b/.test(rawMsg)
+          ? ' (pure JS sandbox — use sh(["curl", ...]) or a connected MCP tool instead)'
+          : /\bprocess is not defined\b/.test(rawMsg)
+            ? ' (pure JS sandbox — use cwd for the workspace path or sh() for env/commands)'
+            : /\brequire is not defined\b|dynamic import callback/i.test(rawMsg)
+              ? ' (pure JS sandbox — use fs.*, sh(), or call() instead)'
+              : '';
+
+        const msg = `${rawMsg}${sandboxHint}`;
         const loc = scriptErrorLocation(err);
         const appliedPaths = [...new Set(fileEdits.map(e => e.path))];
         const appliedTail = appliedPaths.length
           ? `\nEdits already applied to disk before error (${appliedPaths.length} ${appliedPaths.length === 1 ? 'file' : 'files'}): ${appliedPaths.join(', ')}`
+          : '';
+
+        const backgroundJobs = runningDetachedJobs();
+        const jobsTail = backgroundJobs.length
+          ? `\nBackground commands still running from this script (${backgroundJobs.length}) — wait with bg.wait(id) or stop with bg.stop(id):\n${backgroundJobs.map(j => `- ${j.id}: \`${j.command}\``).join('\n')}`
           : '';
 
         const logTail = logs.length
@@ -1709,15 +2356,16 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           : '';
 
         const res = fail(
-          `run_script failed (${title}): ${msg}${loc}${appliedTail}${logTail}`,
+          `run_script failed (${title}): ${msg}${loc}${appliedTail}${jobsTail}${logTail}`,
         );
 
         return {...res, ...metadata()};
       } finally {
         settled = true;
         runAbort.abort();
-        if (timer) clearTimeout(timer);
+        timeoutControl.stop();
         ctx.signal.removeEventListener('abort', onParentAbort);
+        ctx.signal.removeEventListener('abort', onRaceAbort);
       }
     },
   });

@@ -1,4 +1,4 @@
-import type {CustomModelPrice} from '@n8n-werk/protocol';
+import type {CustomModelPrice, ModelCapabilities} from '@n8n-werk/protocol';
 import type {LanguageModel, streamText} from 'ai';
 
 import {DEFAULT_MODEL_INPUTS} from '../../shared/constants.ts';
@@ -7,6 +7,7 @@ import {BIFROST_PROVIDER_ID, bifrostModelLookup} from './bifrost.ts';
 import {
   type AdapterId,
   type Catalog,
+  type CatalogModel,
   defaultEffort,
   type ModelMode,
   type ReasoningControl,
@@ -28,8 +29,10 @@ export interface ModelConfig {
   /** models.dev provider id, or "custom". */
   providerId: string;
   providerName: string;
-  /** The id sent to the provider's API. */
+  /** The canonical model id (also sent to the provider's API unless `cliModelId` overrides it for Claude CLI). */
   modelId: string;
+  /** Original Claude CLI model selector (e.g. `claude-opus-6-0[1m]`) when it differs from canonical `modelId`. */
+  cliModelId?: string;
   name: string;
   adapter: AdapterId;
   baseURL?: string;
@@ -50,11 +53,18 @@ export interface ModelConfig {
   credentialId?: string;
   /** Custom models: the price the user entered. Catalog models are priced from the catalog instead. */
   price?: CustomModelPrice;
+  /** Detected or user-configured capabilities (tools, vision, pdf, reasoning, structuredOutput, streaming). */
+  capabilities?: ModelCapabilities;
 }
 
 /** Subscription transport for models backed by a user's Claude or ChatGPT plan. */
 export type ModelSubscription =
-  | {kind: 'claude-cli'; configDir?: string; accountId?: string}
+  | {
+      kind: 'claude-cli';
+      mode?: 'plan' | 'user-config';
+      configDir?: string;
+      accountId?: string;
+    }
   | {
       kind: 'chatgpt-oauth';
       getAccessToken: (forceRefresh?: boolean) => Promise<string>;
@@ -122,6 +132,10 @@ export interface ModelKeys {
   location?: string;
   /** Subscription transport (Claude Code CLI or ChatGPT OAuth). */
   subscription?: ModelSubscription;
+  /** Explicit opt-in for keyless custom OpenAI-compatible endpoints (e.g. local Ollama/LM Studio). */
+  keyless?: boolean;
+  /** Custom HTTP headers from the model's credential, sent with every request. */
+  headers?: Record<string, string>;
 }
 
 export interface ResolvedModel {
@@ -129,6 +143,8 @@ export interface ResolvedModel {
   /** "Provider: Model name" */
   label: string;
   contextWindow: number;
+  /** Maximum output tokens per reply, or 0 when unset (provider default). */
+  maxOutput: number;
   providerOptions?: ProviderOptions;
   /** How to shape each call for this model; pass it to the session with the model. */
   modelHarness: ModelHarness;
@@ -140,7 +156,10 @@ export type KeySource = 'model' | 'provider' | 'env' | 'missing';
 
 /** Finds the key for a model: its own override, then its provider's, then the environment. */
 export function findApiKey(
-  config: Pick<ModelConfig, 'providerId' | 'envKey'> & {adapter?: AdapterId},
+  config: Pick<ModelConfig, 'providerId' | 'envKey'> & {
+    adapter?: AdapterId;
+    baseURL?: string;
+  },
   keys: ModelKeys = {},
   env: NodeJS.ProcessEnv = process.env,
 ):
@@ -154,6 +173,11 @@ export function findApiKey(
   | {
       key?: undefined;
       subscription: ModelSubscription;
+      source: 'model';
+    }
+  | {
+      key?: undefined;
+      keyless: true;
       source: 'model';
     }
   | undefined {
@@ -198,7 +222,31 @@ export function findApiKey(
     if (fallback) return {key: fallback, source: 'env'};
   }
 
+  if (
+    keys.keyless &&
+    config.adapter === 'openai-compatible' &&
+    (keys.baseURL || config.baseURL)
+  ) {
+    return {keyless: true, source: 'model'};
+  }
+
   return undefined;
+}
+
+/**
+ * Whether a model without declared reasoning levels accepts an explicit thread effort override (e.g. CLI `--effort`).
+ * Limited to providers served by the generic `@ai-sdk/openai-compatible` adapter (custom gateways, Ollama, LM Studio),
+ * excluding OpenRouter and DeepSeek which use their own SDKs and option builders.
+ */
+export function acceptsUnlistedEffort(
+  config: Pick<ModelConfig, 'adapter' | 'providerId' | 'reasoning'>,
+): boolean {
+  return (
+    config.adapter === 'openai-compatible' &&
+    !config.reasoning &&
+    config.providerId !== 'openrouter' &&
+    config.providerId !== 'deepseek'
+  );
 }
 
 /**
@@ -215,17 +263,38 @@ export function effectiveContextWindow(
   );
 }
 
-/** The context window a newly added model is capped at; the user can raise it up to the model's full window. */
-const DEFAULT_CONTEXT_LIMIT = 200_000;
-
-/** The cap a newly added model starts with: `DEFAULT_CONTEXT_LIMIT`, or none when the model's window is no larger. */
-function defaultContextLimit(contextWindow: number): {contextLimit?: number} {
-  return contextWindow > DEFAULT_CONTEXT_LIMIT
-    ? {contextLimit: DEFAULT_CONTEXT_LIMIT}
-    : {};
+/** Builds a config for a catalog or discovered model, starting at its default effort and full context window. */
+export function configFromCatalogModel(
+  provider: {
+    id: string;
+    name: string;
+    adapter: AdapterId;
+    baseURL?: string;
+    env?: string[];
+  },
+  model: CatalogModel,
+): ModelConfig {
+  return {
+    id: `${provider.id}/${model.id}`,
+    source: 'catalog',
+    providerId: provider.id,
+    providerName: provider.name,
+    modelId: model.id,
+    ...(model.cliModelId ? {cliModelId: model.cliModelId} : {}),
+    name: model.name,
+    adapter: provider.adapter,
+    baseURL: provider.baseURL,
+    envKey: provider.env?.[0],
+    contextWindow: model.contextWindow,
+    maxOutput: model.maxOutput,
+    reasoning: model.reasoning,
+    effort: defaultEffort(model.reasoning),
+    ...(model.fastMode ? {fastMode: model.fastMode} : {}),
+    ...(model.capabilities ? {capabilities: model.capabilities} : {}),
+  };
 }
 
-/** Builds a config for a catalog model, starting at its default effort and context cap. */
+/** Builds a config for a catalog model, starting at its default effort and full context window. */
 export function configFromCatalog(
   catalog: Catalog,
   providerId: string,
@@ -235,23 +304,7 @@ export function configFromCatalog(
   const model = provider?.models.find(m => m.id === modelId);
   if (!provider || !model) return undefined;
 
-  return {
-    id: `${provider.id}/${model.id}`,
-    source: 'catalog',
-    providerId: provider.id,
-    providerName: provider.name,
-    modelId: model.id,
-    name: model.name,
-    adapter: provider.adapter,
-    baseURL: provider.baseURL,
-    envKey: provider.env[0],
-    contextWindow: model.contextWindow,
-    ...defaultContextLimit(model.contextWindow),
-    maxOutput: model.maxOutput,
-    reasoning: model.reasoning,
-    effort: defaultEffort(model.reasoning),
-    ...(model.fastMode ? {fastMode: model.fastMode} : {}),
-  };
+  return configFromCatalogModel(provider, model);
 }
 
 export interface CustomModelInput {
@@ -260,9 +313,12 @@ export interface CustomModelInput {
   adapter: AdapterId;
   baseURL?: string;
   contextWindow: number;
+  /** Maximum output tokens per reply, or 0 / omitted for provider default. */
+  maxOutput?: number;
   /** Reasoning levels the model accepts, lowest first; empty for none. `toggle` for an on/off switch. */
   reasoning: string[] | 'toggle';
   price?: CustomModelPrice;
+  capabilities?: ModelCapabilities;
 }
 
 /** Builds a config for a model the user described by hand. `id` must be unique among their models. */
@@ -287,11 +343,14 @@ export function configFromCustom(
     adapter: input.adapter,
     baseURL: input.baseURL || undefined,
     contextWindow: input.contextWindow,
-    ...defaultContextLimit(input.contextWindow),
-    maxOutput: 0,
+    maxOutput:
+      input.maxOutput && Number.isFinite(input.maxOutput) && input.maxOutput > 0
+        ? Math.floor(input.maxOutput)
+        : 0,
     reasoning,
     effort: defaultEffort(reasoning),
     ...(input.price ? {price: input.price} : {}),
+    ...(input.capabilities ? {capabilities: input.capabilities} : {}),
   };
 }
 
@@ -317,7 +376,7 @@ export function modelFastMode(
 
 export function modelInputs(
   catalog: Catalog,
-  config: Pick<ModelConfig, 'providerId' | 'modelId'>,
+  config: Pick<ModelConfig, 'providerId' | 'modelId' | 'capabilities'>,
 ): ModelInputs {
   const input =
     catalog[config.providerId]?.models.find(m => m.id === config.modelId)
@@ -326,9 +385,14 @@ export function modelInputs(
       ? bifrostModelLookup(catalog, config.modelId).model?.input
       : undefined);
 
-  if (!input) return {...DEFAULT_MODEL_INPUTS};
+  const fallback = input
+    ? {image: input.includes('image'), pdf: input.includes('pdf')}
+    : {...DEFAULT_MODEL_INPUTS};
 
-  return {image: input.includes('image'), pdf: input.includes('pdf')};
+  return {
+    image: config.capabilities?.vision ?? fallback.image,
+    pdf: config.capabilities?.pdf ?? fallback.pdf,
+  };
 }
 
 /** What `--model` picks when it names only a provider. */

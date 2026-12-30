@@ -27,7 +27,7 @@ import {
   spillLargeOutput,
   TOOL_OUTPUT_DIR,
 } from '../../src/execution/tool-output.ts';
-import {Session} from '../../src/index.ts';
+import {Session, tools as builtinTools} from '../../src/index.ts';
 
 const usage = {
   inputTokens: {total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0},
@@ -422,6 +422,7 @@ test('read_file on spilled TOOL_OUTPUT_DIR files runs concurrently, while symlin
     const session: Session = new Session({
       model,
       policy: 'ask',
+      tools: builtinTools,
       sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
       onEvent: e => {
         events.push(e);
@@ -546,6 +547,7 @@ test('disjoint file writes run concurrently under auto/yolo, while same-file wri
   const session = new Session({
     model,
     policy: 'auto',
+    tools: builtinTools,
     sandbox,
     onEvent: e => events.push(e),
   });
@@ -596,6 +598,7 @@ test('disjoint file writes run concurrently under auto/yolo, while same-file wri
   const askSession: Session = new Session({
     model: askModel,
     policy: 'ask',
+    tools: builtinTools,
     sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
     onEvent: e => {
       if (e.type === 'approval.request') {
@@ -653,6 +656,7 @@ test('a read_file and a write_file on the same path do not overlap, while disjoi
   const session = new Session({
     model,
     policy: 'yolo',
+    tools: builtinTools,
     sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
     onEvent: e => events.push(e),
   });
@@ -738,6 +742,7 @@ test('edits differing only by case serialize on case-insensitive filesystems wit
   const session = new Session({
     model,
     policy: 'auto',
+    tools: builtinTools,
     sandbox,
     onEvent: () => {},
   });
@@ -787,6 +792,7 @@ test('write_file targeting TOOL_OUTPUT_DIR runs serially and never overlaps anot
     const session: Session = new Session({
       model,
       policy: 'auto',
+      tools: builtinTools,
       sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
       onEvent: e => {
         events.push(e);

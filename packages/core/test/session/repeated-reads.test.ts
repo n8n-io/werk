@@ -11,8 +11,9 @@ import {
   ok,
   toolFromDef,
 } from '../../src/control/capabilities/tools/define-tool.ts';
+import {runScriptTool} from '../../src/control/capabilities/tools/run-script.ts';
 import {ContextBudget} from '../../src/control/loop/context-budget.ts';
-import {Session} from '../../src/index.ts';
+import {Session, tools as builtinTools} from '../../src/index.ts';
 import {
   modelView,
   withObservation,
@@ -149,7 +150,14 @@ test('a real file read still runs twice and history can recover the full result'
     doStream: [
       callsStep(['read_file', {path: 'a'}, 'one']),
       callsStep(['read_file', {path: 'a'}, 'two']),
-      callsStep(['read_history', {toolCallId: 'two'}, 'recall']),
+      callsStep([
+        'run_script',
+        {
+          title: 'read history two',
+          code: "return await history.read({toolCallId: 'two'});",
+        },
+        'recall',
+      ]),
       textStep('done'),
     ],
   });
@@ -158,6 +166,7 @@ test('a real file read still runs twice and history can recover the full result'
   const session = new Session({
     model,
     sandbox,
+    tools: {...builtinTools, run_script: runScriptTool()},
     memory: true,
     onEvent: e => {
       if (e.type === 'tool.finished' && e.output) outputs.push(e.output);
@@ -229,7 +238,10 @@ test('a custom read keeps its result across restarts and checks each new respons
 
   for (const part of results ?? []) {
     assert.equal(part.type, 'tool-result');
-    assert.equal(part.output.type, 'text');
+    assert.equal(
+      part.output.type,
+      part.toolCallId === 'error' ? 'error-text' : 'text',
+    );
 
     if (part.toolCallId === 'again') {
       assert.match(part.output.value, /toolCallId="first"/);

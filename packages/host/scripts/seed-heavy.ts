@@ -33,7 +33,7 @@ import {parseArgs} from 'node:util';
 
 import {openStorage} from '../src/data/pg/open-storage';
 import {hostId} from '../src/host-id';
-import type {StoredProject, ThreadMeta} from '../src/stores/workspace/types';
+import type {StoredWorkspace, ThreadMeta} from '../src/stores/workspace/types';
 import {WorkspaceRecords} from '../src/stores/workspace/workspace-records';
 import {Rand, sentence, TRAPS, type TrapName, words} from './heavy/content';
 import {buildThread} from './heavy/thread';
@@ -96,7 +96,7 @@ const git = (cwd: string, ...args: string[]) =>
 
 /** Where a thread works: a project's Local (no worktree) or one of its worktrees, with the folder commands run in. */
 interface Place {
-  project: StoredProject;
+  project: StoredWorkspace;
   worktreeId: string | null;
   name: string;
   cwd: string;
@@ -130,7 +130,7 @@ function projectPlaces(name: string): Place[] {
     );
   }
 
-  let project = ws.projects.find(p => p.name === name);
+  let project = ws.workspaces.find(p => p.name === name);
 
   if (!project) {
     project = {
@@ -139,9 +139,9 @@ function projectPlaces(name: string): Place[] {
       createdAt: Date.now(),
       sources: [{kind: 'folder', id: r.uuid(), name, path: repo}],
       worktrees: [],
-    } as StoredProject;
+    } as StoredWorkspace;
 
-    ws.projects.push(project);
+    ws.workspaces.push(project);
   }
 
   project.worktrees ??= [];
@@ -254,7 +254,7 @@ const add = async (
     planned.sort(
       (a, b) => Number(a === 'sshPython') - Number(b === 'sshPython'),
     );
-  const startedAt = startFor(report.length, bytes);
+  const startedAt = Math.round(startFor(report.length, bytes));
   const built = buildThread(
     {id, bytes, startedAt, cwd: place.cwd, traps: planned, interrupted},
     r,
@@ -265,7 +265,7 @@ const add = async (
     await storage.threadLog.appendJournal(id, built.journal as never);
   const meta: ThreadMeta = {
     id,
-    projectId: place.project.id,
+    workspaceId: place.project.id,
     worktreeId: place.worktreeId,
     placement: 'local',
     title,

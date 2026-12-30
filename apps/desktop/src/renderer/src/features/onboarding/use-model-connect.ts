@@ -1,24 +1,32 @@
 import type {SubscriptionProvider} from '@n8n-werk/protocol';
+import {HostError} from '@n8n-werk/protocol/host-api/errors';
 import type {HostErrorInfo} from '@n8n-werk/protocol/host-api/errors';
 import type {
   AppSettings,
   CatalogModelSummary,
+  DetectedLocalProvider,
   ProviderSummary,
 } from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
-import {host, local} from '@/lib/host';
+import type {ManualChatGptPending} from '@/features/settings/use-chatgpt-manual-sign-in';
+import {host, local, subscriptionSignIn} from '@/lib/host';
 import {ipcError} from '@/lib/ipc-error';
 import {capitalize} from '@/lib/model-format';
 
 import {
   BIFROST,
   type ClaudeSessionInfo,
+  type ConnectAuthMode,
   LOCAL,
   type ProviderId,
   type ProviderRow,
 } from './connect-step';
-import {defaultModel, MAJOR_PROVIDERS, providerForKey} from './default-model';
+import {
+  defaultModel,
+  MAJOR_PROVIDERS,
+  providerToSwitchTo,
+} from './default-model';
 
 /** The providers shown in the segmented picker; the rest sit behind "All providers". */
 const PINNED: readonly {
@@ -70,11 +78,26 @@ const LOCAL_CONTEXT = 32_768;
 const isMajor = (id: ProviderId) =>
   (MAJOR_PROVIDERS as readonly string[]).includes(id);
 
-/** One connection per provider and sign-in method, so a subscription and an API key can sit side by side. */
-const connectionKey = (id: ProviderId, mode: 'subscription' | 'api-key') =>
-  local() && (id === 'anthropic' || id === 'openai') && mode === 'subscription'
+const isLocalProvider = (id: ProviderId) =>
+  id === 'ollama' || id === 'lmstudio';
+
+const defaultLocalURL = (id: ProviderId): string =>
+  id === 'lmstudio'
+    ? 'http://localhost:1234/v1'
+    : id === 'ollama'
+      ? 'http://localhost:11434/v1'
+      : '';
+
+const supportsClaudeCliConfig = (id: ProviderId) =>
+  id === 'anthropic' && subscriptionSignIn('anthropic') === 'host';
+
+/** One connection per provider and sign-in method, so a subscription, local config, and API key can sit side by side. */
+const connectionKey = (id: ProviderId, mode: ConnectAuthMode) =>
+  subscriptionSignIn(id) !== null && mode === 'subscription'
     ? `${id}:subscription`
-    : id;
+    : supportsClaudeCliConfig(id) && mode === 'claude-cli-config'
+      ? `${id}:claude-cli-config`
+      : id;
 
 /** What the connect step shows for a provider that already connected, to bring back on returning to it. */
 interface Connection {
@@ -85,6 +108,8 @@ interface Connection {
   /** The settings id of the enabled model, to make it the default again. */
   defaultModelId: string | null;
   connectedAccount: ClaudeSessionInfo | null;
+  baseURL?: string;
+  claudeConfigDir?: string;
 }
 
 const providerRow = (p: ProviderSummary): ProviderRow => ({
@@ -108,13 +133,16 @@ export function useModelConnect({
   onSettings: (s: AppSettings) => void;
 }) {
   const [provider, setProvider] = useState<ProviderId>('anthropic');
-  const [authMode, setAuthMode] = useState<'subscription' | 'api-key'>(
-    'subscription',
-  );
+  const [authMode, setAuthMode] = useState<ConnectAuthMode>('api-key');
 
   const [apiKey, setApiKey] = useState('');
   const [localBaseURL, setLocalBaseURL] = useState('');
   const [bifrostBaseURL, setBifrostBaseURL] = useState('');
+  const [claudeConfigDir, setClaudeConfigDir] = useState('');
+  const [connectedConfigDir, setConnectedConfigDir] = useState<string | null>(
+    null,
+  );
+
   const baseURL = provider === BIFROST ? bifrostBaseURL : localBaseURL;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -136,6 +164,10 @@ export function useModelConnect({
     [],
   );
 
+  const [detectedLocal, setDetectedLocal] = useState<DetectedLocalProvider[]>(
+    [],
+  );
+
   const [showOthers, setShowOthers] = useState(false);
   /** The provider picked from the full list, kept alongside the pinned ones. */
   const [extra, setExtra] = useState<ProviderId | null>(null);
@@ -145,6 +177,12 @@ export function useModelConnect({
   const attemptRef = useRef(0);
   const activeSignInRef = useRef<SubscriptionProvider | null>(null);
   const signInCanceledRef = useRef(false);
+  const manualSessionIdRef = useRef<string | null>(null);
+  const manualAuthPendingRef = useRef(false);
+  const [manualChatGpt, setManualChatGpt] =
+    useState<ManualChatGptPending | null>(null);
+
+  const [manualCallbackUrl, setManualCallbackUrl] = useState('');
   /** Connections made on this screen that aren't the one showing. */
   const connectionsRef = useRef(new Map<string, Connection>());
 
@@ -159,7 +197,14 @@ export function useModelConnect({
       if (active) {
         signInCanceledRef.current = true;
         activeSignInRef.current = null;
-        void local()?.cancelSubscriptionSignIn(active);
+        void host.cancelSubscriptionSignIn(active);
+      }
+
+      const manualId = manualSessionIdRef.current;
+
+      if (manualId) {
+        manualSessionIdRef.current = null;
+        void host.cancelChatGptSignIn(manualId).catch(() => {});
       }
     };
   }, []);
@@ -174,10 +219,17 @@ export function useModelConnect({
       })
       .catch(() => {});
 
-    const desktopApi = local();
+    if (local()) {
+      void host
+        .detectLocalProviders()
+        .then(found => {
+          if (active) setDetectedLocal(found);
+        })
+        .catch(() => {});
+    }
 
-    if (desktopApi) {
-      void desktopApi
+    if (subscriptionSignIn('anthropic') === 'host') {
+      void host
         .subscriptionCliStatus('anthropic')
         .then(status => {
           if (!active) return;
@@ -250,12 +302,39 @@ export function useModelConnect({
   }, [pinnedRows, extra, catalogProviders]);
 
   const allProviders = useMemo<ProviderRow[]>(() => {
-    const others = catalogProviders.filter(
-      p => !PINNED.some(x => x.id === p.id),
+    const detectedMap = new Map<string, DetectedLocalProvider>(
+      detectedLocal.filter(s => s.running).map(s => [s.providerId, s] as const),
     );
 
-    return [...pinnedRows, ...others.map(providerRow), CUSTOM_ROW];
-  }, [pinnedRows, catalogProviders]);
+    const others = catalogProviders
+      .filter(p => !PINNED.some(x => x.id === p.id))
+      .sort(
+        (a, b) => Number(detectedMap.has(b.id)) - Number(detectedMap.has(a.id)),
+      )
+      .map((p): ProviderRow => {
+        const det = detectedMap.get(p.id);
+
+        if (det) {
+          return {
+            id: p.id,
+            name: p.name,
+            detail: `Running · ${det.modelCount} ${det.modelCount === 1 ? 'model' : 'models'}`,
+          };
+        }
+
+        if (p.id === 'ollama') {
+          return {id: p.id, name: p.name, detail: 'Local models · Ollama'};
+        }
+
+        if (p.id === 'lmstudio') {
+          return {id: p.id, name: p.name, detail: 'Local models · LM Studio'};
+        }
+
+        return providerRow(p);
+      });
+
+    return [...pinnedRows, ...others, CUSTOM_ROW];
+  }, [pinnedRows, catalogProviders, detectedLocal]);
 
   /** Changing the URL or key after connecting drops the saved credential so Connect starts over. */
   const resetConnection = useCallback(() => {
@@ -263,6 +342,7 @@ export function useModelConnect({
     setError(null);
     setErrorInfo(undefined);
     setConnectedModel(null);
+    setConnectedConfigDir(null);
     setConnectedAccount(null);
     setDefaultModelId(null);
     if (!credentialId) return;
@@ -286,8 +366,19 @@ export function useModelConnect({
    * Moves to another provider or sign-in method. A working connection is kept, and shown again on coming back;
    * one that never got as far as working is dropped. Without `restore` the target starts empty.
    */
+  const clearManualChatGpt = useCallback(() => {
+    const manualId = manualSessionIdRef.current;
+    manualSessionIdRef.current = null;
+    setManualChatGpt(null);
+    setManualCallbackUrl('');
+
+    if (manualId) {
+      void host.cancelChatGptSignIn(manualId).catch(() => {});
+    }
+  }, []);
+
   const switchConnection = useCallback(
-    (id: ProviderId, mode: 'subscription' | 'api-key', restore = true) => {
+    (id: ProviderId, mode: ConnectAuthMode, restore = true) => {
       const works =
         connectedModel !== null || (credentialId !== null && needsModel);
 
@@ -299,6 +390,15 @@ export function useModelConnect({
           connectedModel,
           defaultModelId,
           connectedAccount,
+          ...(provider === BIFROST
+            ? {baseURL: bifrostBaseURL}
+            : isLocalProvider(provider) || provider === LOCAL
+              ? {baseURL: localBaseURL}
+              : {}),
+          ...(supportsClaudeCliConfig(provider) &&
+          authMode === 'claude-cli-config'
+            ? {claudeConfigDir}
+            : {}),
         });
       } else {
         resetConnection();
@@ -317,6 +417,19 @@ export function useModelConnect({
       setConnectedModel(next?.connectedModel ?? null);
       setDefaultModelId(next?.defaultModelId ?? null);
       setConnectedAccount(next?.connectedAccount ?? null);
+      clearManualChatGpt();
+
+      if (next?.baseURL !== undefined) {
+        if (id === BIFROST) setBifrostBaseURL(next.baseURL);
+        else if (isLocalProvider(id) || id === LOCAL)
+          setLocalBaseURL(next.baseURL);
+      }
+
+      if (next?.claudeConfigDir !== undefined) {
+        setClaudeConfigDir(next.claudeConfigDir);
+      }
+
+      return Boolean(next);
     },
     [
       provider,
@@ -328,30 +441,49 @@ export function useModelConnect({
       connectedModel,
       defaultModelId,
       connectedAccount,
+      bifrostBaseURL,
+      localBaseURL,
+      claudeConfigDir,
       resetConnection,
+      clearManualChatGpt,
     ],
   );
 
   const pickProvider = useCallback(
     (id: ProviderId, clearKey = true, mode = authMode, restore = true) => {
       if (id === provider) return;
-      switchConnection(id, mode, restore);
+      const nextMode: ConnectAuthMode =
+        mode === 'claude-cli-config' && !supportsClaudeCliConfig(id)
+          ? 'api-key'
+          : mode;
+
+      const restored = switchConnection(id, nextMode, restore);
       setProvider(id);
+      if (nextMode !== authMode) setAuthMode(nextMode);
       if (clearKey) setApiKey('');
+
+      if (!restored) {
+        if (isLocalProvider(id)) {
+          const det = detectedLocal.find(s => s.running && s.providerId === id);
+          setLocalBaseURL(det?.baseURL ?? defaultLocalURL(id));
+        } else if (id === LOCAL) {
+          setLocalBaseURL('');
+        }
+      }
+
       if (!PINNED.some(p => p.id === id)) setExtra(id);
       else if (id === 'openrouter' || id === BIFROST) setExtra(null);
     },
-    [provider, authMode, switchConnection],
+    [provider, authMode, switchConnection, detectedLocal],
   );
 
   const handleKeyChange = useCallback(
     (v: string) => {
       setApiKey(v);
-      const detected = providerForKey(v);
+      const detected = providerToSwitchTo(v, provider);
 
       if (
         detected &&
-        detected !== provider &&
         (detected !== 'openrouter' ||
           catalogProviders.some(c => c.id === 'openrouter'))
       ) {
@@ -366,7 +498,7 @@ export function useModelConnect({
   );
 
   const handleAuthModeChange = useCallback(
-    (next: 'subscription' | 'api-key') => {
+    (next: ConnectAuthMode) => {
       if (next === authMode) return;
       switchConnection(provider, next);
       setAuthMode(next);
@@ -374,13 +506,35 @@ export function useModelConnect({
     [authMode, provider, switchConnection],
   );
 
+  const handleClaudeConfigDirChange = useCallback(
+    (v: string) => {
+      resetConnection();
+      setClaudeConfigDir(v);
+    },
+    [resetConnection],
+  );
+
   const cancelSignIn = useCallback(() => {
     const active = activeSignInRef.current;
-    if (!active) return;
-    signInCanceledRef.current = true;
-    activeSignInRef.current = null;
-    void local()?.cancelSubscriptionSignIn(active);
-  }, []);
+    const authPending =
+      active !== null ||
+      manualAuthPendingRef.current ||
+      manualSessionIdRef.current !== null;
+
+    if (authPending) {
+      attemptRef.current += 1;
+    }
+
+    if (active) {
+      signInCanceledRef.current = true;
+      activeSignInRef.current = null;
+      void host.cancelSubscriptionSignIn(active);
+    }
+
+    clearManualChatGpt();
+    setError(null);
+    setErrorInfo(undefined);
+  }, [clearManualChatGpt]);
 
   const handleBaseURLChange = useCallback(
     (v: string) => {
@@ -437,7 +591,7 @@ export function useModelConnect({
    */
   const waitForCheck = useCallback(
     async (id: string, attempt: number) => {
-      const deadline = Date.now() + 40_000;
+      const startedAt = Date.now();
 
       for (;;) {
         if (!mountedRef.current || attemptRef.current !== attempt) {
@@ -451,8 +605,20 @@ export function useModelConnect({
         }
 
         const credential = s.credentials.find(c => c.id === id);
+        // Local servers may cold-load a model (host allows 60s per candidate, up to 3 candidates).
+        // Claude Code local-config runs model discovery (30s) and connection probe (30s) sequentially plus CLI startup.
+        const timeoutMs =
+          credential?.isLocal || isLocalProvider(provider) || provider === LOCAL
+            ? 190_000
+            : credential?.authKind === 'claude-cli-config' ||
+                authMode === 'claude-cli-config'
+              ? 90_000
+              : 40_000;
 
-        if (credential?.status !== 'checking' || Date.now() > deadline) {
+        if (
+          credential?.status !== 'checking' ||
+          Date.now() > startedAt + timeoutMs
+        ) {
           onSettings(s);
 
           return credential;
@@ -461,13 +627,14 @@ export function useModelConnect({
         await new Promise(r => setTimeout(r, 300));
       }
     },
-    [onSettings],
+    [onSettings, provider, authMode],
   );
 
-  const isSubscriptionProvider =
-    Boolean(local()) && (provider === 'anthropic' || provider === 'openai');
+  const isSubscriptionProvider = subscriptionSignIn(provider) !== null;
 
   const useSubscription = isSubscriptionProvider && authMode === 'subscription';
+  const useClaudeCliConfig =
+    supportsClaudeCliConfig(provider) && authMode === 'claude-cli-config';
 
   /** Connects the picked provider; resolves to what comes next, or undefined when it failed or was superseded. */
   const connect = useCallback(async (): Promise<ConnectOutcome | undefined> => {
@@ -481,26 +648,99 @@ export function useModelConnect({
         useSubscription &&
         (provider === 'anthropic' || provider === 'openai')
       ) {
-        const desktopApi = local();
-
-        if (!desktopApi) {
-          throw new Error(
-            'Subscription sign-in is only available in the desktop app.',
-          );
-        }
-
-        signInCanceledRef.current = false;
-        activeSignInRef.current = provider;
         let s: AppSettings;
 
-        try {
-          s = await desktopApi.signInSubscription(provider);
-        } catch (err) {
-          if (signInCanceledRef.current) return;
-          throw err;
-        } finally {
-          if (activeSignInRef.current === provider) {
-            activeSignInRef.current = null;
+        if (subscriptionSignIn(provider) === 'callback-url') {
+          const activeManualId = manualSessionIdRef.current;
+
+          if (!activeManualId) {
+            manualAuthPendingRef.current = true;
+            let started;
+
+            try {
+              started = await host.startChatGptSignIn();
+            } finally {
+              manualAuthPendingRef.current = false;
+            }
+
+            if (!mountedRef.current || attemptRef.current !== attempt) {
+              void host.cancelChatGptSignIn(started.sessionId).catch(() => {});
+
+              return;
+            }
+
+            manualSessionIdRef.current = started.sessionId;
+            setManualChatGpt({
+              sessionId: started.sessionId,
+              authorizeUrl: started.authorizeUrl,
+              retried: false,
+            });
+
+            setManualCallbackUrl('');
+            window.open(started.authorizeUrl, '_blank', 'noopener,noreferrer');
+
+            return;
+          }
+
+          const trimmed = manualCallbackUrl.trim();
+          if (!trimmed) return;
+
+          let result;
+
+          manualAuthPendingRef.current = true;
+
+          try {
+            result = await host.completeChatGptSignIn(activeManualId, trimmed);
+          } catch (err) {
+            const message = ipcError(err).message;
+            const recoverable =
+              message.includes('Paste the full callback URL') ||
+              message.includes('does not match the current sign-in session');
+
+            if (!recoverable) {
+              manualSessionIdRef.current = null;
+              setManualChatGpt(null);
+              setManualCallbackUrl('');
+            }
+
+            throw err;
+          } finally {
+            manualAuthPendingRef.current = false;
+          }
+
+          if (!mountedRef.current || attemptRef.current !== attempt) return;
+
+          if (result.status === 'retry') {
+            manualSessionIdRef.current = result.sessionId;
+            setManualChatGpt({
+              sessionId: result.sessionId,
+              authorizeUrl: result.authorizeUrl,
+              retried: true,
+            });
+
+            setManualCallbackUrl('');
+            window.open(result.authorizeUrl, '_blank', 'noopener,noreferrer');
+
+            return;
+          }
+
+          manualSessionIdRef.current = null;
+          setManualChatGpt(null);
+          setManualCallbackUrl('');
+          s = result.settings;
+        } else {
+          signInCanceledRef.current = false;
+          activeSignInRef.current = provider;
+
+          try {
+            s = await host.signInSubscription(provider);
+          } catch (err) {
+            if (signInCanceledRef.current) return;
+            throw err;
+          } finally {
+            if (activeSignInRef.current === provider) {
+              activeSignInRef.current = null;
+            }
           }
         }
 
@@ -523,6 +763,9 @@ export function useModelConnect({
         }
 
         setCredentialId(credential.id);
+        setConnectedConfigDir(
+          credential.resolvedConfigDir ?? credential.configDir ?? null,
+        );
 
         let models: CatalogModelSummary[] = [];
 
@@ -584,14 +827,29 @@ export function useModelConnect({
 
       let credentialInput: Parameters<typeof host.addCredential>[0];
 
-      if (provider === LOCAL) {
+      if (useClaudeCliConfig) {
+        credentialInput = {
+          name: 'Claude Code (local config)',
+          providerId: 'anthropic',
+          authKind: 'claude-cli-config',
+          ...(claudeConfigDir.trim()
+            ? {configDir: claudeConfigDir.trim()}
+            : {}),
+        };
+      } else if (provider === LOCAL) {
         credentialInput = {
           name: 'Custom',
           providerId: 'custom',
           adapter: 'openai-compatible',
           baseURL: baseURL.trim(),
-          // Local servers rarely check the key, but a credential needs one.
-          apiKey: apiKey.trim() || 'local',
+          apiKey: apiKey.trim() || undefined,
+        };
+      } else if (isLocalProvider(provider)) {
+        credentialInput = {
+          name: providerInfo.name,
+          providerId: provider,
+          baseURL: baseURL.trim() || defaultLocalURL(provider),
+          apiKey: apiKey.trim() || undefined,
         };
       } else if (provider === BIFROST) {
         credentialInput = {
@@ -633,26 +891,59 @@ export function useModelConnect({
           }),
         );
 
-        throw new Error(
+        const message =
           credential.status === 'checking'
             ? 'The connection test timed out. Try again.'
-            : (credential.statusMessage ?? 'The connection test failed.'),
-        );
+            : (credential.statusMessage ?? 'The connection test failed.');
+
+        if (credential.status === 'error' && credential.statusCode) {
+          throw new HostError(message, {
+            code: credential.statusCode,
+            ...(credential.statusDetail
+              ? {detail: credential.statusDetail}
+              : {}),
+          });
+        }
+
+        throw new Error(message);
       }
 
       setCredentialId(credential.id);
 
-      if (provider === LOCAL) {
+      if (provider === LOCAL || isLocalProvider(provider)) {
+        const discovered = await host
+          .discoverCredentialModels(credential.id)
+          .catch(() => []);
+
+        if (!mountedRef.current || attemptRef.current !== attempt) return;
+        setCatalog(discovered);
+        setModelId(discovered[0]?.id ?? '');
         outcome = 'pick-model';
 
         return;
       }
 
-      const models =
+      const catalogProvider =
+        provider === BIFROST
+          ? undefined
+          : (await host.getCatalog()).find(p => p.id === provider);
+
+      if (!mountedRef.current || attemptRef.current !== attempt) return;
+
+      let models =
         provider === BIFROST
           ? await host.discoverCredentialModels(credential.id)
-          : ((await host.getCatalog()).find(p => p.id === provider)?.models ??
-            []);
+          : useClaudeCliConfig
+            ? await host.discoverCredentialModels(credential.id).catch(() => [])
+            : catalogProvider?.adapter === 'openai-compatible'
+              ? await host
+                  .discoverCredentialModels(credential.id)
+                  .catch(() => catalogProvider.models)
+              : (catalogProvider?.models ?? []);
+
+      if (useClaudeCliConfig && models.length === 0) {
+        models = catalogProvider?.models ?? [];
+      }
 
       if (!mountedRef.current || attemptRef.current !== attempt) return;
 
@@ -692,6 +983,11 @@ export function useModelConnect({
 
       setConnectedModel(name);
 
+      if (useClaudeCliConfig) {
+        // Stay on the confirmation summary so the user sees what connected and clicks Continue.
+        return;
+      }
+
       // Let "Using <model>" show for a beat, then move on by itself.
       await new Promise(r => setTimeout(r, 650));
       if (!mountedRef.current || attemptRef.current !== attempt) return;
@@ -704,6 +1000,8 @@ export function useModelConnect({
     run,
     settings.credentials,
     useSubscription,
+    useClaudeCliConfig,
+    claudeConfigDir,
     provider,
     baseURL,
     apiKey,
@@ -713,27 +1011,71 @@ export function useModelConnect({
     needsModel,
     enableModel,
     detectedClaudeSession,
+    manualCallbackUrl,
   ]);
 
   /** Enables the model picked on the model step and makes it the default. */
   const chooseModel = useCallback(async (): Promise<boolean> => {
     let ok = false;
+    const attempt = ++attemptRef.current;
 
     await run(async () => {
       if (!credentialId || !modelId.trim()) return;
+      const pickedId = modelId.trim();
+      const inDiscoveredCatalog = catalog.some(m => m.id === pickedId);
+      const isLocalLike = provider === LOCAL || isLocalProvider(provider);
+      const effectiveProviderId = provider === LOCAL ? 'custom' : provider;
       const name = await enableModel(
-        provider === LOCAL
+        isLocalLike && !inDiscoveredCatalog
           ? {
               kind: 'custom',
-              name: modelId.trim(),
-              modelId: modelId.trim(),
+              name: pickedId,
+              modelId: pickedId,
               credentialId,
               contextWindow: LOCAL_CONTEXT,
               reasoning: [],
             }
-          : {kind: 'catalog', providerId: provider, modelId, credentialId},
+          : {
+              kind: 'catalog',
+              providerId: effectiveProviderId,
+              modelId: pickedId,
+              credentialId,
+            },
         credentialId,
       );
+
+      if (!mountedRef.current || attemptRef.current !== attempt) return;
+
+      if (isLocalLike) {
+        const afterTest = await host.testCredential(credentialId);
+        if (!mountedRef.current || attemptRef.current !== attempt) return;
+        onSettings(afterTest);
+
+        const checked = await waitForCheck(credentialId, attempt);
+        if (!mountedRef.current || attemptRef.current !== attempt) return;
+
+        if (checked?.status === 'error' || checked?.status === 'checking') {
+          const addedModel = afterTest.models.find(
+            m => m.credentialId === credentialId && m.modelId === pickedId,
+          );
+
+          if (addedModel) {
+            onSettings(
+              await host.settings({
+                type: 'settings.removeModel',
+                modelId: addedModel.id,
+              }),
+            );
+          }
+
+          throw new Error(
+            checked.status === 'checking'
+              ? 'The connection test timed out. Try another model.'
+              : (checked.statusMessage ??
+                  'This model did not respond. Try another model.'),
+          );
+        }
+      }
 
       // Finished: the URL and key lock, so typing there can't drop the provider just set up.
       if (mountedRef.current) setConnectedModel(name);
@@ -741,7 +1083,16 @@ export function useModelConnect({
     });
 
     return ok;
-  }, [run, credentialId, modelId, enableModel, provider]);
+  }, [
+    run,
+    credentialId,
+    modelId,
+    catalog,
+    enableModel,
+    provider,
+    onSettings,
+    waitForCheck,
+  ]);
 
   /** Continuing on a connection brought back from earlier makes its model the default again. */
   const makeConnectionDefault = useCallback(async () => {
@@ -766,21 +1117,23 @@ export function useModelConnect({
     [settings.credentials],
   );
 
-  /** Drops any connection still in flight, e.g. when leaving the screen. */
-  const abandon = useCallback(() => {
-    attemptRef.current += 1;
-  }, []);
-
   return {
-    abandon,
     provider,
     providerInfo,
     authMode,
-    effectiveAuthMode: (useSubscription ? 'subscription' : 'api-key') as
-      | 'subscription'
-      | 'api-key',
+    effectiveAuthMode: (useSubscription
+      ? 'subscription'
+      : useClaudeCliConfig
+        ? 'claude-cli-config'
+        : 'api-key') as ConnectAuthMode,
     handleAuthModeChange,
+    claudeConfigDir,
+    connectedConfigDir,
+    handleClaudeConfigDirChange,
     cancelSignIn,
+    manualChatGpt,
+    manualCallbackUrl,
+    setManualCallbackUrl,
     apiKey,
     baseURL,
     shownTabs,

@@ -14,7 +14,12 @@
 
 import {BLOCKED_REPLY_MESSAGE, isSafetyFinishReason} from './safety.ts';
 
-export type EmptyReplyKind = 'malformed' | 'error' | 'safety' | 'empty';
+export type EmptyReplyKind =
+  | 'malformed'
+  | 'error'
+  | 'safety'
+  | 'length'
+  | 'empty';
 
 const LENGTH_FINISH_REASONS = new Set(['length', 'max_tokens']);
 
@@ -79,6 +84,7 @@ const MAX_RETRIES: Record<EmptyReplyKind, number> = {
   malformed: 2,
   error: 2,
   safety: 0,
+  length: 0,
   empty: 1,
 };
 
@@ -90,7 +96,9 @@ export function classifyEmptyReply(
 ): EmptyReplyKind {
   if (finishReason === 'TOOL_IN_TEXT') return 'malformed';
   if (finishReason === 'MALFORMED_FUNCTION_CALL') return 'malformed';
-  if (finishReason?.toLowerCase() === 'error') return 'error';
+  const normalized = finishReason?.trim().toLowerCase();
+  if (normalized === 'error') return 'error';
+  if (normalized && LENGTH_FINISH_REASONS.has(normalized)) return 'length';
   if (isSafetyFinishReason(finishReason)) return 'safety';
 
   return 'empty';
@@ -112,7 +120,7 @@ export function decideEmptyRetry(
 
   const attempt = retriesSoFar + 1;
 
-  if (kind === 'safety') {
+  if (kind === 'safety' || kind === 'length') {
     return {retry: false, delayMs: 0};
   }
 
@@ -131,7 +139,7 @@ export function decideEmptyRetry(
 }
 
 function emptyRetryHint(
-  kind: Exclude<EmptyReplyKind, 'error' | 'safety'>,
+  kind: Exclude<EmptyReplyKind, 'error' | 'safety' | 'length'>,
   finishReason: string | undefined,
   attempt: number,
   hadReasoning?: boolean,
@@ -163,9 +171,18 @@ function emptyRetryHint(
 export function emptyReplyMessage(
   finishReason: string | undefined,
   attempts = 2,
+  opts: {hadReasoning?: boolean} = {},
 ): string {
-  if (classifyEmptyReply(finishReason) === 'safety') {
+  const kind = classifyEmptyReply(finishReason);
+
+  if (kind === 'safety') {
     return BLOCKED_REPLY_MESSAGE;
+  }
+
+  if (kind === 'length') {
+    return opts.hadReasoning
+      ? 'The model exhausted its output token limit while reasoning and produced no reply or tool call. Increase max output tokens or lower the reasoning effort.'
+      : 'The model reached its output token limit before producing a reply or tool call. Increase max output tokens and try again.';
   }
 
   if (finishReason === 'TOOL_IN_TEXT') {

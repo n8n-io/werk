@@ -71,6 +71,11 @@ textarea {
   color: inherit;
 }
 
+/* Let each paragraph inside a multi-line auto-dir textarea resolve its own RTL/LTR direction. */
+textarea[dir='auto'] {
+  unicode-bidi: plaintext;
+}
+
 h1,
 h2,
 h3,
@@ -360,7 +365,9 @@ h3 {
       ),
       textarea,
       select,
-      [contenteditable]:not([contenteditable='false'])
+      [contenteditable]:not([contenteditable='false']),
+      /* Laid over the composer's text to place its badge, so it has to match the box's size. */
+      [data-prompt-suggestion]
     ) {
     font-size: 16px !important;
     touch-action: manipulation;
@@ -393,4 +400,21 @@ h3 {
   > .slider:not(:hover):not(.active) {
   background: var(--color-hairline) !important;
   background-clip: padding-box !important;
+}
+
+@keyframes settings-search-highlight {
+  0% {
+    background-color: var(--color-selection);
+  }
+  70% {
+    background-color: var(--color-selection);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+[data-settings-highlight='true'] {
+  border-radius: var(--radius-control);
+  animation: settings-search-highlight 2.2s ease-out forwards;
 }

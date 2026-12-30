@@ -7,6 +7,18 @@ import type {WorkspaceRecords} from './workspace-records';
 
 const MAX_TITLE = 60;
 
+/** What a thread made without a first message is called until one titles it. */
+export const NEW_THREAD_TITLE = 'New thread';
+
+/** A thread's title from its first message: the first line, cut short. Empty for an empty message. */
+export function titleFrom(firstMessage: string): string {
+  const line = firstMessage.trim().split('\n')[0]!.trim();
+
+  return line.length > MAX_TITLE
+    ? `${line.slice(0, MAX_TITLE - 1).trimEnd()}…`
+    : line;
+}
+
 /** What a thread's metadata may be changed to after it's made. */
 export type ThreadPatch = Partial<
   Pick<
@@ -18,6 +30,7 @@ export type ThreadPatch = Partial<
     | 'subagentModelId'
     | 'subagentEffort'
     | 'archivedAt'
+    | 'pinned'
     | 'startedBy'
     | 'unread'
     | 'catchUp'
@@ -35,6 +48,7 @@ export type ThreadPatch = Partial<
     | 'topics'
     | 'topicsCheckedTurns'
     | 'issue'
+    | 'links'
     | 'linearProgress'
   >
 >;
@@ -53,7 +67,7 @@ export class ThreadIndex {
   private indexedArray: readonly ThreadMeta[] | null = null;
   private indexedLength = -1;
   private byId = new Map<string, ThreadMeta>();
-  private byProject = new Map<string, ThreadMeta[]>();
+  private byWorkspace = new Map<string, ThreadMeta[]>();
 
   constructor(private readonly file: WorkspaceRecords) {}
 
@@ -62,16 +76,16 @@ export class ThreadIndex {
     if (this.indexedArray === threads && this.indexedLength === threads.length)
       return;
     this.byId.clear();
-    this.byProject.clear();
+    this.byWorkspace.clear();
 
     for (let i = 0; i < threads.length; i++) {
       const t = threads[i]!;
       this.byId.set(t.id, t);
-      let list = this.byProject.get(t.projectId);
+      let list = this.byWorkspace.get(t.workspaceId);
 
       if (!list) {
         list = [];
-        this.byProject.set(t.projectId, list);
+        this.byWorkspace.set(t.workspaceId, list);
       }
 
       list.push(t);
@@ -92,10 +106,10 @@ export class ThreadIndex {
     return this.byId.get(id);
   }
 
-  inProject(projectId: string): ThreadMeta[] {
+  inProject(workspaceId: string): ThreadMeta[] {
     this.ensureIndex();
 
-    return [...(this.byProject.get(projectId) ?? [])];
+    return [...(this.byWorkspace.get(workspaceId) ?? [])];
   }
 
   /** Where a thread runs; this computer for one that doesn't exist. */
@@ -104,7 +118,7 @@ export class ThreadIndex {
   }
 
   create(
-    projectId: string,
+    workspaceId: string,
     firstMessage: string,
     modelId?: string,
     worktreeId?: string,
@@ -113,18 +127,10 @@ export class ThreadIndex {
   ): ThreadMeta {
     this.file.refresh();
     const now = Date.now();
-    if (run?.orchestratorGroupId && worktreeId)
-      throw new Error('A project orchestrator cannot work in a checkout.');
-    const line = firstMessage.trim().split('\n')[0]!.trim();
-    const title =
-      line.length > MAX_TITLE
-        ? `${line.slice(0, MAX_TITLE - 1).trimEnd()}…`
-        : line;
-
     const thread: ThreadMeta = {
       id: run?.id ?? randomUUID(),
-      projectId,
-      title: title || 'New thread',
+      workspaceId,
+      title: titleFrom(firstMessage) || NEW_THREAD_TITLE,
       createdAt: now,
       updatedAt: now,
       modelId,
@@ -132,9 +138,7 @@ export class ThreadIndex {
       worktreeId: worktreeId || null,
       owner: this.owner(now),
       ...(run?.workspaceGroupId && {workspaceGroupId: run.workspaceGroupId}),
-      ...(run?.orchestratorGroupId && {
-        orchestratorGroupId: run.orchestratorGroupId,
-      }),
+      ...(run?.pinned && {pinned: true}),
       ...(run?.automationId && {automationId: run.automationId}),
       ...(run?.startedBy && {startedBy: run.startedBy}),
       ...(run?.fromBot && {fromBot: true}),
@@ -166,7 +170,7 @@ export class ThreadIndex {
     const now = Date.now();
     const thread: ThreadMeta = {
       id,
-      projectId: source.projectId,
+      workspaceId: source.workspaceId,
       worktreeId: source.worktreeId,
       ...(source.workspaceGroupId && {
         workspaceGroupId: source.workspaceGroupId,
@@ -198,8 +202,9 @@ export class ThreadIndex {
       ...(source.topicsCheckedTurns !== undefined && {
         topicsCheckedTurns: Math.min(source.topicsCheckedTurns, turns),
       }),
-      // A fork carries on the same work, so it keeps the issue (or the user's unlinking) as it was.
+      // A fork carries on the same work, so it keeps the issue/task links (or the user's unlinking) as they were.
       ...(source.issue && {issue: source.issue}),
+      ...(source.links?.length && {links: source.links.map(l => ({...l}))}),
       owner: this.owner(now),
     };
 
@@ -210,11 +215,15 @@ export class ThreadIndex {
   }
 
   /** An imported thread under `id`, in the project's Local checkout, owned by this host; listed and saved. */
-  addImported(projectId: string, id: string, input: ImportedMeta): ThreadMeta {
+  addImported(
+    workspaceId: string,
+    id: string,
+    input: ImportedMeta,
+  ): ThreadMeta {
     const now = Date.now();
     const thread: ThreadMeta = {
       id,
-      projectId,
+      workspaceId,
       worktreeId: null,
       placement: 'local',
       title: input.title.slice(0, MAX_TITLE) || 'Imported thread',
@@ -262,9 +271,6 @@ export class ThreadIndex {
   setWorktree(threadIds: readonly string[], worktreeId: string | null): void {
     this.file.refresh();
 
-    if (threadIds.some(id => this.get(id)?.orchestratorGroupId))
-      throw new Error('A project orchestrator cannot move to a checkout.');
-
     for (const id of threadIds) {
       const t = this.get(id);
       if (!t) continue;
@@ -287,14 +293,12 @@ export class ThreadIndex {
   }
 
   /** Moves a thread to another project's main checkout. */
-  setProject(threadId: string, projectId: string): void {
+  setProject(threadId: string, workspaceId: string): void {
     this.file.refresh();
     const t = this.get(threadId);
     if (!t) return;
-    if (t.orchestratorGroupId)
-      throw new Error('A project orchestrator cannot move projects.');
-    if (t.projectId !== projectId) delete t.workspaceGroupId;
-    t.projectId = projectId;
+    if (t.workspaceId !== workspaceId) delete t.workspaceGroupId;
+    t.workspaceId = workspaceId;
     t.worktreeId = null;
     delete t.board;
     this.indexedArray = null;

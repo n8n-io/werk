@@ -15,6 +15,7 @@ import {
   type MemoryRevision,
   type MemoryScope,
   memoryScopeKey,
+  normalizeMemoryScope,
   MemorySecretError,
   type MemoryStore,
   memoryWriter,
@@ -70,6 +71,21 @@ const empty = (): StoredMemory => ({
  * like settings, and every change to an entry appended to `memory/history.jsonl`. Another running copy of the app's
  * writes are picked up before every call. A cloud host implements the same `MemoryStore` on a database.
  */
+function normalizeRevision(r: MemoryRevision): MemoryRevision {
+  const before = r.before
+    ? {
+        ...r.before,
+        scope: normalizeMemoryScope(r.before.scope) ?? r.before.scope,
+      }
+    : null;
+
+  const after = r.after
+    ? {...r.after, scope: normalizeMemoryScope(r.after.scope) ?? r.after.scope}
+    : null;
+
+  return before === r.before && after === r.after ? r : {...r, before, after};
+}
+
 export class JsonMemoryStore implements MemoryStore {
   private readonly docs: DocumentStore;
   private readonly logs: EntryLog;
@@ -265,7 +281,8 @@ export class JsonMemoryStore implements MemoryStore {
       throw new Error("Only a named project's memory can be deleted.");
     const key = memoryScopeKey(scope);
     const inScope = (e: MemoryEntry | null) =>
-      e !== null && memoryScopeKey(e.scope) === key;
+      e !== null &&
+      memoryScopeKey(normalizeMemoryScope(e.scope) ?? e.scope) === key;
 
     const history = await this.logs.read<MemoryRevision>(HISTORY);
     const kept = history.filter(r => !inScope(r.after ?? r.before));
@@ -287,9 +304,9 @@ export class JsonMemoryStore implements MemoryStore {
   }
 
   async history(entryId: string): Promise<MemoryRevision[]> {
-    return (await this.logs.read<MemoryRevision>(HISTORY)).filter(
-      r => r.entryId === entryId,
-    );
+    return (await this.logs.read<MemoryRevision>(HISTORY))
+      .filter(r => r.entryId === entryId)
+      .map(normalizeRevision);
   }
 
   async changes(query: MemoryChangesQuery = {}): Promise<MemoryRevision[]> {
@@ -299,6 +316,7 @@ export class JsonMemoryStore implements MemoryStore {
     return (await this.logs.read<MemoryRevision>(HISTORY))
       .filter(r => r.at >= since)
       .filter(r => !query.actor || r.actor === query.actor)
+      .map(normalizeRevision)
       .filter(r => {
         const e = r.after ?? r.before;
 
@@ -356,6 +374,7 @@ export class JsonMemoryStore implements MemoryStore {
     const latest = Math.max(...revisions.map(r => r.version));
     const entry: MemoryEntry = {
       ...target,
+      scope: normalizeMemoryScope(target.scope) ?? target.scope,
       version: latest + 1,
       updatedAt: Date.now(),
     };
@@ -591,6 +610,26 @@ export class JsonMemoryStore implements MemoryStore {
       ...parseOr<Partial<StoredMemory>>(await this.docs.read(MEMORY), {}),
     };
 
+    let migrated = false;
+
+    for (const e of this.data.entries) {
+      const norm = normalizeMemoryScope(e.scope);
+
+      if (norm && JSON.stringify(norm) !== JSON.stringify(e.scope)) {
+        e.scope = norm;
+        migrated = true;
+      }
+    }
+
+    for (const p of this.data.proposals) {
+      const norm = normalizeMemoryScope(p.scope);
+
+      if (norm && JSON.stringify(norm) !== JSON.stringify(p.scope)) {
+        p.scope = norm;
+        migrated = true;
+      }
+    }
+
     if (this.data.version < VERSION) {
       const now = Date.now();
 
@@ -601,6 +640,10 @@ export class JsonMemoryStore implements MemoryStore {
         }
 
       this.data.version = VERSION;
+      migrated = true;
+    }
+
+    if (migrated) {
       await this.save();
     }
   }

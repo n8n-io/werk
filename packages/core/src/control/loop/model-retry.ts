@@ -3,14 +3,15 @@
  *
  * The AI SDK's own retries (3 tries, 2s and 4s apart) don't look at how long a try took and have no response timeout:
  * a provider that holds each request for minutes before answering 503 "high demand" made the user wait three times as
- * long with no feedback. Instead, each attempt has a first-response cap, only quick failures are retried (within a
- * short total window), and each retry surfaces a short reason for the UI's loading row.
+ * long with no feedback. Instead, a silent attempt is given up after a while, quick failures are retried within a short
+ * total window, slow ones once, and each retry surfaces a short reason for the UI's loading row.
  */
 
 import {APICallError} from 'ai';
 
 import {
   contextOverflow,
+  isConnectionTimeoutError,
   isTransientStreamError,
   staleThinking,
 } from './errors.ts';
@@ -23,34 +24,34 @@ export const SLOW_WAIT_MS = 20_000;
 export const MAX_MODEL_TRIES = 3;
 
 /**
- * Longest one attempt may wait before the first stream part arrives (headers + first chunk). Long enough for slow
- * reasoning models to start thinking, short enough that a wedged provider doesn't hold the user for 10 minutes.
+ * Longest a model may stay silent, before its reply starts or during it, before the attempt is given up. Reasoning
+ * models can think for minutes without sending anything. Stays under Node's own 300s limits, whose errors aren't
+ * retried.
  */
-export const FIRST_RESPONSE_TIMEOUT_MS = 90_000;
+export const MODEL_SILENCE_TIMEOUT_MS = 240_000;
 
 /**
- * Longest a stream may stay silent after output has already started arriving before we abort and recover.
- * Long enough for pauses between tool-call chunks or reasoning bursts, short enough that a wedged socket recovers.
+ * A try that took longer than this to fail before any output arrived is slow. A step makes only one more try after a
+ * slow failure, whether or not quick ones came before it, so a wedged provider isn't waited on over and over.
  */
-export const STREAM_STALL_TIMEOUT_MS = 120_000;
-
-/** At most one automatic retry when a stream stalls silently mid-reply, so a wedged provider doesn't loop for minutes. */
-export const MAX_STALL_RETRIES = 1;
-
-/** A try that took longer than this to fail (before any output arrived) isn't made again. */
 export const FAST_FAILURE_MS = 30_000;
 
 /** No retry starts this long after the first try did. */
 const RETRY_WINDOW_MS = 60_000;
 
 /** Delays before the 2nd and 3rd tries when the provider didn't say how long to wait (as the AI SDK's). */
-const BACKOFF_MS = [2_000, 4_000] as const;
+export const BACKOFF_MS = [2_000, 4_000] as const;
+
+/** How far a delay may stray from the schedule, so threads that failed together don't all call again together. */
+const JITTER = 0.25;
 
 export interface ModelRetryDecision {
   retry: boolean;
   delayMs: number;
   /** Short label for the UI loading row, e.g. "503 overloaded". */
   reason?: string;
+  /** Cap shown in the UI's `attempt/maxAttempts` counter when lower than `MAX_MODEL_TRIES`. */
+  maxAttempts?: number;
 }
 
 /**
@@ -64,53 +65,72 @@ export function decideModelRetry(
     attemptMs,
     elapsedMs,
     received = false,
+    timedOut = false,
     stalled = false,
+    maxAttempts = MAX_MODEL_TRIES,
     backoffMs,
+    random = Math.random,
   }: {
     tries: number;
     attemptMs: number;
     elapsedMs: number;
     /** True once any non-silent stream part arrived on this or an earlier attempt of the step. */
     received?: boolean;
+    /** True when our first-response timer aborted the attempt before any part arrived. */
+    timedOut?: boolean;
     /** True when our mid-stream stall timer aborted the attempt. */
     stalled?: boolean;
+    /** Effective attempt cap carried from an earlier bounded retry. */
+    maxAttempts?: number;
     /** Optional backoff schedule override (mainly for tests). */
     backoffMs?: readonly number[];
+    /** Gives a number from 0 to 1 to vary the delay by. */
+    random?: () => number;
   },
 ): ModelRetryDecision {
   const no: ModelRetryDecision = {retry: false, delayMs: 0};
 
-  if (tries >= MAX_MODEL_TRIES) return no;
+  if (tries >= maxAttempts) return no;
 
   if (safetyPolicyError(err) || contextOverflow(err) || staleThinking(err)) {
     return no;
   }
 
   const schedule = backoffMs ?? BACKOFF_MS;
-  const fallbackDelay = schedule[tries - 1] ?? schedule.at(-1) ?? 0;
+  const planned = schedule[tries - 1] ?? schedule.at(-1) ?? 0;
+  const fallbackDelay = Math.round(
+    planned * (1 - JITTER + 2 * JITTER * random()),
+  );
 
-  if (stalled) {
-    if (tries > MAX_STALL_RETRIES) return no;
+  /** One more try and no other after it. */
+  const once = (delayMs: number, reason: string): ModelRetryDecision => ({
+    retry: true,
+    delayMs,
+    reason,
+    maxAttempts: tries + 1,
+  });
 
-    return {retry: true, delayMs: fallbackDelay, reason: 'Stream stalled'};
-  }
+  if (timedOut) return once(fallbackDelay, 'Response timed out');
+  if (stalled) return once(fallbackDelay, 'Stream stalled');
+
+  const transientStream = isTransientStreamError(err);
+  const noHttpErrorStatus =
+    !APICallError.isInstance(err) ||
+    err.statusCode === undefined ||
+    err.statusCode < 300;
 
   const retryable = APICallError.isInstance(err)
-    ? err.isRetryable ||
-      err.statusCode === undefined ||
-      err.statusCode < 300 ||
-      isTransientStreamError(err)
-    : isTransientStreamError(err);
+    ? err.isRetryable || noHttpErrorStatus || transientStream
+    : transientStream;
 
   if (!retryable) return no;
-
-  // Before any output arrives, keep the fast-failure and total-window caps so a provider holding requests for >30s
-  // before returning 503 isn't retried three times. Once output has started, always allow bounded mid-stream recovery.
-  if (!received && attemptMs > FAST_FAILURE_MS) return no;
 
   const delayMs = APICallError.isInstance(err)
     ? retryDelay(err, fallbackDelay)
     : fallbackDelay;
+
+  if (!received && attemptMs > FAST_FAILURE_MS)
+    return once(delayMs, shortRetryReason(err));
 
   if (!received && elapsedMs + delayMs > RETRY_WINDOW_MS) return no;
 
@@ -130,6 +150,7 @@ export function shortRetryReason(err: unknown): string {
     if (status !== undefined && status < 300) return 'Connection reset';
   }
 
+  if (isConnectionTimeoutError(err)) return 'Connection timed out';
   if (isTransientStreamError(err)) return 'Connection reset';
 
   return 'Connection error';

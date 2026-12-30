@@ -12,7 +12,8 @@
   },
   "scripts": {
     "typecheck": "tsc -p .",
-    "test": "node --import tsx --import ./raw-loader.mjs --test 'test/**/*.test.ts'",
+    "test": "node --import tsx --import ./raw-loader.mjs --test \"test/**/*.test.ts\"",
+    "mod-types": "node --import tsx scripts/mod-types.ts",
     "memory:replay": "node --import tsx --import ./raw-loader.mjs scripts/memory-replay.ts",
     "bench:storage": "node --import tsx --import ./raw-loader.mjs scripts/bench-storage.ts",
     "seed:heavy": "node --import tsx --import ./raw-loader.mjs scripts/seed-heavy.ts",
@@ -41,6 +42,8 @@
   "devDependencies": {
     "@n8n-werk/config": "workspace:*",
     "@types/pg": "^8.23.1",
-    "ai": "^7.0.181"
+    "ai": "^7.0.181",
+    "oxfmt": "^0.75.0",
+    "typescript": "^5.9.3"
   }
 }

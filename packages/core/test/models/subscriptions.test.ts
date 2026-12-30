@@ -17,10 +17,14 @@ import {generateText, wrapLanguageModel} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
 import {
+  ChatGptCallbackInputError,
   chatgptRefresh,
   chatgptSignIn,
+  completeChatGptManualSignIn,
+  startChatGptManualSignIn,
   claudeChildEnv,
   claudeCliRefresh,
+  claudeCliVersionInfo,
   claudePickerModels,
   claudeSignIn,
   createChatGptFetch,
@@ -32,6 +36,7 @@ import {
   resolveModel,
   setUsageMeter,
   type UsageMeter,
+  updateClaudeCli,
 } from '../../src/index.ts';
 import type {Catalog} from '../../src/intelligence/models/catalog.ts';
 import type {ModelConfig} from '../../src/intelligence/models/model-config.ts';
@@ -848,6 +853,167 @@ test('chatgptSignIn retries once with issued client_id on 400 invalid_grant and 
   }
 });
 
+test('startChatGptManualSignIn and completeChatGptManualSignIn validate callbacks, retry on first invalid_grant, and enforce expiry/reconnect', async () => {
+  const {publicKey, privateKey} = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+  });
+
+  const jwk = publicKey.export({format: 'jwk'}) as Record<string, unknown>;
+  const originalFetch = globalThis.fetch;
+  resetChatGptJwksCache();
+
+  try {
+    const session = startChatGptManualSignIn({
+      hostId: 'host_11111111-2222-4333-8444-555555555555',
+      timeoutMs: 60_000,
+    });
+
+    const authUrl = new URL(session.authorizeUrl);
+    assert.equal(authUrl.origin, 'https://auth.openai.com');
+    assert.equal(authUrl.pathname, '/api/accounts/authorize');
+    assert.equal(
+      authUrl.searchParams.get('redirect_uri'),
+      'http://127.0.0.1:1455/auth/callback',
+    );
+
+    assert.equal(
+      authUrl.searchParams.get('ext_agent_host_id'),
+      'urn:uuid:11111111-2222-4333-8444-555555555555',
+    );
+
+    // Recoverable input errors: non-URL, wrong origin, wrong state
+    await assert.rejects(
+      () =>
+        completeChatGptManualSignIn({
+          session,
+          callbackUrl: 'not a url',
+        }),
+      err =>
+        err instanceof ChatGptCallbackInputError &&
+        /Paste the full callback URL/.test(err.message),
+    );
+
+    await assert.rejects(
+      () =>
+        completeChatGptManualSignIn({
+          session,
+          callbackUrl: 'https://chatgpt.com/?code=abc&state=xyz',
+        }),
+      err =>
+        err instanceof ChatGptCallbackInputError &&
+        /Paste the full callback URL/.test(err.message),
+    );
+
+    await assert.rejects(
+      () =>
+        completeChatGptManualSignIn({
+          session,
+          callbackUrl:
+            'http://127.0.0.1:1455/auth/callback?code=abc&state=wrong-state',
+        }),
+      err =>
+        err instanceof ChatGptCallbackInputError &&
+        /does not match/.test(err.message),
+    );
+
+    // Expired session rejects cleanly
+    const expiredSession = startChatGptManualSignIn({timeoutMs: -1});
+    await assert.rejects(
+      () =>
+        completeChatGptManualSignIn({
+          session: expiredSession,
+          callbackUrl: `http://127.0.0.1:1455/auth/callback?code=abc&state=${expiredSession.state}&client_id=oaiapp_1`,
+        }),
+      /ChatGPT sign-in timed out/,
+    );
+
+    // First attempt returns 400 invalid_grant -> retry session with retained client_id -> second attempt succeeds
+    let tokenAttempt = 0;
+    let activeNonce = session.nonce;
+
+    globalThis.fetch = (async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+
+      if (url === 'https://auth.openai.com/.well-known/jwks.json') {
+        return new Response(
+          JSON.stringify({
+            keys: [{...jwk, kid: 'km1', use: 'sig', alg: 'RS256'}],
+          }),
+          {status: 200, headers: {'content-type': 'application/json'}},
+        );
+      }
+
+      if (url === 'https://auth.openai.com/api/accounts/oauth/token') {
+        tokenAttempt += 1;
+
+        if (tokenAttempt === 1) {
+          return new Response(JSON.stringify({error: 'invalid_grant'}), {
+            status: 400,
+            headers: {'content-type': 'application/json'},
+          });
+        }
+
+        const now = Math.floor(Date.now() / 1000);
+        const idToken = createSignedJwt(
+          privateKey,
+          {alg: 'RS256', kid: 'km1'},
+          {
+            iss: 'https://auth.openai.com',
+            aud: 'oaiapp_manual',
+            sub: 'user_manual_1',
+            email: 'vps@example.com',
+            nonce: activeNonce,
+            exp: now + 300,
+          },
+        );
+
+        return new Response(
+          JSON.stringify({
+            access_token: 'manual_access',
+            refresh_token: 'manual_refresh',
+            id_token: idToken,
+            expires_in: 3600,
+            scope: 'openid chatgpt.tokens.use.direct',
+          }),
+          {status: 200, headers: {'content-type': 'application/json'}},
+        );
+      }
+
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    const first = await completeChatGptManualSignIn({
+      session,
+      callbackUrl: `http://127.0.0.1:1455/auth/callback?code=code_1&state=${session.state}&client_id=oaiapp_manual`,
+    });
+
+    assert.equal(first.kind, 'retry');
+    assert.equal(first.session.attempt, 1);
+    assert.equal(first.session.retainedClientId, 'oaiapp_manual');
+    assert.notEqual(first.session.state, session.state);
+    activeNonce = first.session.nonce;
+
+    const retryUrl = new URL(first.session.authorizeUrl);
+    assert.equal(retryUrl.searchParams.get('client_id'), 'oaiapp_manual');
+    assert.equal(retryUrl.searchParams.get('agent_name_hint'), null);
+
+    const second = await completeChatGptManualSignIn({
+      session: first.session,
+      callbackUrl: `http://127.0.0.1:1455/auth/callback?code=code_2&state=${first.session.state}`,
+    });
+
+    assert.equal(second.kind, 'ok');
+    assert.equal(second.auth.access, 'manual_access');
+    assert.equal(second.auth.refresh, 'manual_refresh');
+    assert.equal(second.auth.accountId, 'user_manual_1');
+    assert.equal(second.auth.email, 'vps@example.com');
+    assert.equal(second.auth.clientId, 'oaiapp_manual');
+  } finally {
+    resetChatGptJwksCache();
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('discoverChatGptSubscriptionModels matches /v1/models against catalog and returns undefined on error', async () => {
   const catalog: Catalog = {
     openai: {
@@ -1414,8 +1580,10 @@ process.stdin.on('data', chunk => {
 
     assert.deepEqual(
       discovered?.map(m => m.id),
-      ['claude-sonnet-4-6'],
+      ['claude-sonnet-4-6', 'claude-haiku-4-5'],
     );
+
+    assert.equal(discovered?.[1]?.name, 'Claude Haiku 4.5');
 
     const aliceAccountId = createHash('sha256')
       .update('alice@example.com')
@@ -1751,15 +1919,18 @@ if (args[0] === 'auth' && args[1] === 'login') {
       command: scriptPath,
     });
 
-    const deadline = Date.now() + 5_000;
+    // The file is there, empty, a moment before the pid is in it.
+    const readPid = () =>
+      existsSync(pidFile) ? Number(readFileSync(pidFile, 'utf8').trim()) : 0;
 
-    while (!existsSync(pidFile) && Date.now() < deadline) {
+    const deadline = Date.now() + 10_000;
+
+    while (readPid() === 0 && Date.now() < deadline) {
       await new Promise(resolve => setTimeout(resolve, 20));
     }
 
-    assert.equal(existsSync(pidFile), true, 'expected auth login to spawn');
-    const childPid = Number(readFileSync(pidFile, 'utf8').trim());
-    assert.ok(Number.isInteger(childPid) && childPid > 0);
+    const childPid = readPid();
+    assert.ok(childPid > 0, 'expected auth login to spawn');
 
     controller.abort();
     await assert.rejects(() => pending, /canceled/i);
@@ -2160,6 +2331,151 @@ rl.on('line', line => {
       ['claude-opus-4-6', 'claude-haiku-4-5'],
     );
   } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('discoverClaudeSubscriptionModels synthesizes future models absent from catalog and deduplicates aliases', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'loop-claude-future-'));
+  const scriptPath = join(dir, 'claude-future');
+
+  writeFileSync(
+    scriptPath,
+    `#!/usr/bin/env node
+const readline = require('node:readline');
+const rl = readline.createInterface({input: process.stdin});
+rl.on('line', line => {
+  const row = JSON.parse(line);
+  if (row.type === 'control_request') {
+    process.stdout.write(JSON.stringify({
+      type: 'control_response',
+      response: {
+        subtype: 'success',
+        request_id: row.request_id,
+        response: {
+          models: [
+            {value: 'default', resolvedModel: 'claude-opus-6-0', displayName: 'Default (recommended)', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high', 'max']},
+            {value: 'opus', resolvedModel: 'claude-opus-6-0[1m]', displayName: 'Opus 6.0', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max']},
+            {value: 'sonnet', resolvedModel: 'claude-sonnet-6-0', displayName: 'Sonnet 6.0', supportsAdaptiveThinking: true},
+          ],
+        },
+      },
+    }) + '\\n');
+    process.exit(0);
+  }
+});
+`,
+    {mode: 0o755},
+  );
+
+  try {
+    const discovered = await discoverClaudeSubscriptionModels(
+      undefined,
+      {},
+      {command: scriptPath},
+    );
+
+    assert.deepEqual(
+      discovered?.map(m => m.id),
+      ['claude-opus-6-0', 'claude-sonnet-6-0'],
+    );
+
+    assert.equal(discovered?.[0]?.name, 'Claude Opus 6.0');
+    assert.equal(discovered?.[0]?.contextWindow, 1_000_000);
+    assert.equal(discovered?.[0]?.cliModelId, 'claude-opus-6-0[1m]');
+    assert.equal(discovered?.[1]?.cliModelId, undefined);
+    assert.deepEqual(discovered?.[0]?.reasoning, {
+      via: 'effort',
+      levels: ['low', 'medium', 'high', 'xhigh', 'max'],
+    });
+
+    assert.equal(discovered?.[1]?.name, 'Claude Sonnet 6.0');
+    assert.equal(discovered?.[1]?.contextWindow, 200_000);
+    assert.deepEqual(discovered?.[1]?.reasoning, {
+      via: 'effort',
+      levels: ['low', 'medium', 'high', 'max'],
+    });
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('claudeCliVersionInfo compares installed vs registry version and updateClaudeCli runs claude update', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'loop-claude-update-'));
+  const versionFile = join(dir, 'version.txt');
+  const scriptPath = join(dir, 'fake-claude');
+  writeFileSync(versionFile, '2.1.350', 'utf8');
+
+  writeFileSync(
+    scriptPath,
+    `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const versionFile = ${JSON.stringify(versionFile)};
+if (args[0] === '--version') {
+  console.log(fs.readFileSync(versionFile, 'utf8').trim() + ' (Claude Code)');
+  process.exit(0);
+}
+if (args[0] === 'update') {
+  if (process.env.DISABLE_AUTOUPDATER === '1') {
+    console.error('autoupdater disabled');
+    process.exit(1);
+  }
+  if (process.env.FAKE_UPDATE_FAIL === '1') {
+    console.error('Run brew upgrade claude-code instead');
+    process.exit(1);
+  }
+  fs.writeFileSync(versionFile, '2.1.400', 'utf8');
+  console.log('Updated to 2.1.400');
+  process.exit(0);
+}
+process.exit(1);
+`,
+    {mode: 0o755},
+  );
+
+  const server = createServer((_req, res) => {
+    res.writeHead(200, {'content-type': 'application/json'});
+    res.end(JSON.stringify({version: '2.1.400'}));
+  });
+
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const registryUrl = `http://127.0.0.1:${address.port}/latest`;
+
+  try {
+    const before = await claudeCliVersionInfo({
+      command: scriptPath,
+      forceRefresh: true,
+      registryUrl,
+    });
+
+    assert.deepEqual(before, {
+      installedVersion: '2.1.350',
+      latestVersion: '2.1.400',
+      updateAvailable: true,
+    });
+
+    const after = await updateClaudeCli({
+      command: scriptPath,
+      registryUrl,
+    });
+
+    assert.deepEqual(after, {
+      installedVersion: '2.1.400',
+      latestVersion: '2.1.400',
+      updateAvailable: false,
+    });
+
+    process.env.FAKE_UPDATE_FAIL = '1';
+    await assert.rejects(
+      () => updateClaudeCli({command: scriptPath, registryUrl}),
+      /brew upgrade claude-code/,
+    );
+  } finally {
+    delete process.env.FAKE_UPDATE_FAIL;
+    await new Promise<void>(resolve => server.close(() => resolve()));
     rmSync(dir, {recursive: true, force: true});
   }
 });

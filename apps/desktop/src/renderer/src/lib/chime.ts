@@ -9,6 +9,8 @@
  * - `bot-error`: bot negative finish (F, C, D): drops a fourth and settles onto a D minor 7th feel.
  */
 
+import {getFinishChime} from './finish-chime';
+
 /** What finished: a project thread or a bot, positively or with an error / stuck turn. */
 export type ChimeKind = 'thread' | 'error' | 'bot' | 'bot-error';
 
@@ -111,10 +113,12 @@ const SECONDS = 4;
  * Plays the chime. It's rendered once, offline, and played as a file: creating a live AudioContext asks the audio
  * device for its settings synchronously, which held the main thread for over 100ms on the first chime of each launch,
  * a visible stutter in whatever was on screen. An offline context and an audio element do their work off it.
+ * False when it stayed silent because another chime played just before.
  */
-export function playChime(kind: ChimeKind = 'thread'): void {
+export function playChime(kind: ChimeKind = 'thread'): boolean {
+  if (!getFinishChime()) return false;
   const now = Date.now();
-  if (now - lastPlayed < MIN_GAP_MS) return;
+  if (now - lastPlayed < MIN_GAP_MS) return false;
   lastPlayed = now;
 
   // Sound is a nicety; never let it break anything.
@@ -126,6 +130,8 @@ export function playChime(kind: ChimeKind = 'thread'): void {
   }
 
   void url.then(u => (u ? new Audio(u).play() : undefined)).catch(() => {});
+
+  return true;
 }
 
 /** Renders a chime and returns it as a WAV file's blob URL. */

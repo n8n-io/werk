@@ -24,7 +24,7 @@ export function BotPages({
   onOpenBot: (bot: Bot) => void;
 }) {
   const existing = page.id ? view?.bots.find(b => b.id === page.id) : undefined;
-  const botProjects = new Set((view?.bots ?? []).map(b => b.projectId));
+  const botProjects = new Set((view?.bots ?? []).map(b => b.workspaceId));
   // Triggers narrow to the user's own projects; bots' conversations never trigger one.
   const projects = useProjects().filter(p => !botProjects.has(p.id));
 

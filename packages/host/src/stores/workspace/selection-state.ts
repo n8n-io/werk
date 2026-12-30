@@ -1,4 +1,7 @@
+import {SELECTION_ID} from './workspace-file';
 import type {WorkspaceRecords} from './workspace-records';
+
+const SELECTION_HINT = {kind: 'selection', ids: [SELECTION_ID]} as const;
 
 /**
  * What's open: the project, and a thread in it or the blank one with where it will work. Kept in workspace.json, but
@@ -10,8 +13,8 @@ export class SelectionState {
     private readonly defaultPlacement: 'local' | 'cloud' = 'local',
   ) {}
 
-  get projectId(): string | null {
-    return this.file.data.activeProjectId;
+  get workspaceId(): string | null {
+    return this.file.data.activeWorkspaceId;
   }
 
   get threadId(): string | null {
@@ -48,10 +51,10 @@ export class SelectionState {
   }
 
   /** Opens a project's Overview, closing its thread without starting a blank one. */
-  setOverview(projectId: string): void {
+  setOverview(workspaceId: string): void {
     this.file.refresh();
     const {data} = this.file;
-    data.activeProjectId = projectId;
+    data.activeWorkspaceId = workspaceId;
     data.activeThreadId = null;
     data.draftWorktreeId = null;
     data.draftPlacement = null;
@@ -59,14 +62,14 @@ export class SelectionState {
     data.overview = true;
     data.board = null;
     this.check();
-    this.file.save();
+    this.file.save(SELECTION_HINT);
   }
 
   /** Opens a project's Board, closing its thread without starting a blank one. */
-  setBoard(projectId: string): void {
+  setBoard(workspaceId: string): void {
     this.file.refresh();
     const {data} = this.file;
-    data.activeProjectId = projectId;
+    data.activeWorkspaceId = workspaceId;
     data.activeThreadId = null;
     data.draftWorktreeId = null;
     data.draftPlacement = null;
@@ -74,7 +77,7 @@ export class SelectionState {
     data.overview = null;
     data.board = true;
     this.check();
-    this.file.save();
+    this.file.save(SELECTION_HINT);
   }
 
   /**
@@ -82,7 +85,7 @@ export class SelectionState {
    * of `parentId` when given.
    */
   set(
-    projectId: string | null,
+    workspaceId: string | null,
     threadId: string | null,
     worktreeId: string | null = null,
     placement: 'local' | 'cloud' = this.defaultPlacement,
@@ -91,7 +94,7 @@ export class SelectionState {
   ): void {
     this.file.refresh();
     const {data} = this.file;
-    data.activeProjectId = projectId;
+    data.activeWorkspaceId = workspaceId;
     data.activeThreadId = threadId;
     data.draftGroupId = groupId === 'default' ? undefined : groupId;
     data.draftWorktreeId = threadId ? null : worktreeId;
@@ -100,7 +103,7 @@ export class SelectionState {
     data.overview = null;
     data.board = null;
     this.check();
-    this.file.save();
+    this.file.save(SELECTION_HINT);
   }
 
   /** Closes the thread, unsaved, when it's the open one. */
@@ -110,11 +113,11 @@ export class SelectionState {
   }
 
   /** Opens another project, unsaved, when `id` was the open one. */
-  closeProject(id: string): void {
+  closeWorkspace(id: string): void {
     const {data} = this.file;
 
-    if (data.activeProjectId === id) {
-      data.activeProjectId = data.projects[0]?.id ?? null;
+    if (data.activeWorkspaceId === id) {
+      data.activeWorkspaceId = data.workspaces[0]?.id ?? null;
       data.draftGroupId = undefined;
       data.overview = null;
       data.board = null;
@@ -124,16 +127,17 @@ export class SelectionState {
   /** Lets go of what no longer exists: a removed project, thread or worktree. Unsaved. */
   check(): void {
     const {data} = this.file;
-    const project = (id: string | null) => data.projects.find(p => p.id === id);
+    const project = (id: string | null) =>
+      data.workspaces.find(p => p.id === id);
 
-    if (!project(data.activeProjectId)) {
-      data.activeProjectId = data.projects[0]?.id ?? null;
+    if (!project(data.activeWorkspaceId)) {
+      data.activeWorkspaceId = data.workspaces[0]?.id ?? null;
       data.draftGroupId = undefined;
     }
 
     if (
-      data.threads.find(t => t.id === data.activeThreadId)?.projectId !==
-      data.activeProjectId
+      data.threads.find(t => t.id === data.activeThreadId)?.workspaceId !==
+      data.activeWorkspaceId
     )
       data.activeThreadId = null;
     const draft = data.draftWorktreeId;
@@ -141,7 +145,7 @@ export class SelectionState {
     if (
       draft &&
       (data.activeThreadId ||
-        !project(data.activeProjectId)?.worktrees?.some(w => w.id === draft))
+        !project(data.activeWorkspaceId)?.worktrees?.some(w => w.id === draft))
     ) {
       data.draftWorktreeId = null;
     }
@@ -154,7 +158,7 @@ export class SelectionState {
         draft ||
         data.overview ||
         data.board ||
-        !project(data.activeProjectId)?.groups?.some(
+        !project(data.activeWorkspaceId)?.groups?.some(
           g => g.id === data.draftGroupId,
         ))
     )
@@ -165,13 +169,13 @@ export class SelectionState {
     if (
       parent &&
       (data.activeThreadId ||
-        data.threads.find(t => t.id === parent)?.projectId !==
-          data.activeProjectId)
+        data.threads.find(t => t.id === parent)?.workspaceId !==
+          data.activeWorkspaceId)
     ) {
       data.draftParentId = null;
     }
 
-    if (data.activeThreadId || !data.activeProjectId) {
+    if (data.activeThreadId || !data.activeWorkspaceId) {
       data.overview = null;
       data.board = null;
     } else if (data.overview && data.board) {

@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import {existsSync, mkdirSync, readFileSync} from 'node:fs';
 import {stat} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -14,26 +15,40 @@ import {
   withUsage,
 } from '@n8n-werk/core';
 import {
+  CURATED_MCP_SERVERS,
   DocumentMcpConfig,
   emptyMcpRuntime,
   globalMcpFile,
   type McpConfigStore,
   type McpDocument,
-  type McpProject,
+  type McpWorkspace,
   McpRegistry,
   type McpRuntime,
   McpService,
   parseMcpFile,
 } from '@n8n-werk/mcp';
-import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
+import {workspaceBoardStages} from '@n8n-werk/protocol/host-api/board';
+import type {
+  PaneCommand,
+  PaneCommandAck,
+  ThreadUiLayout,
+} from '@n8n-werk/protocol/host-api/panes';
+import type {QueuedMessage} from '@n8n-werk/protocol/host-api/types';
 import type {
   ModelPricing,
   Placement,
   SessionInfo,
-  Workspace,
+  AppState,
 } from '@n8n-werk/protocol/host-api/types';
-import {noopTelemetry, type TelemetryClient} from '@n8n-werk/telemetry';
+import {
+  classifyApprovalTarget,
+  classifyScriptCatalogCall,
+  classifyTelemetryTool,
+  noopTelemetry,
+  type TelemetryClient,
+} from '@n8n-werk/telemetry';
 
+import {AppStateFeed} from './app-state-feed';
 import {autoGate} from './auto-gate';
 import {boardService} from './board/board-service';
 import type {BotEvents} from './bots/bot-events';
@@ -63,9 +78,12 @@ import {composeUsage, createTelemetryAiObserver} from './composition/usage';
 import {fileStorage} from './data/file-storage';
 import {PgOrgEventStore} from './data/pg/pg-org-events';
 import {isPgStorage} from './data/pg/pg-storage';
+import {pickupMs} from './data/runs/run-rules';
+import type {InboxItem} from './data/runs/thread-runs';
 import {DocumentScratchpadStorage} from './data/scratchpad-storage';
 import type {Storage} from './data/storage';
 import {watchThreadAt} from './dir-watch';
+import {WorktreeNotFoundError} from './dispatcher';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
 import {CheckoutWatch, FileWatch} from './file-watch';
@@ -73,12 +91,9 @@ import {fullAccessGate} from './full-access-gate';
 import {GitLocks} from './git/git-locks';
 import {GitQueue, type GitPlace} from './git/git-queue';
 import {localThreadRepos} from './git/thread-repos';
-import {createGithubWriteGate} from './github-write-gate';
 import {readThemes, themesDir} from './handlers/theme-handlers';
 import {refreshLinearAfterProgress} from './issues/linear-cache';
 import {createLinearTriggers} from './issues/linear-triggers';
-import {reportChildOutcome} from './issues/orchestrator-context';
-import {isPastOrchestrator} from './issues/project-members';
 import {projectsEnabled} from './issues/projects-flag';
 import {createThreadOutcomes} from './issues/thread-outcomes';
 import type {MemoryWatch} from './memory-watch';
@@ -106,7 +121,23 @@ import type {WorkspaceStore} from './stores/workspace-store';
 import {HostTerminals} from './terminals/host-terminals';
 import {smallThreadModel} from './thread-model';
 import {AgentReviews} from './threads/agent-review';
-import {MessageQueue, type OutgoingMessage} from './threads/message-queue';
+import {
+  type ControlMessage,
+  messageItem,
+  messageOf,
+} from './threads/inbox-items';
+import {
+  MessageQueue,
+  type MessageDelivery,
+  type MessageSource,
+  type OutgoingMessage,
+} from './threads/message-queue';
+import {
+  buildMessageSentEvent,
+  resolveMessageSource,
+  resolveThreadType,
+} from './threads/message-telemetry';
+import type {ProcessSocket} from './threads/process-socket';
 import {PromptSuggestions} from './threads/prompt-suggestions';
 import {ThreadAttention} from './threads/thread-attention';
 import type {ThreadFollows} from './threads/thread-follows';
@@ -121,6 +152,7 @@ import {
   attributeCommitThread,
 } from './triggers/git-commit-watch';
 import {LoopTriggerSource} from './triggers/loop-source';
+import {ModTriggerSource} from './triggers/mod-source';
 import {TriggerHub} from './triggers/trigger-hub';
 import type {UsageLedger} from './usage-ledger';
 import {
@@ -132,11 +164,12 @@ import {
   threadsWaiting,
   workspaceView,
 } from './views/workspace';
-import {WorkspaceFeed} from './workspace-feed';
+import {WorkspaceFileIndex} from './workspace/file-index';
+import {WorktreePool} from './worktrees/worktree-pool';
 
 /** A checkout: a project's main one (`worktreeId` null) or one of its worktrees. */
 export interface Place {
-  projectId: string;
+  workspaceId: string;
   worktreeId: string | null;
   /** This computer's checkout (absent or `local`) or the project's cloud machine. */
   placement?: Placement;
@@ -148,10 +181,21 @@ export interface Place {
  */
 export interface LocalPlaces {
   closePlace(place: Place): void;
-  closeProject(projectId: string): void;
+  closeWorkspace(workspaceId: string): void;
 }
 
 /** Everything host handlers work with: the stores, live threads, and the views pushed to clients. */
+/** Classifies a failed tool summary for telemetry without treating routine fs/network errors as app exceptions. */
+export function classifyToolError(
+  summary: string,
+): 'tool_error' | 'parse_error' | 'unknown_tool' | 'exception' {
+  if (/unknown tool/i.test(summary)) return 'unknown_tool';
+  if (/invalid|parse|schema/i.test(summary)) return 'parse_error';
+  if (/exception|uncaught|crash/i.test(summary)) return 'exception';
+
+  return 'tool_error';
+}
+
 export class AppContext {
   /** The bundled catalog until models.dev has been fetched or read from cache. */
   catalog: Catalog = snapshotCatalog();
@@ -170,10 +214,13 @@ export class AppContext {
   readonly queue: MessageQueue;
   /** Per-thread commit attribution: which models' subagents assisted work not yet committed. */
   private readonly commitTrackers = new Map<string, CommitAttributionTracker>();
+  private readonly ensuredDirs = new Set<string>();
   /** Git changes waiting for their places' threads to finish their turns. */
   readonly gitQueue: GitQueue;
   /** The one lock over git work, so a worktree operation and a commit never run on a checkout at once. */
   readonly gitLocks = new GitLocks();
+  /** Lazy 1-slot pre-warmed detached worktree pool per active local workspace. */
+  readonly worktreePool: WorktreePool;
   /** Session and lifecycle MCP runtime: either the managed `McpService`, an injected runtime, or an empty runtime. */
   readonly mcp: McpRuntime;
   /** Managed MCP service for desktop/host config mutations; absent when `env.mcp` overrides MCP. */
@@ -182,6 +229,8 @@ export class AppContext {
   botEvents?: BotEvents;
   /** The folders the open file tree shows, watched for changes. */
   readonly fileWatch: FileWatch;
+  /** Bounded in-memory filename index shared across workspace file searches. */
+  readonly fileIndex = new WorkspaceFileIndex();
   /** The checkout Source Control shows, watched so it refreshes when anything git status shows changes. */
   readonly checkoutWatch: CheckoutWatch;
   /** Local-only things kept per checkout, e.g. desktop's terminal tabs; set by the app that runs the host. */
@@ -229,6 +278,8 @@ export class AppContext {
 
   /** n8n Werk's own happenings, fed as they happen, for bots' triggers. */
   readonly loopEvents: LoopTriggerSource;
+  /** Events emitted by active host mods for bots' triggers. */
+  readonly modEvents: ModTriggerSource = new ModTriggerSource();
   /** Watches local project git repositories for new commits when any bot has a `git.committed` trigger. */
   readonly commitWatch: GitCommitWatcher;
   /** The canvas style the user named for each project. */
@@ -244,15 +295,10 @@ export class AppContext {
   readonly promptSuggestions: PromptSuggestions;
   /** Notifications for what bots need or did while the user wasn't looking. */
   readonly botNotices: BotNotices;
-  /** Includes startup and final lease release, even when the session isn't running yet or anymore. */
-  private readonly orchestratorTurns = new Map<string, Promise<void>>();
-  /** Active turn write-lease heartbeat timers keyed by thread id. */
-  private readonly turnLeases = new Map<
-    string,
-    ReturnType<typeof setInterval>
-  >();
   /** Threads currently in `startTurn` async pre-flight, guarded synchronously against concurrent starts. */
-  private readonly startingTurns = new Set<string>();
+  private readonly startingTurns = new Map<string, Promise<void>>();
+  /** Threads that got something while a turn was starting in them. */
+  private readonly againAfter = new Set<string>();
   /** Monotonic token for active turn cleanup. */
   private nextTurnToken = 0;
   /** Turn start timestamps, TTFT, cost, and tool-call counts keyed by thread id, for duration & usage telemetry. */
@@ -270,10 +316,23 @@ export class AppContext {
   >();
   /** Pending turn token seeded right before `session.handle` so `turn.started` pairs with `finally`. */
   private readonly pendingTurnTokens = new Map<string, number>();
-  /** In-flight tool call metadata keyed by `callId`, for approval and failure telemetry. */
+  /** Explicit telemetry source for the turn about to start on `threadId`, consumed on `turn.started`. */
+  private readonly pendingTurnSources = new Map<string, MessageSource>();
+  /** In-flight tool call metadata keyed by `callId`, for usage, approval, and failure telemetry. */
   private readonly activeToolCalls = new Map<
     string,
-    {tool: string; turnToken?: number}
+    {
+      tool: string;
+      via?: string;
+      startedAt?: number;
+      turnToken?: number;
+      isBot: boolean;
+    }
+  >();
+  /** In-flight subagent tool call metadata keyed by `${agentId}:${toolCallId}`, for usage telemetry. */
+  private readonly activeSubagentToolCalls = new Map<
+    string,
+    {startedAt: number; via?: string; turnToken?: number; isBot: boolean}
   >();
   /** Pending approval metadata keyed by `requestId`, for `approval_responded` and denial filtering. */
   private readonly pendingApprovals = new Map<
@@ -281,7 +340,6 @@ export class AppContext {
     {toolName: string; callId?: string}
   >();
   /** Tool `callId`s whose approval was rejected, so they aren't counted as `tool_failed`. */
-  private readonly deniedToolCalls = new Set<string>();
 
   /** The commit-attribution tracker for a thread, created on first use. */
   commitAttributionFor(threadId: string): CommitAttributionTracker {
@@ -308,16 +366,22 @@ export class AppContext {
     return tracker;
   }
 
-  /** Resolves the tool or action name for a pending approval request, for telemetry. */
+  /** Resolves a privacy-safe tool or action name for a pending approval request, for telemetry. */
   approvalToolName(requestId: string): string {
-    return this.pendingApprovals.get(requestId)?.toolName ?? 'unknown';
+    const raw = this.pendingApprovals.get(requestId)?.toolName ?? 'unknown';
+
+    return classifyApprovalTarget(raw, {
+      curatedMcpServers: CURATED_MCP_SERVERS,
+    });
   }
   /** Pages and files shown before they're part of a thread, served on the preview scheme. */
   readonly previewStage: PreviewStage;
   /** The workspace as windows were last told it: pushes carry only what changed since. */
-  readonly workspaceFeed: WorkspaceFeed;
+  readonly appStateFeed: AppStateFeed;
   /** Monotonic sequence for `broadcastSession` so a slower earlier read never overwrites a newer switch. */
   private sessionPushSeq = 0;
+  /** The thread whose events were changed and no push has said so yet. */
+  private eventsChangedThread: string | null = null;
   /** Files the user saved in a file tab, which each thread's agent is told about. */
   readonly userEdits = new UserEdits();
   /** Agent reviews of threads' changes, each run in a hidden thread of its own. */
@@ -361,6 +425,8 @@ export class AppContext {
     /** Where everything the host saves is kept, apart from blobs. */
     readonly storage: Storage,
     mcpStore: McpConfigStore | undefined,
+    private readonly processSocket?: ProcessSocket,
+    private readonly refreshMcpConfig?: () => Promise<boolean>,
   ) {
     settings.setCatalog(this.catalog);
     const push = events.push.bind(events);
@@ -437,27 +503,28 @@ export class AppContext {
 
     this.loopEvents = new LoopTriggerSource({
       thread: id => store.thread(id),
-      projectName: id => store.project(id)?.name,
-      stageName: (projectId, stageId) =>
-        projectBoardStages(store.project(projectId)?.board).find(
+      workspaceName: id => store.workspace(id)?.name,
+      stageName: (workspaceId, stageId) =>
+        workspaceBoardStages(store.workspace(workspaceId)?.board).find(
           s => s.id === stageId,
         )?.name,
       ofBot: id => {
         const t = store.thread(id);
 
-        return !!t && !!this.bots.ofProject(t.projectId);
+        return !!t && !!this.bots.ofWorkspace(t.workspaceId);
       },
       events: id => this.threads.cachedEvents(id),
       boardEnabled: () => settings.featureFlag('board'),
     });
 
-    this.workspaceFeed = new WorkspaceFeed(
-      () => this.workspace(),
-      update => this.events.push('workspaceChanged', update),
+    this.appStateFeed = new AppStateFeed(
+      () => this.appState(),
+      update => this.events.push('appStateChanged', update),
       store.epoch,
     );
 
     this.triggers.add(this.loopEvents);
+    this.triggers.add(this.modEvents);
 
     // A deleted thread's schedules go with it, however it was deleted.
     store.onDeleted = id => {
@@ -488,12 +555,11 @@ export class AppContext {
         if (
           meta &&
           !meta.reviewOf &&
-          !meta.orchestratorGroupId &&
           meta.placement === 'local' &&
-          !this.bots.ofProject(meta.projectId)
+          !this.bots.ofWorkspace(meta.workspaceId)
         ) {
           const place = {
-            projectId: meta.projectId,
+            workspaceId: meta.workspaceId,
             worktreeId: meta.worktreeId,
             placement: 'local' as const,
           };
@@ -531,9 +597,9 @@ export class AppContext {
         )
           return true;
 
-        const botProjects = new Set(bots.map(b => b.projectId));
+        const botProjects = new Set(bots.map(b => b.workspaceId));
 
-        return store.projects.some(
+        return store.workspaces.some(
           p =>
             !botProjects.has(p.id) &&
             p.hooks?.some(h => h.enabled && h.trigger === 'git:commit'),
@@ -541,20 +607,20 @@ export class AppContext {
       },
       listRepos: () => {
         if (env.cloudOnly) return [];
-        const botProjects = new Set(this.bots.all().map(b => b.projectId));
+        const botProjects = new Set(this.bots.all().map(b => b.workspaceId));
 
-        return store.projects.flatMap(p =>
+        return store.workspaces.flatMap(p =>
           botProjects.has(p.id)
             ? []
             : p.sources.flatMap(s =>
                 s.kind === 'folder'
-                  ? [{projectId: p.id, folderPath: s.path}]
+                  ? [{workspaceId: p.id, folderPath: s.path}]
                   : [],
               ),
         );
       },
       onCommit: info => {
-        const project = store.project(info.projectId);
+        const project = store.workspace(info.workspaceId);
         const threadId = attributeCommitThread({
           branch: info.branch,
           worktrees: (project?.worktrees ?? []).map(w => ({
@@ -562,14 +628,16 @@ export class AppContext {
             placement: w.placement,
             branches: w.repos.map(r => r.branch),
           })),
-          threads: store.threads.filter(t => t.projectId === info.projectId),
-          running: id => this.threads.running(id),
+          threads: store.threads.filter(
+            t => t.workspaceId === info.workspaceId,
+          ),
+          running: id => this.threads.busy(id),
           activeThreadId: store.activeThreadId,
         });
 
         this.loopEvents.committed({...info, ...(threadId && {threadId})});
 
-        if (project && !this.bots.ofProject(info.projectId)) {
+        if (project && !this.bots.ofWorkspace(info.workspaceId)) {
           const matchingWorktree = (project.worktrees ?? []).find(
             w =>
               w.placement !== 'cloud' &&
@@ -578,7 +646,7 @@ export class AppContext {
 
           void this.scripts.runHooksForTrigger(
             {
-              projectId: info.projectId,
+              workspaceId: info.workspaceId,
               worktreeId: matchingWorktree?.id ?? null,
               placement: 'local',
             },
@@ -610,8 +678,8 @@ export class AppContext {
       onTabs: tabs => push('tabsChanged', tabs),
     });
 
-    this.scripts = new ScriptRunner(store, projectId =>
-      push('scriptsChanged', {projectId}),
+    this.scripts = new ScriptRunner(store, workspaceId =>
+      push('scriptsChanged', {workspaceId}),
     );
 
     if (mcpStore) {
@@ -632,6 +700,7 @@ export class AppContext {
           push('mcpChanged', null);
           this.follows?.sync();
           this.botEvents?.sync();
+          this.mods?.onMcpChanged();
         },
       });
 
@@ -661,8 +730,26 @@ export class AppContext {
       ephemeral: this.env.ephemeral,
       reviewProfile: this.env.reviewProfile,
       store,
-      runtime: (projectId, threadId, skillDirs, toolOutputFiles) =>
-        this.runtime(projectId, threadId, skillDirs, toolOutputFiles),
+      place: this.place,
+      ...(processSocket && {process: processSocket.id}),
+      ...(this.env.runTiming && {timing: this.env.runTiming}),
+      onWaiting: threadId => this.goOn(threadId),
+      onTaken: (threadId, messageId) => this.queue.taken(threadId, messageId),
+      onUntaken: (threadId, messages) => {
+        this.queue.putBack(
+          threadId,
+          messages.map(({id, message: {firstTurn: _, ...message}}) => ({
+            ...message,
+            id,
+            steering: false,
+            queuedAt: Date.now(),
+          })),
+        );
+
+        return this.queue.flush(threadId);
+      },
+      runtime: (workspaceId, threadId, skillDirs, toolOutputFiles) =>
+        this.runtime(workspaceId, threadId, skillDirs, toolOutputFiles),
       globalSkillDirs: linuxSkills
         ? threadId =>
             this.settings.sandbox && !this.isCloudThread(threadId)
@@ -671,21 +758,22 @@ export class AppContext {
         : undefined,
       images: this.env.images,
       longTerm: {
-        render: async (projectId, threadId) =>
-          !memoryOn(store, projectId)
+        render: async (workspaceId, threadId) =>
+          !memoryOn(store, workspaceId)
             ? ''
             : longTermForObserver(
                 this.memory,
                 threadMemoryScopes(
                   store,
-                  projectId,
+                  workspaceId,
                   threadId,
                   projectsEnabled(this),
                 ),
               ),
         durable: () => {},
-        sessionSummary: (projectId, threadId, title, observations) => {
-          if (!memoryOn(store, projectId) || !isPgStorage(this.storage)) return;
+        sessionSummary: (workspaceId, threadId, title, observations) => {
+          if (!memoryOn(store, workspaceId) || !isPgStorage(this.storage))
+            return;
           const summaryBody = observations.trim();
           if (!summaryBody) return;
           const eventStore = new PgOrgEventStore(
@@ -702,7 +790,7 @@ export class AppContext {
               body: summaryBody,
               visibility: 'private',
               occurredAt: Date.now(),
-              metadata: {projectId},
+              metadata: {workspaceId},
             })
             .catch(err => {
               console.warn(
@@ -713,8 +801,8 @@ export class AppContext {
         },
       },
       extraTools: sessionTools(this),
-      ownRules: (projectId, threadId) => {
-        const bot = botForThread(this, projectId, threadId);
+      ownRules: (workspaceId, threadId) => {
+        const bot = botForThread(this, workspaceId, threadId);
         if (!bot) return null;
 
         return {
@@ -722,22 +810,11 @@ export class AppContext {
           remember: rules => this.bots.remember(bot.id, rules),
         };
       },
-      middleware: (projectId, threadId) => {
-        const owner = () => botForThread(this, projectId, threadId);
+      middleware: (workspaceId, threadId) => {
+        const owner = () => botForThread(this, workspaceId, threadId);
         const list = [
-          autoGate(this, projectId, threadId),
+          autoGate(this, workspaceId, threadId),
           fullAccessGate(this, threadId),
-          createGithubWriteGate({
-            isBot: () => Boolean(owner()),
-            isGithub: (server, client) =>
-              client === 'github' ||
-              this.mcpService?.signInClientOf(
-                server,
-                this.isCloudThread(threadId)
-                  ? null
-                  : (this.mcpProject(projectId, threadId) ?? null),
-              ) === 'github',
-          }),
         ];
 
         if (owner()) {
@@ -777,14 +854,6 @@ export class AppContext {
             this.threads.cachedEvents(threadId),
           );
 
-        if (
-          event.type === 'turn.finished' &&
-          !event.withdrawn &&
-          store.thread(threadId)?.startedBy
-        )
-          void reportChildOutcome(this, threadId).catch(err =>
-            console.warn('Could not report delegated work', err),
-          );
         this.skillWatch.onEvent(threadId, event);
         this.bots.onThreadEvent(threadId, event);
         if (this.settings.featureFlag('mods'))
@@ -810,14 +879,25 @@ export class AppContext {
 
         if (event.type === 'tool.started') {
           const active = this.activeTurns.get(threadId);
+          const existing = this.activeToolCalls.get(event.callId);
 
-          if (!this.activeToolCalls.has(event.callId)) {
+          if (!existing) {
             if (active) active.toolCalls += 1;
           }
 
+          const via =
+            event.via ??
+            existing?.via ??
+            (existing?.tool === 'call_tool' && event.tool !== 'call_tool'
+              ? 'call_tool'
+              : undefined);
+
           this.activeToolCalls.set(event.callId, {
             tool: event.tool,
-            turnToken: active?.turnToken,
+            ...(via ? {via} : {}),
+            startedAt: event.at ?? existing?.startedAt ?? Date.now(),
+            turnToken: active?.turnToken ?? existing?.turnToken,
+            isBot: existing?.isBot ?? this.isBotThread(threadId, active),
           });
         }
 
@@ -834,43 +914,136 @@ export class AppContext {
         }
 
         if (event.type === 'approval.resolved') {
-          const pending = this.pendingApprovals.get(event.requestId);
           this.pendingApprovals.delete(event.requestId);
-
-          if (!event.approved && pending?.callId) {
-            this.deniedToolCalls.add(pending.callId);
-          }
         }
 
         if (event.type === 'tool.finished') {
+          const active = this.activeTurns.get(threadId);
           const toolEntry = this.activeToolCalls.get(event.callId);
           const toolName = toolEntry?.tool ?? 'unknown';
           this.activeToolCalls.delete(event.callId);
-          const wasDenied = this.deniedToolCalls.delete(event.callId);
+          const classified = classifyTelemetryTool(toolName, {
+            via: toolEntry?.via,
+            curatedMcpServers: CURATED_MCP_SERVERS,
+          });
 
-          if (!event.ok && !wasDenied) {
-            const parts = toolName.startsWith('mcp__')
-              ? toolName.split('__')
-              : undefined;
+          const outcome: 'ok' | 'error' | 'denied' = event.denied
+            ? 'denied'
+            : event.ok
+              ? 'ok'
+              : 'error';
 
-            const mcpServer = parts && parts.length >= 3 ? parts[1] : undefined;
-            const errorType:
-              | 'tool_error'
-              | 'parse_error'
-              | 'unknown_tool'
-              | 'exception' = /unknown tool/i.test(event.summary)
-              ? 'unknown_tool'
-              : /invalid|parse|schema/i.test(event.summary)
-                ? 'parse_error'
-                : /exception|uncaught|crash|enoent|eacces|econn/i.test(
-                      event.summary,
-                    )
-                  ? 'exception'
-                  : 'tool_error';
+          const errorType =
+            outcome === 'error' ? classifyToolError(event.summary) : undefined;
 
+          const durationMs =
+            event.startedAt !== undefined && event.finishedAt !== undefined
+              ? Math.max(0, event.finishedAt - event.startedAt)
+              : outcome !== 'denied' && toolEntry?.startedAt !== undefined
+                ? Math.max(0, Date.now() - toolEntry.startedAt)
+                : undefined;
+
+          const {provider, model} = this.resolveTelemetryModel(
+            threadId,
+            active?.modelId,
+          );
+
+          const isBot = toolEntry?.isBot ?? this.isBotThread(threadId, active);
+          const isRunScript = classified.tool_name === 'run_script';
+          const scriptCatalogCalls = isRunScript
+            ? (event.scriptTelemetry?.catalogCalls ??
+              event.scriptSteps
+                ?.filter(step => step.tool === 'call_tool')
+                .map(step => ({
+                  target: step.subject,
+                  status:
+                    step.status === 'denied'
+                      ? ('denied' as const)
+                      : step.status === 'ok'
+                        ? ('ok' as const)
+                        : ('error' as const),
+                })) ??
+              [])
+            : [];
+
+          const scriptStepCount = isRunScript
+            ? (event.scriptTelemetry?.stepCount ??
+              event.scriptSteps?.length ??
+              0)
+            : 0;
+
+          const scriptCallToolCount = scriptCatalogCalls.length;
+
+          this.telemetry.track('tool_called', {
+            tool_name: classified.tool_name,
+            tool_category: classified.tool_category,
+            invocation: classified.invocation,
+            ...(classified.mcp_server
+              ? {mcp_server: classified.mcp_server}
+              : {}),
+            outcome,
+            ...(errorType ? {error_type: errorType} : {}),
+            ...(durationMs !== undefined ? {duration_ms: durationMs} : {}),
+            provider,
+            model,
+            is_bot: isBot,
+            is_subagent: false,
+            ...(scriptStepCount > 0
+              ? {script_step_count: scriptStepCount}
+              : {}),
+            ...(scriptCallToolCount > 0
+              ? {script_call_tool_count: scriptCallToolCount}
+              : {}),
+            ...(isRunScript && event.scriptTelemetry?.worker
+              ? {
+                  ...(event.scriptTelemetry.worker.heapUsedMb !== undefined
+                    ? {
+                        script_worker_heap_used_mb:
+                          event.scriptTelemetry.worker.heapUsedMb,
+                      }
+                    : {}),
+                  ...(event.scriptTelemetry.worker.heapTotalMb !== undefined
+                    ? {
+                        script_worker_heap_total_mb:
+                          event.scriptTelemetry.worker.heapTotalMb,
+                      }
+                    : {}),
+                  script_worker_warm: event.scriptTelemetry.worker.warm,
+                  script_worker_start_ms: event.scriptTelemetry.worker.startMs,
+                  script_worker_exit_reason:
+                    event.scriptTelemetry.worker.exitReason,
+                }
+              : {}),
+          });
+
+          for (const call of scriptCatalogCalls) {
+            const inner = classifyScriptCatalogCall(call.target, {
+              curatedMcpServers: CURATED_MCP_SERVERS,
+            });
+
+            this.telemetry.track('tool_called', {
+              tool_name: inner.tool_name,
+              tool_category: inner.tool_category,
+              invocation: inner.invocation,
+              ...(inner.mcp_server ? {mcp_server: inner.mcp_server} : {}),
+              outcome: call.status,
+              provider,
+              model,
+              is_bot: isBot,
+              is_subagent: false,
+            });
+          }
+
+          if (errorType) {
             this.telemetry.track('tool_failed', {
-              tool_name: toolName,
-              ...(mcpServer ? {mcp_server: mcpServer} : {}),
+              tool_name: classified.tool_name,
+              tool_category: classified.tool_category,
+              invocation: classified.invocation,
+              ...(classified.mcp_server
+                ? {mcp_server: classified.mcp_server}
+                : {}),
+              provider,
+              model,
               error_type: errorType,
             });
 
@@ -878,7 +1051,115 @@ export class AppContext {
               this.telemetry.captureError(new Error(event.summary), {
                 error_source: 'tool_execution',
                 handled: true,
-                tool_name: toolName,
+                tool_name: classified.tool_name,
+              });
+            }
+          }
+        }
+
+        if (event.type === 'agent.tool') {
+          const active = this.activeTurns.get(threadId);
+          const subagentKey = `${event.agentId}:${event.toolCallId}`;
+
+          if (event.status === 'running') {
+            this.activeSubagentToolCalls.set(subagentKey, {
+              startedAt: Date.now(),
+              ...(event.via ? {via: event.via} : {}),
+              turnToken: active?.turnToken,
+              isBot: this.isBotThread(threadId, active),
+            });
+          } else {
+            const entry = this.activeSubagentToolCalls.get(subagentKey);
+            this.activeSubagentToolCalls.delete(subagentKey);
+            const classified = classifyTelemetryTool(event.tool, {
+              via: event.via ?? entry?.via,
+              curatedMcpServers: CURATED_MCP_SERVERS,
+            });
+
+            const outcome: 'ok' | 'error' | 'denied' = event.denied
+              ? 'denied'
+              : event.status === 'ok'
+                ? 'ok'
+                : 'error';
+
+            const errorType =
+              outcome === 'error'
+                ? classifyToolError(event.summary ?? '')
+                : undefined;
+
+            const durationMs =
+              event.startedAt !== undefined && event.finishedAt !== undefined
+                ? Math.max(0, event.finishedAt - event.startedAt)
+                : undefined;
+
+            const isBot = entry?.isBot ?? this.isBotThread(threadId, active);
+            const isRunScript = classified.tool_name === 'run_script';
+            const scriptCatalogCalls = isRunScript
+              ? (event.scriptTelemetry?.catalogCalls ?? [])
+              : [];
+
+            const scriptStepCount = isRunScript
+              ? (event.scriptTelemetry?.stepCount ?? 0)
+              : 0;
+
+            const scriptCallToolCount = scriptCatalogCalls.length;
+
+            // Subagents may run on a different model than the parent thread, so
+            // omit provider/model here rather than attributing to the parent model.
+            this.telemetry.track('tool_called', {
+              tool_name: classified.tool_name,
+              tool_category: classified.tool_category,
+              invocation: classified.invocation,
+              ...(classified.mcp_server
+                ? {mcp_server: classified.mcp_server}
+                : {}),
+              outcome,
+              ...(errorType ? {error_type: errorType} : {}),
+              ...(durationMs !== undefined ? {duration_ms: durationMs} : {}),
+              is_bot: isBot,
+              is_subagent: true,
+              ...(scriptStepCount > 0
+                ? {script_step_count: scriptStepCount}
+                : {}),
+              ...(scriptCallToolCount > 0
+                ? {script_call_tool_count: scriptCallToolCount}
+                : {}),
+              ...(isRunScript && event.scriptTelemetry?.worker
+                ? {
+                    ...(event.scriptTelemetry.worker.heapUsedMb !== undefined
+                      ? {
+                          script_worker_heap_used_mb:
+                            event.scriptTelemetry.worker.heapUsedMb,
+                        }
+                      : {}),
+                    ...(event.scriptTelemetry.worker.heapTotalMb !== undefined
+                      ? {
+                          script_worker_heap_total_mb:
+                            event.scriptTelemetry.worker.heapTotalMb,
+                        }
+                      : {}),
+                    script_worker_warm: event.scriptTelemetry.worker.warm,
+                    script_worker_start_ms:
+                      event.scriptTelemetry.worker.startMs,
+                    script_worker_exit_reason:
+                      event.scriptTelemetry.worker.exitReason,
+                  }
+                : {}),
+            });
+
+            for (const call of scriptCatalogCalls) {
+              const inner = classifyScriptCatalogCall(call.target, {
+                curatedMcpServers: CURATED_MCP_SERVERS,
+              });
+
+              this.telemetry.track('tool_called', {
+                tool_name: inner.tool_name,
+                tool_category: inner.tool_category,
+                invocation: inner.invocation,
+                ...(inner.mcp_server ? {mcp_server: inner.mcp_server} : {}),
+                outcome: call.status,
+                is_bot: isBot,
+                is_subagent: true,
               });
             }
           }
@@ -943,7 +1224,10 @@ export class AppContext {
           this.promptSuggestions.clear(threadId);
           void this.linearTriggers.turnStarted(threadId);
           const meta = store.thread(threadId);
-          const isBot = Boolean(meta && this.bots.ofProject(meta.projectId));
+          const isBot = Boolean(
+            meta && this.bots.ofWorkspace(meta.workspaceId),
+          );
+
           const modelCfg = settings.modelFor(meta?.modelId);
           const turnToken =
             this.pendingTurnTokens.get(threadId) ?? ++this.nextTurnToken;
@@ -956,6 +1240,14 @@ export class AppContext {
             costUsd: 0,
             modelId: modelCfg?.id ?? meta?.modelId,
             isBot,
+          });
+
+          const explicitSource = this.pendingTurnSources.get(threadId);
+          this.pendingTurnSources.delete(threadId);
+          const turnSource = resolveMessageSource({
+            intent: event.intent,
+            external: event.external,
+            explicit: explicitSource,
           });
 
           this.telemetry.track('turn_started', {
@@ -973,18 +1265,18 @@ export class AppContext {
               : {}),
             has_attachments: (event.attachments?.length ?? 0) > 0,
             is_bot: isBot,
-            source: isBot ? 'bot' : 'user',
+            thread_type: resolveThreadType(meta, isBot),
+            source: turnSource,
           });
 
           if (
             meta &&
             !meta.reviewOf &&
-            !meta.orchestratorGroupId &&
             meta.placement === 'local' &&
-            !this.bots.ofProject(meta.projectId)
+            !this.bots.ofWorkspace(meta.workspaceId)
           ) {
             const place = {
-              projectId: meta.projectId,
+              workspaceId: meta.workspaceId,
               worktreeId: meta.worktreeId,
               placement: 'local' as const,
             };
@@ -1009,16 +1301,15 @@ export class AppContext {
       },
       onTurnFinished: threadId => {
         const meta = store.thread(threadId);
-        if (meta && !meta.orchestratorGroupId)
-          void this.snapshots?.request(threadId);
+        if (meta) void this.snapshots?.request(threadId);
         // The setup thread's first turn getting to the end means the machine is ready for every later cloud thread.
-        const cloud = meta && store.project(meta.projectId)?.cloud;
+        const cloud = meta && store.workspace(meta.workspaceId)?.cloud;
         if (
           meta &&
           cloud?.state === 'setting-up' &&
           cloud.setupThreadId === threadId
         )
-          store.updateCloud(meta.projectId, {state: 'ready'});
+          store.updateCloud(meta.workspaceId, {state: 'ready'});
         // The status change that follows pushes the workspace. A review's news shows in its thread's Files view.
         if (!meta?.reviewOf)
           this.attention.markUnread(
@@ -1044,13 +1335,12 @@ export class AppContext {
         if (
           meta &&
           !meta.reviewOf &&
-          !meta.orchestratorGroupId &&
           meta.placement === 'local' &&
-          !this.bots.ofProject(meta.projectId)
+          !this.bots.ofWorkspace(meta.workspaceId)
         ) {
           void this.scripts.runHooksForTrigger(
             {
-              projectId: meta.projectId,
+              workspaceId: meta.workspaceId,
               worktreeId: meta.worktreeId,
               placement: 'local',
             },
@@ -1076,7 +1366,8 @@ export class AppContext {
         });
       },
       onThreadChanged: threadId => {
-        if (store.activeThreadId === threadId) this.broadcastSession();
+        if (store.activeThreadId === threadId)
+          this.broadcastSession(true, true);
       },
       onTurnWithdrawn: (threadId, empty) => {
         if (!empty) return;
@@ -1085,22 +1376,21 @@ export class AppContext {
         setImmediate(() => {
           const meta = store.thread(threadId);
           if (!meta || this.threads.running(threadId)) return;
-          if (meta.orchestratorGroupId && meta.archivedAt) return;
           const wasActive = store.activeThreadId === threadId;
           this.threads.discard(threadId);
           this.queue.clear(threadId);
           // If the withdrawn thread was this project's cloud setup thread, don't leave cloud stuck in 'setting-up'.
-          const cloud = store.project(meta.projectId)?.cloud;
+          const cloud = store.workspace(meta.workspaceId)?.cloud;
           if (cloud?.state === 'setting-up' && cloud.setupThreadId === threadId)
             store.updateCloud(
-              meta.projectId,
+              meta.workspaceId,
               cloud.boxId ? {state: 'ready', setupThreadId: undefined} : null,
             );
           void store.deleteThread(threadId);
           // Back to a blank thread in the same place, cloud included.
           if (wasActive)
             this.activate(
-              meta.projectId,
+              meta.workspaceId,
               null,
               meta.worktreeId,
               meta.placement,
@@ -1110,22 +1400,23 @@ export class AppContext {
       },
     });
 
+    this.worktreePool = new WorktreePool(env.dataDir, this.gitLocks);
     this.gitQueue = new GitQueue({
       busy: place =>
         this.threadsIn(place).filter(id => this.threads.status(id) !== 'idle'),
       placeOf: threadId => {
         const t = store.thread(threadId);
-        if (!t || t.orchestratorGroupId) return undefined;
+        if (!t) return undefined;
         const {worktreeId} = t;
-        const w = store.projectRepo.worktree(t.projectId, worktreeId);
+        const w = store.workspaceRepo.worktree(t.workspaceId, worktreeId);
 
         return {
-          projectId: t.projectId,
+          workspaceId: t.workspaceId,
           worktreeId,
           placement: w ? (w.placement ?? 'local') : t.placement,
         };
       },
-      cancel: threadId => void this.threads.liveSession(threadId)?.cancel(),
+      cancel: threadId => this.stop(threadId),
       onChanged: () => this.broadcastWorkspace(),
       onFinished: outcome => {
         push('gitJobFinished', outcome);
@@ -1138,7 +1429,7 @@ export class AppContext {
 
     const waitingFrom = new Map<string, string>();
     this.queue = new MessageQueue({
-      running: threadId => this.threads.running(threadId),
+      running: threadId => this.threads.busy(threadId),
       held: threadId => this.gitQueue.holds(threadId),
       botHeld: threadId =>
         this.store.thread(threadId)?.board?.botReview?.phase === 'waiting',
@@ -1149,17 +1440,35 @@ export class AppContext {
 
         return !meta || Boolean(meta.archivedAt);
       },
-      start: (threadId, message) => {
-        void this.startTurn(threadId, message).catch(err =>
-          console.error('Session error:', err),
+      start: async (threadId, message, opts) => {
+        await this.startTurn(threadId, message);
+        // One that waited was counted when it was queued.
+        if (opts?.fromQueue !== false) return;
+        this.trackMessageSent(threadId, {
+          delivery: 'send',
+          intent: message.intent,
+          external: message.external,
+          typed: message.typed,
+          edited: message.edited,
+          explicitSource: message.telemetrySource,
+          isNewThread: message.telemetryIsNewThread,
+          hasAttachments: message.attachments.length > 0,
+        });
+      },
+      keep: async (threadId, message) => {
+        await this.store.runs.put(
+          threadId,
+          {messageId: message.id, body: {queued: message}, held: true},
+          this.place,
         );
       },
-      steer: (threadId, {text, attachments, intent}) =>
-        this.threads.liveSession(threadId)?.steer(text, attachments, intent) ??
-        false,
-      unsteer: (threadId, index) =>
-        this.threads.liveSession(threadId)?.unsteer(index) ?? false,
-      cancel: threadId => void this.threads.liveSession(threadId)?.cancel(),
+      drop: async (threadId, id) => {
+        await this.store.runs.withdraw(threadId, id);
+      },
+      steer: (threadId, message) =>
+        this.send(threadId, messageItem(plain(message))),
+      unsteer: (threadId, id) => this.threads.unsteer(threadId, id),
+      cancel: threadId => this.stop(threadId),
       onChanged: (threadId, queued, botQueue) => {
         if (!queued.length) setImmediate(() => this.botEvents?.idle(threadId));
         push('queueChanged', {
@@ -1195,27 +1504,58 @@ export class AppContext {
     env: HostEnv,
     events: HostEvents,
     storage: Storage = fileStorage(env.dataDir),
+    processSocket?: ProcessSocket,
   ): Promise<AppContext> {
     // Empty storage normally triggers legacy file migration. Hosts that override MCP never open or migrate it.
-    const mcpStore = env.mcp
+    const mcpOpened = env.mcp
       ? undefined
       : await openMcpConfig(storage, Boolean(env.cloudOnly));
 
-    const ctx = new AppContext(settings, store, env, events, storage, mcpStore);
-
-    const mem = await composeMemory({
-      env,
-      storage,
+    const ctx = new AppContext(
       settings,
       store,
+      env,
       events,
-      memoryModel: (projectId, threadId) =>
-        ctx.runtime(projectId, threadId).memoryModel,
-      skillDirs: projectId => ctx.mcpProject(projectId)?.dirs ?? [],
-      extraSkillRoots: () => ctx.skillSources.extraRoots(),
-      learnedFor: projectId => ctx.learnedFor(projectId),
-      telemetry: ctx.telemetry,
-    });
+      storage,
+      mcpOpened?.store,
+      processSocket,
+      mcpOpened?.refresh,
+    );
+
+    // Warm the active thread's tail in parallel with subsystem opens so the first sessionView() is instant.
+    if (store.activeThreadId) {
+      ctx.threads.prefetch(store.activeThreadId);
+    }
+
+    const todos = new TodoService(ctx);
+    const wantsMcpEvents = Boolean(
+      env.mcpEvents && ctx.mcpService && !env.ephemeral && !env.reviewProfile,
+    );
+
+    const [mem, bots, mods, , threadRoutines, follows] = await Promise.all([
+      composeMemory({
+        env,
+        storage,
+        settings,
+        store,
+        events,
+        memoryModel: (workspaceId, threadId) =>
+          ctx.runtime(workspaceId, threadId).memoryModel,
+        skillDirs: workspaceId => ctx.mcpProject(workspaceId)?.dirs ?? [],
+        extraSkillRoots: () => ctx.skillSources.extraRoots(),
+        learnedFor: workspaceId => ctx.learnedFor(workspaceId),
+        telemetry: ctx.telemetry,
+      }),
+      composeBots(ctx),
+      composeMods(ctx),
+      todos.open(),
+      composeThreadRoutines(ctx),
+      wantsMcpEvents && ctx.mcpService
+        ? import('./threads/thread-follows').then(({ThreadFollows}) =>
+            ThreadFollows.open(ctx, ctx.mcpService!, {sync: false}),
+          )
+        : Promise.resolve(undefined),
+    ]);
 
     (ctx as {memory: HostMemoryStore}).memory = mem.memory;
     (ctx as {memoryCalls: MemoryCallLog}).memoryCalls = mem.memoryCalls;
@@ -1224,24 +1564,17 @@ export class AppContext {
     (ctx as {dreamer: Dreamer}).dreamer = mem.dreamer;
     (ctx as {memoryWatch: MemoryWatch}).memoryWatch = mem.memoryWatch;
 
-    (ctx as {bots: Bots}).bots = await composeBots(ctx);
-    (ctx as {mods: ModManager}).mods = await composeMods(ctx);
-    const todos = new TodoService(ctx);
-    await todos.open();
+    (ctx as {bots: Bots}).bots = bots;
+    (ctx as {mods: ModManager}).mods = mods;
     (ctx as {todos: TodoService}).todos = todos;
+    todos.onChanged(() => mods.notifyTasksChanged());
     moveOldAutomations(ctx);
     ctx.bots.start();
-    (ctx as {threadRoutines: ThreadRoutines}).threadRoutines =
-      await composeThreadRoutines(ctx);
+    (ctx as {threadRoutines: ThreadRoutines}).threadRoutines = threadRoutines;
 
-    if (
-      env.mcpEvents &&
-      ctx.mcpService &&
-      !env.ephemeral &&
-      !env.reviewProfile
-    ) {
-      const {ThreadFollows} = await import('./threads/thread-follows');
-      ctx.follows = await ThreadFollows.open(ctx, ctx.mcpService);
+    if (wantsMcpEvents && ctx.mcpService) {
+      ctx.follows = follows;
+      ctx.follows?.sync();
       const {BotEvents} = await import('./bots/bot-events');
       ctx.botEvents = await BotEvents.open(ctx, ctx.mcpService);
 
@@ -1272,8 +1605,7 @@ export class AppContext {
     return this.store.threads
       .filter(
         t =>
-          !t.orchestratorGroupId &&
-          t.projectId === place.projectId &&
+          t.workspaceId === place.workspaceId &&
           t.worktreeId === place.worktreeId &&
           (place.worktreeId !== null || t.placement === place.placement),
       )
@@ -1295,9 +1627,9 @@ export class AppContext {
   /** The repositories a thread works in, wherever it runs. */
   threadRepos(threadId: string): Promise<LiveRepo[]> {
     const meta = this.store.thread(threadId);
-    if (!meta || meta.orchestratorGroupId) return Promise.resolve([]);
+    if (!meta) return Promise.resolve([]);
     if (this.isCloudThread(threadId))
-      return this.cloud.repos(meta.projectId, threadId).catch(() => []);
+      return this.cloud.repos(meta.workspaceId, threadId).catch(() => []);
 
     return localThreadRepos(this.store, threadId);
   }
@@ -1307,204 +1639,295 @@ export class AppContext {
     return this.startingTurns.has(threadId);
   }
 
-  /** Starts a turn in the thread with a message whose attachments are already saved with it. */
+  /** Emits a holistic `message_sent` telemetry event for any message accepted into a thread. */
+  trackMessageSent(
+    threadId: string,
+    opts: {
+      delivery: MessageDelivery;
+      intent?: OutgoingMessage['intent'];
+      external?: OutgoingMessage['external'];
+      typed?: boolean;
+      edited?: boolean;
+      explicitSource?: MessageSource;
+      isNewThread?: boolean;
+      hasAttachments?: boolean;
+    },
+  ): void {
+    const meta = this.store.thread(threadId);
+    const isBot = Boolean(meta && this.bots.ofWorkspace(meta.workspaceId));
+
+    this.telemetry.track(
+      'message_sent',
+      buildMessageSentEvent({
+        meta,
+        isBot,
+        delivery: opts.delivery,
+        intent: opts.intent,
+        external: opts.external,
+        typed: opts.typed,
+        edited: opts.edited,
+        explicitSource: opts.explicitSource,
+        isNewThread: Boolean(opts.isNewThread),
+        hasAttachments: Boolean(opts.hasAttachments),
+      }),
+    );
+  }
+
+  /**
+   * Starts a turn in the thread with a message whose attachments are already saved with it. When another device runs
+   * the thread, the message waits in its inbox for that device to take in.
+   */
   async startTurn(
     threadId: string,
     message: OutgoingMessage,
     canStart?: () => boolean,
   ): Promise<void> {
-    const meta = this.store.thread(threadId);
-
-    if (meta?.orchestratorGroupId) {
-      // Don't let a queued restart even acquire a lease while deletion drains the previous turn.
-      if (
-        !this.store
-          .project(meta.projectId)
-          ?.groups?.some(g => g.id === meta.orchestratorGroupId)
-      )
-        throw new Error('This project orchestrator is no longer active.');
-      // A turn would bring it back beside the current one.
-      if (isPastOrchestrator(this.store, meta))
-        throw new Error(
-          'This Orchestrator conversation is archived. Continue in the project’s current one.',
-        );
-      const previous = this.orchestratorTurns.get(threadId);
-
-      if (previous) {
-        if (this.threads.running(threadId))
-          throw new Error('The agent is still working.');
-        await previous;
-
-        return this.startTurn(threadId, message, canStart);
-      }
-    }
-
-    const starting = this.beginTurn(threadId, message, canStart);
-
-    if (meta?.orchestratorGroupId) {
-      const done = starting
-        .then(({finished}) => finished)
-        .catch(() => {}) // Startup failures go to the caller below.
-        .finally(() => {
-          this.orchestratorTurns.delete(threadId);
-        });
-
-      this.orchestratorTurns.set(threadId, done);
-    }
-
-    await starting;
+    await this.run(
+      threadId,
+      messageItem(plain({...message, id: message.id ?? randomUUID()})),
+      canStart,
+    );
   }
 
-  /** The group has gone: keep the session registered until turn.finished and its writes have landed. */
-  async drainOrchestrator(threadId: string): Promise<void> {
-    this.threads.liveSession(threadId)?.cancel();
-    await this.orchestratorTurns.get(threadId);
-    await this.threads.flush(threadId);
+  /** Gives an answer or a stop to the turn it's for, wherever that runs. */
+  async tell(threadId: string, control: ControlMessage): Promise<void> {
+    const elsewhere =
+      !this.threads.busy(threadId) &&
+      (await this.store.runsElsewhere(threadId));
+
+    const session = this.threads.liveSession(threadId);
+
+    // Only answers and stops are part of the conversation; the rest is for whoever has the session.
+    if (
+      !elsewhere &&
+      control.type !== 'approval.respond' &&
+      control.type !== 'session.cancel'
+    )
+      return (await this.threads.session(threadId)).handle(control);
+    // At once: saving it is for when the app closes before the turn has stopped.
+    if (control.type === 'session.cancel') session?.cancel();
+    await this.send(threadId, {
+      messageId: randomUUID(),
+      body: {control},
+      stops: true,
+    });
   }
 
-  private async beginTurn(
-    threadId: string,
-    {text, attachments, intent, external, edited, firstTurn}: OutgoingMessage,
-    canStart?: () => boolean,
-  ): Promise<{finished: Promise<void>}> {
-    if (this.startingTurns.has(threadId) || this.threads.running(threadId)) {
-      throw new Error('The agent is still working.');
+  /** Stops the thread's turn, wherever it runs or waits. */
+  stop(threadId: string): void {
+    void this.tell(threadId, {type: 'session.cancel'}).catch(err =>
+      console.error("Couldn't stop a turn:", err),
+    );
+  }
+
+  /** Leaves an item for the thread's turn, and has it taken in when that's here. */
+  private async send(threadId: string, item: InboxItem): Promise<void> {
+    if (!(await this.threads.runs.put(threadId, item))) return;
+    if (this.threads.running(threadId)) await this.threads.receive(threadId);
+    else this.goOn(threadId);
+  }
+
+  /** Goes on with a thread something waits for, or that was cut off. */
+  private goOn(threadId: string): void {
+    if (this.threads.running(threadId)) return;
+
+    // It may have looked already: once more when it's done.
+    if (this.startingTurns.has(threadId)) {
+      this.againAfter.add(threadId);
+
+      return;
     }
 
-    this.startingTurns.add(threadId);
+    void this.run(threadId).catch(err =>
+      console.error(`Couldn't go on with thread ${threadId}:`, err),
+    );
+  }
 
-    const TURN_LEASE_TTL_MS = 45_000;
-    const TURN_LEASE_RENEW_MS = 15_000;
-    let leaseAcquired = false;
-    let session;
+  /** Puts back the messages that were queued when the app closed. */
+  async restoreThreads(): Promise<void> {
+    const {runs} = this.store;
 
-    try {
-      const acquired = await this.store.acquireThreadLease(
-        threadId,
-        TURN_LEASE_TTL_MS,
+    for (const id of await runs.heldIds(this.place)) {
+      if (!this.store.thread(id)) continue;
+      const queued = (await runs.inbox(id)).flatMap(i =>
+        i.held ? [(i.body as {queued: QueuedMessage}).queued] : [],
       );
 
-      if (!acquired) {
-        throw new Error('This thread is currently running on another device.');
-      }
-
-      leaseAcquired = true;
-
-      await this.ensureCatalogForModel(this.store.thread(threadId)?.modelId);
-      session = await this.threads.session(threadId);
-
-      if (session.running) {
-        leaseAcquired = false;
-        throw new Error('The agent is still working.');
-      }
-
-      // A group may have disappeared or rotated to a newer conversation while the session was loading.
-      const meta = this.store.thread(threadId);
-      if (
-        meta?.orchestratorGroupId &&
-        !this.store
-          .project(meta.projectId)
-          ?.groups?.some(g => g.id === meta.orchestratorGroupId)
-      )
-        throw new Error('This project orchestrator is no longer active.');
-      if (isPastOrchestrator(this.store, meta))
-        throw new Error(
-          'This Orchestrator conversation is archived. Continue in the project’s current one.',
-        );
-
-      if (canStart && !canStart())
-        throw new Error('This delivery is no longer ready.');
-
-      // Picking an archived thread back up brings it back.
-      if (meta?.archivedAt) {
-        this.store.updateThread(threadId, {archivedAt: undefined});
-        this.broadcastWorkspace();
-      }
-    } catch (err) {
-      this.startingTurns.delete(threadId);
-
-      if (leaseAcquired) {
-        await this.store.releaseThreadLease(threadId).catch(() => {});
-      }
-
-      throw err;
+      this.queue.restore(id, queued);
     }
+  }
 
-    const existingTimer = this.turnLeases.get(threadId);
-    if (existingTimer) clearInterval(existingTimer);
+  /** Sends the first of the messages put back in each thread, unless its last turn left them waiting for the user. */
+  async sendRestored(): Promise<void> {
+    for (const id of this.queue.threadIds()) {
+      const last = await this.threads.lastEnded(id);
+      if (!last || last === 'completed') this.queue.resume(id);
+    }
+  }
 
-    let renewal: Promise<void> | undefined;
-    const renewTimer = setInterval(() => {
-      if (renewal) return;
-      renewal = this.store
-        .acquireThreadLease(threadId, TURN_LEASE_TTL_MS)
-        .then(stillHeld => {
-          if (!stillHeld) {
-            clearInterval(renewTimer);
+  /** Frees the threads of a process that died on this computer, which otherwise look taken until their time runs out. */
+  async releaseDead(): Promise<void> {
+    await this.processSocket?.releaseDead(id =>
+      this.store.runs.disown(`${this.store.hostId}/${id}`),
+    );
+  }
 
-            if (this.turnLeases.get(threadId) === renewTimer) {
-              this.turnLeases.delete(threadId);
-            }
+  /** Goes on with what was cut off, or waits in an inbox, where this host's threads run. */
+  async pickUp(): Promise<void> {
+    if (this.env.ephemeral) return;
+    await this.releaseDead();
+    await this.threads.noteOpen(await this.store.runs.open());
 
-            // Lease was lost (e.g. laptop slept and another device took over): cancel local turn to prevent split-brain writes.
-            void this.threads.liveSession(threadId)?.cancel();
-          }
-        })
-        .catch(() => {})
-        .finally(() => {
-          renewal = undefined;
-        });
-    }, TURN_LEASE_RENEW_MS);
+    const ids = await this.store.runs.work(this.place, pickupMs(this.place));
 
-    renewTimer.unref?.();
-    this.turnLeases.set(threadId, renewTimer);
+    if (ids.some(id => !this.store.thread(id)))
+      await this.store.refreshAsync().catch(() => {});
 
-    const turnToken = ++this.nextTurnToken;
-    this.pendingTurnTokens.set(threadId, turnToken);
+    for (const id of ids) {
+      const thread = this.store.thread(id);
+      if (!thread || thread.archivedAt || this.cloudHidden(thread)) continue;
+      if (this.startingTurns.has(id) || this.threads.running(id)) continue;
+      await this.run(id).catch(err =>
+        console.error(`Couldn't pick up thread ${id}:`, err),
+      );
+    }
+  }
+
+  /** Where this host's threads run: any server can go on with a cloud thread, only this computer with its own. */
+  get place(): string {
+    return this.env.cloudOnly ? 'cloud' : this.store.hostId;
+  }
+
+  /**
+   * Goes on with the thread after leaving `item` in its inbox: with its open turn, which takes in what waits, or else
+   * with the first message waiting.
+   */
+  private async run(
+    threadId: string,
+    item?: InboxItem,
+    canStart?: () => boolean,
+  ): Promise<void> {
+    // What starts may only be tidying up after a stop, which is no reason to refuse a message.
+    while (item && this.startingTurns.has(threadId))
+      await this.startingTurns.get(threadId);
+
+    if (this.startingTurns.has(threadId) || this.threads.running(threadId))
+      throw new Error('The agent is still working.');
+
+    let started!: () => void;
+    this.startingTurns.set(
+      threadId,
+      new Promise(resolve => {
+        started = resolve;
+      }),
+    );
 
     try {
-      const finished = withUsage(
-        {
+      const waiting = await this.threads.begin(threadId, item);
+      if (!waiting) return;
+
+      try {
+        const open = this.threads.openTurn(threadId);
+        const next = waiting.find(i => !i.held && messageOf(i));
+
+        if (!open && !next) {
+          // Answers and stops for a turn that is over have nothing left to do.
+          this.threads.takeIn(threadId, waiting);
+
+          return await this.threads.settle(threadId);
+        }
+
+        await this.ensureCatalogForModel(this.store.thread(threadId)?.modelId);
+        const session = await this.threads.session(threadId);
+        if (canStart && !canStart())
+          throw new Error('This delivery is no longer ready.');
+
+        // Picking an archived thread back up brings it back.
+        const archived = next && this.store.thread(threadId)?.archivedAt;
+        if (archived)
+          this.store.updateThread(threadId, {archivedAt: undefined});
+        if (this.store.claimThreadOwnership(threadId) || archived)
+          this.broadcastWorkspace();
+
+        if (open) {
+          this.drive(threadId, () => session.resume(open.options));
+
+          return;
+        }
+
+        this.threads.takeIn(threadId, waiting, next);
+        const {firstTurn, telemetrySource, ...message} = messageOf(next!)!;
+        this.drive(
           threadId,
-          observer: createTelemetryAiObserver(this.telemetry),
-        },
-        () =>
-          session.handle(
-            {
-              type: 'session.message',
-              text,
-              attachments,
-              ...(intent ? {intent} : {}),
-              ...(external ? {external} : {}),
-              ...(edited ? {edited: true} : {}),
-            },
-            firstTurn,
-          ),
-      )
-        // Turns can run for minutes, so callers don't wait for them; progress arrives as events.
-        .catch((err: Error) => {
-          console.error('Session error:', err);
-          this.telemetry.captureError(err, {
-            error_source: 'session_turn',
-            handled: true,
-          });
-        })
-        .finally(() => {
-          this.pendingTurnTokens.delete(threadId);
-
-          if (this.activeTurns.get(threadId)?.turnToken === turnToken) {
-            this.activeTurns.delete(threadId);
-          }
-
-          this.cleanupTurnToolCalls(turnToken);
-
-          return this.releaseTurnLease(threadId, renewal);
-        });
-
-      return {finished};
+          () =>
+            session.handle({type: 'session.message', ...message}, firstTurn),
+          telemetrySource,
+        );
+      } catch (err) {
+        await this.threads.abandon(threadId, item?.messageId);
+        throw err;
+      }
     } finally {
       this.startingTurns.delete(threadId);
+      started();
+      if (this.againAfter.delete(threadId)) this.goOn(threadId);
     }
+  }
+
+  /** Turns can run for minutes, so callers don't wait for them; progress arrives as events. */
+  private drive(
+    threadId: string,
+    turn: () => Promise<void>,
+    source?: MessageSource,
+  ): void {
+    const owner = this.threads.runs.owner(threadId);
+    const turnToken = ++this.nextTurnToken;
+    this.pendingTurnTokens.set(threadId, turnToken);
+    if (source) this.pendingTurnSources.set(threadId, source);
+    else this.pendingTurnSources.delete(threadId);
+
+    void withUsage(
+      {threadId, observer: createTelemetryAiObserver(this.telemetry)},
+      turn,
+    )
+      .catch((err: Error) => {
+        console.error('Session error:', err);
+        this.telemetry.captureError(err, {
+          error_source: 'session_turn',
+          handled: true,
+        });
+      })
+      .finally(async () => {
+        this.pendingTurnTokens.delete(threadId);
+
+        if (this.activeTurns.get(threadId)?.turnToken === turnToken)
+          this.activeTurns.delete(threadId);
+
+        this.cleanupTurnToolCalls(turnToken);
+        await this.threads.ended(threadId, owner);
+      });
+  }
+
+  /** Resolves public provider/model identifiers for thread telemetry. */
+  private resolveTelemetryModel(
+    threadId: string,
+    activeModelId?: string,
+  ): {provider: string; model: string} {
+    const meta = this.store.thread(threadId);
+    const modelCfg = this.settings.modelFor(activeModelId ?? meta?.modelId);
+
+    return {
+      provider: modelCfg?.providerId ?? 'unknown',
+      model: modelCfg?.modelId ?? modelCfg?.id ?? 'unknown',
+    };
+  }
+
+  /** Whether a thread belongs to a bot, preferring the active turn snapshot. */
+  private isBotThread(threadId: string, active?: {isBot: boolean}): boolean {
+    if (active) return active.isBot;
+    const meta = this.store.thread(threadId);
+
+    return Boolean(meta && botForThread(this, meta.workspaceId, threadId));
   }
 
   private cleanupTurnToolCalls(turnToken: number): void {
@@ -1513,28 +1936,12 @@ export class AppContext {
         this.activeToolCalls.delete(callId);
       }
     }
-  }
 
-  /** Releases this host's write lease and stops its renewal heartbeat for `threadId`. */
-  private async releaseTurnLease(
-    threadId: string,
-    renewal?: Promise<void>,
-  ): Promise<void> {
-    const timer = this.turnLeases.get(threadId);
-
-    if (timer) {
-      clearInterval(timer);
-      this.turnLeases.delete(threadId);
+    for (const [key, entry] of this.activeSubagentToolCalls) {
+      if (entry.turnToken === turnToken) {
+        this.activeSubagentToolCalls.delete(key);
+      }
     }
-
-    if (renewal) await renewal;
-    await this.store.releaseThreadLease(threadId).catch(() => {});
-  }
-
-  /** Releases all active turn leases held by this host (called during host shutdown). */
-  async releaseAllTurnLeases(): Promise<void> {
-    const ids = [...this.turnLeases.keys()];
-    await Promise.all(ids.map(id => this.releaseTurnLease(id)));
   }
 
   /**
@@ -1549,12 +1956,13 @@ export class AppContext {
   }
 
   runtime(
-    projectId: string,
+    workspaceId: string,
     threadId: string | null,
     skillDirs: readonly string[] = [],
     toolOutputFiles?: Set<string>,
+    placementOverride?: 'local' | 'cloud',
   ) {
-    const learned = this.learnedFor(projectId);
+    const learned = this.learnedFor(workspaceId);
     let writable: string[] = [];
     const readOnly = [...skillDirs];
 
@@ -1563,20 +1971,28 @@ export class AppContext {
       readOnly.push(learned.dir);
 
       try {
-        mkdirSync(learned.stateRoot, {recursive: true});
+        if (!this.ensuredDirs.has(learned.stateRoot)) {
+          mkdirSync(learned.stateRoot, {recursive: true});
+          this.ensuredDirs.add(learned.stateRoot);
+        }
+
         writable = [learned.stateRoot];
       } catch {
         // Scripts can't keep state; skills still load.
       }
     }
 
-    const bot = this.bots.ofProject(projectId);
+    const bot = this.bots.ofWorkspace(workspaceId);
     const botRules = bot?.rules ?? [];
     let botDir: string | undefined;
 
     if (bot) {
       botDir = botFolder(this.env.dataDir, bot.id);
-      mkdirSync(botDir, {recursive: true});
+
+      if (!this.ensuredDirs.has(botDir)) {
+        mkdirSync(botDir, {recursive: true});
+        this.ensuredDirs.add(botDir);
+      }
     }
 
     const runtime = resolveRuntime(
@@ -1584,13 +2000,14 @@ export class AppContext {
       this.store,
       this.catalog,
       request => this.env.sandboxes({...request, toolOutputFiles}),
-      projectId,
+      workspaceId,
       threadId,
       this.cloud,
       writable,
       botRules,
       botDir,
       readOnly,
+      placementOverride,
     );
 
     return {
@@ -1601,37 +2018,43 @@ export class AppContext {
   }
 
   /** The project's learned skills; none while its memory is off. */
-  learnedFor(projectId: string) {
-    if (!this.store.project(projectId) || !memoryOn(this.store, projectId))
+  learnedFor(workspaceId: string) {
+    if (
+      !this.store.workspace(workspaceId) ||
+      !memoryOn(this.store, workspaceId)
+    )
       return undefined;
 
     return this.learnedSkills.for(
-      projectMemoryScopes(this.store, projectId).project,
+      projectMemoryScopes(this.store, workspaceId).project,
     );
   }
 
   /** The project's folders, where skills and `.mcp.json` live; in a thread's worktree when given one. */
-  mcpProject(projectId: string, threadId?: string): McpProject | undefined {
+  mcpProject(workspaceId: string, threadId?: string): McpWorkspace | undefined {
     const worktree = threadId
-      ? this.store.worktreeOf(projectId, threadId)
+      ? this.store.worktreeOf(workspaceId, threadId)
       : undefined;
 
-    return this.projectIn(projectId, worktree);
+    return this.projectIn(workspaceId, worktree);
   }
 
   /** The project's folders as seen from one of its worktrees, by id; its main checkout without one. */
-  projectAt(projectId: string, worktreeId?: string): McpProject | undefined {
+  projectAt(
+    workspaceId: string,
+    worktreeId?: string,
+  ): McpWorkspace | undefined {
     return this.projectIn(
-      projectId,
-      this.store.projectRepo.worktree(projectId, worktreeId ?? null),
+      workspaceId,
+      this.store.workspaceRepo.worktree(workspaceId, worktreeId ?? null),
     );
   }
 
   private projectIn(
-    projectId: string,
+    workspaceId: string,
     worktree: StoredWorktree | undefined,
-  ): McpProject | undefined {
-    const project = this.store.project(projectId);
+  ): McpWorkspace | undefined {
+    const project = this.store.workspace(workspaceId);
 
     return (
       project && {
@@ -1647,7 +2070,13 @@ export class AppContext {
   /** Picks up what another running copy of the app saved, e.g. a stable build beside the dev server. */
   async syncFromDisk(): Promise<void> {
     await this.store.refreshAsync();
+    this.threads.runs.checkAll();
     if (await this.settings.refresh()) this.threads.invalidateAll();
+
+    if (await this.refreshMcpConfig?.()) {
+      void this.mcpService?.start().catch(() => {});
+    }
+
     this.follows?.sync();
     this.botEvents?.sync();
   }
@@ -1726,7 +2155,7 @@ export class AppContext {
     return tracked;
   }
 
-  workspace(): Workspace {
+  appState(): AppState {
     return workspaceView(this);
   }
 
@@ -1751,23 +2180,42 @@ export class AppContext {
   }
 
   broadcastWorkspace(): void {
-    this.workspaceFeed.changed();
+    this.appStateFeed.changed();
     void this.commitWatch.refresh();
   }
 
   /**
-   * Pushes the open session to the windows. `withEvents: false` when only its settings changed (model, policy, a
-   * project's options): the thread's whole event log needn't go to the window again and be replayed there.
+   * Pushes the open session to the windows. Defaults to metadata-only (`withEvents: false`) so the thread's event log
+   * isn't resent and replayed on unrelated or settings-only updates. Pass `true` only when switching threads or when
+   * the active thread's event log itself changed. `eventsChanged` is for when what the windows show of it is no longer
+   * right (see `SessionInfo.eventsChanged`); a push that takes this one's place says so too.
    */
-  broadcastSession(withEvents = true): Promise<void> {
+  broadcastSession(withEvents = false, eventsChanged = false): Promise<void> {
     const seq = ++this.sessionPushSeq;
+    const activeId = this.store.activeThreadId;
+    if (eventsChanged && activeId) this.eventsChangedThread = activeId;
+    else if (this.eventsChangedThread !== activeId)
+      this.eventsChangedThread = null;
+    const needEvents =
+      withEvents ||
+      (activeId !== null && this.eventsChangedThread === activeId);
 
-    return this.sessionInfo(withEvents).then(
+    return this.sessionInfo(needEvents).then(
       info => {
         if (seq !== this.sessionPushSeq) return;
-        this.events.push('sessionChanged', info);
+        const changed =
+          info.threadId !== null && info.threadId === this.eventsChangedThread;
+
+        this.eventsChangedThread = null;
+        this.events.push(
+          'sessionChanged',
+          changed ? {...info, eventsChanged: true} : info,
+        );
       },
-      err => console.error("Couldn't build session view:", err),
+      err => {
+        if (seq === this.sessionPushSeq) this.eventsChangedThread = null;
+        console.error("Couldn't build session view:", err);
+      },
     );
   }
 
@@ -1778,17 +2226,46 @@ export class AppContext {
   }
 
   /**
+   * Default placement for a new thread in `projectId`: `'cloud'` on a cloud-only host, or on a server with a folder
+   * root when the workspace has only repositories (so there is no local folder here to work in) and cloud placement is
+   * available.
+   */
+  defaultPlacementFor(projectId: string | null): 'local' | 'cloud' {
+    if (this.env.cloudOnly) return 'cloud';
+
+    if (
+      this.env.foldersRoot &&
+      projectId &&
+      this.placements().includes('cloud')
+    ) {
+      const p = this.store.workspace(projectId);
+      if (
+        p &&
+        p.sources.length > 0 &&
+        !p.sources.some(s => s.kind === 'folder')
+      )
+        return 'cloud';
+    }
+
+    return 'local';
+  }
+
+  /**
    * Opens a project, and a thread in it or a blank one, which will work in `worktreeId` (default: Local), as a
    * sub-thread of `parentId` when given.
    */
   activate(
-    projectId: string | null,
+    workspaceId: string | null,
     threadId: string | null,
     worktreeId: string | null = null,
     placement: 'local' | 'cloud' = this.env.cloudOnly ? 'cloud' : 'local',
     parentId: string | null = null,
     groupId?: string,
   ): void {
+    if (placement === 'local' && !worktreeId && workspaceId) {
+      placement = this.defaultPlacementFor(workspaceId);
+    }
+
     // Coalesce selection + unread into one DB write, and let the session's event read run ahead of it.
     let release!: () => void;
     const sessionReady = new Promise<void>(resolve => {
@@ -1798,7 +2275,7 @@ export class AppContext {
     this.store.batch(
       () => {
         this.store.setActive(
-          projectId,
+          workspaceId,
           threadId,
           worktreeId,
           placement,
@@ -1813,7 +2290,7 @@ export class AppContext {
     );
 
     this.broadcastWorkspace();
-    void this.broadcastSession().finally(release);
+    void this.broadcastSession(true).finally(release);
   }
 
   /**
@@ -1841,8 +2318,7 @@ export class AppContext {
 
     if (!this.cloud.enabled) {
       for (const t of store.threads.filter(x => x.placement === 'cloud')) {
-        if (this.threads.running(t.id))
-          void this.threads.liveSession(t.id)?.cancel();
+        if (this.threads.busy(t.id)) this.stop(t.id);
         this.threads.stopJobs(t.id);
       }
 
@@ -1851,7 +2327,7 @@ export class AppContext {
 
       if (open && this.cloudHidden(open)) {
         store.setActive(
-          open.projectId,
+          open.workspaceId,
           null,
           null,
           this.env.cloudOnly ? 'cloud' : 'local',
@@ -1869,7 +2345,7 @@ export class AppContext {
         store.draftPlacement !== 'cloud'
       ) {
         store.setActive(
-          store.activeProjectId,
+          store.activeWorkspaceId,
           null,
           store.draftWorktreeId,
           'cloud',
@@ -1886,13 +2362,13 @@ export class AppContext {
     if (store.activeThreadId || this.placements().includes('cloud'))
       return moved;
     const worktree = store
-      .project(store.activeProjectId)
+      .workspace(store.activeWorkspaceId)
       ?.worktrees?.find(w => w.id === store.draftWorktreeId);
 
     if (store.draftPlacement !== 'cloud' && worktree?.placement !== 'cloud')
       return moved;
     store.setActive(
-      store.activeProjectId,
+      store.activeWorkspaceId,
       null,
       null,
       'local',
@@ -1927,6 +2403,182 @@ export class AppContext {
       this.broadcastWorkspace();
   }
 
+  /** Latest pane & sidebar UI layout reported by the renderer, keyed by thread ID. */
+  private readonly threadLayouts = new Map<string, ThreadUiLayout>();
+
+  /** Last timestamp (ms) the agent issued a layout/browser command for a thread. */
+  private readonly agentLayoutActionAt = new Map<string, number>();
+
+  /** Latest active thread (or null when none is selected) reported by each connected renderer client, used to assign pane commands to one client. */
+  private readonly paneClients = new Map<
+    string,
+    {threadId: string | null; canOpenBrowser: boolean; seenAt: number}
+  >();
+
+  /** Pending renderer acknowledgments for host-issued PaneCommands. */
+  private readonly pendingPaneAcks = new Map<
+    string,
+    {
+      resolve: (ack: {ok: boolean; error?: string}) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
+
+  private paneReqSeq = 0;
+
+  /** Picks one client for a PaneCommand: prefers a client showing the target thread, otherwise one background client (desktop first). */
+  private selectPaneClient(
+    threadId: string,
+  ): {clientId: string; background: boolean} | null {
+    const staleBefore = Date.now() - 60_000;
+
+    let active: {
+      clientId: string;
+      canOpenBrowser: boolean;
+      seenAt: number;
+    } | null = null;
+
+    let bg: {clientId: string; canOpenBrowser: boolean; seenAt: number} | null =
+      null;
+
+    for (const [clientId, info] of this.paneClients) {
+      if (info.seenAt < staleBefore) {
+        this.paneClients.delete(clientId);
+        continue;
+      }
+
+      if (info.threadId === threadId) {
+        if (
+          !active ||
+          (info.canOpenBrowser && !active.canOpenBrowser) ||
+          (info.canOpenBrowser === active.canOpenBrowser &&
+            info.seenAt > active.seenAt)
+        ) {
+          active = {clientId, ...info};
+        }
+      } else if (
+        !bg ||
+        (info.canOpenBrowser && !bg.canOpenBrowser) ||
+        (info.canOpenBrowser === bg.canOpenBrowser && info.seenAt > bg.seenAt)
+      ) {
+        bg = {clientId, ...info};
+      }
+    }
+
+    if (active) return {clientId: active.clientId, background: false};
+    if (bg) return {clientId: bg.clientId, background: true};
+
+    return null;
+  }
+
+  /** Dispatches a PaneCommand to one assigned renderer client and waits for its acknowledgment. */
+  dispatchPaneCommand(
+    command: PaneCommand,
+  ): Promise<{ok: boolean; error?: string}> {
+    this.paneReqSeq += 1;
+    const requestId = `pane-${Date.now()}-${this.paneReqSeq}`;
+
+    // Browser opens wait for navigation (up to 30s); other pane commands complete quickly.
+    const timeoutMs =
+      command.action === 'open' && command.target.kind === 'browser'
+        ? 35_000
+        : 5_000;
+
+    const assigned = this.selectPaneClient(command.threadId);
+
+    const dispatchedEntry = assigned
+      ? this.paneClients.get(assigned.clientId)
+      : undefined;
+
+    return new Promise(resolve => {
+      const timer = setTimeout(() => {
+        if (
+          assigned &&
+          this.paneClients.get(assigned.clientId) === dispatchedEntry
+        ) {
+          this.paneClients.delete(assigned.clientId);
+        }
+
+        this.pendingPaneAcks.delete(requestId);
+        resolve({
+          ok: false,
+          error:
+            'Renderer did not acknowledge the pane command (the thread may not be active in the UI).',
+        });
+      }, timeoutMs);
+
+      this.pendingPaneAcks.set(requestId, {resolve, timer});
+      this.events.push('paneCommand', {
+        ...command,
+        requestId,
+        background: assigned?.background ?? false,
+        ...(assigned ? {targetClientId: assigned.clientId} : {}),
+      });
+    });
+  }
+
+  ackPaneCommand(ack: PaneCommandAck): void {
+    const pending = this.pendingPaneAcks.get(ack.requestId);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.pendingPaneAcks.delete(ack.requestId);
+    pending.resolve({ok: ack.ok, ...(ack.error ? {error: ack.error} : {})});
+  }
+
+  setThreadLayout(threadId: string | null, layout: ThreadUiLayout): void {
+    if (layout.clientId) {
+      this.paneClients.delete(layout.clientId);
+
+      if (!layout.disconnected) {
+        this.paneClients.set(layout.clientId, {
+          threadId,
+          canOpenBrowser: Boolean(layout.canOpenBrowser),
+          seenAt: Date.now(),
+        });
+
+        if (this.paneClients.size > 32) {
+          const oldest = this.paneClients.keys().next().value;
+          if (oldest) this.paneClients.delete(oldest);
+        }
+      }
+    }
+
+    if (!threadId || layout.disconnected) return;
+
+    // Refresh insertion order for true LRU eviction.
+    this.threadLayouts.delete(threadId);
+    this.threadLayouts.set(threadId, layout);
+
+    if (this.threadLayouts.size > 200) {
+      const oldest = this.threadLayouts.keys().next().value;
+      if (oldest && oldest !== threadId) this.threadLayouts.delete(oldest);
+    }
+  }
+
+  threadLayout(threadId: string): ThreadUiLayout | undefined {
+    return this.threadLayouts.get(threadId);
+  }
+
+  clearThreadLayout(threadId: string): void {
+    this.threadLayouts.delete(threadId);
+    this.agentLayoutActionAt.delete(threadId);
+  }
+
+  markAgentLayoutAction(threadId: string): void {
+    this.agentLayoutActionAt.delete(threadId);
+    this.agentLayoutActionAt.set(threadId, Date.now());
+
+    if (this.agentLayoutActionAt.size > 200) {
+      const oldest = this.agentLayoutActionAt.keys().next().value;
+      if (oldest && oldest !== threadId)
+        this.agentLayoutActionAt.delete(oldest);
+    }
+  }
+
+  agentLayoutActionTime(threadId: string): number {
+    return this.agentLayoutActionAt.get(threadId) ?? 0;
+  }
+
   /** A page covers the open thread (settings, usage, the Bots list), as the app last said with `coverThread`. */
   threadCovered = false;
 
@@ -1949,25 +2601,26 @@ export class AppContext {
   notificationClicked(threadId: string): void {
     const meta = this.store.thread(threadId);
     if (!meta) return;
-    this.activate(meta.projectId, threadId);
+    this.activate(meta.workspaceId, threadId);
     // In front of any page, e.g. a bot's card the user was told about while in settings.
     this.events.push('showThread', {threadId});
   }
 
   /** How many workspaces the user has; a bot's own folder isn't one. */
   projectCount(): number {
-    return this.store.projects.filter(p => !this.bots.ofProject(p.id)).length;
+    return this.store.workspaces.filter(p => !this.bots.ofWorkspace(p.id))
+      .length;
   }
 
   /** A checkout's folders, for a terminal opened in it: a worktree's copies of git folders, if it is one. */
   placeFolders(place: Place): {name: string; path: string}[] {
-    const project = this.store.project(place.projectId);
+    const project = this.store.workspace(place.workspaceId);
     if (!project) throw new Error('Project not found.');
     const worktree = place.worktreeId
       ? project.worktrees?.find(w => w.id === place.worktreeId)
       : undefined;
 
-    if (place.worktreeId && !worktree) throw new Error('Worktree not found.');
+    if (place.worktreeId && !worktree) throw new WorktreeNotFoundError();
 
     return sandboxMounts(project.sources, worktree);
   }
@@ -1981,7 +2634,7 @@ export class AppContext {
 async function openMcpConfig(
   storage: Storage,
   cloudOnly: boolean,
-): Promise<McpConfigStore> {
+): Promise<{store: McpConfigStore; refresh: () => Promise<boolean>}> {
   const name = 'mcp/servers.json';
   let cached = await storage.documents.read(name);
 
@@ -2018,5 +2671,37 @@ async function openMcpConfig(
     },
   };
 
-  return new DocumentMcpConfig(doc, name, {allowLocal: !cloudOnly});
+  return {
+    store: new DocumentMcpConfig(doc, name, {allowLocal: !cloudOnly}),
+    refresh: async () => {
+      const next = await storage.documents.read(name);
+      if (next === cached) return false;
+      cached = next;
+
+      return true;
+    },
+  };
 }
+
+/** A message without what only the queue keeps of it. */
+const plain = ({
+  id,
+  text,
+  attachments,
+  intent,
+  external,
+  edited,
+  typed,
+  firstTurn,
+  telemetrySource,
+}: OutgoingMessage & {id: string}): OutgoingMessage & {id: string} => ({
+  id,
+  text,
+  attachments,
+  ...(intent && {intent}),
+  ...(external && {external}),
+  ...(edited && {edited}),
+  ...(typed && {typed}),
+  ...(firstTurn && {firstTurn}),
+  ...(telemetrySource && {telemetrySource}),
+});

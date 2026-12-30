@@ -7,6 +7,7 @@ import {
 
 import {githubResolver} from './github';
 import {linearResolver} from './linear';
+import {plainResolver} from './plain';
 import type {
   LinkPreviewMcp,
   LinkPreviewResolver,
@@ -17,6 +18,7 @@ import type {
 const LINK_PREVIEW_RESOLVERS: Record<LinkPreviewSource, LinkPreviewResolver> = {
   linear: linearResolver,
   github: githubResolver,
+  plain: plainResolver,
 };
 
 /** How long an answer is shown again without asking the app. */

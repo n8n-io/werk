@@ -2,6 +2,7 @@ import {existsSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
 import type {FeatureFlagId} from '@n8n-werk/protocol';
+import type {AccountSyncProgress} from '@n8n-werk/protocol/host-api/types';
 import {remoteCloudProvider} from '@n8n-werk/sandbox';
 import {
   createTelemetryClient,
@@ -10,37 +11,45 @@ import {
   type TelemetryClient,
   type TelemetryRuntime,
 } from '@n8n-werk/telemetry';
+import {detectNodeOsInfo} from '@n8n-werk/telemetry/os-info';
 import {createPostHogNodeAdapter} from '@n8n-werk/telemetry/posthog-node';
 
 import type {Host, HostOptions} from './create-host';
-import {BindingBackend} from './data/host-bindings';
+import {
+  CloudSyncEngine,
+  type CloudSyncState,
+  type LocalStorageChange,
+  observeStorage,
+} from './data/cloud-sync-engine';
+import {fileStorage} from './data/file-storage';
 import {databaseInUse, openStorage} from './data/pg/open-storage';
-import {createRemoteStorage, type RemoteStorage} from './data/remote-storage';
-import {RemoteSyncWatcher} from './data/remote-sync-watcher';
 import type {Storage} from './data/storage';
 import {hostId} from './host-id';
 import {adoptLoginShellPath, appendBundledBinToPath} from './platform';
 
 /**
- * What a host starts with, released and dev builds alike, until the user changes a flag in Settings: Script mode and
- * Mods on, the rest off. A shell's `env.featureFlags` overrides them.
+ * What a host starts with, released and dev builds alike, until the user changes a flag in Settings: Tasks and Mods
+ * on, the rest off. A shell's `env.featureFlags` overrides them.
  */
 export const HOST_FLAG_DEFAULTS: Record<FeatureFlagId, boolean> = {
   cloud: false,
   board: false,
-  scriptMode: true,
-  todos: false,
+  todos: true,
   voiceControl: false,
   mods: true,
   projects: false,
 };
 
-/** The signed-in account a host keeps its data with. */
+/** The signed-in cloud account attached to a local-first desktop host. */
 export interface HostAccount {
   serverUrl: string;
   token: string;
   /** Called when the account server answers 401. */
   onUnauthorized?: () => void;
+  /** Called as background cloud sync makes progress (including per-thread `syncingThreadIds`). */
+  onSyncProgress?: (progress: AccountSyncProgress | undefined) => void;
+  /** Called when background cloud sync changes state (`idle`, `syncing`, `offline`, `error`). */
+  onSyncState?: (state: CloudSyncState, error?: string) => void;
 }
 
 /** What differs between the shells that boot a host: the desktop (in main or its utility server) and the cloud server. */
@@ -77,42 +86,101 @@ export async function bootHost({
       adoptLoginShellPath(process.env, path.shellPathCache);
   }
 
-  const remote = account && createRemoteStorage(account);
-  const [kept, {createHost}] = await Promise.all([
-    remote
-      ? {
-          ...remote,
-          workspace: new BindingBackend(
-            remote.workspace,
-            hostId(env.dataDir),
-            undefined,
-            undefined,
-            env.dataDir,
-          ),
-        }
-      : openKept(env.dataDir, storage),
+  const [rawKept, {createHost}] = await Promise.all([
+    openKept(env.dataDir, storage),
     import('./create-host'),
   ]);
 
+  const fullLocalStorage: Storage = {
+    ...fileStorage(env.dataDir),
+    ...rawKept,
+  };
+
+  let syncEngine: CloudSyncEngine | undefined;
+  const observedStorage = observeStorage(fullLocalStorage, () =>
+    syncEngine
+      ? (change: LocalStorageChange) => syncEngine?.notifyLocalWrite(change)
+      : undefined,
+  );
+
+  const baseCloudFlag =
+    env.featureFlags?.cloud ?? HOST_FLAG_DEFAULTS.cloud ?? false;
+
+  const mutableFeatureFlags: Record<string, boolean | undefined> = {
+    ...HOST_FLAG_DEFAULTS,
+    ...env.featureFlags,
+    ...(account && {cloud: true}),
+  };
+
+  const mutableEnv = {
+    ...env,
+    ...(account && {cloudProvider: remoteCloudProvider(account)}),
+    featureFlags: mutableFeatureFlags,
+  };
+
   const built = await createHost({
     ...options,
-    ...(kept && {storage: kept}),
-    env: {
-      ...env,
-      ...(account && {cloudProvider: remoteCloudProvider(account)}),
-      featureFlags: {
-        ...HOST_FLAG_DEFAULTS,
-        ...(account && {cloud: true}),
-        ...env.featureFlags,
-      },
-    },
+    storage: observedStorage,
+    env: mutableEnv,
   });
 
-  if (account && !built.context.settings.featureFlag('cloud')) {
-    await built.context.settings.update({featureFlags: {cloud: true}});
+  const setAccount = async (next: HostAccount | null): Promise<void> => {
+    syncEngine?.stop();
+    syncEngine = undefined;
+
+    if (next) {
+      mutableEnv.cloudProvider = remoteCloudProvider(next);
+      mutableFeatureFlags.cloud = true;
+      const moved = built.context.cloudChanged();
+      built.context.broadcastSettings();
+      built.context.broadcastWorkspace();
+      void built.context.broadcastSession(moved);
+
+      syncEngine = new CloudSyncEngine({
+        storage: fullLocalStorage,
+        dataDir: env.dataDir,
+        hostId: hostId(env.dataDir),
+        account: next,
+        onProgress: progress => next.onSyncProgress?.(progress),
+        onState: (state, error) => next.onSyncState?.(state, error),
+        // Before `onRemoteApplied` broadcasts the workspace, so the usage the app then asks for includes them.
+        onLogsApplied: streams => built.context.usage.reload(streams),
+        onRemoteApplied: async scope => {
+          if (typeof scope === 'object' && 'threadId' in scope) {
+            const {threads, store} = built.context;
+            threads.savedElsewhere(scope.threadId);
+
+            if (
+              !threads.running(scope.threadId) &&
+              store.activeThreadId === scope.threadId
+            )
+              void built.context.broadcastSession(true);
+            built.context.broadcastWorkspace();
+
+            return;
+          }
+
+          await built.context.syncFromDisk().catch(() => {});
+          built.context.broadcastSettings();
+          built.context.broadcastWorkspace();
+        },
+      });
+
+      syncEngine.start();
+    } else {
+      mutableEnv.cloudProvider = undefined;
+      mutableFeatureFlags.cloud = baseCloudFlag;
+      const moved = built.context.cloudChanged();
+      built.context.broadcastSettings();
+      built.context.broadcastWorkspace();
+      void built.context.broadcastSession(moved);
+    }
+  };
+
+  if (account) {
+    await setAccount(account);
   }
 
-  const watcher = remote && account && followAccount(built, account, remote);
   const mcpTimer =
     startMcpAfterMs === undefined
       ? undefined
@@ -123,9 +191,11 @@ export async function bootHost({
 
   return {
     ...built,
+    setAccount,
     async dispose(snapshotMs) {
       clearTimeout(mcpTimer);
-      watcher?.stop();
+      syncEngine?.stop();
+      syncEngine = undefined;
       await built.dispose(snapshotMs);
     },
   };
@@ -150,44 +220,6 @@ async function openKept(
   return storage === 'database' ? opened.storage : undefined;
 }
 
-/** Keeps the host in step with what the account's other hosts change. */
-function followAccount(
-  built: Host,
-  account: HostAccount,
-  remote: RemoteStorage,
-): RemoteSyncWatcher {
-  const watcher = new RemoteSyncWatcher({
-    ...account,
-    origin: remote.origin,
-    onChange: scope => {
-      remote.invalidateCache(scope);
-
-      if (typeof scope === 'object' && 'threadId' in scope) {
-        if (!built.context.threads.running(scope.threadId)) {
-          built.context.threads.discard(scope.threadId);
-
-          if (built.context.store.activeThreadId === scope.threadId) {
-            built.context.broadcastSession();
-          }
-        }
-
-        built.context.broadcastWorkspace();
-
-        return;
-      }
-
-      void built.context
-        .syncFromDisk()
-        .then(() => built.context.broadcastWorkspace())
-        .catch(() => {});
-    },
-  });
-
-  watcher.start();
-
-  return watcher;
-}
-
 function isLocallyOptedOut(dataDir: string): boolean {
   try {
     if (existsSync(join(dataDir, 'telemetry-disabled'))) return true;
@@ -207,21 +239,34 @@ function isLocallyOptedOut(dataDir: string): boolean {
   return false;
 }
 
-/** A Node process's telemetry client, configured from the environment (`N8N_LOOP_TELEMETRY`, `DO_NOT_TRACK`…). */
+/** A Node process's telemetry client, configured from the environment (`N8N_WERK_TELEMETRY`, `DO_NOT_TRACK`…). */
 export function hostTelemetry({
   runtime,
   isProduction,
+  isPackaged,
   appVersion,
   dataDir,
+  env,
+  requestTimeout,
+  fetchRetryCount,
+  shutdownTimeoutMs,
 }: {
   runtime: TelemetryRuntime;
   isProduction: boolean;
+  /** When provided, tags desktop packaging distribution (e.g. 'dmg', 'nsis', 'appimage', 'dev'). */
+  isPackaged?: boolean;
   appVersion?: string;
   /** When provided, checks `telemetry-disabled` / `settings.json` synchronously before enabling. */
   dataDir?: string;
+  /** Process environment variables (defaults to `process.env`). */
+  env?: Record<string, string | undefined>;
+  requestTimeout?: number;
+  fetchRetryCount?: number;
+  shutdownTimeoutMs?: number;
 }): TelemetryClient {
-  const config = resolveNodeTelemetryConfig({isProduction});
+  const config = resolveNodeTelemetryConfig({isProduction, env});
   const optedOut = dataDir ? isLocallyOptedOut(dataDir) : false;
+  const osInfo = detectNodeOsInfo({isPackaged, env});
 
   return createTelemetryClient({
     adapter:
@@ -229,6 +274,9 @@ export function hostTelemetry({
         ? createPostHogNodeAdapter({
             apiKey: config.posthogKey,
             host: config.posthogHost,
+            requestTimeout,
+            fetchRetryCount,
+            shutdownTimeoutMs,
           })
         : new NoopTelemetryAdapter(),
     superProperties: {
@@ -237,6 +285,7 @@ export function hostTelemetry({
       ...(appVersion ? {app_version: appVersion} : {}),
       platform: process.platform,
       arch: process.arch,
+      ...osInfo,
     },
     enabled: config.enabled && !optedOut,
   });

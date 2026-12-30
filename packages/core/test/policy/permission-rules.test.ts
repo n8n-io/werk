@@ -118,7 +118,7 @@ test('memory rules are offered and matched per kind of memory', () => {
   const project: PermissionRule[] = [
     {
       decision: 'allow',
-      match: {kind: 'app', domain: 'memory', scope: 'project'},
+      match: {kind: 'app', domain: 'memory', scope: 'workspace'},
     },
   ];
 

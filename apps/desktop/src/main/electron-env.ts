@@ -48,7 +48,8 @@ function fit(image: NativeImage, edge: number): NativeImage {
 export const electronImages: ImageCodec = {
   async downscale(bytes, mediaType, {edge, maxBytes}) {
     const image = nativeImage.createFromBuffer(bytes);
-    if (image.isEmpty()) return {bytes, mediaType};
+    if (image.isEmpty())
+      throw new Error(`Could not decode ${mediaType} image.`);
     const {width, height} = image.getSize();
     const longest = Math.max(width, height);
     if (longest <= edge && bytes.length <= maxBytes) return {bytes, mediaType};
@@ -126,11 +127,11 @@ export function desktopShell(
       return result.canceled || !result.filePath ? null : result.filePath;
     },
     takeDevHubImport,
-    async pickOpenFile(filter) {
+    async pickOpenFile(filter, title = 'Import thread') {
       const win = window.browserWindow;
       if (!win) return null;
       const result = await dialog.showOpenDialog(win, {
-        title: 'Import thread',
+        title,
         properties: ['openFile'],
         filters: [filter],
       });

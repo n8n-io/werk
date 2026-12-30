@@ -20,6 +20,12 @@ export const NOTION_DEFAULT_STATUSES: TodoStatusOption[] = [
   {id: 'done', label: 'Done', type: 'completed'},
 ];
 
+export const PLAIN_DEFAULT_STATUSES: TodoStatusOption[] = [
+  {id: 'TODO', label: 'Todo', type: 'unstarted'},
+  {id: 'SNOOZED', label: 'Snoozed', type: 'backlog'},
+  {id: 'DONE', label: 'Done', type: 'completed'},
+];
+
 export const SOURCE_META: Record<
   TodoSourceId,
   {
@@ -108,6 +114,28 @@ export const SOURCE_META: Record<
       commentMode: 'manual',
     },
   },
+  plain: {
+    label: 'Plain',
+    mcpServer: 'plain',
+    capabilities: {
+      archetype: 'triage',
+      completionMode: 'workflow',
+      syncsWhen: false,
+      editableFields: {title: false, notes: false},
+      canCreate: false,
+      canDelete: false,
+      commentPolicy: 'draft-then-post',
+      checklistMode: 'local-only',
+      statusOptions: PLAIN_DEFAULT_STATUSES,
+    },
+    defaultConfig: {
+      id: 'plain',
+      enabled: true,
+      mcpServer: 'plain',
+      scope: 'all',
+      commentMode: 'manual',
+    },
+  },
   github: {
     label: 'GitHub',
     mcpServer: 'github',
@@ -178,6 +206,7 @@ export const ALL_SOURCE_IDS: readonly TodoSourceId[] = [
   'todoist',
   'reminders',
   'linear',
+  'plain',
   'github',
   'notion',
   'gmail',

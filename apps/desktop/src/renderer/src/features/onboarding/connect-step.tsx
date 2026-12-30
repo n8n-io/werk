@@ -2,10 +2,10 @@ import type {HostErrorInfo} from '@n8n-werk/protocol/host-api/errors';
 import {
   CheckCircle2Icon,
   CheckIcon,
+  ChevronRightIcon,
   CircleAlertIcon,
   EyeIcon,
   EyeOffIcon,
-  KeyRoundIcon,
   Loader2Icon,
   LockIcon,
   MoreHorizontalIcon,
@@ -23,8 +23,10 @@ import {
 } from 'react';
 
 import {Alert, AlertDescription} from '@/components/ui/alert';
+import {ChatGptManualSignInFields} from '@/features/settings/chatgpt-manual-sign-in';
 import {ProviderAvatar} from '@/features/settings/provider-avatar';
-import {local} from '@/lib/host';
+import type {ManualChatGptPending} from '@/features/settings/use-chatgpt-manual-sign-in';
+import {local, subscriptionSignIn} from '@/lib/host';
 import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
 
@@ -33,6 +35,7 @@ import {ClaudeCliHelp} from './claude-cli-help';
 import {claudeCliIssue} from './claude-cli-problem';
 
 export type ProviderId = string;
+export type ConnectAuthMode = 'api-key' | 'subscription' | 'claude-cli-config';
 export const LOCAL: ProviderId = 'local';
 export const BIFROST: ProviderId = 'bifrost';
 
@@ -52,7 +55,8 @@ function keyPlaceholder(provider: ProviderId): string {
   if (provider === 'openrouter') return 'sk-or-…';
   if (provider === 'google') return 'AIza…';
   if (provider === BIFROST) return 'sk-bf-…';
-  if (provider === LOCAL) return 'optional';
+  if (provider === LOCAL || provider === 'ollama' || provider === 'lmstudio')
+    return 'optional';
 
   return 'sk-…';
 }
@@ -85,6 +89,9 @@ export function ConnectStep({
   onAuthModeChange,
   apiKey,
   baseURL,
+  claudeConfigDir,
+  connectedConfigDir,
+  onClaudeConfigDirChange,
   showOthers,
   onShowOthersChange,
   onPickProvider,
@@ -99,10 +106,12 @@ export function ConnectStep({
   locked,
   error,
   errorInfo,
+  manualChatGpt,
+  manualCallbackUrl,
+  onManualCallbackUrlChange,
   onConnect,
   onCancelSignIn,
   onContinue,
-  onSkipConnect,
   footer,
 }: {
   provider: ProviderId;
@@ -110,10 +119,13 @@ export function ConnectStep({
   keyUrl?: string;
   shownTabs: readonly ProviderRow[];
   allProviders: readonly ProviderRow[];
-  authMode: 'subscription' | 'api-key';
-  onAuthModeChange: (mode: 'subscription' | 'api-key') => void;
+  authMode: ConnectAuthMode;
+  onAuthModeChange: (mode: ConnectAuthMode) => void;
   apiKey: string;
   baseURL: string;
+  claudeConfigDir?: string;
+  connectedConfigDir?: string | null;
+  onClaudeConfigDirChange?: (value: string) => void;
   showOthers: boolean;
   onShowOthersChange: (open: boolean) => void;
   onPickProvider: (id: ProviderId) => void;
@@ -130,12 +142,13 @@ export function ConnectStep({
   error: string | null;
   /** The code and raw detail the host sent with `error`, which picks a setup card over the plain message. */
   errorInfo?: HostErrorInfo;
+  manualChatGpt?: ManualChatGptPending | null;
+  manualCallbackUrl?: string;
+  onManualCallbackUrlChange?: (value: string) => void;
   onConnect: () => void;
   onCancelSignIn: () => void;
   onContinue: () => void;
-  /** Leaves without connecting; shown as "Skip this step" unless `footer` is given. */
-  onSkipConnect?: () => void;
-  /** Replaces the skip link under the card, e.g. a way out to Settings. */
+  /** Optional secondary action shown under the card, e.g. a way out to Settings. */
   footer?: ReactNode;
 }) {
   const [revealKey, setRevealKey] = useState(false);
@@ -189,17 +202,36 @@ export function ConnectStep({
 
   const placeholder = keyPlaceholder(provider);
   const isBifrost = provider === BIFROST;
-  const isSubscriptionProvider =
-    Boolean(local()) && (provider === 'anthropic' || provider === 'openai');
+  const signIn = subscriptionSignIn(provider);
+  const isSubscriptionProvider = signIn !== null;
+  const canUseClaudeCliConfig = provider === 'anthropic' && signIn === 'host';
 
   const useSubscription = isSubscriptionProvider && authMode === 'subscription';
+  const useClaudeCliConfig =
+    canUseClaudeCliConfig && authMode === 'claude-cli-config';
+
+  const useManualChatGpt = useSubscription && signIn === 'callback-url';
   const hasDetectedClaude =
     useSubscription &&
     provider === 'anthropic' &&
     Boolean(detectedClaudeSession);
 
+  const authTabs: readonly {value: ConnectAuthMode; label: string}[] =
+    isSubscriptionProvider
+      ? [
+          {value: 'api-key', label: 'API key'},
+          {
+            value: 'subscription',
+            label: provider === 'anthropic' ? 'Claude plan' : 'ChatGPT plan',
+          },
+          ...(canUseClaudeCliConfig
+            ? [{value: 'claude-cli-config' as const, label: 'Local config'}]
+            : []),
+        ]
+      : [];
+
   const cliProblem =
-    useSubscription && provider === 'anthropic' && !busy
+    (useSubscription || useClaudeCliConfig) && provider === 'anthropic' && !busy
       ? claudeCliIssue(error ? errorInfo : undefined)
       : null;
 
@@ -213,43 +245,57 @@ export function ConnectStep({
       ? hasDetectedClaude
         ? 'Use Claude Code subscription'
         : 'Sign in with Claude'
-      : 'Sign in with ChatGPT';
+      : manualChatGpt
+        ? 'Connect'
+        : 'Sign in with ChatGPT';
 
   if (busy) {
     subscriptionAction =
       provider === 'anthropic' && hasDetectedClaude
         ? 'Connecting Claude Code…'
-        : 'Waiting for sign-in…';
+        : manualChatGpt
+          ? 'Connecting…'
+          : useManualChatGpt
+            ? 'Starting sign-in…'
+            : 'Waiting for sign-in…';
   } else if (chatGptProblem) {
     subscriptionAction = 'Sign in with ChatGPT again';
-  } else if (error) {
+  } else if (error && !manualChatGpt) {
     subscriptionAction = 'Try again';
   }
 
-  const needsBaseURL = !useSubscription && (provider === LOCAL || isBifrost);
+  const isLocalProvider = provider === 'ollama' || provider === 'lmstudio';
+  const isOptionalKey = provider === LOCAL || isLocalProvider;
+  const needsBaseURL =
+    !useSubscription &&
+    !useClaudeCliConfig &&
+    (provider === LOCAL || isLocalProvider || isBifrost);
+
   const effectiveKeyUrl = isBifrost ? bifrostVirtualKeysURL(baseURL) : keyUrl;
 
   let keyLabel = `${providerName} API key`;
-  if (provider === LOCAL) keyLabel = 'API key (optional)';
+  if (isOptionalKey) keyLabel = 'API key (optional)';
   else if (isBifrost) keyLabel = 'Virtual key';
 
   let cardHeading = `${providerName} API key`;
   if (isBifrost) cardHeading = 'Bifrost Gateway';
+  else if (isLocalProvider) cardHeading = `${providerName} (Local)`;
   else if (provider === LOCAL) cardHeading = 'Custom endpoint';
 
   const canSubmit = useSubscription
-    ? !busy
-    : !busy &&
-      (Boolean(apiKey.trim()) || provider === LOCAL) &&
-      (!needsBaseURL || Boolean(baseURL.trim()));
+    ? manualChatGpt
+      ? !busy && Boolean(manualCallbackUrl?.trim())
+      : !busy
+    : useClaudeCliConfig
+      ? !busy
+      : !busy &&
+        (Boolean(apiKey.trim()) || isOptionalKey) &&
+        (!needsBaseURL || Boolean(baseURL.trim()));
 
   return (
     <div
       key={showOthers ? 'connect-all' : 'connect'}
-      className={cn(
-        'flex w-full flex-col animate-in fade-in slide-in-from-bottom-2 duration-200',
-        showOthers ? 'max-w-[460px]' : 'max-w-[496px]',
-      )}
+      className="flex w-full max-w-[496px] flex-col animate-in fade-in slide-in-from-bottom-2 duration-200"
     >
       <div className="text-center">
         <h1 className="text-[22px] font-semibold tracking-[-0.025em] text-ink">
@@ -258,7 +304,7 @@ export function ConnectStep({
         <p className="mt-1.5 text-[14px] text-muted-soft">
           {showOthers
             ? 'Pick a provider to connect. You can add others later.'
-            : local()
+            : local() || subscriptionSignIn('anthropic') !== null
               ? 'Pick a provider to get started. You can add others anytime.'
               : 'Paste an API key from your preferred provider.'}
         </p>
@@ -269,6 +315,7 @@ export function ConnectStep({
           <div className="flex items-center gap-2.5 border-b border-hairline-soft px-3.5 py-2.5">
             <SearchIcon className="size-3.5 shrink-0 text-muted-soft" />
             <input
+              dir="auto"
               autoFocus
               type="text"
               value={query}
@@ -447,7 +494,192 @@ export function ConnectStep({
 
           {/* Single focused card */}
           <div className="mt-3 rounded-xl border border-hairline bg-surface p-5">
-            {useSubscription ? (
+            {authTabs.length > 0 && (
+              <div
+                role="tablist"
+                tabIndex={-1}
+                onKeyDown={moveTabFocus}
+                aria-label="Authentication method"
+                className="-mx-5 -mt-5 mb-5 flex items-center gap-5 border-b border-hairline-soft px-5"
+              >
+                {authTabs.map(tab => {
+                  const active = authMode === tab.value;
+
+                  return (
+                    <button
+                      key={tab.value}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      tabIndex={active ? 0 : -1}
+                      disabled={busy}
+                      onClick={() => onAuthModeChange(tab.value)}
+                      className={cn(
+                        '-mb-px border-b-2 py-3 text-[13px] font-medium transition-colors disabled:opacity-50',
+                        active
+                          ? 'border-ink text-ink'
+                          : 'border-transparent text-muted-soft hover:text-ink',
+                      )}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {useClaudeCliConfig ? (
+              connected ? (
+                <div className="flex flex-col items-center text-center animate-in fade-in duration-200">
+                  <div className="relative">
+                    <ProviderAvatar
+                      providerId={provider}
+                      name={providerName}
+                      size={36}
+                    />
+                    <span className="absolute -right-1 -bottom-1 flex size-4.5 items-center justify-center rounded-full bg-success-soft text-success-ink ring-2 ring-surface">
+                      <CheckIcon className="size-3 stroke-[2.5]" />
+                    </span>
+                  </div>
+
+                  <div
+                    aria-live="polite"
+                    className="mt-3 text-[15px] font-medium text-ink"
+                  >
+                    Claude Code config connected
+                  </div>
+                  <p className="mt-1 max-w-[340px] text-[13px] leading-relaxed text-muted-soft">
+                    Using your local Claude Code configuration.
+                  </p>
+
+                  <div className="mt-4 w-full divide-y divide-hairline-soft rounded-lg border border-hairline-soft bg-canvas/70 text-left text-[12.5px]">
+                    <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                      <span className="text-muted-soft">Config</span>
+                      <span className="truncate font-mono text-[12px] font-medium text-ink">
+                        {connectedConfigDir ||
+                          claudeConfigDir?.trim() ||
+                          'Default (CLAUDE_CONFIG_DIR or ~/.claude)'}
+                      </span>
+                    </div>
+                    {connectedModel && (
+                      <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                        <span className="text-muted-soft">Default model</span>
+                        <span className="inline-flex items-center gap-1.5 font-medium text-success-ink">
+                          <CheckCircle2Icon className="size-3.5 shrink-0" />
+                          {connectedModel}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={onContinue}
+                    className="mt-4 inline-flex h-10 w-full items-center justify-center rounded-lg bg-ink text-[14px] font-medium text-canvas transition-opacity hover:opacity-90 disabled:opacity-50"
+                  >
+                    Continue
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center text-center">
+                  <ProviderAvatar
+                    providerId={provider}
+                    name={providerName}
+                    size={36}
+                  />
+                  <div
+                    aria-live="polite"
+                    className="mt-3 text-[15px] font-medium text-ink"
+                  >
+                    Use your Claude Code config
+                  </div>
+                  <p className="mt-1 max-w-[360px] text-[13px] leading-relaxed text-muted-soft">
+                    Reads your local Claude Code{' '}
+                    <code className="font-mono text-[12px] text-ink">
+                      settings.json
+                    </code>{' '}
+                    (from{' '}
+                    <code className="font-mono text-[12px] text-ink">
+                      CLAUDE_CONFIG_DIR
+                    </code>{' '}
+                    or{' '}
+                    <code className="font-mono text-[12px] text-ink">
+                      ~/.claude
+                    </code>
+                    ) (custom gateway URL, API key, or{' '}
+                    <code className="font-mono text-[12px] text-ink">
+                      apiKeyHelper
+                    </code>
+                    ). No claude.ai sign-in needed.
+                  </p>
+
+                  {onClaudeConfigDirChange && (
+                    <details className="group mt-4 w-full text-left">
+                      <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[12px] text-muted-soft transition-colors hover:text-ink [&::-webkit-details-marker]:hidden">
+                        <ChevronRightIcon className="size-3 transition-transform group-open:rotate-90" />
+                        Advanced
+                      </summary>
+                      <div className="mt-2.5">
+                        <label
+                          htmlFor="onboarding-claude-config-dir"
+                          className="block text-[12px] text-muted-soft"
+                        >
+                          Config directory
+                        </label>
+                        <input
+                          id="onboarding-claude-config-dir"
+                          type="text"
+                          value={claudeConfigDir ?? ''}
+                          disabled={locked}
+                          spellCheck={false}
+                          autoComplete="off"
+                          placeholder="Default (CLAUDE_CONFIG_DIR or ~/.claude)"
+                          onChange={e =>
+                            onClaudeConfigDirChange(e.target.value)
+                          }
+                          onKeyDown={e => {
+                            if (e.key === 'Enter' && !connected && canSubmit) {
+                              e.preventDefault();
+                              onConnect();
+                            }
+                          }}
+                          className="mt-1.5 h-9 w-full rounded-lg border border-hairline bg-canvas px-3 font-mono text-[13px] text-ink placeholder:text-muted-soft focus:border-ink focus:outline-none disabled:opacity-50"
+                        />
+                        <p className="mt-1 text-[11.5px] text-muted-soft">
+                          Leave empty to use{' '}
+                          <code className="font-mono">CLAUDE_CONFIG_DIR</code>{' '}
+                          when set, or{' '}
+                          <code className="font-mono">~/.claude</code>.
+                        </p>
+                      </div>
+                    </details>
+                  )}
+
+                  {cliProblem && <ClaudeCliHelp issue={cliProblem} />}
+
+                  {!cliProblem && error && (
+                    <Alert variant="destructive" className="mt-4 text-left">
+                      <CircleAlertIcon />
+                      <AlertDescription>{error}</AlertDescription>
+                    </Alert>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={!canSubmit}
+                    onClick={onConnect}
+                    className="mt-4 inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-ink text-[14px] font-medium text-canvas transition-opacity hover:opacity-90 disabled:opacity-50"
+                  >
+                    {busy && <Loader2Icon className="size-4 animate-spin" />}
+                    {busy
+                      ? 'Connecting Claude Code…'
+                      : error
+                        ? 'Try again'
+                        : 'Connect'}
+                  </button>
+                </div>
+              )
+            ) : useSubscription ? (
               connected && provider === 'anthropic' ? (
                 <div className="flex flex-col items-center text-center animate-in fade-in duration-200">
                   <div className="relative">
@@ -511,18 +743,6 @@ export function ConnectStep({
                   >
                     Continue
                   </button>
-
-                  <div className="mt-4 flex w-full items-center justify-center border-t border-hairline-soft pt-3.5">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => onAuthModeChange('api-key')}
-                      className="inline-flex items-center gap-1.5 text-[12.5px] text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
-                    >
-                      <KeyRoundIcon className="size-3.5" />
-                      Use an {providerName} API key instead
-                    </button>
-                  </div>
                 </div>
               ) : (
                 <div className="flex flex-col items-center text-center">
@@ -544,12 +764,41 @@ export function ConnectStep({
                   </div>
                   <p className="mt-1 max-w-[340px] text-[13px] leading-relaxed text-muted-soft">
                     {chatGptProblem?.description ??
-                      (provider === 'anthropic'
-                        ? hasDetectedClaude
-                          ? 'Your local Claude Code CLI is already signed in. No browser sign-in needed.'
-                          : 'Uses your Claude Pro or Max subscription via your local Claude Code CLI.'
-                        : 'Opens OpenAI in your browser to sign in with ChatGPT Plus or Pro.')}
+                      (provider === 'anthropic' ? (
+                        hasDetectedClaude ? (
+                          'Your local Claude Code CLI is already signed in. No browser sign-in needed.'
+                        ) : local() ? (
+                          'Uses your Claude Pro or Max subscription via your local Claude Code CLI.'
+                        ) : (
+                          <>
+                            Uses your Claude Pro or Max subscription via Claude
+                            Code where n8n Werk runs. Run{' '}
+                            <code className="font-mono text-ink">
+                              claude auth login
+                            </code>{' '}
+                            there first.
+                          </>
+                        )
+                      ) : useManualChatGpt ? (
+                        'Opens OpenAI in a new tab, then lets you paste the callback URL back here.'
+                      ) : (
+                        'Opens OpenAI in your browser to sign in with ChatGPT Plus or Pro.'
+                      ))}
                   </p>
+
+                  {useManualChatGpt &&
+                    manualChatGpt &&
+                    onManualCallbackUrlChange && (
+                      <div className="mt-4 w-full">
+                        <ChatGptManualSignInFields
+                          pending={manualChatGpt}
+                          callbackUrl={manualCallbackUrl ?? ''}
+                          onCallbackUrlChange={onManualCallbackUrlChange}
+                          busy={busy}
+                          inputId="onboarding-chatgpt-callback-url"
+                        />
+                      </div>
+                    )}
 
                   {hasDetectedClaude && detectedClaudeSession && (
                     <div className="mt-4 flex w-full items-center justify-between gap-3 rounded-lg border border-hairline-soft bg-canvas/70 px-3.5 py-2.5 text-left">
@@ -618,17 +867,21 @@ export function ConnectStep({
                     </Alert>
                   )}
 
-                  <div className="mt-5 flex w-full items-center justify-center border-t border-hairline-soft pt-3.5">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => onAuthModeChange('api-key')}
-                      className="inline-flex items-center gap-1.5 text-[12.5px] text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
-                    >
-                      <KeyRoundIcon className="size-3.5" />
-                      Use an {providerName} API key instead
-                    </button>
-                  </div>
+                  {manualChatGpt && (
+                    <div className="mt-4 flex w-full items-center justify-center">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          refocusSignIn.current = true;
+                          onCancelSignIn();
+                        }}
+                        className="text-[12.5px] text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
                 </div>
               )
             ) : (
@@ -673,7 +926,9 @@ export function ConnectStep({
                     >
                       {isBifrost
                         ? 'Gateway URL'
-                        : 'Base URL (OpenAI-compatible)'}
+                        : isLocalProvider
+                          ? 'Server URL'
+                          : 'Base URL (OpenAI-compatible)'}
                     </label>
                     <input
                       id="onboarding-base-url"
@@ -686,7 +941,9 @@ export function ConnectStep({
                       placeholder={
                         isBifrost
                           ? 'https://bifrost.example.com'
-                          : 'http://localhost:11434/v1'
+                          : provider === 'lmstudio'
+                            ? 'http://localhost:1234/v1'
+                            : 'http://localhost:11434/v1'
                       }
                       onChange={e => onBaseURLChange(e.target.value)}
                       onKeyDown={e => {
@@ -791,51 +1048,29 @@ export function ConnectStep({
                     {error ? 'Try again' : 'Connect'}
                   </button>
                 )}
-
-                {isSubscriptionProvider && (
-                  <div className="mt-4 flex items-center justify-center border-t border-hairline-soft pt-3.5">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => onAuthModeChange('subscription')}
-                      className="text-[12.5px] text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
-                    >
-                      ← Sign in with{' '}
-                      {provider === 'anthropic' ? 'Claude' : 'ChatGPT'}{' '}
-                      subscription instead
-                    </button>
-                  </div>
-                )}
               </div>
             )}
           </div>
 
-          <div className="mt-5 flex justify-center">
-            {useSubscription && busy ? (
-              <button
-                key="cancel-sign-in"
-                type="button"
-                onClick={() => {
-                  refocusSignIn.current = true;
-                  onCancelSignIn();
-                }}
-                className="text-[13px] text-muted-soft transition-colors hover:text-ink"
-              >
-                Cancel sign-in
-              </button>
-            ) : (
-              (footer ?? (
+          {(useSubscription && busy) || footer ? (
+            <div className="mt-5 flex justify-center">
+              {useSubscription && busy ? (
                 <button
+                  key="cancel-sign-in"
                   type="button"
-                  disabled={busy}
-                  onClick={onSkipConnect}
-                  className="text-[13px] text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
+                  onClick={() => {
+                    refocusSignIn.current = true;
+                    onCancelSignIn();
+                  }}
+                  className="text-[13px] text-muted-soft transition-colors hover:text-ink"
                 >
-                  Skip this step
+                  Cancel sign-in
                 </button>
-              ))
-            )}
-          </div>
+              ) : (
+                footer
+              )}
+            </div>
+          ) : null}
         </>
       )}
     </div>

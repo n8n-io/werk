@@ -10,6 +10,7 @@ import {CloudSandbox, localBoxes} from '@n8n-werk/sandbox';
 import {memoryStorage} from '../src/data/memory-storage.ts';
 import {createHost} from '../src/index.ts';
 import {testEnv} from './host-env.ts';
+import {runBy} from './run-helper.ts';
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, {cwd, encoding: 'utf8'}).trim();
@@ -46,18 +47,18 @@ test('a cloud thread works, commits and pushes in its box, never in the laptop c
   host.context.settings.update({gitToken: 'ghp_test'});
 
   const {handlers, context: ctx} = host;
-  await handlers.createProject({
+  await handlers.createWorkspace({
     name: 'App',
     sources: [{kind: 'folder', path: work}],
   });
 
-  const projectId = ctx.store.activeProjectId!;
-  assert.deepEqual(ctx.workspace().placements, ['local', 'cloud']);
+  const workspaceId = ctx.store.activeWorkspaceId!;
+  assert.deepEqual(ctx.appState().placements, ['local', 'cloud']);
 
-  handlers.newThread(projectId, null, 'cloud');
-  assert.equal(ctx.workspace().activePlacement, 'cloud');
+  handlers.newThread(workspaceId, null, 'cloud');
+  assert.equal(ctx.appState().activePlacement, 'cloud');
   const threadId = ctx.store.createThread(
-    projectId,
+    workspaceId,
     'Add a readme',
     undefined,
     undefined,
@@ -65,14 +66,14 @@ test('a cloud thread works, commits and pushes in its box, never in the laptop c
   ).id;
 
   assert.equal(ctx.store.thread(threadId)?.placement, 'cloud');
-  ctx.activate(projectId, threadId);
+  ctx.activate(workspaceId, threadId);
 
-  const box = ctx.cloud.sandbox(projectId, threadId);
+  const box = ctx.cloud.sandbox(workspaceId, threadId);
   assert.ok(box instanceof CloudSandbox);
   await box.writeFile('README.md', 'hello\n');
 
   // The project's machine was saved with the project, so every Cloud thread finds it again after a restart.
-  assert.ok(ctx.store.project(projectId)?.cloud?.boxId);
+  assert.ok(ctx.store.workspace(workspaceId)?.cloud?.boxId);
   assert.equal(ctx.store.thread(threadId)?.cloudBoxId, undefined);
   assert.equal(existsSync(join(work, 'README.md')), false);
 
@@ -114,7 +115,7 @@ test('a cloud thread works, commits and pushes in its box, never in the laptop c
   handlers.deleteThread(threadId);
   await new Promise(r => setTimeout(r, 50));
   assert.equal(boxes.boxes.size, 1);
-  await ctx.cloud.destroyMachine(projectId);
+  await ctx.cloud.destroyMachine(workspaceId);
   assert.equal(boxes.boxes.size, 0);
   assert.equal(
     readFileSync(join(work, '.git', 'HEAD'), 'utf8').trim(),
@@ -134,15 +135,15 @@ test('without a cloud sandbox set up, new threads stay on this computer', async 
 
   host.context.settings.update({gitToken: 'ghp_test'});
 
-  await host.handlers.createProject({
+  await host.handlers.createWorkspace({
     name: 'App',
     sources: [{kind: 'folder', path: work}],
   });
 
-  const projectId = host.context.store.activeProjectId!;
-  assert.deepEqual(host.context.workspace().placements, ['local']);
+  const workspaceId = host.context.store.activeWorkspaceId!;
+  assert.deepEqual(host.context.appState().placements, ['local']);
   assert.throws(
-    () => host.handlers.newThread(projectId, null, 'cloud'),
+    () => host.handlers.newThread(workspaceId, null, 'cloud'),
     /need a cloud sandbox provider\. Add one in Settings/,
   );
 
@@ -163,27 +164,27 @@ test('without a GitHub token, nothing touches a cloud machine: no placement, thr
   });
 
   const {handlers, context: ctx} = host;
-  await handlers.createProject({
+  await handlers.createWorkspace({
     name: 'App',
     sources: [{kind: 'folder', path: work}],
   });
 
-  const projectId = ctx.store.activeProjectId!;
+  const workspaceId = ctx.store.activeWorkspaceId!;
   const noToken = /need a GitHub token.*Settings → Cloud/;
 
-  assert.deepEqual(ctx.workspace().placements, ['local']);
+  assert.deepEqual(ctx.appState().placements, ['local']);
   assert.match(ctx.cloud.setupProblem()!, noToken);
-  assert.throws(() => handlers.newThread(projectId, null, 'cloud'), noToken);
-  assert.throws(() => handlers.setupCloud(projectId, []), noToken);
-  assert.throws(() => ctx.cloud.machine(projectId), noToken);
-  assert.throws(() => ctx.cloud.sandbox(projectId, 't-1'), noToken);
+  assert.throws(() => handlers.newThread(workspaceId, null, 'cloud'), noToken);
+  assert.throws(() => handlers.setupCloud(workspaceId, []), noToken);
+  assert.throws(() => ctx.cloud.machine(workspaceId), noToken);
+  assert.throws(() => ctx.cloud.sandbox(workspaceId, 't-1'), noToken);
   assert.equal(boxes.boxes.size, 0);
 
   // The token alone makes it available; taking it away again closes it.
   ctx.settings.update({gitToken: 'ghp_test'});
-  assert.deepEqual(ctx.workspace().placements, ['local', 'cloud']);
+  assert.deepEqual(ctx.appState().placements, ['local', 'cloud']);
   ctx.settings.update({gitToken: null});
-  assert.deepEqual(ctx.workspace().placements, ['local']);
+  assert.deepEqual(ctx.appState().placements, ['local']);
   host.dispose();
 
   // A host that runs everything in the cloud won't even make the project.
@@ -198,14 +199,14 @@ test('without a GitHub token, nothing touches a cloud machine: no placement, thr
 
   await assert.rejects(
     async () =>
-      cloudOnly.handlers.createProject({
+      cloudOnly.handlers.createWorkspace({
         name: 'Remote',
         sources: [{kind: 'repo', url: 'https://example.com/acme/app.git'}],
       }),
     noToken,
   );
 
-  assert.equal(cloudOnly.context.store.projects.length, 0);
+  assert.equal(cloudOnly.context.store.workspaces.length, 0);
   cloudOnly.dispose();
 });
 
@@ -222,26 +223,26 @@ test('with the cloud flag off, cloud stays hidden even with a sandbox set up, un
 
   host.context.settings.update({gitToken: 'ghp_test'});
 
-  await host.handlers.createProject({
+  await host.handlers.createWorkspace({
     name: 'App',
     sources: [{kind: 'folder', path: work}],
   });
 
   const ctx = host.context;
-  const projectId = ctx.store.activeProjectId!;
+  const workspaceId = ctx.store.activeWorkspaceId!;
   assert.equal(ctx.settings.featureFlags.cloud, false);
-  assert.deepEqual(ctx.workspace().placements, ['local']);
+  assert.deepEqual(ctx.appState().placements, ['local']);
   assert.throws(
-    () => host.handlers.newThread(projectId, null, 'cloud'),
+    () => host.handlers.newThread(workspaceId, null, 'cloud'),
     /Cloud is turned off/,
   );
 
   host.handlers.updateSettings({featureFlags: {cloud: true}});
   assert.equal(ctx.settings.featureFlags.cloud, true);
-  assert.deepEqual(ctx.workspace().placements, ['local', 'cloud']);
+  assert.deepEqual(ctx.appState().placements, ['local', 'cloud']);
 
   host.handlers.updateSettings({featureFlags: {cloud: false}});
-  assert.deepEqual(ctx.workspace().placements, ['local']);
+  assert.deepEqual(ctx.appState().placements, ['local']);
 
   host.dispose();
 });
@@ -262,24 +263,24 @@ test('turning the cloud flag off stops the machine and hides cloud threads every
   host.context.settings.update({gitToken: 'ghp_test'});
 
   const {handlers, context: ctx} = host;
-  await handlers.createProject({
+  await handlers.createWorkspace({
     name: 'App',
     sources: [{kind: 'folder', path: work}],
   });
 
-  const projectId = ctx.store.activeProjectId!;
-  const local = ctx.store.createThread(projectId, 'On the laptop').id;
-  handlers.newThread(projectId, null, 'cloud');
+  const workspaceId = ctx.store.activeWorkspaceId!;
+  const local = ctx.store.createThread(workspaceId, 'On the laptop').id;
+  handlers.newThread(workspaceId, null, 'cloud');
   const cloud = ctx.store.createThread(
-    projectId,
+    workspaceId,
     'In the cloud',
     undefined,
     undefined,
     'cloud',
   ).id;
 
-  ctx.activate(projectId, cloud);
-  await ctx.cloud.sandbox(projectId, cloud).writeFile('README.md', 'hi\n');
+  ctx.activate(workspaceId, cloud);
+  await ctx.cloud.sandbox(workspaceId, cloud).writeFile('README.md', 'hi\n');
   assert.deepEqual([...boxes.boxes.values()], ['running']);
 
   handlers.updateSettings({featureFlags: {cloud: false}});
@@ -289,9 +290,9 @@ test('turning the cloud flag off stops the machine and hides cloud threads every
   assert.deepEqual([...boxes.boxes.values()], ['stopped']);
   // The open cloud thread gives way to a blank one on this computer.
   assert.equal(ctx.store.activeThreadId, null);
-  assert.equal(ctx.workspace().activePlacement, 'local');
+  assert.equal(ctx.appState().activePlacement, 'local');
   // No list is sent the cloud thread, and opening it by id says why.
-  const ids = ctx.workspace().threads.map(t => t.id);
+  const ids = ctx.appState().threads.map(t => t.id);
   assert.ok(ids.includes(local));
   assert.ok(!ids.includes(cloud));
   await assert.rejects(
@@ -300,13 +301,13 @@ test('turning the cloud flag off stops the machine and hides cloud threads every
   );
 
   // Archiving the local thread doesn't open the hidden one next.
-  ctx.activate(projectId, local);
+  ctx.activate(workspaceId, local);
   await handlers.archiveThreads([local], true);
   assert.notEqual(ctx.store.activeThreadId, cloud);
 
   // Its data was kept: it's back with the flag.
   handlers.updateSettings({featureFlags: {cloud: true}});
-  assert.ok(ctx.workspace().threads.some(t => t.id === cloud));
+  assert.ok(ctx.appState().threads.some(t => t.id === cloud));
   await handlers.openThread(cloud);
   assert.equal(ctx.store.activeThreadId, cloud);
 
@@ -328,13 +329,13 @@ test('quitting stops the cloud machines', async () => {
 
   host.context.settings.update({gitToken: 'ghp_test'});
 
-  await host.handlers.createProject({
+  await host.handlers.createWorkspace({
     name: 'App',
     sources: [{kind: 'folder', path: work}],
   });
 
-  const projectId = host.context.store.activeProjectId!;
-  await host.context.cloud.machine(projectId).ready();
+  const workspaceId = host.context.store.activeWorkspaceId!;
+  await host.context.cloud.machine(workspaceId).ready();
   assert.deepEqual([...boxes.boxes.values()], ['running']);
 
   await host.dispose();
@@ -356,15 +357,15 @@ test('a repository known only by URL is a project for cloud threads', async () =
   host.context.settings.update({gitToken: 'ghp_test'});
 
   const ctx = host.context;
-  await host.handlers.createProject({
+  await host.handlers.createWorkspace({
     name: 'Remote',
     sources: [{kind: 'repo', url: `https://example.com/acme/app.git`}],
   });
 
-  const project = ctx.store.project(ctx.store.activeProjectId)!;
+  const project = ctx.store.workspace(ctx.store.activeWorkspaceId)!;
   assert.equal(project.sources[0]!.name, 'app');
-  assert.deepEqual(ctx.workspace().placements, ['cloud']);
-  assert.equal(ctx.workspace().activePlacement, 'cloud');
+  assert.deepEqual(ctx.appState().placements, ['cloud']);
+  assert.equal(ctx.appState().activePlacement, 'cloud');
   assert.throws(
     () => host.handlers.newThread(project.id, null, 'local'),
     /run in the cloud/,
@@ -378,7 +379,7 @@ test('a repository known only by URL is a project for cloud threads', async () =
   const res = await box.exec('git rev-parse --abbrev-ref HEAD');
   assert.match(res.output, /main/);
   // Direct box creation outside setupCloud must mark project.cloud.state as 'ready', not stuck in 'setting-up'.
-  assert.equal(ctx.store.project(project.id)?.cloud?.state, 'ready');
+  assert.equal(ctx.store.workspace(project.id)?.cloud?.state, 'ready');
   host.dispose();
 });
 
@@ -395,21 +396,21 @@ test('project with legacy stuck setting-up box (no setupThreadId) self-heals to 
   });
 
   host.context.settings.update({gitToken: 'ghp_test'});
-  await host.handlers.createProject({
+  await host.handlers.createWorkspace({
     name: 'Legacy',
     sources: [{kind: 'repo', url: origin}],
   });
 
   const ctx = host.context;
-  const projectId = ctx.store.activeProjectId!;
+  const workspaceId = ctx.store.activeWorkspaceId!;
   // Simulate a previously persisted broken record: boxId set, state 'setting-up', no setupThreadId.
-  ctx.store.updateCloud(projectId, {
+  ctx.store.updateCloud(workspaceId, {
     state: 'setting-up',
     boxId: 'box-legacy-1',
     setupThreadId: undefined,
   });
 
-  const pub = ctx.workspace().projects.find(p => p.id === projectId);
+  const pub = ctx.appState().workspaces.find(p => p.id === workspaceId);
   assert.equal(pub?.cloud?.state, 'ready');
   host.dispose();
 });
@@ -431,7 +432,7 @@ test('cloud sandbox progress does not leak to an active local thread on the same
   });
 
   const ctx = host.context;
-  const project = ctx.store.createProject({
+  const project = ctx.store.createWorkspace({
     name: 'LocalAndCloud',
     sources: [{kind: 'folder', path: work}],
   });
@@ -482,13 +483,13 @@ test('cloud-only claim clears local-only worktreeId, blocks active remote lease,
     loadCatalog: false,
   });
 
-  const project = desktop.context.store.createProject({
+  const project = desktop.context.store.createWorkspace({
     name: 'Shared',
     sources: [{kind: 'folder', path: work}],
   });
 
   const wtId = 'wt-local-1';
-  desktop.context.store.projectRepo.addWorktree(project.id, {
+  desktop.context.store.workspaceRepo.addWorktree(project.id, {
     id: wtId,
     name: 'feat-local',
     repos: [{repoRoot: work, path: work, branch: 'main', baseBranch: 'main'}],
@@ -506,7 +507,7 @@ test('cloud-only claim clears local-only worktreeId, blocks active remote lease,
   assert.equal(desktop.context.store.thread(thread.id)?.worktreeId, wtId);
   await desktop.context.store.flush();
 
-  // 2. Cloud-only host shares the same storage (different hostId). If desktop holds an active turn lease, cloud refuses.
+  // 2. Cloud-only host shares the same storage (different hostId). While the desktop runs the thread, a message from the web waits for it.
   const cloud = await createHost({
     env: {
       ...testEnv(join(dir, 'cloud-data')),
@@ -520,25 +521,46 @@ test('cloud-only claim clears local-only worktreeId, blocks active remote lease,
   assert.notEqual(cloud.context.store.hostId, desktop.context.store.hostId);
   cloud.context.activate(project.id, thread.id);
 
-  await desktop.context.store.acquireThreadLease(thread.id, 30_000);
-  await assert.rejects(async () => {
-    await cloud.handlers.queueMessage({
-      text: 'hello from web',
-      attachments: [],
-    });
-  }, /currently running on another device/);
+  const {store} = desktop.context;
+  const run = await runBy(store, thread.id);
+  await cloud.handlers.queueMessage({
+    text: 'hello from web',
+    attachments: [],
+  });
 
-  // Thread metadata must be untouched when refused.
+  // With no model set up, a turn ends as soon as it starts.
+  const idle = async () => {
+    while (
+      cloud.context.queue.list(thread.id).length > 0 ||
+      desktop.context.queue.list(thread.id).length > 0 ||
+      (await store.runs.inbox(thread.id)).length > 0 ||
+      (await store.runs.run(thread.id))?.state !== 'idle'
+    )
+      await new Promise(resolve => setTimeout(resolve, 5));
+  };
+
+  let [waiting] = await store.runs.inbox(thread.id);
+
+  while (!waiting) {
+    await new Promise(resolve => setTimeout(resolve, 5));
+    [waiting] = await store.runs.inbox(thread.id);
+  }
+
+  assert.match(JSON.stringify(waiting.body), /hello from web/);
+
+  // Thread metadata must be untouched meanwhile.
   assert.equal(cloud.context.store.thread(thread.id)?.placement, 'local');
   assert.equal(cloud.context.store.thread(thread.id)?.worktreeId, wtId);
 
-  // 3. Once desktop releases its lease, cloud-only host claims it: placement -> cloud, local worktreeId -> null.
-  await desktop.context.store.releaseThreadLease(thread.id);
+  // 3. Once the desktop is done, the cloud-only host claims it: placement -> cloud, local worktreeId -> null.
+  await store.runs.withdraw(thread.id, waiting.messageId, run.owner);
+  await run.finish();
   await cloud.handlers.queueMessage({text: 'hello from web', attachments: []});
   await cloud.context.store.flush();
   const promoted = cloud.context.store.thread(thread.id)!;
   assert.equal(promoted.placement, 'cloud');
   assert.equal(promoted.worktreeId, null);
+  await idle();
   await cloud.context.store.saveThread(thread.id, {history: [], events: []});
 
   // 4. Desktop reloads from storage: without reclaiming, desktop cannot write; messaging reclaims ownership cleanly.
@@ -555,6 +577,7 @@ test('cloud-only claim clears local-only worktreeId, blocks active remote lease,
     attachments: [],
   });
 
+  await idle();
   await desktop.context.store.saveThread(thread.id, {history: [], events: []});
 
   cloud.dispose();
@@ -573,7 +596,7 @@ test('a synced non-git folder project like Personal runs in a cloud scratch fold
     loadCatalog: false,
   });
 
-  const project = desktop.context.store.createProject({
+  const project = desktop.context.store.createWorkspace({
     name: 'Personal',
     sources: [{kind: 'folder', path: personalDir}],
   });
@@ -617,7 +640,7 @@ test('a synced non-git folder project like Personal runs in a cloud scratch fold
   const res = await box.exec('cat note.txt');
   assert.equal(res.exitCode, 0);
   assert.equal(res.output, 'from phone\n');
-  assert.ok(cloud.context.store.project(project.id)?.cloud?.boxId);
+  assert.ok(cloud.context.store.workspace(project.id)?.cloud?.boxId);
 
   // Turn git snapshots and worktree status skip non-git scratch mounts cleanly.
   assert.deepEqual(await cloud.context.threadRepos(threadId), []);

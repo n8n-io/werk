@@ -29,5 +29,5 @@ test("every package's test glob reaches node --test unexpanded by the shell", ()
   for (const [where, script] of scripts)
     for (const word of script!.split(/\s+/))
       if (word.includes('**'))
-        assert.match(word, /^'.*'$/, `${where}: quote ${word}`);
+        assert.match(word, /^(['"]).*\1$/, `${where}: quote ${word}`);
 });

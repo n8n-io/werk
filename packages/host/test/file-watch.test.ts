@@ -120,13 +120,31 @@ test('a folder let go of and taken again in time keeps its watch', () => {
   mock.timers.reset();
 });
 
-test('FileWatch.start throws for a folder that is gone', () => {
+test('FileWatch.start skips missing folders without throwing ENOENT and still watches existing ones', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'filewatch-missing-'));
+  const seen: string[][] = [];
   const watch = new FileWatch(
-    () => {},
+    dirs => seen.push(dirs),
     () => {},
   );
 
-  assert.throws(() => watch.start([{name: 'a', abs: '/no/such/folder'}]));
+  try {
+    watch.start([{name: 'gone', abs: join(root, 'does-not-exist')}]);
+    watch.start([
+      {name: 'gone', abs: join(root, 'does-not-exist')},
+      {name: 'present', abs: root},
+    ]);
+
+    for (let i = 0; i < 50 && !seen.flat().includes('present'); i++) {
+      writeFileSync(join(root, 'a.txt'), String(i));
+      await new Promise(r => setTimeout(r, 100));
+    }
+
+    assert.ok(seen.flat().includes('present'), String(seen));
+  } finally {
+    watch.stop();
+    rmSync(root, {recursive: true});
+  }
 });
 
 test('throttle calls once after the delay, then at most once per gap', () => {
@@ -301,6 +319,30 @@ test('CheckoutWatch watches a folder outside git for its files alone', async () 
 
   try {
     await watch.start([{name: 'app', abs: root}]);
+    assert.ok(
+      await seenAfter(
+        () => seen,
+        i => writeFileSync(join(root, 'a.txt'), String(i)),
+      ),
+    );
+  } finally {
+    watch.stop();
+    rmSync(root, {recursive: true});
+  }
+});
+
+test('CheckoutWatch skips missing folders without throwing ENOENT', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'checkoutwatch-missing-'));
+  let seen = 0;
+  const watch = new CheckoutWatch(() => seen++);
+
+  try {
+    await watch.start([{name: 'gone', abs: join(root, 'does-not-exist')}]);
+    await watch.start([
+      {name: 'gone', abs: join(root, 'does-not-exist')},
+      {name: 'present', abs: root},
+    ]);
+
     assert.ok(
       await seenAfter(
         () => seen,

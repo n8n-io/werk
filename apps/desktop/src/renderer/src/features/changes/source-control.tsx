@@ -2,7 +2,7 @@ import type {Checkout, Place} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   BranchLog,
   ChangeStage,
-  Project,
+  Workspace,
   StagedChange,
   UnstagedChange,
 } from '@n8n-werk/protocol/host-api/types';
@@ -41,6 +41,7 @@ import {
   isNullableString,
   useStoredState,
 } from '@/app/use-stored-state';
+import {FileThemeIcon} from '@/components/file-theme-icon';
 import {PanelAction, PanelEmpty, PanelHeader} from '@/components/panel-header';
 import {Button} from '@/components/ui/button';
 import {
@@ -58,9 +59,19 @@ import {
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {VirtualRows} from '@/components/virtual-rows';
 import {useArtifacts} from '@/features/artifacts/context';
+import {fileTabId} from '@/features/artifacts/file-tabs';
 import {useChecks} from '@/features/checks/use-checks';
-import {ModMenuItems, useModUiContext} from '@/features/mods';
-import {type Edge, SplitContextSubmenu, WithSplitMenu} from '@/features/panes';
+import {
+  isModEnabledForWorkspace,
+  ModMenuItems,
+  useModUiContext,
+} from '@/features/mods';
+import {
+  type Edge,
+  SplitContextSubmenu,
+  usePaneDrag,
+  WithSplitMenu,
+} from '@/features/panes';
 import {
   BranchPicker,
   GitNotice,
@@ -231,7 +242,7 @@ export const SourceControl = memo(function SourceControl({
   /** What git works on: the thread, or before a new thread starts, its checkout. */
   at: Checkout | null;
   /** The project this checkout belongs to, so the branch menu can offer unified sync and branch actions. */
-  project?: Project;
+  project?: Workspace;
   /** The thread's project and worktree, so the remote can be fetched; the branch row shows no Fetch button without it. */
   place?: Place;
   changes: FileChange[];
@@ -256,6 +267,7 @@ export const SourceControl = memo(function SourceControl({
     base?: string,
     newTab?: boolean,
     split?: Edge,
+    pane?: string,
   ) => void;
   onViewAll: () => void;
   /** Opens the branch's review against the picked base; null leaves it automatic, as here. */
@@ -323,17 +335,17 @@ export const SourceControl = memo(function SourceControl({
   const [stagedMenuPath, setStagedMenuPath] = useState<string | null>(null);
   const [workingMenuPath, setWorkingMenuPath] = useState<string | null>(null);
   const [base, setBase] = useStoredState<string | null>(
-    `sourceControlBase:${place?.projectId ?? ''}`,
+    `sourceControlBase:${place?.workspaceId ?? ''}`,
     null,
     isNullableString,
   );
 
   const checkoutKey = place
-    ? `${place.projectId}:${place.worktreeId ?? ''}:${place.placement ?? ''}`
+    ? `${place.workspaceId}:${place.worktreeId ?? ''}:${place.placement ?? ''}`
     : at
       ? typeof at === 'string'
         ? at
-        : `${at.projectId}:${at.worktreeId ?? ''}`
+        : `${at.workspaceId}:${at.worktreeId ?? ''}`
       : null;
 
   const {log, pr: branchPr} = useBranchComparison(
@@ -404,7 +416,7 @@ export const SourceControl = memo(function SourceControl({
     setFetching(true);
 
     try {
-      const ok = await host.fetchBranches(place.projectId, place.placement);
+      const ok = await host.fetchBranches(place.workspaceId, place.placement);
       setNote(
         ok ? null : "Couldn't fetch: offline, or the remote wants a sign-in.",
       );
@@ -472,21 +484,21 @@ export const SourceControl = memo(function SourceControl({
   const {canSplit} = useArtifacts();
 
   const openUnstaged = useCallback(
-    (path: string, newTab?: boolean, split?: Edge) =>
-      onOpenFile(path, 'unstaged', undefined, newTab, split),
+    (path: string, newTab?: boolean, split?: Edge, pane?: string) =>
+      onOpenFile(path, 'unstaged', undefined, newTab, split, pane),
     [onOpenFile],
   );
 
   const openStaged = useCallback(
-    (path: string, newTab?: boolean, split?: Edge) =>
-      onOpenFile(path, 'staged', undefined, newTab, split),
+    (path: string, newTab?: boolean, split?: Edge, pane?: string) =>
+      onOpenFile(path, 'staged', undefined, newTab, split, pane),
     [onOpenFile],
   );
 
   const logBase = log?.base ?? undefined;
   const openBranch = useCallback(
-    (path: string, newTab?: boolean, split?: Edge) =>
-      onOpenFile(path, 'branch', logBase, newTab, split),
+    (path: string, newTab?: boolean, split?: Edge, pane?: string) =>
+      onOpenFile(path, 'branch', logBase, newTab, split, pane),
     [onOpenFile, logBase],
   );
 
@@ -562,7 +574,12 @@ export const SourceControl = memo(function SourceControl({
     : [];
 
   // Beside the app's own actions, never in place of one: a mod can't hold up a commit.
-  const modMenus = useModUiContext().snapshot.sourceControlMenus;
+  const {snapshot: modUi} = useModUiContext();
+  const modWorkspaceId = place?.workspaceId ?? project?.id;
+  const modMenus = modUi.sourceControlMenus.filter(m =>
+    isModEnabledForWorkspace(modUi, m.modId, modWorkspaceId),
+  );
+
   const hasMenu = menuItems.length > 0 || modMenus.length > 0;
   const modMenuItems = modMenus.length > 0 && (
     <>
@@ -572,7 +589,8 @@ export const SourceControl = memo(function SourceControl({
         kind="source-control-menu"
         context={{
           threadId: threadId ?? undefined,
-          projectId: place?.projectId,
+          workspaceId: modWorkspaceId,
+          projectId: modWorkspaceId,
           branch: log?.branch ?? undefined,
         }}
         icons={false}
@@ -636,8 +654,12 @@ export const SourceControl = memo(function SourceControl({
   const pl = place?.placement ?? 'local';
 
   const goTo = (name: string) => {
+    if (project?.botId) return;
     const w = worktrees.find(x => x.name === name);
-    if (place && w) void host.newThread(place.projectId, w.id);
+    if (place && w)
+      void host
+        .newThread(place.workspaceId, w.id)
+        .catch(err => setActionNotice({error: ipcErrorMessage(err)}));
   };
 
   const switchBranch = async (branch: string, create?: boolean) => {
@@ -645,7 +667,7 @@ export const SourceControl = memo(function SourceControl({
 
     try {
       const result = await host.checkoutLocal(
-        local.projectId,
+        local.workspaceId,
         branch,
         pl,
         undefined,
@@ -665,7 +687,7 @@ export const SourceControl = memo(function SourceControl({
 
     try {
       const result = await host.checkoutLocal(
-        local.projectId,
+        local.workspaceId,
         branch,
         pl,
         undefined,
@@ -681,11 +703,19 @@ export const SourceControl = memo(function SourceControl({
     await checks.reload();
   };
 
-  /** Hands a git job to the agent, in a new thread in Local. */
+  /** Hands a git job to the agent, in a new thread in Local (or the bot's own conversation). */
   const askAgent = async (text: string) => {
     if (!local) return;
-    await host.newThread(local.projectId, undefined, pl);
-    await host.sendMessage({text, attachments: []});
+
+    try {
+      if (!project?.botId) {
+        await host.newThread(local.workspaceId, undefined, pl);
+      }
+
+      await host.sendMessage({text, attachments: []});
+    } catch (err) {
+      setActionNotice({error: ipcErrorMessage(err)});
+    }
   };
 
   /** Runs a branch-level git action (merge/rebase) and refreshes both the panel and place status. */
@@ -917,6 +947,7 @@ export const SourceControl = memo(function SourceControl({
           indented={grouped}
           seen={seen}
           notes={notes}
+          tabId={fileTabId(path, 'unstaged')}
           onSelect={openUnstaged}
           onStage={cloud ? undefined : stageOne}
           onDiscard={discardOne}
@@ -958,6 +989,7 @@ export const SourceControl = memo(function SourceControl({
           indented={grouped}
           badge={partial ? 'partly' : undefined}
           badgeTitle="It has changes that aren't staged too"
+          tabId={fileTabId(path, 'staged')}
           onSelect={openStaged}
           onUnstage={unstageOne}
           stageDisabled={busy}
@@ -977,7 +1009,7 @@ export const SourceControl = memo(function SourceControl({
           onOpen={() => openBranch(path)}
           onSplit={canSplit ? edge => openBranch(path, true, edge) : undefined}
         >
-          <div>
+          <div className="h-full">
             <FileRow
               path={path}
               status={status}
@@ -986,13 +1018,14 @@ export const SourceControl = memo(function SourceControl({
               showLineCounts={showLineCounts}
               showDir={showDir}
               indented={grouped}
+              tabId={fileTabId(path, 'branch', logBase)}
               onSelect={openBranch}
             />
           </div>
         </WithSplitMenu>
       );
     },
-    [showLineCounts, showDir, grouped, openBranch, canSplit],
+    [showLineCounts, showDir, grouped, openBranch, logBase, canSplit],
   );
 
   const tabs = [
@@ -1084,7 +1117,7 @@ export const SourceControl = memo(function SourceControl({
               <div className="flex min-w-0 flex-1 items-center gap-1.5">
                 {local && local.worktreeId === null ? (
                   <BranchPicker
-                    projectId={local.projectId}
+                    workspaceId={local.workspaceId}
                     placement={pl}
                     current={log.branch}
                     dirty={dirty}
@@ -1111,14 +1144,22 @@ export const SourceControl = memo(function SourceControl({
                     }
                     onAgent={text => void askAgent(text)}
                     onWorktree={branch =>
-                      void host.createWorktree(local.projectId, {
-                        existing: branch,
-                        placement: pl,
-                      })
+                      void host
+                        .createWorktree(local.workspaceId, {
+                          existing: branch,
+                          placement: pl,
+                        })
+                        .catch(err =>
+                          setActionNotice({error: ipcErrorMessage(err)}),
+                        )
                     }
                     onGoTo={goTo}
                     onNewWorktree={() =>
-                      void host.createWorktree(local.projectId, {placement: pl})
+                      void host
+                        .createWorktree(local.workspaceId, {placement: pl})
+                        .catch(err =>
+                          setActionNotice({error: ipcErrorMessage(err)}),
+                        )
                     }
                     actions={panelActions}
                   />
@@ -1167,7 +1208,7 @@ export const SourceControl = memo(function SourceControl({
                 <span className="shrink-0">from</span>
                 {place ? (
                   <CompareBase
-                    projectId={place.projectId}
+                    workspaceId={place.workspaceId}
                     placement={pl}
                     log={log}
                     value={base}
@@ -1250,7 +1291,7 @@ export const SourceControl = memo(function SourceControl({
               <button
                 type="button"
                 onClick={openHereConflicts}
-                className="shrink-0 cursor-pointer rounded-(--radius-xs) bg-attention px-2 py-0.5 text-[11.5px] font-medium text-on-attention transition-opacity hover:opacity-90"
+                className="shrink-0 cursor-pointer rounded-(--radius-xs) bg-ink px-2 py-0.5 text-[11.5px] font-medium text-surface transition-colors hover:bg-ink/85"
               >
                 Resolve
               </button>
@@ -1279,6 +1320,7 @@ export const SourceControl = memo(function SourceControl({
         {!cloud && hasChanges && (
           <div className="mt-2.5 rounded-(--radius-sm) bg-surface transition-shadow focus-within:ring-1 focus-within:ring-hairline">
             <textarea
+              dir="auto"
               aria-label="Commit message"
               placeholder="Write a commit message…"
               rows={4}
@@ -1528,6 +1570,7 @@ export const SourceControl = memo(function SourceControl({
                         <TooltipTrigger
                           render={
                             <SidebarAction
+                              className="-mr-1"
                               aria-label="Unstage all"
                               disabled={git.busy !== null}
                               onClick={() =>
@@ -1622,7 +1665,7 @@ export const SourceControl = memo(function SourceControl({
                     open={showWorking || !!query}
                     onToggle={() => setShowWorking(o => !o)}
                     right={
-                      <div className="flex items-center gap-0.5">
+                      <div className="-mr-1 flex items-center gap-0.5">
                         {!cloud && unstaged.length > 0 && (
                           <Tooltip>
                             <TooltipTrigger
@@ -1662,7 +1705,7 @@ export const SourceControl = memo(function SourceControl({
                           <button
                             type="button"
                             onClick={onViewAll}
-                            className="cursor-pointer rounded-(--radius-xs) px-1.5 py-0.5 type-caption whitespace-nowrap text-muted-ink hover:bg-floor-hover hover:text-ink"
+                            className="inline-flex h-6 cursor-pointer items-center rounded-(--radius-xs) px-1.5 text-[11px] font-medium whitespace-nowrap text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
                           >
                             View all
                           </button>
@@ -1764,15 +1807,19 @@ export const SourceControl = memo(function SourceControl({
                         <button
                           type="button"
                           onClick={() => onReviewBranch(base)}
-                          className="cursor-pointer rounded-(--radius-xs) px-1.5 py-0.5 type-caption text-muted-ink hover:bg-floor-hover hover:text-ink"
+                          className="-mr-1 inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-(--radius-xs) px-1 text-[11px] font-medium text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
                         >
+                          <SparklesIcon
+                            size={11}
+                            className="shrink-0 opacity-80"
+                          />
                           Review
                         </button>
                       ) : !files.length && threadId && staged.length > 0 ? (
                         <button
                           type="button"
                           onClick={onViewAll}
-                          className="cursor-pointer rounded-(--radius-xs) px-1.5 py-0.5 type-caption text-muted-ink hover:bg-floor-hover hover:text-ink"
+                          className="-mr-1.5 inline-flex h-6 cursor-pointer items-center rounded-(--radius-xs) px-1.5 text-[11px] font-medium text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
                         >
                           View all
                         </button>
@@ -1854,7 +1901,7 @@ export const SourceControl = memo(function SourceControl({
               place && log ? (
                 <CompareBase
                   variant="field"
-                  projectId={place.projectId}
+                  workspaceId={place.workspaceId}
                   placement={pl}
                   log={log}
                   value={base}
@@ -1880,7 +1927,7 @@ export const SourceControl = memo(function SourceControl({
             onOpenConflicts && local
               ? () =>
                   onOpenConflicts({
-                    projectId: local.projectId,
+                    workspaceId: local.workspaceId,
                     worktreeId: actionNotice.inLocal
                       ? null
                       : (actionNotice.worktreeId ?? local.worktreeId),
@@ -1997,18 +2044,44 @@ function InlineFilterBar({
 }
 
 const FolderRow = memo(function FolderRow({dir}: {dir: string}) {
+  const slash = dir.lastIndexOf('/');
+  const parent = slash >= 0 ? dir.slice(0, slash) : '';
+  const leaf = slash >= 0 ? dir.slice(slash + 1) : dir;
+
   return (
     <div
       onContextMenu={e => e.stopPropagation()}
-      className="flex h-full items-center gap-1.5 px-2 pt-1 text-[11px] text-muted-soft"
+      title={dir}
+      className="flex h-full items-center gap-1.5 px-2 pt-0.5 text-[11px]"
     >
-      <FolderIcon size={11} className="shrink-0 opacity-70" />
-      <span className="truncate font-mono">{dir}</span>
+      <FileThemeIcon
+        name={dir}
+        dir
+        size={12}
+        fallback={
+          <FolderIcon
+            size={12}
+            className="shrink-0 text-muted-soft opacity-75"
+          />
+        }
+      />
+      <span className="flex min-w-0 items-baseline">
+        {parent && (
+          <>
+            <span className="min-w-0 truncate text-muted-soft opacity-60">
+              {parent}
+            </span>
+            <span className="shrink-0 text-muted-soft opacity-60">/</span>
+          </>
+        )}
+        <span className="shrink-0 font-medium text-muted-ink">{leaf}</span>
+      </span>
     </div>
   );
 });
 
 const FileRow = memo(function FileRow({
+  tabId,
   path,
   status,
   additions,
@@ -2028,6 +2101,7 @@ const FileRow = memo(function FileRow({
   discardDisabled = false,
 }: {
   path: string;
+  tabId: string;
   status: FileStatus | undefined;
   additions?: number;
   deletions?: number;
@@ -2038,7 +2112,12 @@ const FileRow = memo(function FileRow({
   notes?: number;
   badge?: string;
   badgeTitle?: string;
-  onSelect: (path: string, newTab?: boolean) => void;
+  onSelect: (
+    path: string,
+    newTab?: boolean,
+    split?: Edge,
+    pane?: string,
+  ) => void;
   onStage?: (path: string) => void;
   onUnstage?: (path: string) => void;
   onDiscard?: (path: string) => void;
@@ -2046,6 +2125,10 @@ const FileRow = memo(function FileRow({
   discardDisabled?: boolean;
 }) {
   const {name, dir} = splitPath(path);
+  const drag = usePaneDrag();
+  // Virtualization can remove the source button before it receives dragend.
+  const cancelDrag = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => cancelDrag.current?.(), [tabId]);
   const hasActions = Boolean(onStage || onUnstage || onDiscard);
 
   return (
@@ -2053,12 +2136,22 @@ const FileRow = memo(function FileRow({
       title={path}
       data-file-path={path}
       className={cn(
-        'group/file @container/file flex h-full items-center gap-2 rounded-(--radius-sm) transition-colors hover:bg-floor-hover',
-        indented ? 'pr-2 pl-4' : 'px-2',
+        'group/file @container/file relative flex h-full items-center gap-2 rounded-(--radius-sm) transition-colors hover:bg-floor-hover',
+        indented
+          ? 'pr-2 pl-[26px] before:pointer-events-none before:absolute before:top-0 before:bottom-0 before:left-[13.5px] before:w-px before:bg-hairline before:content-[""]'
+          : 'px-2',
       )}
     >
       <button
         type="button"
+        draggable={Boolean(drag)}
+        onDragStart={e => {
+          cancelDrag.current = drag?.start(
+            {id: tabId, open: (pane, edge) => onSelect(path, true, edge, pane)},
+            e,
+          );
+        }}
+        onDragEnd={() => cancelDrag.current?.()}
         onPointerEnter={preloadDiffViewer}
         onClick={e => onSelect(path, e.metaKey || e.ctrlKey)}
         onContextMenu={e => {
@@ -2071,6 +2164,7 @@ const FileRow = memo(function FileRow({
         <StatusIcon status={status} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
+            <FileThemeIcon name={name} size={14} fallback={null} />
             <span
               className={cn(
                 'truncate text-[13px] leading-tight font-medium',
@@ -2112,7 +2206,7 @@ const FileRow = memo(function FileRow({
         </span>
       )}
       {hasActions && (
-        <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/file:opacity-100 focus-within:opacity-100">
+        <div className="pointer-events-none absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5 rounded-(--radius-xs) bg-floor-hover pl-1 opacity-0 transition-opacity group-focus-within/file:pointer-events-auto group-focus-within/file:opacity-100 group-hover/file:pointer-events-auto group-hover/file:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:translate-y-0 [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100">
           {onStage && (
             <SidebarAction
               title="Stage"
@@ -2155,13 +2249,21 @@ const FileRow = memo(function FileRow({
         </div>
       )}
       {additions !== undefined && deletions !== undefined && (
-        <DiffMeter
-          additions={additions}
-          deletions={deletions}
-          nativeTooltip
-          showCounts={showLineCounts}
-          countsClassName="hidden @[300px]/file:inline"
-        />
+        <span
+          className={cn(
+            'shrink-0 transition-opacity',
+            hasActions &&
+              'group-focus-within/file:opacity-0 group-hover/file:opacity-0 [@media(hover:none)]:opacity-100!',
+          )}
+        >
+          <DiffMeter
+            additions={additions}
+            deletions={deletions}
+            nativeTooltip
+            showCounts={showLineCounts}
+            countsClassName="hidden @[300px]/file:inline"
+          />
+        </span>
       )}
     </div>
   );

@@ -1,6 +1,7 @@
 import {FileIcon, FolderIcon, GitBranchIcon, GitForkIcon} from 'lucide-react';
 import {useEffect, useId, useRef, useState} from 'react';
 
+import {FileThemeIcon} from '@/components/file-theme-icon';
 import {
   CommandFooter,
   CommandItem,
@@ -48,7 +49,7 @@ export function QuickOpen({
   /** Every project, for the switcher. */
   projects?: {id: string; name: string}[];
   currentProjectId?: string | null;
-  onSwitchProject?: (projectId: string) => void;
+  onSwitchProject?: (workspaceId: string) => void;
   /** The current project's local checkouts (main branch + local worktrees), when it has worktrees to switch between. */
   places?: readonly QuickOpenPlace[];
   /** The active checkout's worktree id, or null for the project's main local checkout. */
@@ -90,6 +91,12 @@ export function QuickOpen({
     if (open) telemetry.track('command_palette_used', {mode: 'files'});
   }, [open]);
 
+  // Warm the active checkout's filename index as soon as Quick Open opens (or switches workspace/place).
+  useEffect(() => {
+    if (!open) return;
+    void host.warmFileSearch('').catch(() => {});
+  }, [open, currentProjectId, currentWorktreeId]);
+
   const term = query.trim();
   useEffect(() => {
     if (!open || !term || picking) return;
@@ -99,7 +106,7 @@ export function QuickOpen({
         paths => live && setFound({term, paths}),
         () => live && setFound({term, paths: [], error: true}),
       );
-    }, 120);
+    }, 35);
 
     return () => {
       live = false;
@@ -234,7 +241,10 @@ export function QuickOpen({
             const input = e.currentTarget;
             const dialog = input.closest('[role="dialog"]');
             if (!dialog?.contains(e.relatedTarget as Node | null))
-              requestAnimationFrame(() => input.isConnected && input.focus());
+              requestAnimationFrame(() => {
+                if (input.isConnected && !dialog?.hasAttribute('data-closed'))
+                  input.focus();
+              });
           }}
           value={query}
           onChange={e => {
@@ -381,7 +391,11 @@ export function QuickOpen({
                   onMouseMove={() => setActive(idx)}
                   onClick={() => choose(r.path)}
                 >
-                  <FileIcon />
+                  <FileThemeIcon
+                    name={name}
+                    size={14}
+                    fallback={<FileIcon />}
+                  />
                   <span className="flex min-w-0 flex-1 items-baseline gap-2 text-left">
                     <span className="shrink-0">{name}</span>
                     {dir && (

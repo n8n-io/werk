@@ -19,6 +19,7 @@ import {IS_MAC} from '@/lib/platform';
 import {shortcutLabel} from '@/lib/shortcut-labels';
 import {cn} from '@/lib/utils';
 
+import {matchesShortcut} from '../../../../shared/shortcuts';
 import {
   editorSelection,
   focusedEditor,
@@ -280,7 +281,7 @@ export function WebFindBar({view}: {view: string}): React.ReactNode {
   if (!open) return null;
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    const mod = IS_MAC ? e.metaKey : e.ctrlKey;
+    const env = {mac: IS_MAC, local: true};
 
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -288,10 +289,13 @@ export function WebFindBar({view}: {view: string}): React.ReactNode {
     } else if (e.key === 'Escape') {
       e.preventDefault();
       close();
-    } else if (mod && e.key.toLowerCase() === 'g') {
+    } else if (matchesShortcut('find-next', e, env)) {
       e.preventDefault();
-      step(!e.shiftKey);
-    } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'f') {
+      step(true);
+    } else if (matchesShortcut('find-prev', e, env)) {
+      e.preventDefault();
+      step(false);
+    } else if (matchesShortcut('find', e, env)) {
       e.preventDefault();
       input.current?.select();
     }
@@ -312,6 +316,7 @@ export function WebFindBar({view}: {view: string}): React.ReactNode {
         )}
       >
         <input
+          dir="auto"
           ref={input}
           aria-label="Find in page"
           className="min-w-0 flex-1 bg-transparent type-caption outline-none placeholder:text-muted-ink"
@@ -388,7 +393,7 @@ function BarButton({
       onMouseDown={e => e.preventDefault()}
       onClick={onClick}
       className={cn(
-        'flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-ink hover:bg-ink/10 hover:text-ink disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-3.5',
+        'flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-ink hover:bg-floor-hover hover:text-ink disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-3.5',
         pressed && 'bg-ink/10 text-ink',
       )}
     >

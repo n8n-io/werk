@@ -16,12 +16,12 @@ interface Snapshot {
 // worktrees, including those with no threads, lives until the last view leaves.
 const active = new Map<string, ReturnType<typeof start>>();
 
-function start(projectId: string, batches: [Placement, string[]][]) {
+function start(workspaceId: string, batches: [Placement, string[]][]) {
   const listeners = new Set<() => void>();
   const prs: WorktreePrs = {};
 
   for (const [placement, ids] of batches) {
-    const cached = cachedWorktreePrs(projectId, placement);
+    const cached = cachedWorktreePrs(workspaceId, placement);
     for (const id of ids) if (cached[id] !== undefined) prs[id] = cached[id];
   }
 
@@ -35,7 +35,7 @@ function start(projectId: string, batches: [Placement, string[]][]) {
     await Promise.all(
       batches.map(async ([placement, ids]) => {
         const next = await host
-          .getWorktreePrs(projectId, placement, ids)
+          .getWorktreePrs(workspaceId, placement, ids)
           .catch(() => null);
 
         // Omitted keys are failed lookups; explicit null clears a cached PR.
@@ -73,14 +73,16 @@ function start(projectId: string, batches: [Placement, string[]][]) {
 const initial: Snapshot = {prs: {}, loading: true};
 
 export function useProjectPrData(
-  projectId: string,
+  workspaceId: string,
   trees: Worktree[],
 ): Snapshot {
   const signature = JSON.stringify(projectPrBatches(trees));
-  const key = JSON.stringify([projectId, signature]);
+  const key = JSON.stringify([workspaceId, signature]);
   const subscribe = useCallback(
     (notify: () => void) => {
-      const entry = active.get(key) ?? start(projectId, JSON.parse(signature));
+      const entry =
+        active.get(key) ?? start(workspaceId, JSON.parse(signature));
+
       active.set(key, entry);
       entry.listeners.add(notify);
 
@@ -93,7 +95,7 @@ export function useProjectPrData(
         }
       };
     },
-    [key, projectId, signature],
+    [key, workspaceId, signature],
   );
 
   return useSyncExternalStore(

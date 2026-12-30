@@ -12,6 +12,10 @@ export function isSubscriptionCredential(c: CredentialSummary): boolean {
   );
 }
 
+export function isClaudeCliConfigCredential(c: CredentialSummary): boolean {
+  return c.authKind === 'claude-cli-config';
+}
+
 export function subscriptionProviderFor(
   c: CredentialSummary,
 ): 'anthropic' | 'openai' | null {
@@ -32,15 +36,30 @@ export function subscriptionLabel(c: CredentialSummary): string | null {
  * Short billing/auth badge for a model in pickers when it runs on a subscription
  * or when its provider has multiple credentials (e.g. both subscription and API key).
  */
+export function isLocalProviderId(providerId: string): boolean {
+  return providerId === 'ollama' || providerId === 'lmstudio';
+}
+
+export function isKeylessCredential(c: CredentialSummary): boolean {
+  return (
+    c.adapter === 'openai-compatible' &&
+    Boolean(c.baseURL) &&
+    (c.providerId === 'custom' || isLocalProviderId(c.providerId))
+  );
+}
+
 export function modelAuthBadge(
-  model: Pick<ModelSummary, 'credentialId' | 'providerId'>,
+  model: Pick<ModelSummary, 'credentialId' | 'providerId' | 'isLocal'>,
   credentials: readonly CredentialSummary[],
 ): string | null {
+  if (model.isLocal) return 'Local';
   if (!model.credentialId) return null;
   const cred = credentials.find(c => c.id === model.credentialId);
   if (!cred) return null;
 
+  if (cred.isLocal) return 'Local';
   if (cred.authKind === 'claude-subscription') return 'Claude plan';
+  if (cred.authKind === 'claude-cli-config') return 'Claude Code';
   if (cred.authKind === 'chatgpt-subscription') return 'ChatGPT plan';
 
   const sameProviderCount = credentials.filter(
@@ -65,10 +84,14 @@ export function modelGroupLabel(
   if (!cred) return model.providerName;
 
   if (cred.authKind === 'claude-subscription') return 'Claude plan';
+  if (cred.authKind === 'claude-cli-config')
+    return 'Claude Code (local config)';
   if (cred.authKind === 'chatgpt-subscription') return 'ChatGPT plan';
 
   const hasSiblingSubscription = credentials.some(
-    c => c.providerId === cred.providerId && isSubscriptionCredential(c),
+    c =>
+      c.providerId === cred.providerId &&
+      (isSubscriptionCredential(c) || isClaudeCliConfigCredential(c)),
   );
 
   if (hasSiblingSubscription) return `${model.providerName} (API key)`;
@@ -84,11 +107,15 @@ export function credentialAuthBadge(
   cred: CredentialSummary,
   credentials: readonly CredentialSummary[],
 ): string | null {
+  if (cred.isLocal) return 'Local';
   if (cred.authKind === 'claude-subscription') return 'Claude plan';
+  if (cred.authKind === 'claude-cli-config') return 'Claude Code';
   if (cred.authKind === 'chatgpt-subscription') return 'ChatGPT plan';
 
   const hasSiblingSubscription = credentials.some(
-    c => c.providerId === cred.providerId && isSubscriptionCredential(c),
+    c =>
+      c.providerId === cred.providerId &&
+      (isSubscriptionCredential(c) || isClaudeCliConfigCredential(c)),
   );
 
   return hasSiblingSubscription ? 'API key' : null;
@@ -97,7 +124,8 @@ export function credentialAuthBadge(
 export function hasCredentialAuth(c: CredentialSummary): boolean {
   return (
     c.hasKey ||
-    (c.adapter === 'google-vertex' && Boolean(c.project && c.location))
+    (c.adapter === 'google-vertex' && Boolean(c.project && c.location)) ||
+    isKeylessCredential(c)
   );
 }
 
@@ -112,9 +140,11 @@ export function credentialStatus(c: CredentialSummary): {
       tone: 'warn',
       label: isSubscriptionCredential(c)
         ? 'Reconnect required'
-        : c.adapter === 'google-vertex'
-          ? 'Not configured'
-          : 'No key',
+        : isClaudeCliConfigCredential(c)
+          ? 'Desktop only'
+          : c.adapter === 'google-vertex'
+            ? 'Not configured'
+            : 'No key',
     };
   }
 

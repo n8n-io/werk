@@ -19,13 +19,14 @@ export async function runModAction(
   item: {modId: string; modName: string; label: string},
   input: Omit<ModUiActionInput, 'modId'>,
 ): Promise<void> {
-  const {threadId, projectId} = input.context ?? {};
+  const {threadId, workspaceId, projectId} = input.context ?? {};
   const key = JSON.stringify([
     item.modId,
     input.kind,
     input.itemId,
     threadId,
-    projectId,
+    workspaceId ?? projectId,
+    input.kind === 'worktree-menu' ? input.context?.workspacePath : undefined,
   ]);
 
   if (running.has(key)) return;

@@ -8,9 +8,14 @@ import {
   type HostEvents,
   type HostSocket,
   type Place,
+  runningWork,
   serveHostSocket,
 } from '@n8n-werk/host/desktop';
-import {invokes, type InvokeName} from '@n8n-werk/protocol/host-api/ipc';
+import {
+  invokes,
+  type InvokeName,
+  type RunningWork,
+} from '@n8n-werk/protocol/host-api/ipc';
 import type {WebContents} from 'electron';
 
 import {MAIN_CALLS} from '../shared/main-calls';
@@ -42,6 +47,17 @@ export interface HostRuntimeDeps {
   onRuntimeChanged: () => void;
   /** Called when a remote storage or cloud provider RPC receives 401 Unauthorized. */
   onAccountUnauthorized?: () => void;
+  /** Called as background cloud sync reports progress (including `syncingThreadIds`). */
+  onAccountSyncProgress?: (
+    progress:
+      | import('@n8n-werk/protocol/host-api/types').AccountSyncProgress
+      | undefined,
+  ) => void;
+  /** Called when background cloud sync changes state (`idle`, `syncing`, `offline`, `error`). */
+  onAccountSyncState?: (
+    state: import('@n8n-werk/host/desktop').CloudSyncState,
+    error?: string,
+  ) => void;
 }
 
 const mainCallSet = new Set<string>(MAIN_CALLS);
@@ -148,6 +164,30 @@ export class HostRuntime {
     ]);
   }
 
+  /** What restarting the app would cut short; null when the host can't say. Nothing when agents run in the cloud. */
+  async runningWork(): Promise<RunningWork | null> {
+    if (this.remote) return {agents: [], commands: 0, queued: 0};
+    if (!this.deps.server)
+      return this.host ? runningWork(this.host.context) : null;
+
+    return Promise.race([
+      this.deps.server.call<RunningWork>('runningWork').catch(() => null),
+      new Promise<null>(resolve => setTimeout(() => resolve(null), 2000)),
+    ]);
+  }
+
+  /** Has the next launch go on with the turns that stopping the host now cuts off, which it doesn't after a quit. */
+  async keepForRestart(): Promise<void> {
+    if (this.remote) return;
+
+    if (this.deps.server) {
+      await Promise.race([
+        this.deps.server.call('keepForRestart'),
+        new Promise(resolve => setTimeout(resolve, 1000)),
+      ]);
+    } else if (this.host) this.host.context.threads.goOnAfterRestart();
+  }
+
   /** The user's workspaces, once the local host has started; fails when it couldn't. */
   async projectCount(): Promise<number | undefined> {
     return this.deps.server
@@ -227,6 +267,8 @@ export class HostRuntime {
         account: {
           ...remoteStorage,
           onUnauthorized: this.deps.onAccountUnauthorized,
+          onSyncProgress: this.deps.onAccountSyncProgress,
+          onSyncState: this.deps.onAccountSyncState,
         },
       }),
       env: {
@@ -239,6 +281,7 @@ export class HostRuntime {
       events: this.deps.events,
       // Connect MCP servers ahead of the first message, once the window has had its first calls answered.
       startMcpAfterMs: 1_000,
+      picksUpThreads: true,
     });
 
     this.deps.onRuntimeChanged();
@@ -256,22 +299,33 @@ export class HostRuntime {
   }
 
   /**
-   * Switches the desktop to local-host + Cloud SQL storage mode for a signed-in account, stopping any previous local
-   * host or remote bridge first.
+   * Attaches or detaches a signed-in cloud account on the live local host without stopping it,
+   * killing terminals, or reloading the window.
    */
-  async connectCloudStorage(
-    session: StoredAccountSession,
-    getTabs: () => Tabs | undefined,
-    timeoutMs: number,
-  ): Promise<void> {
-    this.remote?.stop();
-    this.remote = undefined;
-    this.remoteHandlersCache = undefined;
-    await this.stopLocal(timeoutMs);
-    await this.bootLocal(getTabs, {
-      serverUrl: session.serverUrl,
-      token: session.token,
-    });
+  async setAccount(session: StoredAccountSession | null): Promise<void> {
+    const next = session
+      ? {serverUrl: session.serverUrl, token: session.token}
+      : undefined;
+
+    this.remoteStorage = next;
+
+    if (this.deps.server) {
+      this.deps.server.setRemoteStorage(next);
+      await this.deps.server.call('setAccount', next ?? null);
+
+      return;
+    }
+
+    await this.host?.setAccount?.(
+      next
+        ? {
+            ...next,
+            onUnauthorized: this.deps.onAccountUnauthorized,
+            onSyncProgress: this.deps.onAccountSyncProgress,
+            onSyncState: this.deps.onAccountSyncState,
+          }
+        : null,
+    );
   }
 
   /** Stops the local host without touching remote state (used before local storage export on sign-in). */

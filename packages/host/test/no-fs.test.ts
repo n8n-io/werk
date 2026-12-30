@@ -17,9 +17,15 @@ const ALLOWED: Record<string, string> = {
   'stores/workspace/thread-log.ts': 'file backend',
   'data/pg/local-pg.ts':
     'database backend: manages the local embedded Postgres cluster directory and pid file',
+  'data/pg/sysv-shm.ts':
+    'database backend: reads Linux /proc/sysvipc/shm to verify orphaned embedded Postgres segments',
   'data/pg/open-storage.ts':
     'database backend: its folder and the mark saying it holds the newest data',
   'data/blob-store.ts': 'blobs: file-backed blob store',
+  'threads/older-restart.ts':
+    'this computer only: the note an older app left when it updated itself',
+  'threads/process-socket.ts':
+    "this computer only: a process's socket, which shows whether it is alive",
   'data/blob-sync.ts': 'blobs: syncing local data folder blobs',
   'data/snapshot.ts': 'blobs: exporting and importing data folder snapshots',
   'data/sync.ts': 'blobs: syncing local data folder records and blobs',
@@ -36,6 +42,14 @@ const ALLOWED: Record<string, string> = {
     'git and local folders: clones skill repositories and scans local skill folders on disk',
   'mods/mod-manager.ts':
     "the user's and workspace's mod folders on disk: scans, loads, and removes local mods",
+  'mods/mod-types-file.ts':
+    'writes the types for mod authors beside the mods in those folders',
+  'mods/mod-bundle.ts':
+    "the user's mod folders on disk: packs and inspects .werkmod archives",
+  'mods/mod-icon.ts':
+    "the user's mod folders on disk: reads and validates custom SVG/PNG/WebP mod icon assets",
+  'handlers/mod-handlers.ts':
+    'blobs: .werkmod archives saved and opened via desktop file dialogs',
   'composition/bots.ts': "blobs: bots' attached files",
   'bots/move-automations.ts':
     "host: an older app's automations.json, moved into bots once",
@@ -54,16 +68,16 @@ const ALLOWED: Record<string, string> = {
 
   // Git, worktrees and the user's folders
   'git/git-host.ts': 'git',
+  'git/github-repos.ts':
+    "git and the user's folders: creates new workspace folders and clones repositories to disk",
   'git/git-locks.ts': 'git',
   'git/ref-cache.ts': 'git',
   'git/thread-commit.ts': 'git',
   'git/thread-git/local.ts': 'git',
   'triggers/git-commit-watch.ts':
     'git: watches local .git refs for commit triggers',
-  'issues/orchestrator-files.ts':
-    "read-only access to the user's project files and checkout metadata, not host records",
   'worktrees/place-machine.ts': 'worktrees',
-  'worktrees/thread-project.ts': 'worktrees',
+  'worktrees/thread-workspace.ts': 'worktrees',
   'worktrees/worktree-service.ts': 'worktrees',
   'stores/workspace-store.ts':
     "the project's folders: a deleted thread's pages and snapshots",
@@ -72,22 +86,29 @@ const ALLOWED: Record<string, string> = {
   'workspace/workspace-fs.ts':
     "the project's folders: LocalWorkspaceFS reads and writes project files",
   'handlers/file-handlers.ts': "the project's folders",
+  'workspace-icon/icon-image.ts':
+    "the project's folders: an image file read to be a workspace's icon",
+  'workspace-icon/repo-logo.ts':
+    "the project's folders: looks for the repository's logo, only read",
   'dir-watch.ts':
     "the project's folders: watched so the explorer shows changes",
   'dir-watch-thread.ts':
     "the project's folders: the thread that does the watching",
   'handlers/ports-handlers.ts':
     "the project's folders: matching a server's working folder to a checkout",
-  'handlers/project-handlers.ts': 'the Personal folder',
+  'handlers/workspace-handlers.ts': 'the Personal folder',
   'cloud/cloud.ts': "the project's secret files, sent to its cloud machine",
   'cloud/cloud-move.ts': 'worktrees',
   'handlers/cloud-handlers.ts': 'worktrees',
+  'worktrees/worktrees.ts':
+    'worktrees: cleans up empty parent folders and sweeps local .trash directories on startup',
+  'worktrees/worktree-pool.ts':
+    'worktrees: manages local pre-warmed detached worktree slots and startup pool cleanup',
 
   // This computer only
   'boot.ts':
     'host: reads local telemetry-disabled marker and settings.json before storage opens',
   'data-lock.ts': 'host: one app per data folder',
-  'host-socket.ts': "host: the data folder's socket a local loop attaches to",
   'env.ts': 'host: data directory setup',
   'runtime.ts': 'host: local runtime environment and data folder',
   'host-id.ts': "host: this computer's id",
@@ -103,6 +124,8 @@ const ALLOWED: Record<string, string> = {
   'handlers/import-handlers.ts': "host: other apps' data, read once on import",
   'handlers/theme-handlers.ts':
     "host: the user's themes folder, which they edit by hand",
+  'handlers/icon-theme-handlers.ts':
+    "host: the user's icon-themes folder, which they install packs into by hand",
   'handlers/keymap-handlers.ts':
     "host: the user's keymap.json, which they edit by hand",
   'memory/memory-import.ts':

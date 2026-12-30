@@ -3,7 +3,7 @@ import type {
   BranchPr,
   GitJob,
   Placement,
-  Project,
+  Workspace,
   RepoBranchStatus,
   ThreadSummary,
   Worktree,
@@ -12,14 +12,31 @@ import type {
 import {
   ChevronRightIcon,
   CloudIcon,
+  EyeOffIcon,
   FolderGit2Icon,
   GitBranchIcon,
   InfoIcon,
 } from 'lucide-react';
-import {type ReactNode, useContext, useState} from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+} from 'react';
 
-import {MoreIcon, SpinnerIcon, TrashIcon} from '@/components/icons';
+import {
+  ChevronDownIcon,
+  MoreIcon,
+  SpinnerIcon,
+  TrashIcon,
+} from '@/components/icons';
 import {Button} from '@/components/ui/button';
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuTrigger,
+} from '@/components/ui/context-menu';
 import {
   Dialog,
   DialogContent,
@@ -40,11 +57,14 @@ import {
   groupWorktreesByIssue,
   stripCommonPrefix,
 } from '@/features/issues/group-by-issue';
+import {linkedTaskKey} from '@/features/issues/issue-link';
 import {IssueLinkDialog} from '@/features/issues/issue-link-dialog';
-import {IssueChip} from '@/features/issues/linear';
-import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
+import {IssueChip, TaskChip} from '@/features/issues/linear';
+import {WorkspaceIssuesContext} from '@/features/issues/use-project-issues';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {notify} from '@/lib/notify';
+import {pageSlice} from '@/lib/page-slice';
 import {latestThreadIn} from '@/lib/places';
 import {relativeTime} from '@/lib/relative-time';
 import {isShortcut} from '@/lib/shortcuts';
@@ -52,6 +72,7 @@ import {cn} from '@/lib/utils';
 
 import {type Activity, ActivityLine} from './activity-line';
 import {BranchPicker} from './branch-picker';
+import {HideClosedItem} from './hide-closed-item';
 import {IssueHeading} from './issue-heading';
 import {MoreFewer} from './more-fewer';
 import {NeedMark} from './need-mark';
@@ -74,9 +95,20 @@ import {PlaceGroup} from './place-group';
 import {PlaceHeader} from './place-header';
 import {PrMark} from './pr-mark';
 import {ProjectDrag} from './project-drag';
-import {emptyLast, showMainPlaceHeader} from './project-places';
-import {SidebarAction, SidebarFold, SidebarFoldRow} from './sidebar-parts';
+import {
+  emptyLast,
+  mainRepoView,
+  reposOpenKey,
+  showMainPlaceHeader,
+} from './project-places';
+import {
+  SidebarAction,
+  SidebarFold,
+  SidebarFoldRow,
+  SidebarMeta,
+} from './sidebar-parts';
 import type {GitActions} from './use-git-actions';
+import {useMainDraft} from './use-main-draft';
 import {useProjectSort} from './use-project-sort';
 import {mainMenu, worktreeMenu} from './worktree-menu';
 
@@ -93,8 +125,8 @@ interface PlaceProps {
 /** What a project's places share, whichever machine they're on. */
 export interface PlaceShared {
   /** Git operations still need every checkout, even when only one group is drawn. */
-  project: Project;
-  visibleWorktrees: Project['worktrees'];
+  project: Workspace;
+  visibleWorktrees: Workspace['worktrees'];
   groupId: string;
   /** The project's threads, as the sidebar lists them. */
   threads: ThreadSummary[];
@@ -105,6 +137,8 @@ export interface PlaceShared {
   /** The thread the open new thread page drafts a sub-thread of, if it does. */
   draftParentId?: string | null;
   onOpenThread?: () => void;
+  /** Starts a thread of the project's own, with no worktree. */
+  onNewThread?: () => void;
   git: GitActions;
   /** A place's row props, by its key: 'local', 'cloud' or a worktree's id. */
   placeOf: (key: string, own: ThreadSummary[]) => PlaceProps;
@@ -134,6 +168,18 @@ export interface PlaceShared {
   outsideCount?: number;
   /** Opens the picker that adds them. */
   onImportWorktrees?: () => void;
+  /** Tracked worktrees hidden from the sidebar on this placement; 0 hides the line. */
+  hiddenCount?: number;
+  /** Opens Manage worktrees on the Hidden tab. */
+  onManageHidden?: () => void;
+  /** Hides a worktree from the sidebar without deleting it from disk. */
+  onHideWorktree?: (worktreeId: string) => void;
+  /** The project each worktree is in, where one tree lists several projects' worktrees. */
+  groupOf?: (worktreeId: string) => string;
+  /** Told the thread rows the shared Closed section shows, top to bottom, as ids joined by newlines. */
+  onListed?: (ids: string) => void;
+  /** The named project of each worktree in one, to say so on its row in the shared Closed section. */
+  projectNames?: ReadonlyMap<string, string>;
 }
 
 /** A worktree being made: what its row shows until it lands. */
@@ -186,6 +232,7 @@ export function PlaceTree({
   group,
   listed,
   hideClosedSection,
+  closedOnly = false,
 }: {
   shared: PlaceShared;
   placement: Placement;
@@ -214,6 +261,11 @@ export function PlaceTree({
   listed?: ReadonlySet<string>;
   /** Keep finished worktrees inline instead of splitting out a nested Closed section (when the caller already groups by PR state). */
   hideClosedSection?: boolean;
+  /**
+   * Draw the Closed section and nothing else: the one that serves every project folder while closed threads are
+   * hidden. The folders are then given no finished worktrees.
+   */
+  closedOnly?: boolean;
 }): ReactNode {
   const {project, threads, git, placeOf, openConflicts, openPr} = shared;
   /** Drawn as part of a status group, or a folded No issue: only some places, no new or outside worktrees. */
@@ -223,7 +275,7 @@ export function PlaceTree({
   const ownsMain = isDefault && group !== 'status';
   const boardOn = useFeatureFlag('board');
   const projectsOn = useFeatureFlag('projects');
-  const issues = useContext(ProjectIssuesContext);
+  const issues = useContext(WorkspaceIssuesContext);
   const dragProject = useContext(ProjectDrag);
   const [swapId, setSwapId] = useState<string | null>(null);
   const [linkingWorktree, setLinkingWorktree] = useState<{
@@ -234,8 +286,29 @@ export function PlaceTree({
   const [folds, setFolded] = usePlaceFolds(project.id);
   const foldScope = folderFoldScope(pl, shared.groupId);
   // Without project folders, finished work moves to a Closed section, folded to its one line until opened. Folders
-  // keep it in place: there a merge changes only the icon.
-  const separatesClosed = !projectsOn && !inStatus && !hideClosedSection;
+  // keep it in place, where a merge changes only the icon, unless the user hid closed threads.
+  const separatesClosed =
+    (!projectsOn || closedOnly) && !inStatus && !hideClosedSection;
+
+  // The rows each place in the shared Closed section shows, for the order archiving moves through.
+  const [listedBy, setListedBy] = useState<ReadonlyMap<string, string>>(
+    new Map(),
+  );
+
+  const noteListed = useCallback((place: string, ids: string) => {
+    setListedBy(prev => {
+      if (!ids) {
+        if (!prev.has(place)) return prev;
+        const next = new Map(prev);
+        next.delete(place);
+
+        return next;
+      }
+
+      return prev.get(place) === ids ? prev : new Map(prev).set(place, ids);
+    });
+  }, []);
+
   const finishedKey = `${pl}:closed-open`;
   const finishedOpen = folds.has(finishedKey);
 
@@ -287,13 +360,21 @@ export function PlaceTree({
 
   const hasGit = status?.git === true;
   const repos = status?.current.repos ?? [];
-  const split = new Set(repos.map(r => r.branch)).size > 1;
-  /** Local's branch picker: for one repository when they're on different branches, else for all of them. */
+  const reposKey = reposOpenKey(pl);
+  const reposOpen = folds.has(reposKey);
+  const {split, canToggleRepos, showRepos, showRepoTooltip} = mainRepoView(
+    hasGit,
+    repos,
+    reposOpen,
+  );
+
+  /** Local's branch picker: for one repository when listed individually, else for all of them. */
   const picker = (repo?: RepoBranchStatus, icon?: ReactNode) => (
     <BranchPicker
       key={repo?.name ?? ''}
       icon={icon}
-      projectId={project.id}
+      triggerTitle={repo ? repoLine(repo) : undefined}
+      workspaceId={project.id}
       placement={pl}
       repo={repo?.name}
       current={repo ? repo.branch : localBranch}
@@ -333,11 +414,18 @@ export function PlaceTree({
     pendingCreating.length,
   );
 
-  const mainDrafting = ownsMain && shared.draftPlace === pl;
+  const mainDrafting = group !== 'status' && shared.draftPlace === pl;
+  const hasMainDraft = useMainDraft(shared, pl);
   // Elsewhere the main checkout's row only holds threads linked to the group's issue status; No issue shows the rest.
+  // A named project's Threads row lights for its own draft, and leaves the checkout's git activity to Default.
   const mainPlace = ownsMain
     ? placeOf(pl, mainThreads)
-    : {...placeOf(pl, mainThreads), active: false, activity: null, jobs: []};
+    : {
+        ...placeOf(pl, mainThreads),
+        active: mainDrafting,
+        activity: null,
+        jobs: [],
+      };
 
   const localGroup = (
     <PlaceGroup
@@ -345,7 +433,6 @@ export function PlaceTree({
       project={project}
       place={pl}
       threads={mainThreads}
-      threadsOnly={!isDefault}
       activeThreadId={shared.activeThreadId}
       drafting={mainDrafting}
       draftParentId={shared.draftParentId ?? null}
@@ -360,17 +447,43 @@ export function PlaceTree({
                 // One branch for all repositories: the branch stands in for the name, like a worktree's, and the row's icon
                 // opens its picker, so a click on the name goes to the place as it does on a worktree's row.
                 title={
-                  !hasGit || split ? undefined : (
-                    <>
-                      {localBranch ?? 'detached HEAD'}
-                      {repos.length > 1 && (
-                        <span className="text-muted-soft">
-                          {' '}
-                          · {repos.length} repos
-                        </span>
+                  !hasGit || split
+                    ? undefined
+                    : (localBranch ?? 'detached HEAD')
+                }
+                trailing={
+                  canToggleRepos ? (
+                    <button
+                      type="button"
+                      data-repos-toggle
+                      aria-expanded={reposOpen}
+                      aria-label={
+                        reposOpen
+                          ? `Hide ${repos.length} repositories`
+                          : `Show ${repos.length} repositories`
+                      }
+                      title={
+                        reposOpen
+                          ? `Hide ${repos.length} repositories`
+                          : `Show ${repos.length} repositories`
+                      }
+                      onClick={() => setFolded(reposKey, !reposOpen)}
+                      className={cn(
+                        'flex h-5 shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 font-sans text-[11px] font-normal tracking-normal text-muted-soft transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink',
+                        reposOpen && 'bg-hairline-soft/60 text-ink',
                       )}
-                    </>
-                  )
+                    >
+                      <span className="tabular-nums">{repos.length} repos</span>
+                      <ChevronDownIcon
+                        size={10}
+                        aria-hidden
+                        className={cn(
+                          'shrink-0 transition-transform duration-(--duration-fast) ease-(--ease-out) motion-reduce:transition-none',
+                          !reposOpen && '-rotate-90',
+                        )}
+                      />
+                    </button>
+                  ) : undefined
                 }
                 iconPicker={
                   !hasGit
@@ -414,18 +527,21 @@ export function PlaceTree({
                       }
                       branch={localBranch}
                       repos={
-                        split
+                        showRepoTooltip
                           ? repos.map(r => ({name: r.name, branch: r.branch}))
                           : undefined
                       }
                     />
                   ) : undefined
                 }
-                alwaysShowBranchTooltip={hasGit && split}
+                alwaysShowBranchTooltip={hasGit && (split || showRepoTooltip)}
                 branch={
-                  // Repositories on different branches get a line and a picker each under the name.
-                  split && (
-                    <div className="flex min-w-0 flex-col">
+                  // Multi-repo checkouts show a line and branch picker per repo when split or expanded.
+                  showRepos && (
+                    <div
+                      data-repo-list
+                      className="mt-0.5 flex min-w-0 flex-col"
+                    >
                       {repos.map(r => picker(r))}
                     </div>
                   )
@@ -448,11 +564,52 @@ export function PlaceTree({
                   onNewWorktree: hasGit
                     ? () => shared.onNewWorktree(pl)
                     : undefined,
+                  actions: projectsOn ? localActions : undefined,
                 })}
               />
             )
           : undefined
       }
+    />
+  );
+
+  // A named project's threads without a worktree: a group of their own, above its worktrees.
+  const threadsGroup = (
+    <PlaceGroup
+      key={pl}
+      project={project}
+      place={pl}
+      groupId={shared.groupId}
+      threads={mainThreads}
+      activeThreadId={shared.activeThreadId}
+      drafting={mainDrafting}
+      draftParentId={shared.draftParentId ?? null}
+      onOpenThread={shared.onOpenThread}
+      header={fold => (
+        <PlaceHeader
+          fold={fold}
+          kind="folder"
+          name="Threads"
+          tooltip="Threads without a worktree. They work in the main checkout."
+          branch={null}
+          {...mainPlace}
+          base={null}
+          merged={false}
+          trailing={
+            // Folded, it counts the threads out of sight: its pinned ones stay listed under it.
+            fold.folded &&
+            fold.offscreen.length > 0 && (
+              <SidebarMeta
+                title={`${fold.offscreen.length} more ${fold.offscreen.length === 1 ? 'thread' : 'threads'}`}
+              >
+                {fold.offscreen.length}
+              </SidebarMeta>
+            )
+          }
+          onNewThread={() => shared.onNewThread?.()}
+          menu={null}
+        />
+      )}
     />
   );
 
@@ -551,6 +708,8 @@ export function PlaceTree({
             ? `PR #${pr.number} closed without merging.`
             : null;
 
+    const projectName = shared.projectNames?.get(w.id);
+
     const isBoardWorktree =
       boardOn && Boolean(w.boardManaged || own.some(t => Boolean(t.board)));
 
@@ -564,6 +723,12 @@ export function PlaceTree({
       alias === undefined ? (issues?.worktrees[w.id] ?? null) : null;
 
     const issue = issueId ? issues?.[pl]?.issues[issueId] : undefined;
+    const taskLinks =
+      alias === undefined ? (issues?.worktreeTasks[w.id] ?? []) : [];
+
+    const linkedTasksMap = issues?.[pl]?.linkedTasks;
+    const visibleTaskLinks = taskLinks.slice(0, 2);
+    const extraTaskCount = taskLinks.length - visibleTaskLinks.length;
 
     return (
       <PlaceGroup
@@ -574,8 +739,9 @@ export function PlaceTree({
         activeThreadId={shared.activeThreadId}
         drafting={shared.draftPlace === w.id}
         draftParentId={shared.draftParentId ?? null}
-        defaultFolded={!projectsOn && finished !== null}
+        defaultFolded={(!projectsOn || closedOnly) && finished !== null}
         forceFolded={sortable?.dragging ?? false}
+        onListed={closedOnly ? noteListed : undefined}
         onOpenThread={shared.onOpenThread}
         header={fold => (
           <>
@@ -586,28 +752,59 @@ export function PlaceTree({
               board={isBoardWorktree}
               name={w.name}
               beforeName={
-                issueId && (
-                  <IssueChip
-                    id={issueId}
-                    issue={issue}
-                    showStatus={group !== 'status'}
-                  />
+                (issueId || visibleTaskLinks.length > 0) && (
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    {issueId && (
+                      <IssueChip
+                        id={issueId}
+                        issue={issue}
+                        showStatus={group !== 'status'}
+                      />
+                    )}
+                    {visibleTaskLinks.map((link, idx) => (
+                      <TaskChip
+                        key={linkedTaskKey(link.source, link.id)}
+                        link={link}
+                        task={
+                          linkedTasksMap?.[linkedTaskKey(link.source, link.id)]
+                        }
+                        iconOnly={Boolean(issueId) || idx > 0}
+                      />
+                    ))}
+                    {extraTaskCount > 0 && (
+                      <span className="shrink-0 font-mono text-[10px] text-muted-soft">
+                        +{extraTaskCount}
+                      </span>
+                    )}
+                  </span>
                 )
               }
               shortName={issue?.title}
               alias={alias}
               hideFinishedIcon={showPrBadge}
+              tag={
+                projectName && (
+                  // It gives up its room first, so the branch beside it stays readable.
+                  <span
+                    title={projectName}
+                    className="max-w-24 min-w-12 shrink-[999] truncate rounded-(--radius-xs) bg-floor-hover px-1 type-caption text-muted-soft"
+                  >
+                    {projectName}
+                  </span>
+                )
+              }
               trailing={
                 <>
                   {showPrBadge && pr && (
                     <PrMark
                       pr={pr}
+                      className="in-[.project-tree]:pr-0"
                       onOpen={
                         openPr &&
                         (pl !== 'cloud' ||
                           Boolean(
                             latestThreadIn(threads, {
-                              projectId: project.id,
+                              workspaceId: project.id,
                               worktreeId: w.id,
                               placement: pl,
                             }),
@@ -647,7 +844,7 @@ export function PlaceTree({
                   displayName={issue?.title ?? w.name}
                   branch={branch}
                   repos={
-                    new Set(w.repos.map(r => r.branch)).size > 1
+                    w.repos.length > 1
                       ? w.repos.map(r => ({
                           name: repoName(r),
                           branch: r.branch,
@@ -657,8 +854,7 @@ export function PlaceTree({
                 />
               }
               alwaysShowBranchTooltip={
-                new Set(w.repos.map(r => r.branch)).size > 1 ||
-                Boolean(branch && w.name !== branch)
+                w.repos.length > 1 || Boolean(branch && w.name !== branch)
               }
               branch={worktreeBranch(w)}
               pending={
@@ -686,7 +882,12 @@ export function PlaceTree({
                   ? e => {
                       // Option-drag and the keyboard shortcuts still sort within this folder.
                       if (e.altKey) sortable?.onPointerDown?.(e);
-                      else dragProject(e, w, shared.groupId);
+                      else
+                        dragProject(
+                          e,
+                          w,
+                          shared.groupOf?.(w.id) ?? shared.groupId,
+                        );
                     }
                   : sortable?.onPointerDown
               }
@@ -711,8 +912,11 @@ export function PlaceTree({
                   triggerTitle={isBoardWorktree ? null : undefined}
                 />
               )}
-              onNewThread={() => void host.newThread(project.id, w.id)}
+              onNewThread={() =>
+                void host.newThread(project.id, w.id).catch(() => {})
+              }
               menu={worktreeMenu({
+                actions: projectsOn ? actions : undefined,
                 onSwap: reviewSwap,
                 project,
                 worktree: w,
@@ -729,26 +933,54 @@ export function PlaceTree({
                     ? pr
                     : undefined,
                 onRename: () => onRenaming(w.id),
+                onHide: shared.onHideWorktree
+                  ? () => shared.onHideWorktree!(w.id)
+                  : undefined,
                 onRemove: force => shared.onRemoveWorktree(w.id, pl, force),
                 openConflicts: openConflicts && (() => openConflicts(w.id, pl)),
                 issueId,
-                onLinkIssue:
-                  issues?.[pl]?.connected && own[0]
-                    ? () => {
-                        const first = own[0];
-                        if (first)
-                          setLinkingWorktree({
-                            threadId: first.id,
-                            current: issueId,
-                          });
-                      }
-                    : undefined,
+                taskLinks,
+                onLinkIssue: own[0]
+                  ? () => {
+                      const first = own[0];
+                      if (first)
+                        setLinkingWorktree({
+                          threadId: first.id,
+                          current: issueId,
+                        });
+                    }
+                  : undefined,
                 onUnlinkIssue:
                   issueId && own.length > 0
                     ? () => {
                         for (const t of own) {
                           if (t.issue?.id === issueId)
-                            void host.setThreadIssue(t.id, null);
+                            void host
+                              .setThreadIssue(t.id, null)
+                              .catch((err: unknown) =>
+                                notify(ipcErrorMessage(err), 'error'),
+                              );
+                        }
+                      }
+                    : undefined,
+                onUnlinkTask:
+                  taskLinks.length > 0 && own.length > 0
+                    ? link => {
+                        for (const t of own) {
+                          if (
+                            t.links?.some(
+                              l =>
+                                l.source === link.source &&
+                                l.id === link.id &&
+                                !l.unlinked,
+                            )
+                          ) {
+                            void host
+                              .unlinkThreadTask(t.id, link.source, link.id)
+                              .catch((err: unknown) =>
+                                notify(ipcErrorMessage(err), 'error'),
+                              );
+                          }
                         }
                       }
                     : undefined,
@@ -883,10 +1115,15 @@ export function PlaceTree({
 
     return (
       // Each worktree under it keeps its own space below; folded to its heading, the heading takes that space.
-      <div key={key} className={cn(shown.length === 0 && 'mb-1.5')}>
+      <div
+        key={key}
+        data-tree-place
+        className={cn(shown.length === 0 && 'mb-1.5')}
+      >
         <IssueHeading
           issueId={issueId}
           issue={issues?.[pl]?.issues[issueId]}
+          showStatus={group !== 'status'}
           count={members.length}
           folded={folded || sortable.dragging}
           onToggle={() => setFolded(foldKey, !folded)}
@@ -898,7 +1135,10 @@ export function PlaceTree({
         />
         {shown.length > 0 && (
           // One level in, on the same guide line a place's threads hang on.
-          <div className="ml-[15px] border-l border-hairline-soft pl-1">
+          <div
+            data-issue-worktrees=""
+            className="ml-[15px] border-l border-hairline-soft pl-1"
+          >
             {shown.map(w => {
               const entry = activeById.get(w.id);
 
@@ -918,26 +1158,24 @@ export function PlaceTree({
     (shared.activeThreadId !== null &&
       info.own.some(t => t.id === shared.activeThreadId));
 
-  const visibleActiveKeys =
-    sort.order.length <= activeLimit
-      ? sort.order
-      : sort.order.filter((key, index) => {
-          if (index < activeLimit) return true;
-          const item = itemByKey.get(key);
-          if (!item) return false;
+  const activePage = pageSlice(sort.order, activeLimit, WORKTREE_PAGE, key => {
+    const item = itemByKey.get(key);
+    if (!item) return false;
 
-          if (item.kind === 'worktree') {
-            const entry = activeById.get(item.worktree.id);
+    if (item.kind === 'worktree') {
+      const entry = activeById.get(item.worktree.id);
 
-            return entry ? isPinnedWorktree(entry.w, entry.info) : false;
-          }
+      return entry ? isPinnedWorktree(entry.w, entry.info) : false;
+    }
 
-          return item.worktrees.some(w => {
-            const entry = activeById.get(w.id);
+    return item.worktrees.some(w => {
+      const entry = activeById.get(w.id);
 
-            return entry ? isPinnedWorktree(entry.w, entry.info) : false;
-          });
-        });
+      return entry ? isPinnedWorktree(entry.w, entry.info) : false;
+    });
+  });
+
+  const visibleActiveKeys = activePage.shown;
 
   const activeWorktreeGroups =
     sort.order.length > 0 ? (
@@ -1000,11 +1238,8 @@ export function PlaceTree({
           })}
         </div>
         <MoreFewer
-          more={Math.min(
-            WORKTREE_PAGE,
-            sort.order.length - visibleActiveKeys.length,
-          )}
-          fewer={activeLimit > WORKTREE_PAGE}
+          more={activePage.more}
+          fewer={activePage.fewer}
           onMore={() => setActiveLimit(n => n + WORKTREE_PAGE)}
           onFewer={() => setActiveLimit(WORKTREE_PAGE)}
           noun="worktrees"
@@ -1017,14 +1252,33 @@ export function PlaceTree({
     ({info}) => info.finished !== null && separatesClosed,
   );
 
+  const finishedPage = pageSlice(
+    finishedEntries,
+    finishedLimit,
+    WORKTREE_PAGE,
+    ({w, info}) => isPinnedWorktree(w, info),
+  );
+
+  if (activeLimit > WORKTREE_PAGE && !activePage.fewer) {
+    setActiveLimit(WORKTREE_PAGE);
+  }
+
+  if (finishedLimit > WORKTREE_PAGE && !finishedPage.fewer) {
+    setFinishedLimit(WORKTREE_PAGE);
+  }
+
   const shownFinishedEntries = finishedOpen
-    ? finishedEntries.length <= finishedLimit
-      ? finishedEntries
-      : finishedEntries.filter(
-          ({w, info}, index) =>
-            index < finishedLimit || isPinnedWorktree(w, info),
-        )
+    ? finishedPage.shown
     : finishedEntries.filter(({w, info}) => isPinnedWorktree(w, info));
+
+  const {onListed} = shared;
+  const closedListed = shownFinishedEntries
+    .flatMap(({w}) => listedBy.get(w.id) || [])
+    .join('\n');
+
+  useEffect(() => {
+    onListed?.(closedListed);
+  }, [onListed, closedListed]);
 
   // What the folded section keeps out of sight; a row in view shows its own dot.
   const hiddenFinishedThreads = finishedOpen
@@ -1047,9 +1301,11 @@ export function PlaceTree({
       ? `Its ${totalThreads === 1 ? 'thread is' : `${totalThreads} threads are`} archived. `
       : '';
 
+    const scope = closedOnly ? ' across all projects' : '';
+
     if (
       !confirm(
-        `Delete ${finishedEntries.length} closed ${finishedEntries.length === 1 ? 'worktree' : 'worktrees'}?\n${threadNote}Branches are deleted too, unless they have unmerged work.`,
+        `Delete ${finishedEntries.length} closed ${finishedEntries.length === 1 ? 'worktree' : 'worktrees'}${scope}?\n${threadNote}Branches are deleted too, unless they have unmerged work.`,
       )
     )
       return;
@@ -1087,11 +1343,15 @@ export function PlaceTree({
   return (
     <>
       {/* Threads assigned before git was initialized stay in their folder. Only Default owns the checkout. */}
-      {(mainThreads.length > 0 || mainDrafting || (isDefault && !inStatus)) &&
-        localGroup}
-      {activeWorktreeGroups}
-      {pending}
-      {pl === 'local' &&
+      {!closedOnly &&
+        (mainThreads.length > 0 ||
+          mainDrafting ||
+          (!inStatus && (isDefault || hasMainDraft))) &&
+        (isDefault ? localGroup : threadsGroup)}
+      {!closedOnly && activeWorktreeGroups}
+      {!closedOnly && pending}
+      {!closedOnly &&
+      pl === 'local' &&
       !inStatus &&
       shared.outsideCount &&
       shared.onImportWorktrees ? (
@@ -1115,6 +1375,29 @@ export function PlaceTree({
           </span>
         </button>
       ) : null}
+      {!closedOnly &&
+      !inStatus &&
+      shared.hiddenCount &&
+      shared.onManageHidden ? (
+        <button
+          type="button"
+          onClick={shared.onManageHidden}
+          title="Worktrees hidden from the sidebar"
+          className="group flex h-[26px] w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-2 text-left type-caption text-muted-soft outline-none transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
+        >
+          <span className="flex h-5 w-4 shrink-0 items-center justify-center text-muted-soft/80 transition-colors duration-(--duration-fast) group-hover:text-ink">
+            <EyeOffIcon size={12} aria-hidden />
+          </span>
+          <span className="min-w-0 truncate">
+            {shared.hiddenCount}{' '}
+            {shared.hiddenCount === 1 ? 'worktree' : 'worktrees'} hidden
+          </span>
+          <span className="ml-auto flex shrink-0 items-center gap-0.5 text-muted-soft/75 transition-colors duration-(--duration-fast) group-hover:text-ink">
+            Manage
+            <ChevronRightIcon size={11} aria-hidden />
+          </span>
+        </button>
+      ) : null}
       {finishedEntries.length > 0 && (
         // The hairline stays at full strength; only what's under it fades, so it matches the sidebar's other dividers. It
         // runs out to the column's left edge like theirs, but stops at the list's scrollbar lane on the right.
@@ -1127,46 +1410,63 @@ export function PlaceTree({
                 'has-[[data-need]]:opacity-100 dark:has-[[data-need]]:opacity-100',
             )}
           >
-            <SidebarFoldRow>
-              <SidebarFold
-                open={finishedOpen}
-                count={finishedEntries.length}
-                onClick={() => setFolded(finishedKey, !finishedOpen)}
-              >
-                Closed
-              </SidebarFold>
-              <span className="mr-auto ml-0.5 flex">
-                <NeedMark
-                  threads={hiddenFinishedThreads}
-                  onOpenThread={shared.onOpenThread}
-                />
-              </span>
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <SidebarAction
-                      title="Closed worktrees actions"
-                      aria-label="Closed worktrees actions"
-                    />
-                  }
-                >
-                  <MoreIcon size={14} />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="end"
-                  sideOffset={6}
-                  className="min-w-44"
-                >
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onClick={cleanupAllFinished}
+            <ContextMenu disabled={!closedOnly}>
+              <ContextMenuTrigger>
+                <SidebarFoldRow>
+                  <SidebarFold
+                    open={finishedOpen}
+                    count={finishedEntries.length}
+                    onClick={() => setFolded(finishedKey, !finishedOpen)}
                   >
-                    <TrashIcon size={13} />
-                    Delete all
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </SidebarFoldRow>
+                    Closed
+                  </SidebarFold>
+                  <span className="mr-auto ml-0.5 flex">
+                    <NeedMark
+                      threads={hiddenFinishedThreads}
+                      onOpenThread={shared.onOpenThread}
+                    />
+                  </span>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <SidebarAction
+                          title="Closed worktrees actions"
+                          aria-label="Closed worktrees actions"
+                        />
+                      }
+                    >
+                      <MoreIcon size={14} />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      align="end"
+                      sideOffset={6}
+                      className="min-w-44"
+                    >
+                      {closedOnly && (
+                        <HideClosedItem workspaceId={project.id} />
+                      )}
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onClick={cleanupAllFinished}
+                      >
+                        <TrashIcon size={13} />
+                        Delete all
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </SidebarFoldRow>
+              </ContextMenuTrigger>
+              <ContextMenuContent>
+                <HideClosedItem workspaceId={project.id} />
+                <DropdownMenuItem
+                  variant="destructive"
+                  onClick={cleanupAllFinished}
+                >
+                  <TrashIcon size={13} />
+                  Delete all
+                </DropdownMenuItem>
+              </ContextMenuContent>
+            </ContextMenu>
             {shownFinishedEntries.length > 0 && (
               <div>
                 {shownFinishedEntries.map(({w, info}) =>
@@ -1176,11 +1476,8 @@ export function PlaceTree({
             )}
             {finishedOpen && (
               <MoreFewer
-                more={Math.min(
-                  WORKTREE_PAGE,
-                  finishedEntries.length - shownFinishedEntries.length,
-                )}
-                fewer={finishedLimit > WORKTREE_PAGE}
+                more={finishedPage.more}
+                fewer={finishedPage.fewer}
                 onMore={() => setFinishedLimit(n => n + WORKTREE_PAGE)}
                 onFewer={() => setFinishedLimit(WORKTREE_PAGE)}
                 noun="worktrees"
@@ -1285,7 +1582,7 @@ function BranchTooltip({
     return (
       <>
         <span className="font-medium text-ink">{displayName}</span>
-        <span className="flex flex-col gap-0.5">
+        <span className="flex max-h-60 flex-col gap-0.5 overflow-y-auto">
           {repos.map(r => (
             <span
               key={r.name}
@@ -1436,7 +1733,7 @@ function SwapInfo({
         render={
           <button
             type="button"
-            className="relative z-10 flex size-5 shrink-0 items-center justify-center rounded-full text-amber-700 dark:text-amber-500 hover:bg-hairline-soft cursor-pointer aria-disabled:cursor-help"
+            className="relative z-10 flex size-5 shrink-0 items-center justify-center rounded-full text-warning-ink hover:bg-floor-hover cursor-pointer aria-disabled:cursor-help"
             aria-label={onReview ? 'Review swap with ' + main : reason}
             aria-disabled={!onReview}
             onClick={onReview}

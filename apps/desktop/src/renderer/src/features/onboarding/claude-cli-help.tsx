@@ -1,6 +1,8 @@
 import {ChevronRightIcon, TerminalIcon} from 'lucide-react';
 
 import {CopyButton} from '@/components/copy-button';
+import {local} from '@/lib/host';
+import {PLATFORM, platformUi} from '@/lib/platform';
 import {cn} from '@/lib/utils';
 
 import type {ClaudeCliIssue, ClaudeCliProblem} from './claude-cli-problem';
@@ -21,19 +23,32 @@ function copy(problem: ClaudeCliProblem): {
   steps: Step[];
 } {
   switch (problem) {
-    case 'missing':
+    case 'missing': {
+      const os =
+        (typeof window !== 'undefined'
+          ? window.n8nWerk?.platform
+          : undefined) ?? PLATFORM;
+
+      const ui = platformUi(os);
+
       return {
         title: 'Claude Code isn’t installed',
-        description:
-          'Claude plan sign-in runs through Claude Code on this computer. Run these in a terminal, then try again.',
+        description: local()
+          ? 'Claude plan sign-in runs through Claude Code on this computer. Run these in a terminal, then try again.'
+          : 'Claude plan sign-in runs through Claude Code where n8n Werk runs. Run these in a terminal on that machine, then try again.',
         steps: [
           {
-            label: 'Install Claude Code',
-            command: 'curl -fsSL https://claude.ai/install.sh | bash',
+            label:
+              os === 'win32'
+                ? 'Install Claude Code in PowerShell'
+                : 'Install Claude Code',
+            command: ui.claudeInstallCommand,
           },
           SIGN_IN,
         ],
       };
+    }
+
     case 'outdated':
       return {
         title: 'Claude Code needs an update',
@@ -51,8 +66,9 @@ function copy(problem: ClaudeCliProblem): {
     case 'signed-out':
       return {
         title: 'Claude Code isn’t signed in',
-        description:
-          'Run this in a terminal to connect it to your Claude plan, then try again.',
+        description: local()
+          ? 'Run this in a terminal to connect it to your Claude plan, then try again.'
+          : 'Run this in a terminal where n8n Werk runs to connect it to your Claude plan, then try again.',
         steps: [SIGN_IN],
       };
     case 'login-timed-out':
@@ -91,6 +107,20 @@ function copy(problem: ClaudeCliProblem): {
           'It didn’t say whether it’s signed in. Check it in a terminal, then try again.',
         steps: [{label: 'Check sign-in', command: 'claude auth status'}],
       };
+    case 'unsupported-backend':
+      return {
+        title: 'Cloud backend not supported via Claude Code',
+        description:
+          'Claude Code is configured for Bedrock, Vertex AI, or Foundry, which bypasses the Anthropic Messages API relay. Connect that cloud provider directly in Settings → Models instead.',
+        steps: [],
+      };
+    case 'oauth-token-blocked':
+      return {
+        title: 'Blocked Claude OAuth token on custom endpoint',
+        description:
+          'Claude subscription tokens cannot be sent to a custom base URL. Configure an API key, ANTHROPIC_AUTH_TOKEN, or apiKeyHelper in your Claude Code settings.json (CLAUDE_CONFIG_DIR or ~/.claude).',
+        steps: [],
+      };
   }
 }
 
@@ -124,30 +154,32 @@ export function ClaudeCliHelp({
         </div>
       </div>
 
-      <ol className="mt-3 flex flex-col gap-2.5">
-        {steps.map((step, i) => (
-          <li key={step.command} className="flex flex-col gap-1.5">
-            {steps.length > 1 && (
-              <span className="flex items-center gap-2 text-[12px] text-muted-ink">
-                <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-floor-hover text-[10px] font-medium tabular-nums text-ink">
-                  {i + 1}
+      {steps.length > 0 && (
+        <ol className="mt-3 flex flex-col gap-2.5">
+          {steps.map((step, i) => (
+            <li key={step.command} className="flex flex-col gap-1.5">
+              {steps.length > 1 && (
+                <span className="flex items-center gap-2 text-[12px] text-muted-ink">
+                  <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-floor-hover text-[10px] font-medium tabular-nums text-ink">
+                    {i + 1}
+                  </span>
+                  {step.label}
                 </span>
-                {step.label}
-              </span>
-            )}
-            <div className="flex items-center gap-1 rounded-lg border border-hairline-soft bg-canvas py-1 pr-1 pl-3">
-              <code className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink">
-                {step.command}
-              </code>
-              <CopyButton
-                text={step.command}
-                label="Copy command"
-                className="opacity-100"
-              />
-            </div>
-          </li>
-        ))}
-      </ol>
+              )}
+              <div className="flex items-center gap-1 rounded-lg border border-hairline-soft bg-canvas py-1 pr-1 pl-3">
+                <code className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink">
+                  {step.command}
+                </code>
+                <CopyButton
+                  text={step.command}
+                  label="Copy command"
+                  className="opacity-100"
+                />
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
 
       {issue.detail && (
         <details className="group mt-3">

@@ -36,9 +36,11 @@ export interface ExportDeps {
   /** What the thread's Context page shows; may throw, e.g. when an MCP server is down. */
   context: () => Promise<ThreadContext>;
   /** Where a folder's repository stands, or null when it isn't one. */
-  repo: (
-    dir: string,
-  ) => Promise<{branch: string | null; commit: string} | null>;
+  repo: (dir: string) => Promise<{
+    branch: string | null;
+    commit: string | null;
+    remote?: string | null;
+  } | null>;
 }
 
 /** A bundle ready to save, held while the user reviews it; `finishExport` adds their note and zips it. */
@@ -66,8 +68,8 @@ export async function buildThreadExport(
   const {store} = deps;
   const meta = store.thread(threadId);
   if (!meta) throw new Error('Thread not found.');
-  const project = store.project(meta.projectId);
-  const mounts = store.mounts(meta.projectId, threadId).map(m => m.path);
+  const project = store.workspace(meta.workspaceId);
+  const mounts = store.mounts(meta.workspaceId, threadId).map(m => m.path);
   const sourceFolders =
     project?.sources.flatMap(s => (s.kind === 'folder' ? [s.path] : [])) ?? [];
 
@@ -95,6 +97,7 @@ export async function buildThreadExport(
           folder: i === 0 ? '$project' : `$project${i + 1}`,
           branch: state?.branch ?? null,
           commit: state?.commit ?? null,
+          ...(state?.remote ? {remote: state.remote} : {}),
         })),
     ),
   );

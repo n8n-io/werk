@@ -88,6 +88,7 @@ export function NewTaskPopover({
       >
         <form onSubmit={handleSubmit} className="flex flex-col gap-1.5">
           <textarea
+            dir="auto"
             ref={textareaRef}
             autoFocus
             rows={2}

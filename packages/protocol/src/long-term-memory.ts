@@ -57,10 +57,13 @@ export const SYSTEM_NAME = /^[a-z0-9][a-z0-9-]*$/;
 export const MemoryScope = z.discriminatedUnion('kind', [
   z.object({kind: z.literal('user')}),
   z.object({kind: z.literal('repo'), remote: z.string().min(1).max(500)}),
-  z.object({kind: z.literal('project'), projectId: z.string().min(1).max(100)}),
+  z.object({
+    kind: z.literal('workspace'),
+    workspaceId: z.string().min(1).max(100),
+  }),
   z.object({
     kind: z.literal('group'),
-    projectId: z.string().min(1).max(100),
+    workspaceId: z.string().min(1).max(100),
     groupId: z.string().min(1).max(200),
   }),
   z.object({
@@ -78,17 +81,43 @@ export const MemoryScope = z.discriminatedUnion('kind', [
 ]);
 export type MemoryScope = z.infer<typeof MemoryScope>;
 
+/** Normalizes legacy persisted memory scopes (`project` -> `workspace`, `projectId` -> `workspaceId`). */
+export function normalizeMemoryScope(raw: unknown): MemoryScope | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const s = raw as Record<string, unknown>;
+  let candidate: unknown = raw;
+
+  if (s.kind === 'project' && typeof s.projectId === 'string') {
+    candidate = {kind: 'workspace', workspaceId: s.projectId};
+  } else if (
+    s.kind === 'group' &&
+    typeof s.workspaceId !== 'string' &&
+    typeof s.projectId === 'string'
+  ) {
+    candidate = {
+      kind: 'group',
+      workspaceId: s.projectId,
+      groupId: s.groupId,
+    };
+  }
+
+  const parsed = MemoryScope.safeParse(candidate);
+
+  return parsed.success ? parsed.data : null;
+}
+
 /** One string per scope, for indexing and comparing. */
 export function memoryScopeKey(scope: MemoryScope): string {
-  if (scope.kind === 'user') return 'user';
-  if (scope.kind === 'repo') return `repo:${scope.remote}`;
-  if (scope.kind === 'system') return `system:${scope.name}`;
-  if (scope.kind === 'team') return `team:${scope.teamId}`;
-  if (scope.kind === 'org') return `org:${scope.orgId}`;
-  if (scope.kind === 'group')
-    return `group:${scope.projectId}:${scope.groupId}`;
+  const s = scope as MemoryScope & {projectId?: string};
+  if (s.kind === 'user') return 'user';
+  if (s.kind === 'repo') return `repo:${s.remote}`;
+  if (s.kind === 'system') return `system:${s.name}`;
+  if (s.kind === 'team') return `team:${s.teamId}`;
+  if (s.kind === 'org') return `org:${s.orgId}`;
+  if (s.kind === 'group')
+    return `group:${s.workspaceId ?? s.projectId}:${s.groupId}`;
 
-  return `project:${scope.projectId}`;
+  return `workspace:${(s as {workspaceId?: string; projectId?: string}).workspaceId ?? s.projectId}`;
 }
 
 /** A system name from free text ("Hex", "n8n Cloud"), or undefined when nothing usable is left. */
@@ -337,7 +366,12 @@ export interface MemoryRevision {
 }
 
 export const MemoryChange = z.discriminatedUnion('kind', [
-  z.object({kind: z.literal('add'), fields: MemoryFields}),
+  z.object({
+    kind: z.literal('add'),
+    fields: MemoryFields.extend({
+      confidence: MemoryConfidence.default('observed'),
+    }),
+  }),
   z.object({
     kind: z.literal('update'),
     entryId: z.string().max(100),

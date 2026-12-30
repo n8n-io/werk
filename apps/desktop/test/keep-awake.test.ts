@@ -89,7 +89,6 @@ test('off by default: agents working never keep the computer awake', async () =>
   awake.setWorking(true);
   assert.deepEqual(awake.state, {
     mode: 'off',
-    keepDisplay: false,
     active: false,
   });
 
@@ -97,26 +96,25 @@ test('off by default: agents working never keep the computer awake', async () =>
   assert.deepEqual(told, []);
 });
 
-test('while agents work: held from the first agent working to the last one stopping, the window told of each change', async () => {
+test('while agents work: holds prevent-display-sleep from the first agent working to the last one stopping, telling the window of each change', async () => {
   const {awake, told} = await keepAwake();
 
   assert.deepEqual(awake.setMode('agents'), {
     mode: 'agents',
-    keepDisplay: false,
     active: false,
   });
 
   awake.setWorking(true);
   awake.setWorking(true);
-  assert.deepEqual(started, ['prevent-app-suspension']);
+  assert.deepEqual(started, ['prevent-display-sleep']);
   assert.equal(held.size, 1);
 
   awake.setWorking(false);
   assert.equal(held.size, 0);
   assert.deepEqual(told, [
-    {mode: 'agents', keepDisplay: false, active: false},
-    {mode: 'agents', keepDisplay: false, active: true},
-    {mode: 'agents', keepDisplay: false, active: false},
+    {mode: 'agents', active: false},
+    {mode: 'agents', active: true},
+    {mode: 'agents', active: false},
   ]);
 });
 
@@ -129,12 +127,11 @@ test('turning it off while agents work lets the computer sleep at once', async (
   assert.equal(held.size, 0);
   assert.deepEqual(awake.state, {
     mode: 'off',
-    keepDisplay: false,
     active: false,
   });
 });
 
-test('always: held whatever agents do, with one blocker', async () => {
+test('always: holds prevent-display-sleep whatever agents do, with one blocker', async () => {
   const {awake} = await keepAwake();
 
   awake.setMode('always');
@@ -142,100 +139,44 @@ test('always: held whatever agents do, with one blocker', async () => {
   awake.setWorking(false);
   assert.deepEqual(awake.state, {
     mode: 'always',
-    keepDisplay: false,
     active: true,
   });
 
-  assert.equal(started.length, 1);
+  assert.deepEqual(started, ['prevent-display-sleep']);
   assert.equal(held.size, 1);
 });
 
-test('the choice is saved for the next launch, which holds at once for always', async () => {
+test('the choice is saved for the next launch, which holds prevent-display-sleep at once for always', async () => {
   const {awake, file} = await keepAwake();
   awake.setMode('always');
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), {
     mode: 'always',
-    keepDisplay: false,
   });
 
-  held.clear();
-  const {KeepAwake} = await load();
-  const next = new KeepAwake(file, () => {});
-  assert.deepEqual(next.state, {
-    mode: 'always',
-    keepDisplay: false,
-    active: true,
-  });
-
-  assert.equal(held.size, 1);
-});
-
-test('keepDisplay holds prevent-display-sleep, swaps live without leaking, and persists', async () => {
-  const {awake, file, told} = await keepAwake();
-
-  awake.set({mode: 'always'});
-  assert.deepEqual(started, ['prevent-app-suspension']);
-  assert.equal(held.size, 1);
-  const initialSpawned = spawned.length;
-
-  assert.deepEqual(awake.set({keepDisplay: true}), {
-    mode: 'always',
-    keepDisplay: true,
-    active: true,
-  });
-
-  assert.deepEqual(started, [
-    'prevent-app-suspension',
-    'prevent-display-sleep',
-  ]);
-
-  assert.equal(held.size, 1);
-  assert.equal(spawned.length, initialSpawned);
-  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), {
-    mode: 'always',
-    keepDisplay: true,
-  });
-
-  // Switching back to off releases everything while remembering keepDisplay.
-  assert.deepEqual(awake.set({mode: 'off'}), {
-    mode: 'off',
-    keepDisplay: true,
-    active: false,
-  });
-
-  assert.equal(held.size, 0);
-
-  // Next launch restores both mode and keepDisplay.
-  awake.set({mode: 'always'});
   held.clear();
   started.length = 0;
   const {KeepAwake} = await load();
   const next = new KeepAwake(file, () => {});
   assert.deepEqual(next.state, {
     mode: 'always',
-    keepDisplay: true,
     active: true,
   });
 
   assert.deepEqual(started, ['prevent-display-sleep']);
   assert.equal(held.size, 1);
-
-  assert.deepEqual(told.slice(0, 3), [
-    {mode: 'always', keepDisplay: false, active: true},
-    {mode: 'always', keepDisplay: true, active: true},
-    {mode: 'off', keepDisplay: true, active: false},
-  ]);
 });
 
-test('legacy saved file without keepDisplay defaults keepDisplay to false', async () => {
-  const {awake} = await keepAwake(JSON.stringify({mode: 'always'}));
+test('legacy saved file with keepDisplay false still holds prevent-display-sleep', async () => {
+  const {awake} = await keepAwake(
+    JSON.stringify({mode: 'always', keepDisplay: false}),
+  );
+
   assert.deepEqual(awake.state, {
     mode: 'always',
-    keepDisplay: false,
     active: true,
   });
 
-  assert.deepEqual(started, ['prevent-app-suspension']);
+  assert.deepEqual(started, ['prevent-display-sleep']);
 });
 
 test('a broken or unknown saved choice reads as off', async () => {
@@ -287,7 +228,6 @@ test('deferStart waits for reload before reading disk or holding, and reload fol
 
   assert.deepEqual(awake.state, {
     mode: 'off',
-    keepDisplay: false,
     active: false,
   });
 
@@ -296,23 +236,22 @@ test('deferStart waits for reload before reading disk or holding, and reload fol
 
   assert.deepEqual(awake.reload(), {
     mode: 'always',
-    keepDisplay: false,
     active: true,
   });
 
+  assert.deepEqual(started, ['prevent-display-sleep']);
   assert.equal(held.size, 1);
 
   current = file2;
   assert.deepEqual(awake.reload(), {
     mode: 'off',
-    keepDisplay: false,
     active: false,
   });
 
   assert.equal(held.size, 0);
   assert.deepEqual(told, [
-    {mode: 'always', keepDisplay: false, active: true},
-    {mode: 'off', keepDisplay: false, active: false},
+    {mode: 'always', active: true},
+    {mode: 'off', active: false},
   ]);
 });
 
@@ -327,7 +266,6 @@ test('dispose releases the blocker and caffeinate, and ignores later updates', a
   assert.equal(held.size, 0);
   assert.deepEqual(awake.state, {
     mode: 'always',
-    keepDisplay: false,
     active: false,
   });
 
@@ -350,7 +288,6 @@ test(
     child.emit('error', new Error('spawn /usr/bin/caffeinate ENOENT'));
     assert.deepEqual(awake.state, {
       mode: 'always',
-      keepDisplay: false,
       active: true,
     });
 
@@ -362,6 +299,7 @@ test('elsewhere, only the blocker holds', {skip: mac}, async () => {
   const {awake} = await keepAwake();
 
   awake.setMode('always');
+  assert.deepEqual(started, ['prevent-display-sleep']);
   assert.equal(held.size, 1);
   assert.equal(spawned.length, 0);
 });

@@ -730,6 +730,12 @@ test('custom models can be edited in place; catalog ones cannot', async () => {
   assert.equal(m.contextLimit, null);
   assert.equal(m.effort, 'off');
 
+  // Raising a custom model's window above 200K / 1M without a cap stays uncapped at the full window.
+  store.updateModel(id!, {contextWindow: 2_000_000});
+  m = store.toPublic(catalog).models.find(x => x.id === id)!;
+  assert.equal(m.contextWindow, 2_000_000);
+  assert.equal(m.contextLimit, null);
+
   assert.throws(
     () => store.updateModel(id!, {name: '  '}),
     /name and a model ID/,
@@ -825,6 +831,87 @@ test('a custom model keeps the price it was given, which can be changed or clear
   );
 
   assert.equal(summary('openai/gpt-5.5').price, null);
+});
+
+test("a discovered model is priced only from its connection's current listing, never a price saved from an earlier one", async () => {
+  const {SettingsStore, catalog, providers} = await load();
+  const {modelPrice} = await import('../src/model-price.ts');
+  writeFileSync(
+    file,
+    JSON.stringify({
+      version: 3,
+      policy: 'ask',
+      credentials: [],
+      models: [],
+      defaultModelId: null,
+    }),
+  );
+
+  const store = await SettingsStore.open(env);
+  const id = store.addCredential(
+    {
+      name: 'LiteLLM',
+      providerId: 'custom',
+      adapter: 'openai-compatible',
+      baseURL: 'https://litellm-a.example.com/v1',
+      apiKey: 'k',
+    },
+    providers,
+  );
+
+  const listed = (cost?: {input: number; output: number}) => ({
+    id: 'house-alias',
+    name: 'house-alias',
+    providerId: 'custom',
+    contextWindow: 100_000,
+    maxOutput: 0,
+    reasoning: null,
+    releaseDate: '',
+    input: [],
+    ...(cost && {cost}),
+  });
+
+  const discover = (cost?: {input: number; output: number}) =>
+    store.setDiscoveredModels(
+      id,
+      [listed(cost)],
+      store.credentialDiscoveryTarget(id)!.fingerprint,
+    );
+
+  discover({input: 2.5, output: 10});
+  const [model] = store.addModels(
+    [
+      {
+        kind: 'catalog',
+        credentialId: id,
+        providerId: 'custom',
+        modelId: 'house-alias',
+      },
+    ],
+    catalog,
+  );
+
+  const price = () => modelPrice(catalog, store.model(model!)!);
+  assert.deepEqual(price(), {input: 2.5, output: 10});
+
+  // Pointed at another endpoint serving the same alias without a price, the old rates don't carry over.
+  store.updateCredential(id, {
+    baseURL: 'https://litellm-b.example.com/v1',
+    apiKey: 'k2',
+  });
+
+  assert.equal(price(), null);
+  discover();
+  assert.equal(price(), null);
+
+  // Nor after a restart, whatever was saved with the model.
+  await store.flush();
+  const reopened = await SettingsStore.open(env);
+  assert.equal(modelPrice(catalog, reopened.model(model!)!), null);
+
+  // A new listing with rates prices it again.
+  discover({input: 1, output: 4});
+  assert.deepEqual(price(), {input: 1, output: 4});
 });
 
 test('an unreadable settings or auth file is set aside, not overwritten by the next save', async () => {
@@ -2464,6 +2551,115 @@ test('SettingsStore keeps working API-key models until switched manually to a su
   }
 });
 
+test('subscription discovered models absent from catalog remain available, addable, and persisted', async () => {
+  const {SettingsStore, catalog} = await load();
+  const tmp = mkdtempSync(path.join(tmpdir(), 'loop-sub-uncataloged-'));
+
+  try {
+    const store = await SettingsStore.open(testEnv(tmp));
+    store.setCatalog(catalog);
+
+    const subId = store.saveSubscriptionCredential({
+      providerId: 'anthropic',
+      authKind: 'claude-subscription',
+      accountEmail: 'future@example.com',
+      secretJson: JSON.stringify({
+        type: 'claude_cli',
+        accountId: 'acc-future',
+        email: 'future@example.com',
+      }),
+    });
+
+    const fp = store.credentialDiscoveryTarget(subId)?.fingerprint;
+    assert.ok(fp);
+
+    store.setSubscriptionModels(
+      subId,
+      [
+        {
+          id: 'claude-opus-6-0',
+          cliModelId: 'claude-opus-6-0[1m]',
+          name: 'Claude Opus 6.0',
+          providerId: 'anthropic',
+          contextWindow: 1_000_000,
+          maxOutput: 64_000,
+          reasoning: {via: 'effort', levels: ['low', 'medium', 'high', 'max']},
+          releaseDate: '',
+          input: ['text', 'image', 'pdf'],
+          lab: 'anthropic',
+        },
+      ],
+      fp,
+    );
+
+    const discoveredModel = store.models.find(
+      m => m.modelId === 'claude-opus-6-0' && m.credentialId === subId,
+    );
+
+    assert.ok(discoveredModel);
+    assert.equal(discoveredModel.name, 'Claude Opus 6.0');
+    assert.equal(discoveredModel.contextWindow, 1_000_000);
+    assert.equal(discoveredModel.modelId, 'claude-opus-6-0');
+    assert.equal(discoveredModel.cliModelId, 'claude-opus-6-0[1m]');
+
+    // Explicit API key credential must NOT fall back to the subscription's discovered model.
+    const apiKeyId = store.addCredential(
+      {
+        providerId: 'anthropic',
+        name: 'Anthropic API key',
+        apiKey: 'sk-ant-test-key',
+      },
+      Object.values(catalog),
+    );
+
+    assert.throws(() => {
+      store.addModels(
+        [
+          {
+            kind: 'catalog',
+            providerId: 'anthropic',
+            modelId: 'claude-opus-6-0',
+            credentialId: apiKeyId,
+          },
+        ],
+        catalog,
+      );
+    });
+
+    // Adding the uncataloged model explicitly with the subscription credential should succeed.
+    store.addModels(
+      [
+        {
+          kind: 'catalog',
+          providerId: 'anthropic',
+          modelId: 'claude-opus-6-0',
+          credentialId: subId,
+        },
+      ],
+      catalog,
+    );
+
+    await store.flush();
+
+    // Reloading the store preserves the discovered metadata even when still absent from catalog.
+    const reloaded = await SettingsStore.open(testEnv(tmp));
+    reloaded.setCatalog(catalog);
+
+    assert.equal(
+      reloaded.subscriptionDiscoveredModels(subId)?.[0]?.id,
+      'claude-opus-6-0',
+    );
+
+    assert.ok(
+      reloaded.models.some(
+        m => m.modelId === 'claude-opus-6-0' && m.credentialId === subId,
+      ),
+    );
+  } finally {
+    rmSync(tmp, {recursive: true, force: true});
+  }
+});
+
 test('subscription rollback handles originally unbound models, deleted prior credentials, and keepModels=true', async () => {
   const {SettingsStore, catalog} = await load();
   const tmpUnbound = mkdtempSync(
@@ -2682,7 +2878,7 @@ test('credentialProbe picks the latest everyday OpenAI model instead of gpt-5.5 
 
     const probe = store.credentialProbe(chatgptId, catalog);
     assert.ok(probe);
-    assert.equal(probe.config.modelId, 'gpt-6.3-astra');
+    assert.equal(probe.config.modelId, 'gpt-6-luna');
   } finally {
     rmSync(tmp, {recursive: true, force: true});
   }
@@ -2775,6 +2971,7 @@ test('chatgpt-subscription filters unsupported OpenAI catalog models while API k
   assert.equal(isChatGptSubscriptionModel('gpt-6.3-astra'), true);
   assert.equal(isChatGptSubscriptionModel('gpt-6-sol'), true);
   assert.equal(isChatGptSubscriptionModel('gpt-5.6-luna'), true);
+  assert.equal(isChatGptSubscriptionModel('gpt-5.3-codex'), true);
   assert.equal(isChatGptSubscriptionModel('gpt-6.3-astra-healthcare'), false);
   assert.equal(isChatGptSubscriptionModel('gpt-5.6'), false);
   assert.equal(isChatGptSubscriptionModel('gpt-5.5'), false);

@@ -1,20 +1,24 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
+import {localGit} from '../src/git/git-host.ts';
 import {
   cachesUntracked,
   currentBranch,
+  Git,
   git,
   listWorktrees,
   localRepos,
@@ -252,6 +256,68 @@ test('a worktree whose folder was deleted can still be removed, and is reported 
   assert.match(worktreeProblem(stored, []) ?? '', /not found/);
   await removeWorktrees([r!], {deleteBranch: true, force: true});
   assert.ok(!(await listWorktrees(root)).some(w => w.path === r!.path));
+});
+
+test('a worktree with unbound paths or a deleted repo folder can still be removed', async () => {
+  const {root, dir} = repo();
+  const [r] = await createWorktrees([root], dir('gone-repo'), 'feat');
+  execFileSync('rm', ['-rf', root, r!.path]);
+
+  const unbound = {
+    repoRoot: '',
+    path: '',
+    branch: 'feat/from-other-host',
+    baseBranch: 'origin/main',
+    baseCommit: 'deadbeef',
+  };
+
+  assert.equal((await branchStatus([unbound])).missing, true);
+  assert.deepEqual(
+    await removeWorktrees([unbound], {deleteBranch: true, force: false}),
+    {warnings: [], conflicts: []},
+  );
+
+  assert.deepEqual(
+    await removeWorktrees([r!], {deleteBranch: true, force: false}),
+    {warnings: [], conflicts: []},
+  );
+});
+
+test('operational git or WSL failures still reject removeWorktrees instead of skipping cleanup', async () => {
+  const {Git} = await import('../src/git/git.ts');
+  const {localGit} = await import('../src/git/git-host.ts');
+  const failingGit = new Git({
+    ...localGit,
+    async exists() {
+      return false;
+    },
+    async git() {
+      throw new Error(
+        'wsl(Ubuntu) git rev-parse failed (exit 1): WSL timed out',
+      );
+    },
+    async gitRaw() {
+      throw new Error(
+        'wsl(Ubuntu) git rev-parse failed (exit 1): WSL timed out',
+      );
+    },
+  });
+
+  await assert.rejects(
+    removeWorktrees(
+      [
+        {
+          repoRoot: '/mnt/c/repo',
+          path: '/mnt/c/worktrees/feat',
+          branch: 'feat/wsl',
+          baseBranch: 'main',
+        },
+      ],
+      {deleteBranch: true, force: false},
+      failingGit,
+    ),
+    /WSL timed out/,
+  );
 });
 
 test("a thread in a worktree mounts the worktree's copy of each git folder, and shares the others", async () => {
@@ -752,5 +818,277 @@ test('syncWorktrees and mergeWorktrees fail with a clear message when a rebase i
   await assert.rejects(
     mergeWorktrees([r!], {commit: false, switchMain: false}),
     /has 1 conflicted file. Resolve them or abort the rebase first./,
+  );
+});
+
+/** A worktree whose merge into main makes a merge commit, with Local on `other` holding a changed and a new file. */
+async function mergeIntoMainFromOtherBranch(task: string) {
+  const {root, dir} = repo();
+  const [r] = await createWorktrees([root], dir(task), 'feat');
+  commit(r!.path, 'feat.txt', 'feat\n');
+  // main moves on too, so the merge can't fast-forward and git runs the pre-merge-commit hook.
+  commit(root, 'main.txt', 'main\n');
+  const mainBefore = sh(root, 'rev-parse', 'main');
+  sh(root, 'checkout', '-q', '-b', 'other');
+  writeFileSync(path.join(root, 'a.txt'), 'mine\n');
+  writeFileSync(path.join(root, 'new.txt'), 'new\n');
+
+  return {root, r: r!, mainBefore};
+}
+
+function rejectMergeCommits(root: string) {
+  const hook = path.join(root, '.git', 'hooks', 'pre-merge-commit');
+  writeFileSync(hook, '#!/bin/sh\necho "the hook says no" >&2\nexit 1\n');
+  chmodSync(hook, 0o755);
+}
+
+const stashList = (root: string) => sh(root, 'stash', 'list', '--format=%H');
+
+test('a merge that fails without conflicts puts Local back on its branch with its uncommitted work', async () => {
+  const {root, r, mainBefore} = await mergeIntoMainFromOtherBranch('hook');
+  rejectMergeCommits(root);
+
+  await assert.rejects(
+    mergeWorktrees([r], {commit: false, switchMain: true}),
+    (err: Error) => {
+      assert.match(err.message, /the hook says no/);
+      assert.doesNotMatch(err.message, /stash list/, 'nothing was left behind');
+
+      return true;
+    },
+  );
+
+  assert.equal(await currentBranch(root), 'other');
+  assert.equal(readFileSync(path.join(root, 'a.txt'), 'utf8'), 'mine\n');
+  assert.equal(readFileSync(path.join(root, 'new.txt'), 'utf8'), 'new\n');
+  assert.equal(
+    sh(root, 'status', '--porcelain'),
+    'M a.txt\n?? new.txt',
+    'the work is back as it was',
+  );
+
+  assert.equal(await localRepos.integrationInProgress(root), null);
+  assert.equal(sh(root, 'rev-parse', 'main'), mainBefore, 'main is untouched');
+  assert.equal(
+    stashList(root),
+    '',
+    'the stash is dropped once the work is back',
+  );
+});
+
+test('a failed merge from a detached HEAD detaches Local again at the commit it was on', async () => {
+  const {root, r, mainBefore} = await mergeIntoMainFromOtherBranch('detached');
+  // Detached behind main's tip, so going back to the saved commit differs from detaching wherever HEAD ends up.
+  sh(root, 'checkout', '-q', '--detach', 'HEAD~1');
+  const head = sh(root, 'rev-parse', 'HEAD');
+  assert.notEqual(head, mainBefore);
+  rejectMergeCommits(root);
+
+  await assert.rejects(
+    mergeWorktrees([r], {commit: false, switchMain: true}),
+    /the hook says no/,
+  );
+
+  assert.equal(await currentBranch(root), null);
+  assert.equal(sh(root, 'rev-parse', 'HEAD'), head);
+  assert.equal(sh(root, 'status', '--porcelain'), 'M a.txt\n?? new.txt');
+  assert.equal(stashList(root), '');
+});
+
+test('a merge refuses to start while Local is in the middle of a rebase, and leaves the rebase as it was', async () => {
+  const {root, dir} = repo();
+  const [r] = await createWorktrees([root], dir('local-rebase'), 'feat');
+  commit(r!.path, 'feat.txt', 'feat\n');
+  commit(root, 'main.txt', 'main\n');
+  sh(root, 'checkout', '-q', '-b', 'other');
+  commit(root, 'b.txt', 'b\n');
+  commit(root, 'c.txt', 'c\n');
+  // An interactive rebase stopped at an `edit` step: Local is detached with the rest of the todo list waiting.
+  execFileSync('git', ['rebase', '-q', '-i', 'HEAD~2'], {
+    cwd: root,
+    env: {...process.env, GIT_SEQUENCE_EDITOR: "sed -i -e 's/^pick/edit/'"},
+  });
+
+  rejectMergeCommits(root);
+  assert.equal(await localRepos.integrationInProgress(root), 'rebase');
+
+  await assert.rejects(
+    mergeWorktrees([r!], {commit: false, switchMain: true}),
+    /is in the middle of a rebase. Finish or abort it first./,
+  );
+
+  assert.equal(await localRepos.integrationInProgress(root), 'rebase');
+  assert.match(sh(root, 'status'), /interactive rebase in progress/);
+});
+
+test("when the work can't be put back after a failed merge, the error names the stash, and the stash is kept", async () => {
+  const {root, r} = await mergeIntoMainFromOtherBranch('apply');
+  rejectMergeCommits(root);
+
+  class ApplyFails extends Git {
+    override stashApply() {
+      return Promise.resolve(false);
+    }
+  }
+
+  let message = '';
+  await assert.rejects(
+    mergeWorktrees(
+      [r],
+      {commit: false, switchMain: true},
+      new ApplyFails(localGit),
+    ),
+    (err: Error) => ((message = err.message), true),
+  );
+
+  const [sha] = stashList(root).split('\n');
+  assert.ok(sha, 'the stash entry still exists');
+  assert.match(message, /the hook says no/);
+  assert.match(message, /n8n-werk: merging feat into main/);
+  assert.ok(message.includes(sha.slice(0, 7)), message);
+  assert.match(message, /git stash list/);
+  assert.equal(await currentBranch(root), 'other');
+});
+
+test("when Local can't be switched back after a failed merge, the work stays in the stash and the error says where", async () => {
+  const {root, r} = await mergeIntoMainFromOtherBranch('switch');
+  rejectMergeCommits(root);
+
+  class SwitchBackFails extends Git {
+    override async checkout(cwd: string, branch: string | null) {
+      if (branch === 'other') throw new Error('checkout refused');
+      await super.checkout(cwd, branch);
+    }
+  }
+
+  let message = '';
+  await assert.rejects(
+    mergeWorktrees(
+      [r],
+      {commit: false, switchMain: true},
+      new SwitchBackFails(localGit),
+    ),
+    (err: Error) => ((message = err.message), true),
+  );
+
+  const [sha] = stashList(root).split('\n');
+  assert.ok(sha, 'the stash entry still exists');
+  assert.match(message, /the hook says no/);
+  assert.match(message, /other/);
+  assert.match(message, /n8n-werk: merging feat into main/);
+  assert.match(message, /git stash list/);
+  assert.ok(!existsSync(path.join(root, 'new.txt')), 'not put back on main');
+});
+
+test('a post-checkout hook that fails on the way back still counts as switched back, and the work is put back', async () => {
+  const {root, r} = await mergeIntoMainFromOtherBranch('post-checkout');
+  rejectMergeCommits(root);
+  // git reports the checkout as failed when this hook fails, though the switch has happened.
+  const hook = path.join(root, '.git', 'hooks', 'post-checkout');
+  writeFileSync(
+    hook,
+    '#!/bin/sh\n[ "$(git branch --show-current)" = other ] && exit 1\nexit 0\n',
+  );
+
+  chmodSync(hook, 0o755);
+
+  await assert.rejects(
+    mergeWorktrees([r], {commit: false, switchMain: true}),
+    (err: Error) => {
+      assert.match(err.message, /the hook says no/);
+      assert.doesNotMatch(err.message, /switched back|stash list/);
+
+      return true;
+    },
+  );
+
+  assert.equal(await currentBranch(root), 'other');
+  assert.equal(sh(root, 'status', '--porcelain'), 'M a.txt\n?? new.txt');
+  assert.equal(stashList(root), '');
+});
+
+test("when a failed merge can't be undone, Local stays put with the work in the stash, and the error says so", async () => {
+  const {root, r} = await mergeIntoMainFromOtherBranch('abort');
+  rejectMergeCommits(root);
+
+  class AbortFails extends Git {
+    override abortIntegration() {
+      return Promise.resolve();
+    }
+  }
+
+  let message = '';
+  await assert.rejects(
+    mergeWorktrees(
+      [r],
+      {commit: false, switchMain: true},
+      new AbortFails(localGit),
+    ),
+    (err: Error) => ((message = err.message), true),
+  );
+
+  assert.match(message, /the hook says no/);
+  assert.match(message, /git merge --abort/);
+  assert.match(message, /n8n-werk: merging feat into main/);
+  assert.equal(await localRepos.integrationInProgress(root), 'merge');
+  assert.equal(
+    await currentBranch(root),
+    'main',
+    'not switched with a merge half done',
+  );
+
+  assert.notEqual(stashList(root), '', 'the stash entry still exists');
+});
+
+test('a merge that conflicts is left to resolve on the target, with the uncommitted work in the stash list', async () => {
+  const {root, dir} = repo();
+  const [r] = await createWorktrees([root], dir('conflict'), 'feat');
+  commit(r!.path, 'a.txt', 'branch\n');
+  commit(root, 'a.txt', 'main\n');
+  sh(root, 'checkout', '-q', '-b', 'other');
+  writeFileSync(path.join(root, 'new.txt'), 'new\n');
+
+  const report = await mergeWorktrees([r!], {commit: false, switchMain: true});
+  assert.deepEqual(report.conflicts, ['app/a.txt']);
+  assert.match(report.warnings.join(' '), /stash list/);
+  assert.equal(await currentBranch(root), 'main');
+  assert.equal(await localRepos.integrationInProgress(root), 'merge');
+  assert.notEqual(stashList(root), '');
+});
+
+test('listWorktrees marks only the primary checkout as isMain and removeWorktree refuses to delete cwd itself', async () => {
+  const {root, dir} = repo();
+  const [r] = await createWorktrees([root], dir('linked'), 'feat');
+  const wtPath = r!.path;
+
+  const fromMain = await listWorktrees(root);
+  const fromLinked = await listWorktrees(wtPath);
+  assert.equal(fromMain.length, 2);
+  assert.equal(fromMain[0]!.isMain, true);
+  assert.equal(fromMain[1]!.isMain, false);
+  // Even when run from inside the linked worktree, git lists the primary checkout first (isMain: true).
+  assert.equal(fromLinked[0]!.isMain, true);
+  assert.equal(fromLinked[0]!.path, fromMain[0]!.path);
+  assert.equal(fromLinked[1]!.isMain, false);
+  assert.equal(fromLinked[1]!.path, fromMain[1]!.path);
+
+  await assert.rejects(
+    () => localRepos.removeWorktree(wtPath, wtPath),
+    /Can't remove the checkout that git is running from/,
+  );
+
+  assert.ok(existsSync(wtPath), 'linked worktree must still exist on disk');
+
+  // With expectCanonical, a path replaced by a symlink to another worktree is rejected without touching the target.
+  const symlinkPath = dir('symlink-to-wt');
+  symlinkSync(wtPath, symlinkPath, 'dir');
+  await assert.rejects(
+    () => localRepos.removeWorktree(root, symlinkPath, {expectCanonical: true}),
+    /no longer points to the same folder/,
+  );
+
+  assert.ok(
+    existsSync(wtPath),
+    'symlink target worktree must still exist on disk',
   );
 });

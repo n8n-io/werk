@@ -17,7 +17,8 @@ import {
 
 import {useArtifacts} from '@/features/artifacts/context';
 import {subscribeAccessibility} from '@/lib/accessibility';
-import {host, terminals} from '@/lib/host';
+import {hasFocusProtectedOverlay} from '@/lib/focus';
+import {host, local, terminals} from '@/lib/host';
 import {
   getTerminalSettings,
   subscribeTerminalSettings,
@@ -63,6 +64,11 @@ export function TerminalView({
   const frame = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
+  const activeRef = useRef(active);
+  const renderingRef = useRef<ReturnType<
+    typeof installTerminalRendering
+  > | null>(null);
+
   const {openFile} = useArtifacts();
   const openFileRef = useRef(openFile);
   useLayoutEffect(() => {
@@ -105,10 +111,14 @@ export function TerminalView({
 
     t.open(el);
     const rendering = installTerminalRendering(t, surface);
+    rendering.setSuspended(!activeRef.current);
+    renderingRef.current = rendering;
     const offInteraction = installTerminalInteraction(t, el);
 
     const fileLinkDisposable = t.registerLinkProvider(
-      createFileLinkProvider(t, mac, path => openFileRef.current?.(path)),
+      createFileLinkProvider(t, mac, (path, line) =>
+        openFileRef.current?.(path, undefined, line),
+      ),
     );
 
     const oscHandlers = registerTerminalOscHandlers(t, id);
@@ -181,8 +191,14 @@ export function TerminalView({
 
     const offData = api.onTerminalData(e => {
       if (e.id !== id) return;
-      if (live) t.write(e.data);
-      else early.push(e);
+
+      if (!live) {
+        early.push(e);
+
+        return;
+      }
+
+      t.write(e.data);
     });
 
     const offExit = api.onTerminalExit(e => {
@@ -214,6 +230,7 @@ export function TerminalView({
           getTerminalSettings().keyBindings,
           e,
           mac,
+          Boolean(local()),
         );
 
         if (customBinding) {
@@ -295,6 +312,7 @@ export function TerminalView({
     return () => {
       disposed = true;
       offInteraction();
+      renderingRef.current = null;
       rendering.dispose();
       observer.disconnect();
       offAccessibility();
@@ -312,7 +330,12 @@ export function TerminalView({
   }, [id]);
 
   useEffect(() => {
-    if (focused) term.current?.focus();
+    activeRef.current = active;
+    renderingRef.current?.setSuspended(!active);
+  }, [active]);
+
+  useEffect(() => {
+    if (focused && !hasFocusProtectedOverlay()) term.current?.focus();
   }, [focused]);
 
   // Keep padding outside the host. The fit add-on uses the full size of the host.

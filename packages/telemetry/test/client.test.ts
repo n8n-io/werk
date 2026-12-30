@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import {createServer as createHttpServer} from 'node:http';
+import {createServer as createNetServer} from 'node:net';
 import {describe, it} from 'node:test';
+import {gunzipSync} from 'node:zlib';
 
 import {
   createScopedTelemetryClient,
@@ -11,6 +14,7 @@ import {
   type BrowserClient,
   createPostHogBrowserAdapter,
 } from '../src/posthog-browser.ts';
+import {createPostHogNodeAdapter} from '../src/posthog-node.ts';
 import {
   CompositeTelemetryAdapter,
   NoopTelemetryAdapter,
@@ -794,5 +798,273 @@ describe('Browser telemetry', () => {
       captured.map(c => c.properties.distinct_id),
       ['host_q', 'acct_q', 'host_q'],
     );
+  });
+
+  it('browser adapter drops benign ResizeObserver loop exceptions in before_send and captureException', async () => {
+    let beforeSend:
+      | ((event: {
+          event: string;
+          properties?: Record<string, unknown>;
+        }) => unknown)
+      | undefined;
+
+    const capturedExceptions: Error[] = [];
+
+    const adapter = createPostHogBrowserAdapter(
+      {
+        apiKey: 'phc_test_key',
+        host: 'https://eu.i.posthog.com',
+      },
+      async () =>
+        ({
+          init(_key: string, config: Record<string, unknown>) {
+            beforeSend = config.before_send as typeof beforeSend;
+          },
+          capture() {},
+          captureException(error: Error) {
+            capturedExceptions.push(error);
+          },
+          register() {},
+          unregister() {},
+          opt_in_capturing() {},
+          opt_out_capturing() {},
+        }) as unknown as BrowserClient,
+    );
+
+    await adapter.flush();
+    assert.ok(beforeSend);
+
+    // Auto-captured window.onerror ResizeObserver loop event is dropped by before_send.
+    assert.equal(
+      beforeSend({
+        event: '$exception',
+        properties: {
+          $exception_list: [
+            {
+              type: 'Error',
+              value:
+                'ResizeObserver loop completed with undelivered notifications.',
+            },
+          ],
+        },
+      }),
+      null,
+    );
+
+    assert.equal(
+      beforeSend({
+        event: '$exception',
+        properties: {
+          $exception_message: 'ResizeObserver loop limit exceeded',
+        },
+      }),
+      null,
+    );
+
+    // Real $exception events still pass through before_send.
+    const kept = beforeSend({
+      event: '$exception',
+      properties: {
+        $exception_list: [
+          {type: 'TypeError', value: 'Cannot read properties of undefined'},
+        ],
+      },
+    });
+
+    assert.ok(kept);
+
+    // Explicit captureException also drops ResizeObserver loop errors.
+    adapter.captureException(
+      new Error(
+        'ResizeObserver loop completed with undelivered notifications.',
+      ),
+      {},
+    );
+
+    adapter.captureException(new Error('Real renderer crash'), {});
+
+    assert.deepEqual(
+      capturedExceptions.map(e => e.message),
+      ['Real renderer crash'],
+    );
+  });
+
+  it('disables node telemetry under node --test and Jest test runners', () => {
+    const nodeTest = resolveNodeTelemetryConfig({
+      isProduction: true,
+      env: {NODE_TEST_CONTEXT: 'child-v8'},
+    });
+
+    assert.equal(nodeTest.enabled, false);
+    assert.equal(nodeTest.env, 'test');
+
+    const jestTest = resolveNodeTelemetryConfig({
+      isProduction: true,
+      env: {JEST_WORKER_ID: '1'},
+    });
+
+    assert.equal(jestTest.enabled, false);
+    assert.equal(jestTest.env, 'test');
+
+    // When called without an explicit env under node --test, execArgv / NODE_TEST_CONTEXT disables it.
+    const implicit = resolveNodeTelemetryConfig({isProduction: true});
+    assert.equal(implicit.enabled, false);
+    assert.equal(implicit.env, 'test');
+  });
+
+  it('node adapter stays silent on HTTP errors, keeps working after blips, and bounds blackhole shutdown', async () => {
+    const logged: unknown[][] = [];
+    const origError = console.error;
+    console.error = (...args: unknown[]) => logged.push(args);
+
+    let hits = 0;
+    const received: string[] = [];
+    const httpServer = createHttpServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', chunk => {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      });
+
+      req.on('end', () => {
+        hits += 1;
+
+        if (hits === 1) {
+          res.writeHead(500);
+          res.end('server error');
+
+          return;
+        }
+
+        const raw = Buffer.concat(chunks);
+        const body =
+          req.headers['content-encoding'] === 'gzip'
+            ? gunzipSync(raw).toString('utf8')
+            : raw.toString('utf8');
+
+        const parsed = JSON.parse(body) as {batch?: Array<{event: string}>};
+        for (const item of parsed.batch ?? []) received.push(item.event);
+        res.writeHead(200, {'content-type': 'application/json'});
+        res.end(JSON.stringify({status: 1}));
+      });
+    });
+
+    const blackhole = createNetServer(() => {
+      // Intentionally never responds to verify bounded shutdown.
+    });
+
+    try {
+      await new Promise<void>(resolve =>
+        httpServer.listen(0, '127.0.0.1', resolve),
+      );
+
+      await new Promise<void>(resolve =>
+        blackhole.listen(0, '127.0.0.1', resolve),
+      );
+
+      const httpAddr = httpServer.address() as {port: number};
+      const adapter = createPostHogNodeAdapter({
+        apiKey: 'phc_test_key',
+        host: `http://127.0.0.1:${httpAddr.port}`,
+        flushInterval: 0,
+        fetchRetryCount: 0,
+        requestTimeout: 500,
+        shutdownTimeoutMs: 500,
+      });
+
+      adapter.capture('first_event', {}, 'host_1');
+      // First flush hits HTTP 500; must not log to stderr.
+      await adapter.flush();
+      assert.equal(hits, 1);
+      assert.deepEqual(received, []);
+
+      // Subsequent events still flush normally after an HTTP error.
+      adapter.capture('second_event', {}, 'host_1');
+      await adapter.flush();
+      assert.equal(hits, 2);
+      assert.deepEqual(received, ['second_event']);
+      await adapter.shutdown();
+
+      const blackholeAddr = blackhole.address() as {port: number};
+      const slow = createPostHogNodeAdapter({
+        apiKey: 'phc_test_key',
+        host: `http://127.0.0.1:${blackholeAddr.port}`,
+        flushInterval: 0,
+        fetchRetryCount: 0,
+        requestTimeout: 5_000,
+        shutdownTimeoutMs: 150,
+      });
+
+      slow.capture('hung_event', {}, 'host_1');
+      const start = Date.now();
+      await slow.shutdown();
+      const elapsed = Date.now() - start;
+
+      assert.ok(
+        elapsed < 1_000,
+        `expected bounded shutdown, took ${elapsed}ms`,
+      );
+
+      assert.deepEqual(logged, []);
+    } finally {
+      console.error = origError;
+      httpServer.close();
+      blackhole.close();
+    }
+  });
+
+  it('node adapter shutdown waits for an in-flight threshold flush before resolving', async () => {
+    let completed = false;
+    const received: string[] = [];
+
+    const delayedServer = createHttpServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', chunk => {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      });
+
+      req.on('end', () => {
+        setTimeout(() => {
+          const raw = Buffer.concat(chunks);
+          const body =
+            req.headers['content-encoding'] === 'gzip'
+              ? gunzipSync(raw).toString('utf8')
+              : raw.toString('utf8');
+
+          const parsed = JSON.parse(body) as {batch?: Array<{event: string}>};
+          for (const item of parsed.batch ?? []) received.push(item.event);
+          completed = true;
+          res.writeHead(200, {'content-type': 'application/json'});
+          res.end(JSON.stringify({status: 1}));
+        }, 120);
+      });
+    });
+
+    try {
+      await new Promise<void>(resolve =>
+        delayedServer.listen(0, '127.0.0.1', resolve),
+      );
+
+      const addr = delayedServer.address() as {port: number};
+      const adapter = createPostHogNodeAdapter({
+        apiKey: 'phc_test_key',
+        host: `http://127.0.0.1:${addr.port}`,
+        flushAt: 1,
+        flushInterval: 0,
+        fetchRetryCount: 0,
+        requestTimeout: 2_000,
+        shutdownTimeoutMs: 2_000,
+      });
+
+      // Triggers background threshold flush and resets pendingCount to 0 immediately.
+      adapter.capture('threshold_event', {}, 'host_1');
+      assert.equal(completed, false);
+
+      // shutdown() must still wait for the in-flight upload to complete.
+      await adapter.shutdown();
+      assert.equal(completed, true);
+      assert.deepEqual(received, ['threshold_event']);
+    } finally {
+      delayedServer.close();
+    }
   });
 });

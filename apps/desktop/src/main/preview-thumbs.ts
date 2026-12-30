@@ -57,6 +57,7 @@ async function capture(url: string, width: number): Promise<Buffer> {
   // can't open windows or navigate anywhere else. Preview responses carry a CSP that keeps it off the network.
   const win = new BrowserWindow({
     show: false,
+    focusable: false,
     width,
     height: DESKTOP_HEIGHT,
     useContentSize: true,

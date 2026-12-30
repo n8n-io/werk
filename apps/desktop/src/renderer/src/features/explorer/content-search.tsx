@@ -53,7 +53,7 @@ export function ContentSearch({
 }: {
   /** Changes each time the search should take focus (opened via Cmd+Shift+F). */
   focusSignal: number;
-  onOpen: (path: string, newTab?: boolean, split?: Edge) => void;
+  onOpen: (path: string, newTab?: boolean, split?: Edge, line?: number) => void;
   onClose: () => void;
 }) {
   const {canSplit} = useArtifacts();
@@ -163,6 +163,7 @@ export function ContentSearch({
           <SearchIcon size={13} className="shrink-0 text-muted-ink" />
           <div className={cn(FIELD, 'flex flex-1 items-center gap-0.5 pr-1')}>
             <input
+              dir="auto"
               ref={inputRef}
               value={query}
               onChange={e => setQuery(e.target.value)}
@@ -258,14 +259,18 @@ export function ContentSearch({
             {ms.map((m, i) => (
               <WithSplitMenu
                 key={i}
-                onOpen={() => onOpen(m.path, false)}
+                onOpen={() => onOpen(m.path, false, undefined, m.line)}
                 onSplit={
-                  canSplit ? edge => onOpen(m.path, true, edge) : undefined
+                  canSplit
+                    ? edge => onOpen(m.path, true, edge, m.line)
+                    : undefined
                 }
               >
                 <button
                   type="button"
-                  onClick={e => onOpen(m.path, e.metaKey || e.ctrlKey)}
+                  onClick={e =>
+                    onOpen(m.path, e.metaKey || e.ctrlKey, undefined, m.line)
+                  }
                   className="flex w-full cursor-pointer items-baseline gap-2 truncate rounded-(--radius-sm) px-3 py-0.5 text-left type-small text-body-strong hover:bg-floor-hover"
                 >
                   <span className="shrink-0 tabular-nums text-muted-soft">

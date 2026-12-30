@@ -9,7 +9,7 @@ import {
   anthropic,
   base,
   bifrostOpenaiWorkspace,
-  gemini,
+  deepseek,
   google,
   googleVertex,
   openai,
@@ -34,9 +34,9 @@ const MODEL_HARNESS_LAYERS: readonly ModelHarnessLayer[] = [
   google,
   googleVertex,
   openaiCompatible,
+  deepseek,
   openrouter,
   openrouterWorkspace,
-  gemini,
   openrouterGemini,
 ];
 

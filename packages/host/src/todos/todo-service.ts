@@ -30,7 +30,7 @@ interface LocalTodoRecord {
   notes?: string;
   completed: boolean;
   plannedFor: string | null;
-  projectId?: string | null;
+  workspaceId?: string | null;
   checklist: TodoChecklistItem[];
   linkedThreadId?: string | null;
   createdAt: number;
@@ -39,7 +39,7 @@ interface LocalTodoRecord {
 
 interface TodoOverlay {
   plannedFor?: string | null;
-  projectId?: string | null;
+  workspaceId?: string | null;
   checklist?: TodoChecklistItem[];
   linkedThreadId?: string | null;
   dismissed?: boolean;
@@ -104,6 +104,10 @@ export class TodoService {
   private data: TodosDoc = defaultDoc();
   private readonly runtime = new Map<TodoSourceId, SourceRuntimeState>();
   private syncing = false;
+  private syncPromise: Promise<TodosSnapshot> | null = null;
+  private syncTargets: Set<TodoSourceId> | null = null;
+  private syncTargetRevisions = new Map<TodoSourceId, number>();
+  private readonly sourceRevisions = new Map<TodoSourceId, number>();
   private syncTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(private readonly ctx: AppContext) {
@@ -125,6 +129,39 @@ export class TodoService {
     this.data.remoteCache ??= {};
     this.data.overlays ??= {};
     this.data.sources ??= {};
+
+    // Migrate legacy `projectId` keys to `workspaceId` and strip `projectId` so clearing `workspaceId` cannot resurrect it.
+    let migrated = false;
+
+    for (const rec of this.data.localTasks) {
+      const legacy = rec as LocalTodoRecord & {projectId?: string | null};
+
+      if ('projectId' in legacy) {
+        if (rec.workspaceId === undefined) {
+          rec.workspaceId = legacy.projectId ?? null;
+        }
+
+        delete legacy.projectId;
+        migrated = true;
+      }
+    }
+
+    for (const overlay of Object.values(this.data.overlays)) {
+      const legacy = overlay as TodoOverlay & {projectId?: string | null};
+
+      if ('projectId' in legacy) {
+        if (overlay.workspaceId === undefined) {
+          overlay.workspaceId = legacy.projectId ?? null;
+        }
+
+        delete legacy.projectId;
+        migrated = true;
+      }
+    }
+
+    if (migrated) {
+      await this.save().catch(() => {});
+    }
   }
 
   start(): void {
@@ -162,8 +199,24 @@ export class TodoService {
     }
   }
 
+  private readonly changeListeners = new Set<() => void>();
+
+  onChanged(fn: () => void): () => void {
+    this.changeListeners.add(fn);
+
+    return () => this.changeListeners.delete(fn);
+  }
+
   private emitChanged(): void {
     this.ctx.events.push('todosChanged', null);
+
+    for (const fn of this.changeListeners) {
+      try {
+        fn();
+      } catch {
+        // Ignore listener errors so one subscriber can't break task updates.
+      }
+    }
   }
 
   private async save(): Promise<void> {
@@ -173,6 +226,273 @@ export class TodoService {
   /** The MCP server Linear is read through: the one the Linear source names, else `linear`. */
   linearServer(): string {
     return this.sourceConfig('linear').mcpServer ?? 'linear';
+  }
+
+  /** The MCP server Plain is read through: the one the Plain source names, else `plain`. */
+  plainServer(): string {
+    return this.sourceConfig('plain').mcpServer ?? 'plain';
+  }
+
+  /** Current config for any Todo source. */
+  configFor(id: TodoSourceId): TodoSourceConfig {
+    return this.sourceConfig(id);
+  }
+
+  /** Look up one task by full id (`source:externalId` or local id), or by `source` + `externalId`/`key`. */
+  getTask(id: string, source?: TodoSourceId): TodoItem | undefined {
+    const items = this.snapshot().tasks;
+    const exact = items.find(
+      t => t.id === id && (!source || t.source === source),
+    );
+
+    if (exact) return exact;
+    if (!source) return undefined;
+
+    return items.find(
+      t =>
+        t.source === source &&
+        (t.externalId === id ||
+          (t.key && t.key.toLowerCase() === id.toLowerCase())),
+    );
+  }
+
+  /** All tasks linked to a given thread (via overlay `linkedThreadId`, `ThreadMeta.links`, or legacy `ThreadMeta.issue`). */
+  tasksForThread(threadId: string): TodoItem[] {
+    const all = this.snapshot().tasks;
+    const meta = this.ctx.store.thread(threadId);
+    const activeLinks = (meta?.links ?? []).filter(l => !l.unlinked);
+    const legacyLinearId = meta?.issue?.id ?? null;
+    const seen = new Set<string>();
+    const out: TodoItem[] = [];
+
+    for (const t of all) {
+      if (t.linkedThreadId === threadId) {
+        seen.add(t.id);
+        out.push(t);
+        continue;
+      }
+
+      const matchesLegacy =
+        legacyLinearId &&
+        t.source === 'linear' &&
+        (t.key?.toUpperCase() === legacyLinearId.toUpperCase() ||
+          t.externalId === legacyLinearId);
+
+      const matchesLink =
+        matchesLegacy ||
+        activeLinks.some(
+          l =>
+            l.source === t.source &&
+            (l.id === t.id ||
+              l.id === t.externalId ||
+              (t.key && l.id.toLowerCase() === t.key.toLowerCase())),
+        );
+
+      if (matchesLink && !seen.has(t.id)) {
+        seen.add(t.id);
+        out.push(t);
+      }
+    }
+
+    return out;
+  }
+
+  private attachLinkToThread(
+    threadId: string,
+    item: TodoItem,
+    origin: 'start' | 'user',
+  ): void {
+    const meta = this.ctx.store.thread(threadId);
+    if (!meta) return;
+    const linkId = item.externalId ?? item.id;
+    const existing = meta.links ?? [];
+    const nextLinks = [
+      ...existing.filter(l => {
+        if (item.source === 'linear' && l.source === 'linear') return false;
+
+        return !(
+          l.source === item.source &&
+          (l.id === linkId || l.id === item.id)
+        );
+      }),
+      {
+        source: item.source,
+        id: linkId,
+        ...(item.key ? {key: item.key} : {}),
+        origin,
+      },
+    ];
+
+    const issueId =
+      item.source === 'linear'
+        ? parseIssueRef(item.key ?? item.externalId ?? '')
+        : null;
+
+    this.ctx.store.updateThread(threadId, {
+      links: nextLinks,
+      ...(issueId ? {issue: {id: issueId, source: origin}} : {}),
+    });
+  }
+
+  private detachLinkFromThread(threadId: string, item: TodoItem): void {
+    const meta = this.ctx.store.thread(threadId);
+    if (!meta) return;
+    const linkId = item.externalId ?? item.id;
+    const matchKey =
+      item.source === 'plain'
+        ? /^T-\d+$/i.test(item.key ?? '')
+          ? item.key!.toLowerCase()
+          : undefined
+        : item.key?.toLowerCase();
+
+    const matches = (l: {source: TodoSourceId; id: string; key?: string}) =>
+      l.source === item.source &&
+      (l.id === linkId ||
+        l.id === item.id ||
+        (matchKey !== undefined && l.id.toLowerCase() === matchKey) ||
+        (matchKey !== undefined && l.key?.toLowerCase() === matchKey));
+
+    const hadLink = (meta.links ?? []).some(matches);
+    const currentIssueId = meta.issue?.id ?? null;
+    const clearsIssue =
+      item.source === 'linear' &&
+      currentIssueId !== null &&
+      (currentIssueId.toUpperCase() === item.key?.toUpperCase() ||
+        currentIssueId === item.externalId);
+
+    if (!hadLink && !clearsIssue) return;
+
+    const nextLinks =
+      item.source === 'plain'
+        ? (meta.links ?? []).map(l =>
+            matches(l)
+              ? {
+                  ...l,
+                  ...(item.key && !l.key ? {key: item.key} : {}),
+                  origin: 'user' as const,
+                  unlinked: true,
+                }
+              : l,
+          )
+        : (meta.links ?? []).filter(l => !matches(l));
+
+    this.ctx.store.updateThread(threadId, {
+      ...(meta.links ? {links: nextLinks} : {}),
+      ...(clearsIssue ? {issue: {id: null, source: 'user'}} : {}),
+    });
+  }
+
+  private clearStoredOverlayLinks(
+    threadId: string,
+    source: TodoSourceId,
+    id?: string | null,
+    excludeTaskId?: string,
+  ): boolean {
+    let changed = false;
+    const idLower = id?.toLowerCase();
+
+    if (source === 'local') {
+      for (const local of this.data.localTasks) {
+        if (local.linkedThreadId !== threadId || local.id === excludeTaskId) {
+          continue;
+        }
+
+        if (idLower && local.id.toLowerCase() !== idLower) continue;
+        local.linkedThreadId = null;
+        changed = true;
+      }
+
+      return changed;
+    }
+
+    const cachedByExternalId = new Map<string, string | undefined>();
+
+    for (const rec of this.data.remoteCache[source] ?? []) {
+      cachedByExternalId.set(rec.externalId, rec.key);
+    }
+
+    for (const [taskId, overlay] of Object.entries(this.data.overlays)) {
+      if (overlay.linkedThreadId !== threadId || taskId === excludeTaskId) {
+        continue;
+      }
+
+      const parsed = parseRemoteTaskId(taskId);
+      if (!parsed || parsed.source !== source) continue;
+
+      if (idLower) {
+        const cachedKey = cachedByExternalId.get(parsed.externalId);
+        const matchKey =
+          source === 'plain'
+            ? /^T-\d+$/i.test(cachedKey ?? '')
+              ? cachedKey!.toLowerCase()
+              : undefined
+            : cachedKey?.toLowerCase();
+
+        if (
+          taskId.toLowerCase() !== idLower &&
+          parsed.externalId.toLowerCase() !== idLower &&
+          matchKey !== idLower
+        ) {
+          continue;
+        }
+      }
+
+      overlay.linkedThreadId = null;
+      changed = true;
+    }
+
+    return changed;
+  }
+
+  async linkThread(taskId: string, threadId: string): Promise<TodoItem> {
+    const item = this.findItem(taskId);
+    const meta = this.ctx.store.thread(threadId);
+    if (!meta) throw new Error('Thread not found.');
+    const prevThreadId = item.linkedThreadId;
+
+    if (prevThreadId && prevThreadId !== threadId) {
+      this.detachLinkFromThread(prevThreadId, item);
+    }
+
+    // A thread has a single active Linear issue: clear any previous Linear task overlay on this thread.
+    if (item.source === 'linear') {
+      this.clearStoredOverlayLinks(threadId, 'linear', undefined, item.id);
+    }
+
+    this.setLinkedThread(item.id, threadId);
+    this.attachLinkToThread(threadId, item, 'user');
+    await this.save();
+    this.ctx.broadcastWorkspace();
+    this.emitChanged();
+
+    return this.findItem(item.id);
+  }
+
+  /** Clear overlay `linkedThreadId` for any task matching `(threadId, source, id)` without mutating `ThreadMeta`. Pass `keepId` to clear all other links for that source on the thread (e.g. when replacing a Linear issue). */
+  async clearOverlayLink(
+    threadId: string,
+    source: TodoSourceId,
+    id?: string | null,
+    keepId?: string | null,
+  ): Promise<void> {
+    let excludeTaskId: string | undefined;
+
+    if (keepId) {
+      const match = this.getTask(keepId, source);
+      excludeTaskId = match?.id;
+    }
+
+    const changed = this.clearStoredOverlayLinks(
+      threadId,
+      source,
+      id,
+      excludeTaskId,
+    );
+
+    if (changed) {
+      await this.save();
+      this.emitChanged();
+    }
   }
 
   private sourceConfig(id: TodoSourceId): TodoSourceConfig {
@@ -241,7 +561,7 @@ export class TodoService {
 
     return {
       id: meta.id,
-      projectId: meta.projectId,
+      workspaceId: meta.workspaceId,
       title: meta.title,
       status,
       state,
@@ -261,7 +581,11 @@ export class TodoService {
       notes: rec.notes,
       completed: rec.completed,
       plannedFor: rec.plannedFor,
-      projectId: thread ? thread.projectId : (rec.projectId ?? null),
+      workspaceId: thread
+        ? thread.workspaceId
+        : (rec.workspaceId ??
+          (rec as LocalTodoRecord & {projectId?: string | null}).projectId ??
+          null),
       checklist: rec.checklist ?? [],
       linkedThreadId: thread ? thread.id : null,
       thread,
@@ -278,8 +602,12 @@ export class TodoService {
     const id = remoteTaskId(source, rec.externalId);
     const overlay = this.data.overlays[id] ?? {};
     const baseCaps = SOURCE_META[source].capabilities;
-    const capabilities = rec.statusOptions
-      ? {...baseCaps, statusOptions: rec.statusOptions}
+    // A Notion status is written only to the property its task names; older caches name none.
+    const statusOptions =
+      source === 'notion' && !rec.statusProperty ? [] : rec.statusOptions;
+
+    const capabilities = statusOptions
+      ? {...baseCaps, statusOptions}
       : baseCaps;
 
     const thread = this.hydrateThread(overlay.linkedThreadId);
@@ -307,10 +635,15 @@ export class TodoService {
       priority: rec.priority ?? null,
       team: rec.team ?? null,
       ...(rec.labels?.length ? {labels: rec.labels} : {}),
-      projectId: thread ? thread.projectId : (overlay.projectId ?? null),
+      workspaceId: thread
+        ? thread.workspaceId
+        : (overlay.workspaceId ??
+          (overlay as TodoOverlay & {projectId?: string | null}).projectId ??
+          null),
       checklist: overlay.checklist ?? [],
       linkedThreadId: thread ? thread.id : null,
       thread,
+      ...(rec.sourceMeta ? {sourceMeta: rec.sourceMeta} : {}),
       capabilities,
       createdAt: rec.updatedAt,
       updatedAt: rec.updatedAt,
@@ -456,10 +789,59 @@ export class TodoService {
     await this.sync();
   }
 
-  async sync(onlySource?: TodoSourceId): Promise<TodosSnapshot> {
-    if (this.syncing) return this.snapshot();
-    this.syncing = true;
-    this.emitChanged();
+  private sourceRevision(id: TodoSourceId): number {
+    return this.sourceRevisions.get(id) ?? 0;
+  }
+
+  private bumpSourceRevision(id: TodoSourceId): number {
+    const next = this.sourceRevision(id) + 1;
+    this.sourceRevisions.set(id, next);
+
+    return next;
+  }
+
+  async sync(
+    onlySource?: TodoSourceId,
+    options?: {auto?: boolean},
+  ): Promise<TodosSnapshot> {
+    const requestedRevision = onlySource
+      ? this.sourceRevision(onlySource)
+      : undefined;
+
+    while (this.syncPromise) {
+      if (
+        onlySource &&
+        options?.auto &&
+        (!this.sourceConfig(onlySource).enabled ||
+          this.sourceRevision(onlySource) !== requestedRevision)
+      ) {
+        return this.snapshot();
+      }
+
+      const coversRequest = onlySource
+        ? (this.syncTargets === null || this.syncTargets.has(onlySource)) &&
+          this.syncTargetRevisions.get(onlySource) ===
+            this.sourceRevision(onlySource)
+        : !this.syncTargets &&
+          ALL_SOURCE_IDS.every(
+            id =>
+              id === 'local' ||
+              !this.sourceConfig(id).enabled ||
+              this.syncTargetRevisions.get(id) === this.sourceRevision(id),
+          );
+
+      if (coversRequest) return this.syncPromise;
+      await this.syncPromise;
+    }
+
+    if (
+      onlySource &&
+      options?.auto &&
+      (!this.sourceConfig(onlySource).enabled ||
+        this.sourceRevision(onlySource) !== requestedRevision)
+    ) {
+      return this.snapshot();
+    }
 
     const targets = onlySource
       ? [onlySource]
@@ -467,57 +849,93 @@ export class TodoService {
           id => id !== 'local' && this.sourceConfig(id).enabled,
         );
 
-    try {
-      await Promise.all(
-        targets.map(async id => {
-          if (id === 'local') return;
-          const config = this.sourceConfig(id);
-          const adapter = TODO_ADAPTERS[id];
-          const liveState = this.ctx.mcpService
-            ? adapter.connectionState(this.ctx.mcpService, config)
-            : 'disconnected';
+    const startRevisions = new Map<TodoSourceId, number>(
+      targets.map(id => [id, this.sourceRevision(id)]),
+    );
 
-          if (liveState !== 'connected') {
-            this.runtime.set(id, {
-              connectionState: liveState,
-              lastSyncedAt: this.runtime.get(id)?.lastSyncedAt,
-            });
+    this.syncing = true;
+    this.syncTargets = onlySource ? new Set(targets) : null;
+    this.syncTargetRevisions = startRevisions;
+    this.emitChanged();
 
-            return;
-          }
+    const run = (async (): Promise<TodosSnapshot> => {
+      try {
+        await Promise.all(
+          targets.map(async id => {
+            if (id === 'local') return;
+            const startRevision = startRevisions.get(id) ?? 0;
+            const config = this.sourceConfig(id);
 
-          const res = await adapter.sync(this.requireMcp(), config);
-          const now = Date.now();
-          this.runtime.set(id, {
-            connectionState: res.connectionState,
-            lastSyncedAt:
-              res.connectionState === 'connected'
-                ? now
-                : this.runtime.get(id)?.lastSyncedAt,
-            error: res.error,
-          });
-
-          if (res.connectionState === 'connected') {
-            if (id === 'github') {
-              this.migrateGithubOverlays(
-                this.data.remoteCache.github ?? [],
-                res.items,
-              );
+            if (
+              this.sourceRevision(id) !== startRevision ||
+              (options?.auto && !config.enabled)
+            ) {
+              return;
             }
 
-            this.data.remoteCache[id] = res.items;
-            this.data.lastSyncedAt = now;
-          }
-        }),
-      );
+            const adapter = TODO_ADAPTERS[id];
+            const liveState = this.ctx.mcpService
+              ? adapter.connectionState(this.ctx.mcpService, config)
+              : 'disconnected';
 
-      await this.save();
-    } finally {
-      this.syncing = false;
-      this.emitChanged();
-    }
+            if (liveState !== 'connected') {
+              this.runtime.set(id, {
+                connectionState: liveState,
+                lastSyncedAt: this.runtime.get(id)?.lastSyncedAt,
+              });
 
-    return this.snapshot();
+              return;
+            }
+
+            const res = await adapter.sync(this.requireMcp(), config);
+
+            // Discard stale results if settings changed or the source was disabled mid-sync.
+            if (
+              this.sourceRevision(id) !== startRevision ||
+              !this.sourceConfig(id).enabled
+            ) {
+              return;
+            }
+
+            const now = Date.now();
+            this.runtime.set(id, {
+              connectionState: res.connectionState,
+              lastSyncedAt:
+                res.connectionState === 'connected'
+                  ? now
+                  : this.runtime.get(id)?.lastSyncedAt,
+              error: res.error,
+            });
+
+            if (res.connectionState === 'connected') {
+              if (id === 'github') {
+                this.migrateGithubOverlays(
+                  this.data.remoteCache.github ?? [],
+                  res.items,
+                );
+              }
+
+              this.data.remoteCache[id] = res.items;
+              this.data.lastSyncedAt = now;
+            }
+          }),
+        );
+
+        await this.save();
+      } finally {
+        this.syncing = false;
+        this.syncPromise = null;
+        this.syncTargets = null;
+        this.syncTargetRevisions = new Map();
+        this.emitChanged();
+      }
+
+      return this.snapshot();
+    })();
+
+    this.syncPromise = run;
+
+    return run;
   }
 
   async create(input: TodoCreateInput): Promise<TodoItem> {
@@ -540,7 +958,7 @@ export class TodoService {
         ...(input.notes ? {notes: input.notes} : {}),
         completed: false,
         plannedFor: input.plannedFor ?? null,
-        projectId: input.projectId ?? null,
+        workspaceId: input.workspaceId ?? null,
         checklist: [],
         createdAt: now,
         updatedAt: now,
@@ -567,10 +985,10 @@ export class TodoService {
       this.data.remoteCache[source] = [remoteRec, ...cache];
       const id = remoteTaskId(source, remoteRec.externalId);
 
-      if (input.projectId || input.plannedFor) {
+      if (input.workspaceId || input.plannedFor) {
         this.data.overlays[id] = {
           ...this.data.overlays[id],
-          ...(input.projectId ? {projectId: input.projectId} : {}),
+          ...(input.workspaceId ? {workspaceId: input.workspaceId} : {}),
           ...(input.plannedFor !== undefined
             ? {plannedFor: input.plannedFor}
             : {}),
@@ -584,7 +1002,7 @@ export class TodoService {
     this.emitChanged();
 
     if (input.runInLoop) {
-      return this.runInLoop(created.id, input.projectId ?? undefined);
+      return this.runInLoop(created.id, input.workspaceId ?? undefined);
     }
 
     return created;
@@ -597,7 +1015,7 @@ export class TodoService {
       const rec = this.data.localTasks[localIdx]!;
       const hasActiveThread = Boolean(this.hydrateThread(rec.linkedThreadId));
 
-      if (input.projectId !== undefined && hasActiveThread) {
+      if (input.workspaceId !== undefined && hasActiveThread) {
         throw new Error(
           'Workspace is locked while an n8n Werk thread is attached. Use Move thread or Start new thread instead.',
         );
@@ -606,7 +1024,12 @@ export class TodoService {
       if (input.title !== undefined) rec.title = input.title;
       if (input.notes !== undefined) rec.notes = input.notes;
       if (input.plannedFor !== undefined) rec.plannedFor = input.plannedFor;
-      if (input.projectId !== undefined) rec.projectId = input.projectId;
+
+      if (input.workspaceId !== undefined) {
+        rec.workspaceId = input.workspaceId;
+        delete (rec as LocalTodoRecord & {projectId?: string | null}).projectId;
+      }
+
       if (input.completed !== undefined) rec.completed = input.completed;
       if (input.checklist !== undefined) rec.checklist = input.checklist;
       rec.updatedAt = Date.now();
@@ -640,7 +1063,7 @@ export class TodoService {
       );
     }
 
-    if (input.projectId !== undefined && hasActiveThread) {
+    if (input.workspaceId !== undefined && hasActiveThread) {
       throw new Error(
         'Workspace is locked while an n8n Werk thread is attached. Use Move thread or Start new thread instead.',
       );
@@ -685,7 +1108,12 @@ export class TodoService {
 
     // Local overlay mutations
     if (input.plannedFor !== undefined) overlay.plannedFor = input.plannedFor;
-    if (input.projectId !== undefined) overlay.projectId = input.projectId;
+
+    if (input.workspaceId !== undefined) {
+      overlay.workspaceId = input.workspaceId;
+      delete (overlay as TodoOverlay & {projectId?: string | null}).projectId;
+    }
+
     if (input.checklist !== undefined) overlay.checklist = input.checklist;
     if (input.dismissed !== undefined) overlay.dismissed = input.dismissed;
 
@@ -700,8 +1128,29 @@ export class TodoService {
     const localIdx = this.data.localTasks.findIndex(t => t.id === id);
 
     if (localIdx >= 0) {
+      const removed = this.data.localTasks[localIdx]!;
       this.data.localTasks.splice(localIdx, 1);
+
+      let threadsChanged = false;
+
+      for (const t of this.ctx.store.threads ?? []) {
+        const links = t.links;
+
+        if (!links?.some(l => l.source === 'local' && l.id === removed.id)) {
+          continue;
+        }
+
+        this.ctx.store.updateThread(t.id, {
+          links: links.filter(
+            l => !(l.source === 'local' && l.id === removed.id),
+          ),
+        });
+
+        threadsChanged = true;
+      }
+
       await this.save();
+      if (threadsChanged) this.ctx.broadcastWorkspace();
       this.emitChanged();
 
       return;
@@ -772,14 +1221,14 @@ export class TodoService {
     };
   }
 
-  private resolveTargetProject(requestedId?: string | null): string {
-    const projects = this.ctx.store.projects;
+  private resolveTargetWorkspace(requestedId?: string | null): string {
+    const projects = this.ctx.store.workspaces;
 
     if (requestedId && projects.some(p => p.id === requestedId)) {
       return requestedId;
     }
 
-    const active = this.ctx.store.activeProjectId;
+    const active = this.ctx.store.activeWorkspaceId;
 
     if (active && projects.some(p => p.id === active)) {
       return active;
@@ -807,7 +1256,9 @@ export class TodoService {
 
   /** Unlike Run in Loop, Start work only links an empty thread. */
   async attachProjectThread(id: string, threadId: string): Promise<void> {
+    const item = this.getTask(id);
     this.setLinkedThread(id, threadId);
+    if (item) this.attachLinkToThread(threadId, item, 'start');
 
     try {
       await this.save();
@@ -818,12 +1269,13 @@ export class TodoService {
       throw error;
     }
 
+    this.ctx.broadcastWorkspace();
     this.emitChanged();
   }
 
   async runInLoop(
     id: string,
-    requestedProjectId?: string,
+    requestedWorkspaceId?: string,
     forceNew = false,
   ): Promise<TodoItem> {
     const item = this.findItem(id);
@@ -832,14 +1284,14 @@ export class TodoService {
       return item;
     }
 
-    const projectId = this.resolveTargetProject(
-      requestedProjectId ?? item.projectId,
+    const workspaceId = this.resolveTargetWorkspace(
+      requestedWorkspaceId ?? item.workspaceId,
     );
 
     const modelId = this.ctx.settings.modelFor(null)?.id;
     const threadTitle = item.key ? `${item.key}: ${item.title}` : item.title;
     const thread = this.ctx.store.createThread(
-      projectId,
+      workspaceId,
       threadTitle.slice(0, 120),
       modelId,
       undefined,
@@ -847,16 +1299,8 @@ export class TodoService {
       threadOwnSettings(this.ctx.settings, modelId),
     );
 
-    // A thread started from a Linear issue works on it; that link outranks any found later (see issues/issue-link.ts).
-    const issueId =
-      item.source === 'linear'
-        ? parseIssueRef(item.key ?? item.externalId ?? '')
-        : null;
-
-    if (issueId)
-      this.ctx.store.updateThread(thread.id, {
-        issue: {id: issueId, source: 'start'},
-      });
+    // Record the link on the thread (and mirror Linear issues to ThreadMeta.issue for compatibility).
+    this.attachLinkToThread(thread.id, item, 'start');
 
     this.setLinkedThread(id, thread.id);
     await this.save();
@@ -871,11 +1315,22 @@ export class TodoService {
         : null,
     ].filter(Boolean);
 
-    void this.ctx.queue.add(
+    const queuedId = this.ctx.queue.add(
       thread.id,
-      {text: promptParts.join('\n'), attachments: []},
+      {
+        text: promptParts.join('\n'),
+        attachments: [],
+        telemetryIsNewThread: true,
+      },
       {hold: this.ctx.threads.lastTurnStatus(thread.id) === 'context-full'},
     );
+
+    if (queuedId) {
+      this.ctx.trackMessageSent?.(thread.id, {
+        delivery: 'queue',
+        isNewThread: true,
+      });
+    }
 
     this.emitChanged();
 
@@ -889,14 +1344,21 @@ export class TodoService {
       throw new Error('This task does not have an active n8n Werk thread yet.');
     }
 
-    void this.ctx.queue.add(
+    const queuedId = this.ctx.queue.add(
       item.thread.id,
-      {text, attachments: []},
+      {text, attachments: [], typed: true},
       {
         hold:
           this.ctx.threads.lastTurnStatus(item.thread.id) === 'context-full',
       },
     );
+
+    if (queuedId) {
+      this.ctx.trackMessageSent?.(item.thread.id, {
+        delivery: 'queue',
+        typed: true,
+      });
+    }
 
     this.emitChanged();
 
@@ -926,15 +1388,15 @@ export class TodoService {
       );
     }
 
-    if (meta.projectId === targetProjectId) {
+    if (meta.workspaceId === targetProjectId) {
       return item;
     }
 
-    const from = this.ctx.store.project(meta.projectId);
-    const target = this.ctx.store.project(targetProjectId);
+    const from = this.ctx.store.workspace(meta.workspaceId);
+    const target = this.ctx.store.workspace(targetProjectId);
     if (!target) throw new Error('Target workspace not found.');
 
-    this.ctx.store.setThreadProject(threadId, target.id);
+    this.ctx.store.setThreadWorkspace(threadId, target.id);
 
     if (meta.placement === 'local') {
       const mounts = sandboxMounts(target.sources);
@@ -942,7 +1404,7 @@ export class TodoService {
       try {
         this.ctx.threads.retarget(threadId, mounts, {unrelated: true});
       } catch (err) {
-        if (from) this.ctx.store.setThreadProject(threadId, from.id);
+        if (from) this.ctx.store.setThreadWorkspace(threadId, from.id);
         throw new Error(
           `Couldn't move thread: ${err instanceof Error ? err.message : String(err)}`,
         );
@@ -955,7 +1417,6 @@ export class TodoService {
       this.ctx.activate(target.id, threadId);
     } else {
       this.ctx.broadcastWorkspace();
-      this.ctx.broadcastSession();
     }
 
     this.emitChanged();
@@ -964,9 +1425,20 @@ export class TodoService {
   }
 
   async unlinkThread(id: string): Promise<TodoItem> {
-    this.findItem(id);
+    const item = this.findItem(id);
+    const prevThreadId = item.linkedThreadId;
     this.setLinkedThread(id, null);
+
+    if (prevThreadId) {
+      this.detachLinkFromThread(prevThreadId, item);
+    }
+
     await this.save();
+
+    if (prevThreadId) {
+      this.ctx.broadcastWorkspace();
+    }
+
     this.emitChanged();
 
     return this.findItem(id);
@@ -1023,11 +1495,43 @@ export class TodoService {
     };
 
     this.data.sources[input.id] = next;
+    const scopeChanged =
+      input.scope !== undefined && input.scope !== current.scope;
+
+    const defaultListChanged =
+      input.defaultList !== undefined &&
+      input.defaultList !== current.defaultList;
+
+    const enabledChanged =
+      input.enabled !== undefined && input.enabled !== current.enabled;
+
+    const shouldResync =
+      next.enabled &&
+      input.id !== 'local' &&
+      (input.enabled === true || scopeChanged || defaultListChanged);
+
+    if (enabledChanged || scopeChanged || defaultListChanged) {
+      this.bumpSourceRevision(input.id);
+    }
+
+    if (input.enabled === false || shouldResync) {
+      const rt = this.runtime.get(input.id);
+
+      if (rt) {
+        this.runtime.set(input.id, {
+          ...rt,
+          error: undefined,
+          connectionState:
+            rt.connectionState === 'error' ? undefined : rt.connectionState,
+        });
+      }
+    }
+
     await this.save();
     this.emitChanged();
 
-    if (input.enabled && input.id !== 'local') {
-      void this.sync(input.id);
+    if (shouldResync) {
+      void this.sync(input.id, {auto: true});
     }
 
     return this.buildSourceStatuses().find(s => s.id === input.id)!;

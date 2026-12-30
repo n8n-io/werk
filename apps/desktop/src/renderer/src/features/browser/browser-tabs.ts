@@ -45,7 +45,7 @@ const samePage = (a: BrowserTab, b: BrowserTab) =>
  */
 export function useBrowserTabs(
   threadId: string | null,
-  onReveal: (id: string) => void,
+  onReveal: (id: string, tabThreadId?: string) => void,
   /** The user pressed or typed in a page of the current thread: the keyboard is in that page now. */
   onPressed?: (id: string) => void,
 ) {
@@ -79,8 +79,7 @@ export function useBrowserTabs(
             : [...rest.slice(0, at), tab, ...rest.slice(at)];
         });
 
-        if (show && !closed && tab.threadId === thread.current)
-          reveal.current(tab.id);
+        if (show && !closed) reveal.current(tab.id, tab.threadId);
         if (byUser && !closed && tab.threadId === thread.current)
           pressed.current?.(tab.id);
       },
@@ -106,12 +105,16 @@ export function useBrowserTabs(
     [all, threadId],
   );
 
-  /** Opens an empty browser tab in the thread; resolves to its id. */
+  /** Opens an empty browser tab in the thread (or `targetThreadId` when given); resolves to its id. */
   const open = useCallback(
-    async (source: 'user' | 'mod' = 'user'): Promise<string | null> => {
+    async (
+      source: 'user' | 'mod' = 'user',
+      targetThreadId?: string,
+    ): Promise<string | null> => {
       const local = localApi();
-      if (!local || !threadId) return null;
-      const tab = await local.browserOpen(threadId);
+      const owner = targetThreadId ?? threadId;
+      if (!local || !owner) return null;
+      const tab = await local.browserOpen(owner);
       telemetry.track('browser_opened', {source});
       setAll(prev => (prev.some(t => t.id === tab.id) ? prev : [...prev, tab]));
 
@@ -127,5 +130,5 @@ export function useBrowserTabs(
       .catch((err: unknown) => console.error(err));
   }, []);
 
-  return {tabs, open, close, loaded};
+  return {tabs, allTabs: all, open, close, loaded};
 }

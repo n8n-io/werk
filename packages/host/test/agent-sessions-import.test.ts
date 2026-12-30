@@ -97,7 +97,7 @@ test('importAgentSession creates a Loop thread with provenance, events, and hist
     writeFileSync(sessionFile, SAMPLE_JSONL, 'utf8');
 
     const store = await WorkspaceStore.open(null, dataDir);
-    const project = store.createProject({
+    const project = store.createWorkspace({
       name: 'sample-project',
       sources: [{kind: 'folder', path: projectDir}],
     });
@@ -169,7 +169,7 @@ test('importAgentSession rejects unsupported agents and empty sessions', async (
     writeFileSync(emptyFile, '', 'utf8');
 
     const store = await WorkspaceStore.open(null, dataDir);
-    const project = store.createProject({
+    const project = store.createWorkspace({
       name: 'sample-project',
       sources: [{kind: 'folder', path: projectDir}],
     });

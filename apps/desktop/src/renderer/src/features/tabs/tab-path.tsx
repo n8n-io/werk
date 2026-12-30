@@ -372,6 +372,9 @@ function ThreadStep({
                 >
                   <ArchiveIcon size={13} />
                   Archive
+                  <span className={cn(menuMetaClass, 'pl-4')}>
+                    {shortcutHint('archive-thread')}
+                  </span>
                 </DropdownMenuItem>
               )}
             </>
@@ -401,6 +404,7 @@ export function RenameField({
 
   return (
     <input
+      dir="auto"
       // It appears because the user asked to rename the tab.
       autoFocus
       aria-label="Tab name"

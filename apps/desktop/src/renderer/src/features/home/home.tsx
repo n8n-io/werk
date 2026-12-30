@@ -1,11 +1,7 @@
-import type {
-  McpRequest,
-  McpServerStatus,
-  McpSignInClient,
-} from '@n8n-werk/protocol';
+import type {McpRequest, McpServerStatus, McpView} from '@n8n-werk/protocol';
 import type {
   Placement,
-  Project,
+  Workspace,
   ThreadSummary,
 } from '@n8n-werk/protocol/host-api/types';
 import {
@@ -15,6 +11,7 @@ import {
   GitForkIcon,
   Loader2Icon,
   PlugIcon,
+  RotateCwIcon,
 } from 'lucide-react';
 import {useContext, useEffect, useRef, useState, type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
@@ -36,11 +33,13 @@ import {
   useFreshWorktree,
 } from '@/features/composer/fresh-worktree';
 import {McpLogo} from '@/features/mcp';
+import {N8nOnlyBadge} from '@/features/mcp/n8n-only';
+import {isN8nOnlyClient} from '@/features/mcp/sign-in-clients';
 import {useMcpCatalog} from '@/features/mcp/use-mcp-catalog';
 import {useMcpView} from '@/features/mcp/use-mcp-view';
-import {ProjectGlyph} from '@/features/projects';
 import {ThreadStatusMark} from '@/features/sidebar/thread-row';
 import {cachedWorktreeStatus} from '@/features/sidebar/use-worktree-status';
+import {ProjectGlyph} from '@/features/workspaces';
 import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
 import {subscribeTheme} from '@/lib/theme';
@@ -55,16 +54,28 @@ export function StartError({
   standalone,
   onOpenSettings,
   onEditProject,
+  onRetry,
+  onNewThread,
 }: {
   error: string;
   /** Replaces the plain alert, e.g. the API key card that fixes the error in place. */
   card?: ReactNode;
   /** The card says it all and has the only way out, e.g. deleting a broken worktree: no heading, no settings or project button. */
   standalone?: boolean;
-  source: 'project' | 'settings' | 'cloud' | null;
+  source: 'workspace' | 'settings' | 'cloud' | 'thread' | null;
   onOpenSettings: () => void;
   onEditProject: () => void;
+  onRetry?: () => void;
+  onNewThread?: () => void;
 }) {
+  const isLoadFailure = source === 'thread' || source === null;
+  const heading =
+    source === 'thread'
+      ? "Couldn't open this thread"
+      : source === null
+        ? 'Something went wrong'
+        : 'Almost ready to build';
+
   return (
     // Laid out like the new thread greeting, so a setup gap reads as a step, not a crash.
     <div className="relative isolate flex min-h-full w-full animate-[rise-in_300ms_var(--ease-out)] flex-col items-center justify-center gap-5 px-6 py-10 text-center">
@@ -76,14 +87,14 @@ export function StartError({
         <>
           <div className="flex max-w-[440px] flex-col gap-1.5">
             <h1 className="text-[20px] leading-tight font-normal text-ink">
-              Almost ready to build
+              {heading}
             </h1>
             {!card && <p className="type-small text-muted-ink">{error}</p>}
           </div>
           {card && <div className="w-full max-w-[560px] text-left">{card}</div>}
         </>
       )}
-      {standalone ? null : source === 'project' ? (
+      {standalone ? null : source === 'workspace' ? (
         <Button
           onClick={onEditProject}
           className="bg-ink font-medium text-surface hover:bg-ink/85 hover:text-surface"
@@ -91,6 +102,23 @@ export function StartError({
           Workspace settings
           <ArrowRightIcon />
         </Button>
+      ) : isLoadFailure ? (
+        <div className="flex items-center gap-2">
+          {onRetry && (
+            <Button
+              onClick={onRetry}
+              className="bg-ink font-medium text-surface hover:bg-ink/85 hover:text-surface"
+            >
+              <RotateCwIcon />
+              Try again
+            </Button>
+          )}
+          {onNewThread && (
+            <Button variant="outline" onClick={onNewThread}>
+              New thread
+            </Button>
+          )}
+        </div>
       ) : (
         <Button
           onClick={onOpenSettings}
@@ -160,21 +188,22 @@ function formatToolName(name: string): string {
  */
 function homeAction(
   s: McpServerStatus,
-  importedClients: McpSignInClient[],
+  clients: McpView['clients'],
 ): {
   label: string | null;
   busy?: boolean;
   request?: McpRequest;
-  openSettings?: boolean;
 } {
   switch (s.state) {
     case 'needs-auth':
-      return s.client && !importedClients.includes(s.client)
-        ? {label: 'Sign in', openSettings: true}
-        : {
-            label: 'Sign in',
-            request: {type: 'mcp.signIn', name: s.name},
-          };
+      if (s.client && !clients.includes(s.client)) {
+        return {label: 'OAuth broker disabled'};
+      }
+
+      return {
+        label: 'Sign in',
+        request: {type: 'mcp.signIn', name: s.name},
+      };
     case 'error':
       return {label: 'Retry', request: {type: 'mcp.restart', name: s.name}};
     case 'authorizing':
@@ -220,6 +249,12 @@ function ToolRowTrailing({
       <span className="inline-flex h-6 shrink-0 items-center rounded-md border border-hairline bg-surface px-2 text-[11.5px] font-medium text-ink transition-colors group-hover:border-hairline-strong">
         {label}
       </span>
+    );
+  }
+
+  if (label) {
+    return (
+      <span className="shrink-0 text-[12px] text-muted-soft">{label}</span>
     );
   }
 
@@ -276,10 +311,7 @@ function Tools({onOpenMcpSettings}: {onOpenMcpSettings: () => void}) {
         action={{label: 'Manage', onClick: onOpenMcpSettings}}
       >
         {shown.map(s => {
-          const {label, busy, request, openSettings} = homeAction(
-            s,
-            view.clients,
-          );
+          const {label, busy, request} = homeAction(s, view.clients);
 
           return (
             <ListRow
@@ -287,13 +319,18 @@ function Tools({onOpenMcpSettings}: {onOpenMcpSettings: () => void}) {
               onClick={request ? () => void run(request) : onOpenMcpSettings}
             >
               <McpLogo server={s.name} size={16} />
-              <span className="flex-1 truncate font-medium text-ink">
-                {formatToolName(s.name)}
-              </span>
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <span className="truncate font-medium text-ink">
+                  {formatToolName(s.name)}
+                </span>
+                {isN8nOnlyClient(s.client) && (
+                  <N8nOnlyBadge client={s.client} />
+                )}
+              </div>
               <ToolRowTrailing
                 connected={s.state === 'connected'}
                 busy={Boolean(busy)}
-                needsAction={Boolean(request || openSettings)}
+                needsAction={Boolean(request)}
                 label={label}
               />
               {s.state === 'authorizing' && (
@@ -338,8 +375,11 @@ function Tools({onOpenMcpSettings}: {onOpenMcpSettings: () => void}) {
         >
           <CatalogToolIcon icon={e.icon} />
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[13px] font-medium text-ink">
-              {e.name}
+            <div className="flex min-w-0 items-center gap-1.5">
+              <div className="truncate text-[13px] font-medium text-ink">
+                {e.name}
+              </div>
+              {isN8nOnlyClient(e.client) && <N8nOnlyBadge client={e.client} />}
             </div>
             <div className="truncate text-[12px] text-muted-soft">
               {e.description}
@@ -519,18 +559,20 @@ function PlacePicker({
   project,
   worktreeId,
   placement,
+  groupId,
   onPlace,
   onNewWorktree,
 }: {
-  project: Project;
+  project: Workspace;
   worktreeId: string | null;
   placement: Placement;
-  onPlace: (worktreeId: string | null) => void;
+  groupId?: string;
+  onPlace: (worktreeId: string | null, fresh?: boolean) => boolean;
   onNewWorktree?: () => void;
 }) {
   const worktrees = project.worktrees.filter(w => w.placement === placement);
   const key = `${project.id}:${placement}`;
-  const freshPicked = useFreshWorktree(project.id, placement);
+  const freshPicked = useFreshWorktree(project.id, placement, groupId);
 
   // The branch git last gave for this project and placement; undefined while it hasn't answered yet.
   const [read, setRead] = useState<{
@@ -600,7 +642,8 @@ function PlacePicker({
         on: freshPicked.on,
         base: defaultBranch,
         first: freshPicked.byDefault,
-        onPick: (on: boolean) => pickFreshWorktree(project.id, placement, on),
+        onPick: (on: boolean) =>
+          pickFreshWorktree(project.id, placement, on, groupId),
       }
     : undefined;
 
@@ -653,16 +696,22 @@ export function NewThread({
   onOpenMcpSettings,
   worktreeId,
   placement,
+  groupName,
+  groupId,
   onPlace,
   onNewWorktree,
 }: {
-  project: Project;
+  project: Workspace;
+  /** The workspace's project the thread is started in with no worktree: named in place of the place picker. */
+  groupName?: string;
   /** The worktree the new thread starts in, or null for the main checkout. */
   worktreeId: string | null;
   /** The machine it starts on; only that machine's worktrees are offered. */
   placement: Placement;
-  /** Starts the thread in a worktree instead, or the main checkout for null. */
-  onPlace: (worktreeId: string | null) => void;
+  /** The named project it's in, which a new worktree made for it joins; absent in none. */
+  groupId?: string;
+  /** Starts the thread in a worktree instead, or the main checkout for null. Returns false when it can't. `fresh` is for a new worktree of its own. */
+  onPlace: (worktreeId: string | null, fresh?: boolean) => boolean;
   /** Opens the new worktree dialog; absent when the project can't make one now. */
   onNewWorktree?: () => void;
   /** The threads in the place the new thread starts in; the page lists this project's most recent ones. */
@@ -671,8 +720,8 @@ export function NewThread({
   /** Opens Settings on the MCP tab. */
   onOpenMcpSettings: () => void;
   /** Projects the thread could start in instead; picking one starts it there. */
-  projects: Project[];
-  onProject: (projectId: string) => void;
+  projects: Workspace[];
+  onProject: (workspaceId: string) => void;
   /** Opens the form for a new project. */
   onNewProject: () => void;
   /** The composer, with the line saying where the thread works under it. */
@@ -728,13 +777,23 @@ export function NewThread({
             </DropdownMenu>
             ?
           </h1>
-          <PlacePicker
-            project={project}
-            worktreeId={worktreeId}
-            placement={placement}
-            onPlace={onPlace}
-            onNewWorktree={onNewWorktree}
-          />
+          {groupName ? (
+            <p className="inline-flex max-w-56 items-center gap-1 text-[13px] text-muted-soft">
+              <span className="shrink-0 opacity-70">in</span>
+              <span className="truncate" title={groupName}>
+                {groupName}
+              </span>
+            </p>
+          ) : (
+            <PlacePicker
+              project={project}
+              worktreeId={worktreeId}
+              placement={placement}
+              groupId={groupId}
+              onPlace={onPlace}
+              onNewWorktree={onNewWorktree}
+            />
+          )}
         </div>
       </div>
 
@@ -747,7 +806,7 @@ export function NewThread({
             {...(() => {
               const own = threads.filter(
                 t =>
-                  t.projectId === project.id &&
+                  t.workspaceId === project.id &&
                   t.archivedAt === null &&
                   !t.automationId &&
                   !t.reviewOf &&

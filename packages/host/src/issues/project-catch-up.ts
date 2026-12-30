@@ -52,9 +52,9 @@ export function projectCatchUpHandlers(
   const {threads} = ctx;
 
   return {
-    async projectCatchUp(projectId, groupId, resumeId) {
+    async projectCatchUp(workspaceId, groupId, resumeId) {
       requireProjects(ctx);
-      const {visible} = projectScope(ctx, projectId, groupId);
+      const {visible} = projectScope(ctx, workspaceId, groupId);
       const rows: ProjectActivity[] = [];
       let recent = 0;
       const since = Date.now() - 7 * 86_400_000;
@@ -77,13 +77,11 @@ export function projectCatchUpHandlers(
       return rows;
     },
 
-    async replyProjectQuestions(projectId, groupId, requests, text) {
+    async replyProjectQuestions(workspaceId, groupId, requests, text) {
       requireProjects(ctx);
-      const {visible} = projectScope(ctx, projectId, groupId);
+      const {visible} = projectScope(ctx, workspaceId, groupId);
       const members = new Set(visible.map(t => t.id));
 
-      // No await between checking membership, inspecting the running turn and handing
-      // off the reply. Never open a session from a stale transcript.
       return Promise.all(
         requests.map(async ({threadId, requestId}) => {
           try {
@@ -92,15 +90,14 @@ export function projectCatchUpHandlers(
               threads.status(threadId) !== 'waiting'
             )
               return {threadId, error: 'Question no longer available.'};
-            const session = threads.liveSession(threadId);
-            const events = threads.runningEvents(threadId);
-            const direct = events && directQuestion(events);
-            if (!session || !direct || direct.requestId !== requestId)
+            const direct = directQuestion(await threads.peekEvents(threadId));
+            if (!direct || direct.requestId !== requestId)
               return {
                 threadId,
                 error: 'Open the thread to review the current request.',
               };
-            await session.handle({
+            // An answer to a question that was settled meanwhile does nothing.
+            await ctx.tell(threadId, {
               type: 'approval.respond',
               requestId,
               decision: 'approve',

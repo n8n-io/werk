@@ -26,7 +26,7 @@ import {
 } from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {tmpdir, userInfo} from 'node:os';
-import {delimiter, dirname, join, resolve} from 'node:path';
+import {dirname, join, resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {PassThrough, Readable} from 'node:stream';
 
@@ -37,6 +37,8 @@ import {
 import {HostError} from '@n8n-werk/protocol/host-api/errors';
 import {z} from 'zod';
 
+import {MODEL_SILENCE_TIMEOUT_MS} from '../../../control/loop/model-retry.ts';
+import {modelWait} from '../../../control/loop/model-wait.ts';
 import type {Catalog, CatalogModel} from '../catalog.ts';
 
 /**
@@ -61,8 +63,13 @@ function loginDetail(code: number | null, output: string): string {
     .join('\n');
 }
 
-const INSTALL_HINT =
-  'n8n Werk could not find Claude Code on this computer. Install it with Anthropic’s installer: `curl -fsSL https://claude.ai/install.sh | bash`. Then run `claude auth login` and connect again.';
+export function claudeInstallHint(
+  platform: NodeJS.Platform = process.platform,
+): string {
+  return platform === 'win32'
+    ? 'n8n Werk could not find Claude Code on this computer. Install it in PowerShell with Anthropic’s installer: `irm https://claude.ai/install.ps1 | iex`. Then run `claude auth login` and connect again.'
+    : 'n8n Werk could not find Claude Code on this computer. Install it with Anthropic’s installer: `curl -fsSL https://claude.ai/install.sh | bash`. Then run `claude auth login` and connect again.';
+}
 
 const LOGIN_HINT =
   'Claude Code is not signed in to a Claude plan. Run `claude auth login`, then connect again.';
@@ -78,7 +85,9 @@ const POSIX_HOME_PREFIXES = [
   '.bun/bin',
   '.volta/bin',
   'Library/pnpm',
+  'Library/pnpm/bin',
   '.local/share/pnpm',
+  '.local/share/pnpm/bin',
   '.nvm/versions/node/*/bin',
   '.local/share/fnm/node-versions/*/installation/bin',
   'Library/Application Support/fnm/node-versions/*/installation/bin',
@@ -92,21 +101,33 @@ const WINDOWS_HOME_PREFIXES = [
   'bin',
   '.bun/bin',
   '.volta/bin',
+  'scoop/shims',
   'AppData/Roaming/npm',
   'AppData/Local/pnpm',
+  'AppData/Local/pnpm/bin',
+  'AppData/Local/Microsoft/WinGet/Links',
   'AppData/Roaming/nvm/*',
   'AppData/Roaming/fnm/node-versions/*/installation',
   'AppData/Local/fnm/node-versions/*/installation',
   'AppData/Local/mise/installs/node/*',
 ];
 
-const SYSTEM_PREFIXES = ['/opt/homebrew/bin', '/usr/local/bin'];
+const SYSTEM_PREFIXES = [
+  '/opt/homebrew/bin',
+  '/usr/local/bin',
+  '/home/linuxbrew/.linuxbrew/bin',
+];
+
 const METERED_AUTH = new Set(['api_key', 'api_key_helper', 'third_party']);
 const PLAN_AUTH = new Set(['claude.ai', 'oauth_token', 'oauth']);
 const MAX_RELAY_BODY_BYTES = 64 * 1024 * 1024;
 const LOGIN_TIMEOUT_MS = 5 * 60 * 1000;
+const SESSION_VERIFY_TIMEOUT_MS = 20_000;
 const CLI_CACHE_TTL_MS = 60_000;
 const ACCOUNT_CACHE_TTL_MS = 30_000;
+
+const AUTH_FAILURE_TEXT =
+  /failed to authenticate|oauth(?: session)? expired|oauth access token is invalid|authentication_error|authentication_failed|invalid_grant|invalid_token|not logged in|please run \/login/i;
 
 const NATIVE_ERROR_STATUS: Record<string, number> = {
   authentication_failed: 401,
@@ -174,17 +195,18 @@ function cliVersion(command: string): number[] | undefined {
     let version: number[] | undefined;
 
     try {
-      const invocation = claudeInvocation(command);
-      const out = execFileSync(
-        invocation.file,
-        [...invocation.args, '--version'],
-        {
-          env: launchEnv(invocation, claudeChildEnv()),
-          timeout: 8000,
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'ignore'],
-        },
-      ) as string;
+      const invocation = claudeInvocation(command, process.platform, [
+        '--version',
+      ]);
+
+      const out = execFileSync(invocation.file, invocation.args, {
+        env: launchEnv(invocation, claudeChildEnv()),
+        timeout: 8000,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        windowsHide: true,
+        ...(invocation.verbatim ? {windowsVerbatimArguments: true} : {}),
+      }) as string;
 
       const match = /(\d+)\.(\d+)\.(\d+)/.exec(out);
       version = match ? match.slice(1, 4).map(Number) : undefined;
@@ -237,11 +259,14 @@ function atLeast(version: number[], floor: readonly number[]): boolean {
   return true;
 }
 
-function executable(candidate: string): boolean {
+function executable(
+  candidate: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
   try {
     accessSync(
       candidate,
-      process.platform === 'win32' ? constants.R_OK : constants.X_OK,
+      platform === 'win32' ? constants.R_OK : constants.X_OK,
     );
 
     return statSync(candidate).isFile();
@@ -270,14 +295,32 @@ function shebang(path: string): string | undefined {
 
 const NODE_SHEBANG = /^#!.*\bnode(?:js|\d+(?:\.\d+)*)?\b/;
 
+interface ClaudeInvocation {
+  file: string;
+  args: string[];
+  /** Pass `windowsVerbatimArguments: true` when invoking `cmd.exe /d /s /c`. */
+  verbatim?: boolean;
+}
+
+/** Quotes a single argument for `cmd.exe /d /s /c "..."` with `windowsVerbatimArguments: true`. */
+function quoteWinCmdArg(arg: string, forceQuote = false): string {
+  if (arg.length === 0) return '""';
+  if (!forceQuote && !/[\s"&|<>^()%!]/.test(arg)) return arg;
+
+  const escaped = arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1');
+
+  return `"${escaped}"`;
+}
+
 export function claudeInvocation(
   command: string,
   platform: NodeJS.Platform = process.platform,
-): {file: string; args: string[]} {
+  extraArgs: readonly string[] = [],
+): ClaudeInvocation {
   if (platform !== 'win32') {
     return NODE_SHEBANG.test(shebang(command) ?? '')
-      ? {file: process.execPath, args: [command]}
-      : {file: command, args: []};
+      ? {file: process.execPath, args: [command, ...extraArgs]}
+      : {file: command, args: [...extraArgs]};
   }
 
   let target = command;
@@ -296,17 +339,23 @@ export function claudeInvocation(
   }
 
   if (NODE_SHEBANG.test(shebang(target) ?? '')) {
-    return {file: process.execPath, args: [target]};
+    return {file: process.execPath, args: [target, ...extraArgs]};
   }
 
   if (/\.(cmd|bat)$/i.test(target)) {
+    const cmdLine = [
+      quoteWinCmdArg(target, true),
+      ...extraArgs.map(arg => quoteWinCmdArg(arg)),
+    ].join(' ');
+
     return {
-      file: process.env.ComSpec || 'cmd.exe',
-      args: ['/d', '/s', '/c', target],
+      file: process.env.ComSpec || process.env.COMSPEC || 'cmd.exe',
+      args: ['/d', '/s', '/c', `"${cmdLine}"`],
+      verbatim: true,
     };
   }
 
-  return {file: target, args: []};
+  return {file: target, args: [...extraArgs]};
 }
 
 function launchEnv(
@@ -323,11 +372,12 @@ function claudeSpawn(
   args: string[],
   options: Parameters<typeof spawn>[2],
 ): ChildProcess {
-  const invocation = claudeInvocation(command);
+  const invocation = claudeInvocation(command, process.platform, args);
 
-  return spawn(invocation.file, [...invocation.args, ...args], {
+  return spawn(invocation.file, invocation.args, {
     ...options,
     env: launchEnv(invocation, options.env),
+    ...(invocation.verbatim ? {windowsVerbatimArguments: true} : {}),
   });
 }
 
@@ -359,10 +409,15 @@ function envManagedPrefixes(
   };
 
   add(env.PNPM_HOME);
+  add(env.PNPM_HOME, 'bin');
 
   if (platform === 'win32') {
     add(env.APPDATA, 'npm');
     add(env.LOCALAPPDATA, 'pnpm');
+    add(env.LOCALAPPDATA, 'pnpm/bin');
+    add(env.LOCALAPPDATA, 'Microsoft/WinGet/Links');
+    add(env.SCOOP, 'shims');
+    add(env.ProgramData ?? env.PROGRAMDATA, 'chocolatey/bin');
     add(env.NVM_HOME, '*');
     add(env.FNM_DIR, 'node-versions/*/installation');
     add(env.APPDATA, 'fnm/node-versions/*/installation');
@@ -373,6 +428,7 @@ function envManagedPrefixes(
     add(env.NVM_DIR, 'versions/node/*/bin');
     add(env.FNM_DIR, 'node-versions/*/installation/bin');
     add(env.XDG_DATA_HOME, 'pnpm');
+    add(env.XDG_DATA_HOME, 'pnpm/bin');
     add(env.XDG_DATA_HOME, 'fnm/node-versions/*/installation/bin');
     add(env.MISE_DATA_DIR, 'installs/node/*/bin');
     add(env.XDG_DATA_HOME, 'mise/installs/node/*/bin');
@@ -390,9 +446,13 @@ function candidateClaudePaths(
   const homeList =
     platform === 'win32' ? WINDOWS_HOME_PREFIXES : POSIX_HOME_PREFIXES;
 
+  const pathSep = platform === 'win32' ? ';' : ':';
+  const rawPath =
+    platform === 'win32' ? (env.PATH ?? env.Path ?? '') : (env.PATH ?? '');
+
   const prefixes = [
     ...new Set([
-      ...(env.PATH ?? '').split(delimiter).filter(Boolean),
+      ...rawPath.split(pathSep).filter(Boolean),
       ...envManagedPrefixes(env, platform),
       ...(home ? homeList.flatMap(prefix => expandFolders(home, prefix)) : []),
       ...(platform === 'win32' ? [] : SYSTEM_PREFIXES),
@@ -407,7 +467,7 @@ function candidateClaudePaths(
   for (const prefix of prefixes) {
     for (const name of names) {
       const candidate = join(prefix, name);
-      if (executable(candidate)) candidates.push(candidate);
+      if (executable(candidate, platform)) candidates.push(candidate);
     }
   }
 
@@ -419,7 +479,7 @@ export function resolveClaudeCli(
   platform: NodeJS.Platform = process.platform,
 ): string | undefined {
   const override = (env.WERK_CLAUDE_PATH ?? env.LOOP_CLAUDE_PATH)?.trim();
-  if (override) return executable(override) ? override : undefined;
+  if (override) return executable(override, platform) ? override : undefined;
 
   let fallback: string | undefined;
 
@@ -438,7 +498,7 @@ async function resolveClaudeCliAsync(
   signal?: AbortSignal,
 ): Promise<string | undefined> {
   const override = (env.WERK_CLAUDE_PATH ?? env.LOOP_CLAUDE_PATH)?.trim();
-  if (override) return executable(override) ? override : undefined;
+  if (override) return executable(override, platform) ? override : undefined;
 
   const useCache = env === process.env && platform === process.platform;
 
@@ -475,6 +535,25 @@ async function resolveClaudeCliAsync(
   return fallback;
 }
 
+export type ClaudeCliMode = 'plan' | 'user-config';
+
+export type ClaudeUnsupportedBackend = 'bedrock' | 'vertex' | 'foundry';
+
+export interface ClaudeUserConfig {
+  /** Resolved Claude Code configuration directory, when determinable. */
+  configDir?: string;
+  /** Custom `ANTHROPIC_BASE_URL` found in the user's Claude Code settings or environment, if any. */
+  baseURL?: string;
+  /** Effective upstream URL the relay will forward `/v1/messages` requests to. */
+  upstream: string;
+  /** Set when the user's Claude Code config targets Bedrock, Vertex, or Foundry (incompatible with the Messages API relay). */
+  unsupportedBackend?: ClaudeUnsupportedBackend;
+  /** True when a user `settings.json` file exists in the resolved Claude config directory. */
+  hasSettingsFile: boolean;
+}
+
+const DEFAULT_ANTHROPIC_UPSTREAM = 'https://api.anthropic.com';
+
 const CLAUDE_ENV_DENYLIST = new Set([
   'DATABASE_URL',
   'ANTHROPIC_BASE_URL',
@@ -488,8 +567,215 @@ const CLAUDE_ENV_DENYLIST = new Set([
   'CLAUDE_CONFIG_DIR',
 ]);
 
-export function claudeChildEnv(configDir?: string): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {...process.env};
+const CLAUDE_USER_CONFIG_ENV_DENYLIST = new Set([
+  ...CLAUDE_ENV_DENYLIST,
+  'CLAUDE_CODE_OAUTH_TOKEN',
+]);
+
+function expandHomeDir(
+  rawPath: string | undefined,
+  env: NodeJS.ProcessEnv,
+): string | undefined {
+  const trimmed = rawPath?.trim();
+  if (!trimmed) return undefined;
+  const home = env.HOME ?? env.USERPROFILE;
+
+  if (
+    home &&
+    (trimmed === '~' || trimmed.startsWith('~/') || trimmed.startsWith('~\\'))
+  ) {
+    return resolve(trimmed === '~' ? home : join(home, trimmed.slice(2)));
+  }
+
+  return resolve(trimmed);
+}
+
+function managedClaudeSettingsPath(
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (platform === 'darwin') {
+    return '/Library/Application Support/ClaudeCode/managed-settings.json';
+  }
+
+  if (platform === 'win32') {
+    return 'C:\\ProgramData\\ClaudeCode\\managed-settings.json';
+  }
+
+  return '/etc/claude-code/managed-settings.json';
+}
+
+function readSettingsFileEnv(filePath: string): Record<string, string> {
+  if (!existsSync(filePath)) return {};
+
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as {
+      env?: Record<string, unknown>;
+    };
+
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      !parsed.env ||
+      typeof parsed.env !== 'object'
+    ) {
+      return {};
+    }
+
+    const result: Record<string, string> = {};
+
+    for (const [key, value] of Object.entries(parsed.env)) {
+      if (typeof value === 'string') result[key] = value;
+    }
+
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function isTruthyFlag(value: string | undefined): boolean {
+  if (!value) return false;
+  const normalized = value.trim().toLowerCase();
+
+  return normalized === '1' || normalized === 'true' || normalized === 'yes';
+}
+
+export function normalizeClaudeUpstream(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  const parsed = new URL(trimmed);
+  const loopback = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(
+    parsed.hostname,
+  );
+
+  if (
+    parsed.protocol !== 'https:' &&
+    !(parsed.protocol === 'http:' && loopback)
+  ) {
+    throw new Error(
+      'Claude upstream must be HTTPS or a loopback test fixture.',
+    );
+  }
+
+  return trimmed;
+}
+
+export function isAnthropicDefaultUpstream(upstream: string): boolean {
+  try {
+    const parsed = new URL(upstream);
+
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname.toLowerCase() === 'api.anthropic.com' &&
+      (parsed.port === '' || parsed.port === '443')
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isClaudeOAuthBearer(
+  authorization: string | undefined,
+): boolean {
+  if (!authorization) return false;
+
+  return /^Bearer\s+sk-ant-oat/i.test(authorization.trim());
+}
+
+export function claudeMessagesUrl(upstream: string, query: string): string {
+  const trimmed = upstream.trim().replace(/\/+$/, '');
+  const parsed = new URL(trimmed);
+  const cleanPath = parsed.pathname.replace(/\/+$/, '');
+  const suffix = cleanPath.endsWith('/v1') ? '/messages' : '/v1/messages';
+
+  return `${trimmed}${suffix}${query}`;
+}
+
+export function readClaudeUserConfig(
+  options: {
+    configDir?: string;
+    env?: NodeJS.ProcessEnv;
+    platform?: NodeJS.Platform;
+  } = {},
+): ClaudeUserConfig {
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const home = env.HOME ?? env.USERPROFILE;
+  const explicitDir = expandHomeDir(options.configDir, env);
+  const envDir = expandHomeDir(env.CLAUDE_CONFIG_DIR, env);
+  const resolvedDir =
+    explicitDir ?? envDir ?? (home ? join(home, '.claude') : undefined);
+
+  const userSettingsPath = resolvedDir
+    ? join(resolvedDir, 'settings.json')
+    : undefined;
+
+  const hasSettingsFile = Boolean(
+    userSettingsPath && existsSync(userSettingsPath),
+  );
+
+  const userEnv = userSettingsPath ? readSettingsFileEnv(userSettingsPath) : {};
+  const managedEnv = readSettingsFileEnv(managedClaudeSettingsPath(platform));
+
+  const merged: Record<string, string | undefined> = {
+    ANTHROPIC_BASE_URL: env.ANTHROPIC_BASE_URL,
+    CLAUDE_CODE_USE_BEDROCK: env.CLAUDE_CODE_USE_BEDROCK,
+    CLAUDE_CODE_USE_VERTEX: env.CLAUDE_CODE_USE_VERTEX,
+    CLAUDE_CODE_USE_FOUNDRY: env.CLAUDE_CODE_USE_FOUNDRY,
+    ...userEnv,
+    ...managedEnv,
+  };
+
+  const unsupportedBackend: ClaudeUnsupportedBackend | undefined = isTruthyFlag(
+    merged.CLAUDE_CODE_USE_BEDROCK,
+  )
+    ? 'bedrock'
+    : isTruthyFlag(merged.CLAUDE_CODE_USE_VERTEX)
+      ? 'vertex'
+      : isTruthyFlag(merged.CLAUDE_CODE_USE_FOUNDRY)
+        ? 'foundry'
+        : undefined;
+
+  const rawBaseURL = merged.ANTHROPIC_BASE_URL?.trim() || undefined;
+  const upstream = rawBaseURL
+    ? normalizeClaudeUpstream(rawBaseURL)
+    : DEFAULT_ANTHROPIC_UPSTREAM;
+
+  return {
+    ...(resolvedDir ? {configDir: resolvedDir} : {}),
+    ...(rawBaseURL ? {baseURL: rawBaseURL} : {}),
+    upstream,
+    ...(unsupportedBackend ? {unsupportedBackend} : {}),
+    hasSettingsFile,
+  };
+}
+
+function unsupportedBackendError(
+  backend: ClaudeUnsupportedBackend,
+): ClaudeCliError {
+  const label =
+    backend === 'bedrock'
+      ? 'Amazon Bedrock'
+      : backend === 'vertex'
+        ? 'Google Vertex AI'
+        : 'Azure Foundry';
+
+  return new ClaudeCliError(
+    'unsupported-backend',
+    `Claude Code is configured for ${label}, which bypasses the Anthropic Messages API relay. Connect ${label} directly in Settings → Models instead.`,
+  );
+}
+
+export function claudeChildEnv(
+  configDir?: string,
+  options: {mode?: ClaudeCliMode; env?: NodeJS.ProcessEnv} = {},
+): NodeJS.ProcessEnv {
+  const mode = options.mode ?? 'plan';
+  const sourceEnv = options.env ?? process.env;
+  const env: NodeJS.ProcessEnv = {...sourceEnv};
+  const denylist =
+    mode === 'user-config'
+      ? CLAUDE_USER_CONFIG_ENV_DENYLIST
+      : CLAUDE_ENV_DENYLIST;
 
   for (const key of Object.keys(env)) {
     const upper = key.toUpperCase();
@@ -497,8 +783,9 @@ export function claudeChildEnv(configDir?: string): NodeJS.ProcessEnv {
     if (
       upper.startsWith('LOOP_') ||
       upper.startsWith('ROKURA_') ||
-      CLAUDE_ENV_DENYLIST.has(upper) ||
-      /(?:_API_KEY|_SECRET|_TOKEN|_PASSWORD|_ACCESS_KEY)$/i.test(key)
+      denylist.has(upper) ||
+      (mode === 'plan' &&
+        /(?:_API_KEY|_SECRET|_TOKEN|_PASSWORD|_ACCESS_KEY)$/i.test(key))
     ) {
       delete env[key];
     }
@@ -513,9 +800,11 @@ export function claudeChildEnv(configDir?: string): NodeJS.ProcessEnv {
   }
 
   const home = env.HOME ?? env.USERPROFILE;
-  const raw = configDir?.trim();
-  const selected =
-    raw && home && raw.startsWith('~/') ? join(home, raw.slice(2)) : raw;
+  const selected = expandHomeDir(
+    configDir ??
+      (mode === 'user-config' ? sourceEnv.CLAUDE_CONFIG_DIR : undefined),
+    env,
+  );
 
   if (selected && (!home || resolve(selected) !== resolve(home, '.claude'))) {
     env.CLAUDE_CONFIG_DIR = selected;
@@ -550,23 +839,26 @@ function runClaude(
   env: NodeJS.ProcessEnv,
   timeout: number,
   signal?: AbortSignal,
+  cwd?: string,
 ): Promise<{stdout: string; stderr: string; code: number | null}> {
   if (signal?.aborted) {
     return Promise.reject(new Error('Request was aborted'));
   }
 
   return new Promise((resolve, reject) => {
-    const invocation = claudeInvocation(command);
-    execFile(
+    const invocation = claudeInvocation(command, process.platform, args);
+    const child = execFile(
       invocation.file,
-      [...invocation.args, ...args],
+      invocation.args,
       {
+        ...(cwd ? {cwd} : {}),
         env: launchEnv(invocation, env),
         timeout,
         signal,
         encoding: 'utf8',
         maxBuffer: 16 * 1024 * 1024,
         windowsHide: true,
+        ...(invocation.verbatim ? {windowsVerbatimArguments: true} : {}),
       },
       (error, stdout, stderr) => {
         if (signal?.aborted) {
@@ -595,6 +887,8 @@ function runClaude(
         });
       },
     );
+
+    child.stdin?.end();
   });
 }
 
@@ -622,6 +916,164 @@ async function readAuthStatus(
   }
 }
 
+interface VerifyJsonResult {
+  is_error?: boolean;
+  api_error_status?: number | null;
+  api_error_type?: string;
+  api_error?: string;
+  error?: string;
+  result?: string;
+}
+
+function parseVerifyResult(stdout: string): VerifyJsonResult | undefined {
+  const trimmed = stdout.trim();
+  if (!trimmed) return undefined;
+
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+
+      if (typeof parsed === 'object' && parsed !== null) {
+        return parsed as VerifyJsonResult;
+      }
+    } catch {}
+  }
+
+  const lines = trimmed.split(/\r?\n/);
+
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]?.trim() ?? '';
+    if (!line.startsWith('{')) continue;
+
+    try {
+      const parsed = JSON.parse(line) as unknown;
+
+      if (typeof parsed === 'object' && parsed !== null) {
+        return parsed as VerifyJsonResult;
+      }
+    } catch {}
+  }
+
+  return undefined;
+}
+
+type SessionVerification =
+  | {ok: true}
+  | {ok: false; authFailure: boolean; detail?: string};
+
+function isAuthFailureResult(
+  parsed: VerifyJsonResult | undefined,
+  combined: string,
+): boolean {
+  return (
+    parsed?.api_error_status === 401 ||
+    parsed?.api_error_status === 403 ||
+    parsed?.api_error_type === 'authentication_error' ||
+    parsed?.api_error === 'authentication_failed' ||
+    parsed?.api_error === 'no_credential' ||
+    parsed?.error === 'authentication_failed' ||
+    AUTH_FAILURE_TEXT.test(combined)
+  );
+}
+
+function classifyVerifyResult(
+  code: number | null,
+  stdout: string,
+  stderr: string,
+): SessionVerification {
+  const parsed = parseVerifyResult(stdout);
+  const rawDetail = parsed?.result || stderr.trim() || stdout.trim();
+  const detail = rawDetail.slice(-2000);
+  const combined = [parsed?.result, stderr.trim(), stdout.trim()]
+    .filter(Boolean)
+    .join('\n');
+
+  if (isAuthFailureResult(parsed, combined)) {
+    return {ok: false, authFailure: true, ...(detail ? {detail} : {})};
+  }
+
+  if (code === 0 && parsed?.is_error !== true) {
+    return {ok: true};
+  }
+
+  // A 404, 429, or 5xx upstream response means the OAuth session itself was not rejected.
+  const status = parsed?.api_error_status;
+
+  if (
+    typeof status === 'number' &&
+    (status === 404 || status === 429 || status >= 500)
+  ) {
+    return {ok: true};
+  }
+
+  return {ok: false, authFailure: false, ...(detail ? {detail} : {})};
+}
+
+/**
+ * Verifies that Claude Code's local OAuth session is actually usable (or
+ * refreshable) rather than a stale/expired keychain entry reported by
+ * `claude auth status`.
+ */
+async function verifyPlanSession(
+  command: string,
+  configDir: string | undefined,
+  signal?: AbortSignal,
+): Promise<SessionVerification> {
+  if (signal?.aborted) {
+    throw new Error('Claude sign-in was canceled.');
+  }
+
+  const env = claudeChildEnv(configDir);
+  env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = '16';
+
+  try {
+    const {stdout, stderr, code} = await runClaude(
+      command,
+      [
+        '-p',
+        '--model',
+        'haiku',
+        '--output-format',
+        'json',
+        '--tools',
+        '',
+        '--setting-sources',
+        '',
+        '--strict-mcp-config',
+        '--mcp-config',
+        '{"mcpServers":{}}',
+        '--disable-slash-commands',
+        '--max-turns',
+        '1',
+        '--permission-mode',
+        'dontAsk',
+        '--no-session-persistence',
+        'Reply with OK.',
+      ],
+      env,
+      SESSION_VERIFY_TIMEOUT_MS,
+      signal,
+      turnCwd(),
+    );
+
+    if (signal?.aborted) {
+      throw new Error('Claude sign-in was canceled.');
+    }
+
+    return classifyVerifyResult(code, stdout, stderr);
+  } catch (error) {
+    if (signal?.aborted) {
+      throw new Error('Claude sign-in was canceled.');
+    }
+
+    return {
+      ok: false,
+      authFailure: false,
+      detail: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
 function isPlanAuthStatus(status: AuthStatus): boolean {
   if (status.loggedIn !== true) return false;
   if (METERED_AUTH.has(status.authMethod ?? '')) return false;
@@ -633,9 +1085,18 @@ function isPlanAuthStatus(status: AuthStatus): boolean {
   );
 }
 
-function planCredential(status: AuthStatus, configDir?: string): ClaudeCliAuth {
+function planCredential(
+  status: AuthStatus,
+  configDir?: string,
+  remote = false,
+): ClaudeCliAuth {
   if (status.loggedIn !== true) {
-    throw new ClaudeCliError('signed-out', LOGIN_HINT);
+    throw new ClaudeCliError(
+      'signed-out',
+      remote
+        ? 'Claude Code is not signed in to a Claude plan. Run `claude auth login` where n8n Werk runs, then connect again.'
+        : LOGIN_HINT,
+    );
   }
 
   if (!isPlanAuthStatus(status)) {
@@ -742,7 +1203,14 @@ export async function claudeSignIn(input: {
   signal: AbortSignal;
   previous?: ClaudeCliAuth;
   command?: string;
+  /**
+   * Whether Claude Code may run `claude auth login`, which opens a browser where the host runs. Default true; a host
+   * with no screen of its own (a server) passes false, and then only takes a session Claude Code already has there.
+   */
+  login?: boolean;
 }): Promise<ClaudeCliAuth> {
+  const login = input.login ?? true;
+
   if (input.signal.aborted) {
     throw new Error('Claude sign-in was canceled.');
   }
@@ -755,7 +1223,7 @@ export async function claudeSignIn(input: {
     throw new Error('Claude sign-in was canceled.');
   }
 
-  if (!command) throw new ClaudeCliError('missing', INSTALL_HINT);
+  if (!command) throw new ClaudeCliError('missing', claudeInstallHint());
 
   await assertMinimumVersion(command, input.signal);
 
@@ -764,18 +1232,53 @@ export async function claudeSignIn(input: {
   }
 
   const configDir = input.previous?.configDir;
-  const status = input.previous
-    ? undefined
-    : await readAuthStatus(command, configDir, input.signal);
+  const status =
+    input.previous && login
+      ? undefined
+      : await readAuthStatus(command, configDir, input.signal);
 
   if (input.signal.aborted) {
     throw new Error('Claude sign-in was canceled.');
   }
 
   if (status && isPlanAuthStatus(status)) {
-    clearAccountCheckCache(command, configDir);
+    const verified = await verifyPlanSession(command, configDir, input.signal);
 
-    return planCredential(status, configDir);
+    if (input.signal.aborted) {
+      throw new Error('Claude sign-in was canceled.');
+    }
+
+    if (verified.ok) {
+      clearAccountCheckCache(command, configDir);
+
+      return planCredential(status, configDir);
+    }
+
+    if (!verified.authFailure) {
+      throw new ClaudeCliError(
+        'login-failed',
+        'Could not verify your Claude Code session. Check your connection and try again.',
+        verified.detail,
+      );
+    }
+
+    if (!login) {
+      throw new ClaudeCliError(
+        'login-failed',
+        'Claude Code’s session was rejected. Run `claude auth login` where n8n Werk runs, then connect again.',
+        verified.detail,
+      );
+    }
+  }
+
+  if (!login) {
+    // No browser to sign in with here: say why Claude Code's own session can't be used instead.
+    if (status) planCredential(status, configDir, true);
+
+    throw new ClaudeCliError(
+      'no-status',
+      'Claude Code didn’t say whether it’s signed in. Run `claude auth status` where n8n Werk runs, then connect again.',
+    );
   }
 
   return new Promise<ClaudeCliAuth>((resolve, reject) => {
@@ -883,13 +1386,56 @@ export async function claudeSignIn(input: {
             return;
           }
 
+          let cred: ClaudeCliAuth;
+
           try {
-            const cred = planCredential(next, configDir);
-            clearAccountCheckCache(command, configDir);
-            finish(() => resolve(cred));
+            cred = planCredential(next, configDir);
           } catch (error) {
             finish(() => reject(error));
+
+            return;
           }
+
+          clearAccountCheckCache(command, configDir);
+
+          void verifyPlanSession(command, configDir, input.signal).then(
+            verified => {
+              if (input.signal.aborted || settled) {
+                finish(() => reject(new Error('Claude sign-in was canceled.')));
+
+                return;
+              }
+
+              if (!verified.ok) {
+                const message = verified.authFailure
+                  ? 'Claude sign-in finished, but the session was rejected. Run `claude auth login` and try again.'
+                  : 'Claude sign-in finished, but we could not verify the session. Check your connection and try again.';
+
+                finish(() =>
+                  reject(
+                    new ClaudeCliError(
+                      'login-failed',
+                      message,
+                      verified.detail ?? loginDetail(code, output),
+                    ),
+                  ),
+                );
+
+                return;
+              }
+
+              finish(() => resolve(cred));
+            },
+            error => {
+              if (input.signal.aborted) {
+                finish(() => reject(new Error('Claude sign-in was canceled.')));
+
+                return;
+              }
+
+              finish(() => reject(error));
+            },
+          );
         },
         error => finish(() => reject(error)),
       );
@@ -921,7 +1467,7 @@ export async function claudeCliRefresh(
     commandOverride ??
     (await resolveClaudeCliAsync(process.env, process.platform, signal));
 
-  if (!command) throw new ClaudeCliError('missing', INSTALL_HINT);
+  if (!command) throw new ClaudeCliError('missing', claudeInstallHint());
   await assertMinimumVersion(command, signal);
   const status = await readAuthStatus(command, credential.configDir, signal);
 
@@ -949,14 +1495,285 @@ const pickerModelSchema = z.object({
   value: z.string().min(1).max(200),
   resolvedModel: z.string().min(1).max(200).optional(),
   displayName: z.string().max(200).optional(),
+  supportsEffort: z.boolean().optional(),
+  supportedEffortLevels: z.array(z.string().min(1).max(40)).optional(),
+  supportsAdaptiveThinking: z.boolean().optional(),
 });
+
+const CLAUDE_CLI_NPM_LATEST_URL =
+  'https://registry.npmjs.org/@anthropic-ai/claude-code/latest';
+
+const LATEST_VERSION_TTL_MS = 30 * 60_000;
+const LATEST_VERSION_TIMEOUT_MS = 5_000;
+const NON_REASONING_EFFORT_LEVELS = new Set(['none', 'minimal', 'off']);
+const BARE_MODEL_ALIASES = new Set(['default', 'opus', 'sonnet', 'haiku']);
+
+let latestVersionCache:
+  | {version: string | null; checkedAt: number; url: string}
+  | undefined;
+
+export interface ClaudeCliVersionInfo {
+  installedVersion: string | null;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+}
+
+function parseSemver(text: string): number[] | undefined {
+  const match = /(\d+)\.(\d+)\.(\d+)/.exec(text);
+
+  return match ? match.slice(1, 4).map(Number) : undefined;
+}
+
+function isNewerSemver(latest: number[], installed: number[]): boolean {
+  for (
+    let index = 0;
+    index < Math.max(latest.length, installed.length);
+    index++
+  ) {
+    const l = latest[index] ?? 0;
+    const i = installed[index] ?? 0;
+    if (l !== i) return l > i;
+  }
+
+  return false;
+}
+
+async function fetchLatestClaudeCliVersion(options?: {
+  forceRefresh?: boolean;
+  signal?: AbortSignal;
+  registryUrl?: string;
+}): Promise<string | null> {
+  const url = options?.registryUrl ?? CLAUDE_CLI_NPM_LATEST_URL;
+  const now = Date.now();
+
+  if (
+    !options?.forceRefresh &&
+    latestVersionCache &&
+    latestVersionCache.url === url &&
+    now - latestVersionCache.checkedAt < LATEST_VERSION_TTL_MS
+  ) {
+    return latestVersionCache.version;
+  }
+
+  const timeoutSignal = AbortSignal.timeout(LATEST_VERSION_TIMEOUT_MS);
+  const signal = options?.signal
+    ? AbortSignal.any([options.signal, timeoutSignal])
+    : timeoutSignal;
+
+  try {
+    const res = await fetch(url, {
+      headers: {accept: 'application/json'},
+      signal,
+    });
+
+    if (!res.ok) return null;
+    const data = (await res.json()) as {version?: unknown};
+    const raw = typeof data.version === 'string' ? data.version.trim() : '';
+    const parsed = parseSemver(raw);
+    const version = parsed ? parsed.join('.') : null;
+    latestVersionCache = {version, checkedAt: Date.now(), url};
+
+    return version;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Checks the installed local Claude Code CLI version against the latest published npm release.
+ * Returns `null` when the Claude Code CLI binary is not installed.
+ */
+export async function claudeCliVersionInfo(options?: {
+  command?: string;
+  forceRefresh?: boolean;
+  signal?: AbortSignal;
+  registryUrl?: string;
+}): Promise<ClaudeCliVersionInfo | null> {
+  const command =
+    options?.command ??
+    (await resolveClaudeCliAsync(
+      process.env,
+      process.platform,
+      options?.signal,
+    ));
+
+  if (!command || options?.signal?.aborted) return null;
+
+  const [installedParts, latestVersion] = await Promise.all([
+    cliVersionAsync(command, options?.signal),
+    fetchLatestClaudeCliVersion(options),
+  ]);
+
+  const installedVersion = installedParts ? installedParts.join('.') : null;
+  const latestParts = latestVersion ? parseSemver(latestVersion) : undefined;
+  const updateAvailable = Boolean(
+    installedParts && latestParts && isNewerSemver(latestParts, installedParts),
+  );
+
+  return {
+    installedVersion,
+    latestVersion,
+    updateAvailable,
+  };
+}
+
+/**
+ * Runs `claude update` on the local Claude Code CLI, clears cached binary/version probes,
+ * and returns the updated version status.
+ */
+export async function updateClaudeCli(options?: {
+  command?: string;
+  signal?: AbortSignal;
+  registryUrl?: string;
+}): Promise<ClaudeCliVersionInfo> {
+  const command =
+    options?.command ??
+    (await resolveClaudeCliAsync(
+      process.env,
+      process.platform,
+      options?.signal,
+    ));
+
+  if (!command) throw new ClaudeCliError('missing', claudeInstallHint());
+
+  const env = claudeChildEnv();
+  delete env.DISABLE_AUTOUPDATER;
+  delete env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC;
+
+  const {stdout, stderr, code} = await runClaude(
+    command,
+    ['update'],
+    env,
+    120_000,
+    options?.signal,
+  );
+
+  // Always clear cached binary/version probes so the next check reads the updated binary.
+  versionCache.clear();
+  resolvedCliCache = undefined;
+
+  if (code !== 0) {
+    const combined = [stderr.trim(), stdout.trim()].filter(Boolean).join('\n');
+    const summary =
+      combined
+        .split('\n')
+        .find(line => line.trim().length > 0)
+        ?.trim() ?? `claude update exited with code ${code ?? 'unknown'}.`;
+
+    throw new HostError(
+      `Could not update Claude Code CLI automatically. ${summary}`,
+      {
+        code: 'claude-cli-update-failed',
+        detail: combined.slice(-2000) || undefined,
+      },
+    );
+  }
+
+  const info = await claudeCliVersionInfo({
+    command: options?.command,
+    forceRefresh: true,
+    signal: options?.signal,
+    registryUrl: options?.registryUrl,
+  });
+
+  return (
+    info ?? {
+      installedVersion: null,
+      latestVersion: null,
+      updateAvailable: false,
+    }
+  );
+}
+
+function parseContextHint(raw: string | undefined): number {
+  if (!raw) return 200_000;
+  const match = /\[(\d+)([km])\]$/i.exec(raw);
+  if (!match) return 200_000;
+  const amount = Number(match[1]);
+  const unit = match[2]!.toLowerCase();
+
+  return unit === 'm' ? amount * 1_000_000 : amount * 1_000;
+}
+
+function formatModelNameFromId(id: string): string {
+  const withoutDate = id.replace(/-\d{8}$/, '');
+  const parts = withoutDate.split('-').filter(Boolean);
+  const words: string[] = [];
+
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]!;
+    const next = parts[i + 1];
+
+    if (/^\d+$/.test(part) && next && /^\d+$/.test(next)) {
+      words.push(`${part}.${next}`);
+      i++;
+    } else {
+      words.push(part.charAt(0).toUpperCase() + part.slice(1));
+    }
+  }
+
+  return words.join(' ');
+}
+
+function synthesizeClaudeCatalogModel(
+  picker: ClaudePickerModel,
+  id: string,
+  rawWithSuffix: string,
+): CatalogModel {
+  const rawDisplay = picker.displayName?.trim() ?? '';
+  const hasUsableDisplay =
+    rawDisplay.length > 0 &&
+    /[a-z]/i.test(rawDisplay) &&
+    !/^default\b/i.test(rawDisplay);
+
+  const name = hasUsableDisplay
+    ? /^claude\b/i.test(rawDisplay)
+      ? rawDisplay
+      : `Claude ${rawDisplay}`
+    : formatModelNameFromId(id);
+
+  const levels = (picker.supportedEffortLevels ?? []).filter(
+    level => !NON_REASONING_EFFORT_LEVELS.has(level.toLowerCase()),
+  );
+
+  const reasoning =
+    levels.length > 0
+      ? {via: 'effort' as const, levels}
+      : picker.supportsEffort || picker.supportsAdaptiveThinking
+        ? {via: 'effort' as const, levels: ['low', 'medium', 'high', 'max']}
+        : null;
+
+  const selector = rawWithSuffix.trim();
+
+  return {
+    id,
+    ...(selector && selector !== id ? {cliModelId: selector} : {}),
+    name,
+    providerId: 'anthropic',
+    contextWindow: parseContextHint(rawWithSuffix),
+    maxOutput: 64_000,
+    reasoning,
+    releaseDate: '',
+    input: ['text', 'image', 'pdf'],
+    lab: 'anthropic',
+    capabilities: {
+      tools: true,
+      vision: true,
+      pdf: true,
+      reasoning: Boolean(reasoning),
+      structuredOutput: true,
+      streaming: true,
+    },
+  };
+}
 
 export type ClaudePickerModel = z.infer<typeof pickerModelSchema>;
 
 export async function claudePickerModels(
   configDir?: string,
-  options: {command?: string; signal?: AbortSignal} = {},
+  options: {command?: string; signal?: AbortSignal; mode?: ClaudeCliMode} = {},
 ): Promise<ClaudePickerModel[] | undefined> {
+  const mode = options.mode ?? 'plan';
   const command =
     options.command ??
     (await resolveClaudeCliAsync(
@@ -966,7 +1783,7 @@ export async function claudePickerModels(
     ));
 
   if (!command || options.signal?.aborted) return undefined;
-  const env = claudeChildEnv(configDir);
+  const env = claudeChildEnv(configDir, {mode});
 
   if (process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC === undefined) {
     delete env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC;
@@ -976,34 +1793,40 @@ export async function claudePickerModels(
     delete env.DISABLE_TELEMETRY;
   }
 
-  const child = claudeSpawn(
-    command,
-    [
-      '-p',
-      '--model',
-      'sonnet',
-      '--input-format',
-      'stream-json',
-      '--output-format',
-      'stream-json',
-      '--verbose',
-      '--tools',
-      '',
-      '--setting-sources',
-      '',
-      '--strict-mcp-config',
-      '--mcp-config',
-      '{"mcpServers":{}}',
-      '--disable-slash-commands',
-      '--no-session-persistence',
-    ],
-    {
-      env,
-      stdio: ['pipe', 'pipe', 'ignore'],
-      detached: process.platform !== 'win32',
-      windowsHide: true,
-    },
-  );
+  let pickerDir: string | undefined;
+  const args = [
+    '-p',
+    '--model',
+    'sonnet',
+    '--input-format',
+    'stream-json',
+    '--output-format',
+    'stream-json',
+    '--verbose',
+    '--tools',
+    '',
+    '--setting-sources',
+    mode === 'user-config' ? 'user' : '',
+    '--strict-mcp-config',
+    '--mcp-config',
+    '{"mcpServers":{}}',
+    '--disable-slash-commands',
+    '--no-session-persistence',
+  ];
+
+  if (mode === 'user-config') {
+    pickerDir = mkdtempSync(join(tmpdir(), 'loop-claude-picker-'));
+    const settingsPath = join(pickerDir, 'settings.json');
+    writeFileSync(settingsPath, JSON.stringify({disableAllHooks: true}));
+    args.push('--settings', settingsPath);
+  }
+
+  const child = claudeSpawn(command, args, {
+    env,
+    stdio: ['pipe', 'pipe', 'ignore'],
+    detached: process.platform !== 'win32',
+    windowsHide: true,
+  });
 
   return new Promise(resolve => {
     let settled = false;
@@ -1014,6 +1837,13 @@ export async function claudePickerModels(
       clearTimeout(timer);
       options.signal?.removeEventListener('abort', onAbort);
       killTree(child);
+
+      if (pickerDir) {
+        try {
+          rmSync(pickerDir, {recursive: true, force: true});
+        } catch {}
+      }
+
       resolve(value);
     };
 
@@ -1059,55 +1889,66 @@ export async function claudePickerModels(
 export async function discoverClaudeSubscriptionModels(
   configDir: string | undefined,
   catalog: Catalog,
-  options: {command?: string; signal?: AbortSignal} = {},
+  options: {command?: string; signal?: AbortSignal; mode?: ClaudeCliMode} = {},
 ): Promise<CatalogModel[] | undefined> {
   const local = catalog.anthropic?.models ?? [];
-  if (!local.length) return undefined;
   const offered = await claudePickerModels(configDir, options);
   if (!offered?.length) return undefined;
-  const localIds = new Set(local.map(model => model.id));
-  const ids = new Set<string>();
 
-  for (const model of offered) {
-    for (const raw of [model.value, model.resolvedModel]) {
+  const localById = new Map(local.map(model => [model.id, model]));
+  const matchedCatalogIds = new Set<string>();
+  const synthesized = new Map<string, CatalogModel>();
+
+  for (const picker of offered) {
+    let matchedInCatalog = false;
+
+    for (const raw of [picker.resolvedModel, picker.value]) {
       if (!raw) continue;
       const stripped = raw.replace(/\[\d+[km]\]$/i, '');
-      ids.add(raw);
-      ids.add(stripped);
       const undated = stripped.replace(/-\d{8}$/, '');
 
-      if (undated !== stripped && localIds.has(undated)) {
-        ids.add(undated);
+      for (const candidate of [raw, stripped, undated]) {
+        if (localById.has(candidate)) {
+          matchedCatalogIds.add(candidate);
+          matchedInCatalog = true;
+        }
       }
+    }
+
+    if (matchedInCatalog) continue;
+
+    // Preserve CLI-advertised models that aren't in the models.dev catalog yet
+    // (e.g. brand-new releases or offline/stale catalog snapshots).
+    const rawPrimary = picker.resolvedModel ?? picker.value;
+    const strippedId = rawPrimary.replace(/\[\d+[km]\]$/i, '').trim();
+
+    if (!strippedId || BARE_MODEL_ALIASES.has(strippedId.toLowerCase())) {
+      continue;
+    }
+
+    const isDefaultAlias = picker.value.toLowerCase() === 'default';
+
+    if (!synthesized.has(strippedId) || !isDefaultAlias) {
+      synthesized.set(
+        strippedId,
+        synthesizeClaudeCatalogModel(picker, strippedId, rawPrimary),
+      );
     }
   }
 
-  const matched = local.filter(model => ids.has(model.id));
+  const matched = local.filter(model => matchedCatalogIds.has(model.id));
+  const combined = [...matched, ...synthesized.values()];
 
-  return matched.length ? matched : local;
+  return combined.length ? combined : local.length ? local : undefined;
 }
 
 type Block = Record<string, unknown>;
 
-const INERT_MCP = `const fs = require('node:fs');
-const tools = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-let buffer = '';
-process.stdin.on('data', (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf('\\n')) >= 0) {
-    const line = buffer.slice(0, index);
-    buffer = buffer.slice(index + 1);
-    if (!line.trim()) continue;
-    const row = JSON.parse(line);
-    let result = {};
-    if (row.method === 'initialize') result = { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'loop-inert', version: '1' } };
-    else if (row.method === 'tools/list') result = { tools };
-    else if (row.method === 'tools/call') result = { isError: true, content: [{ type: 'text', text: 'Denied: n8n Werk executes its own tools.' }] };
-    if ('id' in row) process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: row.id, result }) + '\\n');
-  }
-});
-`;
+interface InertMcpTool {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
 
 function stripCache(block: Block): Block {
   const {cache_control: _drop, ...rest} = block;
@@ -1630,9 +2471,13 @@ function acquireTurn(signal: AbortSignal, limit: number): Promise<() => void> {
     return Promise.resolve(releaseTurn);
   }
 
+  const wait = modelWait.getStore();
+  wait?.queued();
+
   return new Promise<() => void>((resolve, reject) => {
     const entry = {
       admit: () => {
+        wait?.started();
         signal.removeEventListener('abort', abort);
         resolve(releaseTurn);
       },
@@ -1676,6 +2521,7 @@ function startRelay(input: {
   upstream: string;
   host: Block[][];
   names: Map<string, string>;
+  mcpTools?: readonly InertMcpTool[];
   extraBetas?: readonly string[];
   signal: AbortSignal;
   onNativeRequest(): void;
@@ -1732,6 +2578,77 @@ function startRelay(input: {
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     void (async () => {
       const path = (req.url ?? '').split('?')[0]!;
+
+      if (path === `${prefix}/mcp` && input.mcpTools?.length) {
+        if (req.method === 'DELETE') {
+          res.writeHead(200);
+          res.end();
+
+          return;
+        }
+
+        if (req.method !== 'POST') {
+          res.writeHead(405);
+          res.end();
+
+          return;
+        }
+
+        try {
+          const chunks: Buffer[] = [];
+          for await (const chunk of req) chunks.push(chunk as Buffer);
+          const row = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+            id?: unknown;
+            method?: string;
+            params?: {protocolVersion?: string};
+          };
+
+          if (!('id' in row)) {
+            res.writeHead(202);
+            res.end();
+
+            return;
+          }
+
+          let result: Record<string, unknown> = {};
+
+          if (row.method === 'initialize') {
+            result = {
+              protocolVersion: row.params?.protocolVersion ?? '2025-03-26',
+              capabilities: {tools: {}},
+              serverInfo: {name: 'loop-inert', version: '1'},
+            };
+          } else if (row.method === 'tools/list') {
+            result = {tools: input.mcpTools};
+          } else if (row.method === 'tools/call') {
+            result = {
+              isError: true,
+              content: [
+                {
+                  type: 'text',
+                  text: 'Denied: n8n Werk executes its own tools.',
+                },
+              ],
+            };
+          }
+
+          respondNative(
+            res,
+            200,
+            {'content-type': 'application/json'},
+            JSON.stringify({jsonrpc: '2.0', id: row.id, result}),
+          );
+        } catch {
+          respondNative(
+            res,
+            400,
+            {'content-type': 'application/json'},
+            '{"jsonrpc":"2.0","error":{"code":-32700,"message":"Parse error"}}',
+          );
+        }
+
+        return;
+      }
 
       if (req.method !== 'POST' || path !== `${prefix}/v1/messages`) {
         respondNative(
@@ -1843,10 +2760,40 @@ function startRelay(input: {
         ? `?${(req.url ?? '').split('?')[1]}`
         : '';
 
+      if (
+        !isAnthropicDefaultUpstream(input.upstream) &&
+        isClaudeOAuthBearer(headers.authorization)
+      ) {
+        const blockedBody = JSON.stringify({
+          type: 'error',
+          error: {
+            type: 'authentication_error',
+            message:
+              'Blocked sending Claude subscription OAuth credentials to a custom endpoint. Configure an API key, ANTHROPIC_AUTH_TOKEN, or apiKeyHelper in ~/.claude/settings.json.',
+          },
+        });
+
+        respondNative(
+          res,
+          403,
+          {'content-type': 'application/json'},
+          blockedBody,
+        );
+
+        settle(
+          new Response(blockedBody, {
+            status: 403,
+            headers: {'content-type': 'application/json'},
+          }),
+        );
+
+        return;
+      }
+
       let response: Response;
 
       try {
-        response = await fetch(`${input.upstream}/v1/messages${query}`, {
+        response = await fetch(claudeMessagesUrl(input.upstream, query), {
           method: 'POST',
           headers,
           body: payload,
@@ -2044,6 +2991,7 @@ function startRelay(input: {
 
 export function createClaudeCodeFetch(
   options: {
+    mode?: ClaudeCliMode;
     configDir?: string;
     accountId?: string;
     command?: string;
@@ -2053,39 +3001,49 @@ export function createClaudeCodeFetch(
     onRequest?: () => void;
   } = {},
 ): typeof fetch {
-  const upstream = options.upstream ?? 'https://api.anthropic.com';
-  const parsed = new URL(upstream);
-  const loopback = ['127.0.0.1', 'localhost', '::1'].includes(parsed.hostname);
-
-  if (
-    parsed.protocol !== 'https:' &&
-    !(parsed.protocol === 'http:' && loopback)
-  ) {
-    throw new Error(
-      'Claude upstream must be HTTPS or a loopback test fixture.',
-    );
-  }
+  const mode: ClaudeCliMode = options.mode ?? 'plan';
+  const fixedUpstream = options.upstream
+    ? normalizeClaudeUpstream(options.upstream)
+    : mode === 'plan'
+      ? DEFAULT_ANTHROPIC_UPSTREAM
+      : undefined;
 
   return async (_input, init) => {
     const signal = init?.signal ?? new AbortController().signal;
     if (signal.aborted) throw new Error('Request was aborted');
+
+    let upstream = fixedUpstream ?? DEFAULT_ANTHROPIC_UPSTREAM;
+
+    if (mode === 'user-config') {
+      const userConfig = readClaudeUserConfig({configDir: options.configDir});
+
+      if (userConfig.unsupportedBackend) {
+        throw unsupportedBackendError(userConfig.unsupportedBackend);
+      }
+
+      if (!fixedUpstream) {
+        upstream = userConfig.upstream;
+      }
+    }
 
     const command =
       options.command ??
       (await resolveClaudeCliAsync(process.env, process.platform, signal));
 
     if (signal.aborted) throw new Error('Request was aborted');
-    if (!command) throw new ClaudeCliError('missing', INSTALL_HINT);
+    if (!command) throw new ClaudeCliError('missing', claudeInstallHint());
 
     await assertMinimumVersion(command, signal);
     if (signal.aborted) throw new Error('Request was aborted');
 
-    await verifyAccountIdentity(
-      command,
-      options.configDir,
-      options.accountId,
-      signal,
-    );
+    if (mode === 'plan') {
+      await verifyAccountIdentity(
+        command,
+        options.configDir,
+        options.accountId,
+        signal,
+      );
+    }
 
     if (signal.aborted) throw new Error('Request was aborted');
     const release = await acquireTurn(signal, options.concurrency ?? 6);
@@ -2281,37 +3239,17 @@ export function createClaudeCodeFetch(
         ?.effort;
 
       writeFileSync(join(directory, 'system.md'), system);
-      writeFileSync(
-        join(directory, 'settings.json'),
-        JSON.stringify({
-          env: {CLAUDE_CODE_EXTRA_BODY: JSON.stringify(extra)},
-        }),
-      );
 
-      let mcpConfig: Record<string, unknown> = {mcpServers: {}};
-
-      if (customTools.length) {
-        const manifest = customTools.map(tool => ({
-          name: (wire.get(tool.name) ?? tool.name).slice(TOOL_PREFIX.length),
-          description: tool.description ?? '',
-          inputSchema: tool.input_schema ?? {type: 'object', properties: {}},
-        }));
-
-        writeFileSync(join(directory, 'tools.json'), JSON.stringify(manifest));
-        writeFileSync(join(directory, 'inert-mcp.cjs'), INERT_MCP);
-        mcpConfig = {
-          mcpServers: {
-            loop: {
-              command: process.execPath,
-              args: [
-                join(directory, 'inert-mcp.cjs'),
-                join(directory, 'tools.json'),
-              ],
-              env: {ELECTRON_RUN_AS_NODE: '1'},
-            },
-          },
-        };
-      }
+      const mcpTools: InertMcpTool[] = customTools.map(tool => ({
+        name: (wire.get(tool.name) ?? tool.name).slice(TOOL_PREFIX.length),
+        description: tool.description ?? '',
+        inputSchema: (tool.input_schema as
+          | Record<string, unknown>
+          | undefined) ?? {
+          type: 'object',
+          properties: {},
+        },
+      }));
 
       const scheduleFinish = () => {
         if (cleaned || finishTimer) return;
@@ -2319,7 +3257,7 @@ export function createClaudeCodeFetch(
         finishTimer.unref();
       };
 
-      const startTimeout = options.startTimeoutMs ?? 90_000;
+      const startTimeout = options.startTimeoutMs ?? MODEL_SILENCE_TIMEOUT_MS;
       let headerDeadline = Date.now() + startTimeout;
 
       const extraBetas = extractAllowedAnthropicBetas(init?.headers);
@@ -2330,6 +3268,7 @@ export function createClaudeCodeFetch(
           .filter(frame => frame.type === 'user')
           .map(frame => frame.message.content),
         names,
+        ...(mcpTools.length ? {mcpTools} : {}),
         extraBetas,
         signal,
         onNativeRequest: () => {
@@ -2345,11 +3284,33 @@ export function createClaudeCodeFetch(
         },
       });
 
+      writeFileSync(
+        join(directory, 'settings.json'),
+        JSON.stringify({
+          ...(mode === 'user-config' ? {disableAllHooks: true} : {}),
+          env: {
+            ...(mode === 'user-config' ? {ANTHROPIC_BASE_URL: relay.url} : {}),
+            CLAUDE_CODE_EXTRA_BODY: JSON.stringify(extra),
+          },
+        }),
+      );
+
+      const mcpConfig: Record<string, unknown> = mcpTools.length
+        ? {
+            mcpServers: {
+              loop: {
+                type: 'http',
+                url: `${relay.url}/mcp`,
+              },
+            },
+          }
+        : {mcpServers: {}};
+
       if (signal.aborted) {
         throw new Error('Request was aborted');
       }
 
-      const env = claudeChildEnv(options.configDir);
+      const env = claudeChildEnv(options.configDir, {mode});
       env.ANTHROPIC_BASE_URL = relay.url;
 
       if (typeof extra.max_tokens === 'number') {
@@ -2373,7 +3334,7 @@ export function createClaudeCodeFetch(
         '--settings',
         join(directory, 'settings.json'),
         '--setting-sources',
-        '',
+        mode === 'user-config' ? 'user' : '',
         '--strict-mcp-config',
         '--mcp-config',
         JSON.stringify(mcpConfig),

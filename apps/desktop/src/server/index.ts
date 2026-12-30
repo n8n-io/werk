@@ -17,12 +17,14 @@ import {
   type Host,
   hostId,
   hostTelemetry,
+  installStdioEpipeGuard,
   type HostSocket,
   type ImageCodec,
   type PageInspector,
   type Place,
   plainCipher,
   type PortClient,
+  runningWork,
   serveHostSocket,
   servePort,
 } from '@n8n-werk/host/desktop';
@@ -41,6 +43,9 @@ import {
   type ServerPush,
   type ServerStart,
 } from '../shared/bridge';
+
+// Guard inherited stdout/stderr against EPIPE when the parent launcher or terminal pipe closes.
+installStdioEpipeGuard();
 
 const parent = process.parentPort;
 let host: Host | undefined;
@@ -139,6 +144,7 @@ async function start(config: ServerStart): Promise<void> {
   telemetry = hostTelemetry({
     runtime: 'desktop-server',
     isProduction: Boolean(config.isPackaged) && isReleaseBuild,
+    isPackaged: Boolean(config.isPackaged),
     appVersion: config.app?.version,
     dataDir: config.dataDir,
   });
@@ -174,6 +180,8 @@ async function start(config: ServerStart): Promise<void> {
       account: {
         ...config.remoteStorage,
         onUnauthorized: () => tell('accountUnauthorized'),
+        onSyncProgress: progress => tell('accountSyncProgress', progress),
+        onSyncState: (state, error) => tell('accountSyncState', {state, error}),
       },
     }),
     path: {shellPathCache: config.shellPathCache},
@@ -196,12 +204,14 @@ async function start(config: ServerStart): Promise<void> {
     },
     // Connect MCP servers ahead of the first message, once the window has had its first calls answered.
     startMcpAfterMs: 1_000,
+    picksUpThreads: true,
   });
 
   // Terminal tabs live in main with their shells; the host only ever tells it to close some.
   built.context.places = {
     closePlace: (place: Place) => tell('closePlace', place),
-    closeProject: (projectId: string) => tell('closeProject', projectId),
+    closeWorkspace: (workspaceId: string) =>
+      tell('closeWorkspace', workspaceId),
   };
 
   built.context.windowFocus(focused);
@@ -283,8 +293,33 @@ async function answer(name: ServerCall, args: unknown[]): Promise<unknown> {
       return host.context.placeFolders(args[0] as Place);
     case 'runningJobs':
       return host.context.threads.runningJobs();
+    case 'runningWork':
+      return runningWork(host.context);
+    case 'keepForRestart':
+      host.context.threads.goOnAfterRestart();
+
+      return null;
     case 'projectCount':
       return host.context.projectCount();
+
+    case 'setAccount': {
+      const next = args[0] as {serverUrl: string; token: string} | null;
+
+      await host.setAccount?.(
+        next
+          ? {
+              ...next,
+              onUnauthorized: () => tell('accountUnauthorized'),
+              onSyncProgress: progress => tell('accountSyncProgress', progress),
+              onSyncState: (state, error) =>
+                tell('accountSyncState', {state, error}),
+            }
+          : null,
+      );
+
+      return null;
+    }
+
     case 'dispose':
       for (const client of clients) client.close();
       clients.clear();

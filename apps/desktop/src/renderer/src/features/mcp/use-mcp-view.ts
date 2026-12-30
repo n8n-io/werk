@@ -5,10 +5,10 @@ import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
 export interface McpCheckout {
-  projectId?: string;
+  workspaceId?: string;
   worktreeId?: string;
   /** Unsaved folders in the workspace form; their servers are previewed without launching. */
-  projectDirs?: readonly string[];
+  workspaceDirs?: readonly string[];
 }
 
 // Kept across mounts so pages render their server list on the first frame. Each project checkout has its own view.
@@ -21,8 +21,8 @@ const cachedViews = new Map<string, McpView>();
  * whenever a server enters `authorizing` with an `authorizationUrl`, the browser opens it in a new tab once per URL.
  */
 export function useMcpView(checkout: McpCheckout = {}) {
-  const {projectId, worktreeId, projectDirs} = checkout;
-  const scopeKey = `${projectId ?? ''}:${worktreeId ?? ''}:${JSON.stringify(projectDirs ?? [])}`;
+  const {workspaceId, worktreeId, workspaceDirs} = checkout;
+  const scopeKey = `${workspaceId ?? ''}:${worktreeId ?? ''}:${JSON.stringify(workspaceDirs ?? [])}`;
   const [current, setCurrent] = useState<{
     scopeKey: string;
     view: McpView | null;
@@ -59,15 +59,15 @@ export function useMcpView(checkout: McpCheckout = {}) {
       updateView(
         await host.mcp({
           ...req,
-          ...(projectId ? {projectId} : {}),
+          ...(workspaceId ? {workspaceId} : {}),
           ...(worktreeId ? {worktreeId} : {}),
           ...((req.type === 'mcp.list' || req.type === 'mcp.trust') &&
-          projectDirs
-            ? {projectDirs}
+          workspaceDirs
+            ? {workspaceDirs}
             : {}),
         } as McpRequest),
       ),
-    [projectId, worktreeId, projectDirs, updateView],
+    [workspaceId, worktreeId, workspaceDirs, updateView],
   );
 
   /** Sends a request, showing its error instead of throwing; resolves whether it worked. */

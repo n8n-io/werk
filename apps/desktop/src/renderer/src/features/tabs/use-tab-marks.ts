@@ -69,9 +69,13 @@ export function useTabMarks(key: string | null) {
 
   /** The tabs with something set on them. */
   const ids = useMemo(() => [...marks.keys()], [marks]);
+  const of = useCallback(
+    (id: string): TabMark | undefined => marks.get(id),
+    [marks],
+  );
 
   return {
-    of: (id: string): TabMark | undefined => marks.get(id),
+    of,
     ids,
     set,
     forget,

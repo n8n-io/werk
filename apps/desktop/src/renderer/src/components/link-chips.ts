@@ -1,5 +1,8 @@
 import {type ClipboardEvent, type RefObject, useEffect} from 'react';
 
+import {serializeFileChipFragment} from '@/features/comments/reply-copy';
+import {clampRangeToContainer} from '@/lib/selection-range';
+
 /**
  * A short label for a link: its page title when known, else the domain and a short path, e.g. `eu.hex.tech/…/logic`.
  * The full URL is never replaced in what's sent or stored; this only changes how it's shown.
@@ -41,19 +44,24 @@ export const linkChipClass = {
   arrow: 'ml-1 text-[0.85em]',
 };
 
-// Sent image chips (data-image-text) copy as their `[Image n]`, the way link chips copy as their URL.
-const CHIP_SELECTOR = '[data-link-url], [data-url], [data-image-text]';
+// Sent image chips (data-image-text) and short file chips (data-file-path) copy as their full value.
+const CHIP_SELECTOR =
+  '[data-link-url], [data-url], [data-image-text], [data-file-path]';
 
 const chipUrl = (chip: HTMLElement) =>
-  chip.dataset.linkUrl ?? chip.dataset.url ?? chip.dataset.imageText ?? '';
+  chip.dataset.linkUrl ??
+  chip.dataset.url ??
+  chip.dataset.imageText ??
+  chip.dataset.filePath ??
+  '';
 
 /** Plain text of the selection inside `root`, with every link chip it touches written as its full URL. */
 function selectedTextWithUrls(root: HTMLElement): string | null {
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0)
     return null;
-  const range = selection.getRangeAt(0);
-  if (!root.contains(range.commonAncestorContainer)) return null;
+  const range = clampRangeToContainer(selection.getRangeAt(0), root);
+  if (!range) return null;
 
   const common = range.commonAncestorContainer;
   const inside = (
@@ -63,8 +71,13 @@ function selectedTextWithUrls(root: HTMLElement): string | null {
   if (inside) return chipUrl(inside);
 
   const fragment = document.createDocumentFragment();
-  for (let i = 0; i < selection.rangeCount; i++)
-    fragment.append(selection.getRangeAt(i).cloneContents());
+  fragment.append(range.cloneContents());
+
+  for (let i = 1; i < selection.rangeCount; i++) {
+    const extra = clampRangeToContainer(selection.getRangeAt(i), root);
+    if (extra) fragment.append(extra.cloneContents());
+  }
+
   // A chip cut by the selection's edge is cloned with its attributes, so it still gives the whole URL.
   for (const chip of fragment.querySelectorAll<HTMLElement>(CHIP_SELECTOR))
     chip.replaceWith(chipUrl(chip));
@@ -79,6 +92,41 @@ export function copyWithUrls(e: ClipboardEvent<HTMLElement>): boolean {
   if (text === null) return false;
   e.preventDefault();
   e.clipboardData.setData('text/plain', text);
+
+  return true;
+}
+
+/**
+ * Fallback onCopy for Markdown rendered outside a transcript reply: expands shortened file chips
+ * to their full path only when the selection touches one, leaving native copy untouched otherwise.
+ */
+export function copyFilePaths(e: ClipboardEvent<HTMLElement>): boolean {
+  if (e.defaultPrevented || e.currentTarget.closest('[data-quote="reply"]'))
+    return false;
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0)
+    return false;
+  const range = clampRangeToContainer(selection.getRangeAt(0), e.currentTarget);
+  if (!range) return false;
+
+  const common = range.commonAncestorContainer;
+  const inside = (
+    common instanceof HTMLElement ? common : common.parentElement
+  )?.closest<HTMLElement>('[data-file-path]');
+
+  if (inside?.dataset.filePath) {
+    e.preventDefault();
+    e.clipboardData.setData('text/plain', inside.dataset.filePath);
+
+    return true;
+  }
+
+  const serialized = serializeFileChipFragment(range);
+  if (!serialized?.plain) return false;
+
+  e.preventDefault();
+  e.clipboardData.setData('text/plain', serialized.plain);
+  e.clipboardData.setData('text/html', serialized.html);
 
   return true;
 }

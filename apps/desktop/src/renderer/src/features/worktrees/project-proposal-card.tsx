@@ -7,11 +7,11 @@ import {
   type ProposalCardProps,
   ProposalNote,
 } from '@/components/proposal-card';
-import {ProjectTile} from '@/features/projects/project-icon';
+import {ProjectTile} from '@/features/workspaces/project-icon';
 import {focusArrived} from '@/lib/focus';
 import {cn} from '@/lib/utils';
 
-type ProjectProposal = Extract<AppProposal, {domain: 'project'}>;
+type ProjectProposal = Extract<AppProposal, {domain: 'workspace'}>;
 
 /** The row the keyboard is on, or the pointer is over; the same tint the question card uses. */
 const CURSOR = 'bg-[color-mix(in_srgb,var(--color-ink)_5%,transparent)]';
@@ -31,6 +31,7 @@ export function ProjectProposalCard({
   proposal,
   status,
   result,
+  attempts,
   onAnswer,
 }: ProposalCardProps<ProjectProposal>) {
   const creating = proposal.action === 'create';
@@ -58,7 +59,12 @@ export function ProjectProposalCard({
   if (status === 'approved') {
     if (result?.status === 'error')
       return (
-        <ProposalNote icon={<AlertIcon size={12} />}>
+        <ProposalNote
+          icon={<AlertIcon size={12} />}
+          suffix={
+            attempts && attempts > 1 ? `(${attempts} attempts)` : undefined
+          }
+        >
           {updating
             ? `Couldn't update ${proposal.from}: ${result.summary}`
             : creating
@@ -226,6 +232,7 @@ export function ProjectProposalCard({
           <label className="mt-1.5 flex items-center gap-2 type-small text-muted-soft">
             <span className="shrink-0">Name</span>
             <input
+              dir="auto"
               type="text"
               value={name}
               disabled={busy}

@@ -54,7 +54,7 @@ async function makeBots(now: {t: number}, maxDepth?: () => number) {
     makePlace: () => {
       places++;
 
-      return {projectId: `p${places}`, threadId: `t${places}`};
+      return {workspaceId: `p${places}`, threadId: `t${places}`};
     },
     syncPlace: () => {},
     removePlace: () => {},
@@ -73,6 +73,18 @@ async function makeBots(now: {t: number}, maxDepth?: () => number) {
 
   return {bots, sent, invalidated};
 }
+
+test('workspaces persist deduplicated; an empty list means every workspace and is not kept', async () => {
+  const {bots} = await makeBots({t: NINE});
+  const a = bots.save(null, {...input, workspaces: ['w1', 'w1', 'w2']});
+  assert.deepEqual(bots.all().find(x => x.id === a.id)?.workspaces, [
+    'w1',
+    'w2',
+  ]);
+
+  bots.save(a.id, {...input, workspaces: []});
+  assert.equal(bots.all().find(x => x.id === a.id)?.workspaces, undefined);
+});
 
 test('flat and sibling moves persist, clamping indices and keeping children attached', async () => {
   const {bots} = await makeBots({t: NINE});
@@ -175,7 +187,7 @@ test('a saved bot gets a place, and its routine runs into its conversation once 
   const bot = bots.save(null, input);
 
   assert.equal(bot.threadId, 't1');
-  assert.equal(bots.ofProject('p1')?.id, bot.id);
+  assert.equal(bots.ofWorkspace('p1')?.id, bot.id);
   bots.tick();
   assert.equal(sent.length, 0, 'next run is tomorrow at 08:00');
 
@@ -198,7 +210,7 @@ test('a busy bot keeps its due routine for a later tick; a switched-off routine 
   let busy = true;
   const bots = await Bots.open({
     documents: new MemoryDocuments(),
-    makePlace: () => ({projectId: 'p1', threadId: 't1'}),
+    makePlace: () => ({workspaceId: 'p1', threadId: 't1'}),
     syncPlace: () => {},
     removePlace: () => {},
     busy: () => busy,
@@ -244,7 +256,7 @@ test('a one-off routine fires once, deletes itself, and never re-fires across re
   const open = () =>
     Bots.open({
       documents: docs,
-      makePlace: () => ({projectId: 'p1', threadId: 't1'}),
+      makePlace: () => ({workspaceId: 'p1', threadId: 't1'}),
       syncPlace: () => {},
       removePlace: () => {},
       busy: () => false,
@@ -312,7 +324,7 @@ test('a missed one-off routine fires once and deletes itself when the app reopen
   const open = () =>
     Bots.open({
       documents: docs,
-      makePlace: () => ({projectId: 'p1', threadId: 't1'}),
+      makePlace: () => ({workspaceId: 'p1', threadId: 't1'}),
       syncPlace: () => {},
       removePlace: () => {},
       busy: () => false,
@@ -368,7 +380,7 @@ const automation = {
   id: 'a1',
   name: 'Nightly triage',
   prompt: 'Triage new Sentry issues.',
-  projectId: 'p-api',
+  workspaceId: 'p-api',
   policy: 'auto',
   mcpServers: null,
   schedule: {kind: 'daily', time: '02:00'},
@@ -392,7 +404,7 @@ test('at launch, saved automations become bots with their routine, folders and a
 
   const deps = {
     dataDir: dir,
-    projectOf: () => ({name: 'api', folders: ['/code/api']}),
+    workspaceOf: () => ({name: 'api', folders: ['/code/api']}),
     enabledApps: () => ['sentry', 'linear'],
     botFolder: (id: string) => join(dir, 'bots', id),
     saveBot: (input: BotInput) => {
@@ -402,7 +414,7 @@ test('at launch, saved automations become bots with their routine, folders and a
       return {
         ...input,
         id: 'b1',
-        projectId: 'p',
+        workspaceId: 'p',
         threadId: 't',
         createdAt: 0,
         updatedAt: 0,
@@ -482,7 +494,7 @@ test('standing answers from its cards go to the bot, newest first, without dupli
   bots.remember(bot.id, [{decision: 'allow', match: draft}]);
   bots.remember(bot.id, [{decision: 'deny', match: send}]);
 
-  assert.deepEqual(bots.ofProject('p1')?.rules, [
+  assert.deepEqual(bots.ofWorkspace('p1')?.rules, [
     {decision: 'deny', match: send},
     {decision: 'allow', match: draft},
   ]);
@@ -650,7 +662,7 @@ test("a working bot says what it's doing until its turn ends, and a newer turn r
   const pending: ((text: string | null) => void)[] = [];
   const bots = await Bots.open({
     documents: new MemoryDocuments(),
-    makePlace: () => ({projectId: 'p', threadId: 't'}),
+    makePlace: () => ({workspaceId: 'p', threadId: 't'}),
     syncPlace: () => {},
     removePlace: () => {},
     busy: () => false,
@@ -710,7 +722,7 @@ test("a bot's row shows its last answer's first line, else the last message it g
   let reads = 0;
   const bots = await Bots.open({
     documents: new MemoryDocuments(),
-    makePlace: () => ({projectId: 'p', threadId: 't'}),
+    makePlace: () => ({workspaceId: 'p', threadId: 't'}),
     syncPlace: () => {},
     removePlace: () => {},
     busy: () => false,
@@ -756,7 +768,7 @@ test('a new bot records the model its conversation started on; an edit without o
   const synced: StoredBot[] = [];
   const bots = await Bots.open({
     documents: new MemoryDocuments(),
-    makePlace: () => ({projectId: 'p', threadId: 't', model: 'quick'}),
+    makePlace: () => ({workspaceId: 'p', threadId: 't', model: 'quick'}),
     syncPlace: bot => synced.push(bot),
     removePlace: () => {},
     busy: () => false,
@@ -779,7 +791,7 @@ test('a thread a bot started, or sent work to, posts its answer into the bot con
   let botId = '';
   const bots: Bots = await Bots.open({
     documents: new MemoryDocuments(),
-    makePlace: () => ({projectId: 'p', threadId: 'bot-thread'}),
+    makePlace: () => ({workspaceId: 'p', threadId: 'bot-thread'}),
     syncPlace: () => {},
     removePlace: () => {},
     busy: () => true,
@@ -833,7 +845,7 @@ test("the view lists each bot's open requests with their state, and its status l
     makePlace: () => {
       places++;
 
-      return {projectId: `p${places}`, threadId: `t${places}`};
+      return {workspaceId: `p${places}`, threadId: `t${places}`};
     },
     syncPlace: () => {},
     removePlace: () => {},
@@ -902,7 +914,7 @@ test('the view reads each bot once on cold start and reuses cached requests whil
     makePlace: () => {
       places++;
 
-      return {projectId: `p${places}`, threadId: `t${places}`};
+      return {workspaceId: `p${places}`, threadId: `t${places}`};
     },
     syncPlace: () => {},
     removePlace: () => {},
@@ -987,7 +999,7 @@ test('scheduled routines wait while the bot conversation is context-full and run
 
   const bots = await Bots.open({
     documents: new MemoryDocuments(),
-    makePlace: () => ({projectId: 'p1', threadId: 't1'}),
+    makePlace: () => ({workspaceId: 'p1', threadId: 't1'}),
     syncPlace: () => {},
     removePlace: () => {},
     busy: () => false,
@@ -1022,7 +1034,7 @@ test('two due routines for the same bot run across separate ticks instead of dro
 
   const bots = await Bots.open({
     documents: new MemoryDocuments(),
-    makePlace: () => ({projectId: 'p1', threadId: 't1'}),
+    makePlace: () => ({workspaceId: 'p1', threadId: 't1'}),
     syncPlace: () => {},
     removePlace: () => {},
     busy: () => busy,
@@ -1070,4 +1082,97 @@ test('two due routines for the same bot run across separate ticks instead of dro
   bots.tick();
   assert.deepEqual(sent, ['Run first', 'Run second']);
   assert.equal(bots.all()[0]!.routines.length, 0);
+});
+
+test('view isolates a bot whose thread events fail to load and recovers once readable', async () => {
+  let places = 0;
+  let broken = true;
+  const eventsByThread = new Map<string, CoreEvent[]>();
+
+  const bots = await Bots.open({
+    documents: new MemoryDocuments(),
+    makePlace: () => {
+      places++;
+
+      return {workspaceId: `p${places}`, threadId: `t${places}`};
+    },
+    syncPlace: () => {},
+    removePlace: () => {},
+    busy: () => false,
+    send: () => {},
+    post: () => {},
+    events: async threadId => {
+      if (threadId === 't1' && broken) {
+        throw new Error(
+          "A checkpoint is missing; the history can't be rebuilt.",
+        );
+      }
+
+      return eventsByThread.get(threadId) ?? [];
+    },
+    thread: () => undefined,
+    changed: () => {},
+    now: () => NINE,
+  });
+
+  const first = bots.save(null, {...input, name: 'Broken Bot'});
+  const second = bots.save(null, {...input, name: 'Healthy Bot'});
+  eventsByThread.set(first.threadId, [
+    {
+      type: 'turn.started',
+      sessionId: first.threadId,
+      seq: 0,
+      text: 'Check status',
+    },
+    {
+      type: 'assistant.delta',
+      sessionId: first.threadId,
+      seq: 1,
+      text: 'Recovered reply',
+    },
+    {
+      type: 'turn.finished',
+      sessionId: first.threadId,
+      seq: 2,
+      status: 'completed',
+      usage: {inputTokens: 0, outputTokens: 0},
+    },
+  ]);
+
+  eventsByThread.set(second.threadId, [
+    {
+      type: 'turn.started',
+      sessionId: second.threadId,
+      seq: 0,
+      text: 'Ping',
+    },
+    {
+      type: 'assistant.delta',
+      sessionId: second.threadId,
+      seq: 1,
+      text: 'All clear',
+    },
+    {
+      type: 'turn.finished',
+      sessionId: second.threadId,
+      seq: 2,
+      status: 'completed',
+      usage: {inputTokens: 0, outputTokens: 0},
+    },
+  ]);
+
+  const degraded = await bots.view();
+  assert.deepEqual(
+    degraded.bots.map(b => b.id),
+    [first.id, second.id],
+  );
+
+  assert.equal(degraded.last?.[first.id], undefined);
+  assert.equal(degraded.last?.[second.id], 'All clear');
+
+  // The failure must not poison lastLines cache: once readable, the bot recovers.
+  broken = false;
+  const recovered = await bots.view();
+  assert.equal(recovered.last?.[first.id], 'Recovered reply');
+  assert.equal(recovered.last?.[second.id], 'All clear');
 });

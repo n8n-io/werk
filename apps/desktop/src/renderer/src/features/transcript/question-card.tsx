@@ -4,9 +4,9 @@ import {
   type QuestionAnswer,
 } from '@n8n-werk/protocol';
 import {
-  GitBranchIcon,
   MessageCircleQuestionIcon,
   SearchIcon,
+  SettingsIcon,
 } from 'lucide-react';
 import {
   type KeyboardEvent,
@@ -26,21 +26,29 @@ import {
 import {Markdown} from '@/components/markdown';
 import {Kbd} from '@/components/proposal-card';
 import {Button} from '@/components/ui/button';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {focusArrived} from '@/lib/focus';
+import {
+  QUESTION_SUBMIT_SETTING,
+  requestOpenSetting,
+  shouldShowNextButton,
+  shouldWaitForSubmit,
+  useConfirmBeforeSubmit,
+} from '@/lib/question-submit';
 import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import type {ApprovalItem} from './group-items';
-import {type Draft, type Row, rowsOf} from './question-rows';
+import {type Draft, type Row, rowsOf, typedRow} from './question-rows';
 import type {Answer} from './transcript-reducer';
 
-const initialDraft = (q: Question, plan: boolean): Draft => ({
-  choices: plan ? (q.options?.map(o => o.label) ?? []) : [],
+const initialDraft = (q: Question): Draft => ({
+  choices: [],
   text: q.type === 'text' ? (q.default ?? '') : '',
 });
 
 function toAnswer(q: Question, d: Draft): QuestionAnswer | null {
-  if (q.type === 'confirm') return d.yes === undefined ? null : {yes: d.yes};
+  if (q.type === 'confirm' && d.yes !== undefined) return {yes: d.yes};
   if (q.type === 'text') return d.text.trim() ? {text: d.text} : null;
   const text = d.text.trim();
   if (d.choices.length === 0 && !text) return null;
@@ -54,6 +62,57 @@ function toAnswer(q: Question, d: Draft): QuestionAnswer | null {
 /** The row the keyboard is on, or the pointer is over. */
 const CURSOR = 'bg-[color-mix(in_srgb,var(--color-ink)_5%,transparent)]';
 
+interface PendingDraftState {
+  drafts: Draft[];
+  step: number;
+  busy: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+/**
+ * Shared by request ID so switching between the browser panel and an already-mounted (or remounted)
+ * chat pane keeps in-progress answers, current step, busy state, and any 500ms advance/submit timer in sync.
+ */
+const pendingDraftStore = new Map<string, PendingDraftState>();
+const pendingDraftListeners = new Map<string, Set<() => void>>();
+
+function notifyPendingDraft(id: string) {
+  const listeners = pendingDraftListeners.get(id);
+  if (!listeners) return;
+  for (const fn of listeners) fn();
+}
+
+function subscribePendingDraft(id: string, fn: () => void): () => void {
+  let set = pendingDraftListeners.get(id);
+
+  if (!set) {
+    set = new Set();
+    pendingDraftListeners.set(id, set);
+  }
+
+  set.add(fn);
+
+  return () => {
+    set.delete(fn);
+    if (set.size === 0) pendingDraftListeners.delete(id);
+  };
+}
+
+function clearPendingTimer(id: string) {
+  const saved = pendingDraftStore.get(id);
+
+  if (saved?.timer) {
+    clearTimeout(saved.timer);
+    saved.timer = undefined;
+  }
+}
+
+function clearPendingDraft(id: string) {
+  clearPendingTimer(id);
+  pendingDraftStore.delete(id);
+  notifyPendingDraft(id);
+}
+
 /** Questions the agent asked: a form while waiting, then the answers given, left in place. */
 export function QuestionCard({
   item,
@@ -66,10 +125,14 @@ export function QuestionCard({
   if (action.kind !== 'question') return null;
 
   // Skipped or dismissed, the questions settle into the same card as answers, each row reading "Skipped".
-  if (item.status === 'rejected')
+  if (item.status === 'rejected') {
+    clearPendingDraft(item.id);
+
     return <Answered questions={action.questions} status="not answered" />;
+  }
 
   if (item.status === 'approved') {
+    clearPendingDraft(item.id);
     if (action.skipped || !action.answers)
       return <Answered questions={action.questions} status="skipped" />;
 
@@ -107,23 +170,60 @@ function Pending({
   questions: Question[];
   onAnswer: Answer;
 }) {
-  const [first] = questions;
-  const plan =
-    questions.length === 1 &&
-    first?.type === 'choice' &&
-    !!first.multiple &&
-    !!first.threadPlan;
+  const readShared = (): PendingDraftState => {
+    const saved = pendingDraftStore.get(item.id);
+    if (saved && saved.drafts.length === questions.length) return saved;
+    const fresh: PendingDraftState = {
+      drafts: questions.map(initialDraft),
+      step: 0,
+      busy: false,
+    };
 
-  const [drafts, setDrafts] = useState<Draft[]>(() =>
-    questions.map(q => initialDraft(q, plan)),
-  );
+    pendingDraftStore.set(item.id, fresh);
 
-  const [step, setStep] = useState(0);
+    return fresh;
+  };
+
+  const [shared, setShared] = useState<PendingDraftState>(readShared);
+  const confirmBeforeSubmit = useConfirmBeforeSubmit();
+  const {drafts, step, busy} = shared;
+
+  // The keyboard's row, and the one under the pointer while it is over the list. Kept apart so that crossing the list
+  // on the way to Send, or leaving it, gives back the row the keyboard chose.
   const [cursor, setCursor] = useState(0);
+  const [hovered, setHovered] = useState<number | null>(null);
   const [query, setQuery] = useState('');
-  const [busy, setBusy] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  const lastStepRef = useRef(step);
+
+  // Keep every mounted QuestionCard for this request ID (chat pane + browser panel) in sync,
+  // resetting local filter/selection state whenever the shared step advances in any card.
+  useEffect(() => {
+    const refresh = () => {
+      const saved = pendingDraftStore.get(item.id);
+      if (!saved || saved.drafts.length !== questions.length) return;
+
+      if (saved.step !== lastStepRef.current) {
+        lastStepRef.current = saved.step;
+        setQuery('');
+        setCursor(0);
+        setHovered(null);
+      }
+
+      setShared({...saved});
+    };
+
+    return subscribePendingDraft(item.id, refresh);
+  }, [item.id, questions.length]);
+
+  const patchShared = (
+    updater: (prev: PendingDraftState) => Partial<PendingDraftState>,
+  ) => {
+    const prev = readShared();
+    const next: PendingDraftState = {...prev, ...updater(prev)};
+    pendingDraftStore.set(item.id, next);
+    notifyPendingDraft(item.id);
+  };
+
   const answers = questions.map((q, i) => toAnswer(q, drafts[i]!));
   const answered = answers.filter(a => a !== null).length;
   const multi = questions.length > 1;
@@ -140,32 +240,61 @@ function Pending({
     focusArrived(field ?? el, el);
   }, [step]);
 
+  const selectRow = (n: number) => {
+    setCursor(n);
+    setHovered(null);
+  };
+
   const go = (i: number) => {
-    clearTimeout(timer.current);
+    clearPendingTimer(item.id);
+    const nextStep = Math.max(0, Math.min(questions.length - 1, i));
     setQuery('');
-    setCursor(0);
-    setStep(Math.max(0, Math.min(questions.length - 1, i)));
+    selectRow(0);
+    patchShared(() => ({step: nextStep}));
   };
 
   const update = (i: number, change: Partial<Draft>) =>
-    setDrafts(ds => ds.map((x, j) => (j === i ? {...x, ...change} : x)));
+    patchShared(prev => ({
+      drafts: prev.drafts.map((x, j) => (j === i ? {...x, ...change} : x)),
+    }));
 
   const respond = async (skipped: boolean, given = answers) => {
-    if (busy || (!skipped && !given.some(Boolean))) return;
-    clearTimeout(timer.current);
-    setBusy(true);
+    const current = readShared();
+    if (current.busy || (!skipped && !given.some(Boolean))) return;
+    clearPendingTimer(item.id);
+    patchShared(() => ({busy: true}));
     const revised = {
       kind: 'question' as const,
       questions,
       ...(skipped ? {skipped: true} : {answers: given}),
     };
 
-    await onAnswer(item.id, true, undefined, revised).catch(() =>
-      setBusy(false),
-    );
+    await onAnswer(item.id, true, undefined, revised)
+      .then(() => {
+        clearPendingDraft(item.id);
+      })
+      .catch(() => {
+        patchShared(() => ({busy: false}));
+      });
   };
 
-  const next = () => (last ? void respond(false) : go(step + 1));
+  const rows = rowsOf(q, d, query);
+  const at = Math.min(hovered ?? cursor, Math.max(0, rows.length - 1));
+
+  const typed = typedRow(q, rows, at, query);
+
+  /** The answers with a change to the open question, whose draft only lands on the next render. */
+  const answersWith = (change: Partial<Draft>) =>
+    questions.map((x, i) =>
+      toAnswer(x, i === step ? {...d, ...change} : drafts[i]!),
+    );
+
+  const next = () => {
+    const change = typed ? changeOf(typed) : {};
+    update(step, change);
+    if (last) void respond(false, answersWith(change));
+    else go(step + 1);
+  };
 
   /** Leave the open question blank and move on; after the last, send what was answered, or skip if nothing was. */
   const skipOne = () => {
@@ -180,50 +309,71 @@ function Pending({
   /** A single answer was picked: show it for a beat, then move on, sending after the last question. */
   const picked = (change: Partial<Draft>) => {
     update(step, change);
-    clearTimeout(timer.current);
+    clearPendingTimer(item.id);
     const from = step;
-    // The draft above lands on the next render, so the send works from its own copy.
-    const given = questions.map((x, i) =>
-      toAnswer(x, i === from ? {...drafts[i]!, ...change} : drafts[i]!),
-    );
+    const given = answersWith(change);
 
-    timer.current = setTimeout(
-      () =>
-        from === questions.length - 1
-          ? void respond(false, given)
-          : go(from + 1),
-      ADVANCE_MS,
-    );
+    // Stored by request ID so bringing chat to the front during the 500ms beat keeps advancing/submitting.
+    const timer = setTimeout(() => {
+      clearPendingTimer(item.id);
+
+      if (from === questions.length - 1) {
+        void respond(false, given);
+      } else {
+        go(from + 1);
+      }
+    }, ADVANCE_MS);
+
+    patchShared(() => ({timer}));
   };
 
-  const choose = (row: Row) => {
+  /** What picking a row does to the open question's draft. */
+  function changeOf(row: Row): Partial<Draft> {
     if (row.kind === 'yes' || row.kind === 'no')
-      return picked({yes: row.kind === 'yes'});
-    if (row.kind === 'added' && many) return update(step, {text: ''});
-    setQuery('');
-    if (row.kind === 'added') return picked({text: row.value, choices: []});
-    if (row.kind === 'own')
-      return many
-        ? update(step, {text: row.value})
-        : picked({text: row.value, choices: []});
-    if (!many) return picked({choices: [row.value], text: ''});
-    update(step, {
+      return {yes: row.kind === 'yes', text: ''};
+    if (row.kind === 'added' && many) return {text: ''};
+    if (row.kind === 'own' && many) return {text: row.value};
+    if (row.kind === 'own' || row.kind === 'added')
+      return {text: row.value, choices: [], yes: undefined};
+    if (!many) return {choices: [row.value], text: ''};
+
+    return {
       choices: row.selected
         ? d.choices.filter(c => c !== row.value)
         : [...d.choices, row.value],
-    });
+    };
+  }
+
+  const waitForSubmit = shouldWaitForSubmit({
+    type: q.type,
+    multiple: many,
+    last,
+    confirmBeforeSubmit,
+  });
+
+  const singleSelect = q.type !== 'text' && !many;
+
+  const choose = (row: Row) => {
+    // Also when an own answer is removed: its text left in the field would be offered, and sent, again.
+    setQuery('');
+    if (many || waitForSubmit) {
+      update(step, changeOf(row));
+
+      // Clearing the filter unmounts the temporary "own" row button; return focus to the input so Cmd+Enter still works.
+      if (row.kind === 'own') {
+        card.current
+          ?.querySelector<HTMLElement>('[data-question-input]')
+          ?.focus();
+      }
+    } else picked(changeOf(row));
   };
 
-  const rows = rowsOf(q, d, query);
-
-  const at = Math.min(cursor, Math.max(0, rows.length - 1));
   const count = d.choices.length + (d.text.trim() ? 1 : 0);
   const submitLabel = multi ? 'Send' : 'Answer';
-  let nextLabel = last ? submitLabel : 'Next';
-  if (plan) nextLabel = `Start ${count} thread${count === 1 ? '' : 's'}`;
+  const nextLabel = last ? submitLabel : 'Next';
 
   const moveCursor = (nextAt: number, fieldset: HTMLElement | null) => {
-    setCursor(nextAt);
+    selectRow(nextAt);
     fieldset?.querySelectorAll<HTMLButtonElement>('button')[nextAt]?.focus();
   };
 
@@ -262,22 +412,34 @@ function Pending({
       onKeyDown={onKeyDown}
       className="flex min-h-0 flex-col overflow-hidden rounded-(--radius-card) border border-hairline bg-surface shadow-(--shadow-md) outline-none transition-[border-color] duration-(--duration-fast) ease-(--ease-out) has-[[data-question-input]:focus]:border-hairline-strong/30"
     >
-      <div className="flex shrink-0 items-baseline gap-2 px-4 pt-3.5 pb-1.5">
+      <div className="flex shrink-0 items-center gap-2 px-4 pt-3.5 pb-1.5">
         {step > 0 && (
-          <button
-            type="button"
-            onClick={() => go(step - 1)}
-            disabled={busy}
-            className="-ml-1 self-center text-muted-soft transition-colors duration-(--duration-fast) hover:text-ink"
-            aria-label="Previous question"
-          >
-            <ChevronLeftIcon size={13} />
-          </button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  onClick={() => go(step - 1)}
+                  disabled={busy}
+                  aria-label="Previous question"
+                  className="-ml-1.5 flex size-6 shrink-0 items-center justify-center rounded-(--radius-control) border border-hairline-soft bg-surface-soft text-muted-ink transition-colors duration-(--duration-fast) hover:border-hairline hover:bg-surface-strong hover:text-ink disabled:opacity-40"
+                >
+                  <ChevronLeftIcon size={13} />
+                </button>
+              }
+            />
+            <TooltipContent side="top" align="start">
+              Previous question
+            </TooltipContent>
+          </Tooltip>
         )}
-        <h2 className="min-w-0 flex-1 type-body text-pretty whitespace-pre-wrap text-ink">
+        <h2
+          dir="auto"
+          className="min-w-0 flex-1 type-body text-pretty whitespace-pre-wrap text-ink"
+        >
           {q.prompt}
-          {many && !plan && (
-            <span className="ml-2 type-small text-muted-soft">Pick any</span>
+          {many && (
+            <span className="ms-2 type-small text-muted-soft">Pick any</span>
           )}
         </h2>
         {multi && (
@@ -296,35 +458,30 @@ function Pending({
           onKeyDown={e => e.stopPropagation()}
           className="max-h-64 min-h-8 shrink-[100] overflow-y-auto px-4 pt-1 pb-2 type-small text-muted-ink [&_:is(h1,h2,h3,h4)]:mt-3 [&_:is(h1,h2,h3,h4)]:mb-1 [&_:is(h1,h2,h3,h4)]:type-small [&_:is(h1,h2,h3,h4)]:font-semibold [&_li]:my-0.5 [&_ol]:mb-2 [&_p]:mb-2 [&_ul]:mb-2"
         >
-          {q.threadPlan ? (
-            <div className="whitespace-pre-wrap wrap-anywhere">{q.details}</div>
-          ) : (
-            <Markdown text={keepLineBreaks(q.details)} />
-          )}
+          <Markdown text={keepLineBreaks(q.details)} />
         </div>
       )}
 
       <span className="sr-only" role="status">
         {rows[at] && `${rows[at].value}, ${at + 1} of ${rows.length}`}
       </span>
-      {!plan && (
-        <QuestionInput
-          question={q}
-          value={q.type === 'text' ? d.text : query}
-          disabled={busy}
-          onChange={value => {
-            if (q.type === 'text') update(step, {text: value});
-            else {
-              setQuery(value);
-              setCursor(0);
-            }
-          }}
-        />
-      )}
+      <QuestionInput
+        question={q}
+        value={q.type === 'text' ? d.text : query}
+        disabled={busy}
+        onChange={value => {
+          if (q.type === 'text') update(step, {text: value});
+          else {
+            setQuery(value);
+            selectRow(0);
+          }
+        }}
+      />
 
       {rows.length > 0 && (
         <fieldset
           disabled={busy}
+          onMouseLeave={() => setHovered(null)}
           className="flex min-h-0 min-w-0 flex-col overflow-y-auto p-2"
         >
           <legend className="sr-only">{q.prompt}</legend>
@@ -333,9 +490,9 @@ function Pending({
               key={`${row.kind}:${row.value}`}
               row={row}
               round={!many}
-              threadPlan={plan}
               current={n === at}
-              onHover={() => setCursor(n)}
+              onFocus={() => selectRow(n)}
+              onHover={() => setHovered(n)}
               onPick={() => choose(row)}
             />
           ))}
@@ -343,13 +500,46 @@ function Pending({
       )}
 
       <div className="flex h-10 shrink-0 items-center gap-3 border-t border-hairline-soft bg-surface-soft pr-2 pl-4 type-caption text-muted-soft">
-        {!plan && <Hints question={q} nextLabel={nextLabel} />}
-        <span className="ml-auto flex items-center gap-2.5">
-          {many && !plan && (
-            <span className="tabular-nums">
+        <Hints
+          question={q}
+          nextLabel={nextLabel}
+          waitForSubmit={waitForSubmit}
+        />
+        <span className="ml-auto flex items-center gap-1.5">
+          {many && (
+            <span className="mr-1 tabular-nums">
               {count ? `${count} picked` : 'None picked'}
             </span>
           )}
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  onClick={() => requestOpenSetting(QUESTION_SUBMIT_SETTING)}
+                  disabled={busy}
+                  aria-label="Change answer submit behavior in Settings"
+                  className="flex size-6 items-center justify-center rounded-(--radius-control) text-muted-soft transition-colors duration-(--duration-fast) hover:bg-surface-strong/60 hover:text-ink disabled:opacity-40"
+                >
+                  <SettingsIcon className="size-3.5" />
+                </button>
+              }
+            />
+            <TooltipContent side="top" className="flex-col items-start gap-0.5">
+              <span>
+                {singleSelect
+                  ? confirmBeforeSubmit
+                    ? 'Confirm before submitting'
+                    : 'Submit on click'
+                  : confirmBeforeSubmit
+                    ? 'Single-choice: confirm before submitting'
+                    : 'Single-choice: submit on click'}
+              </span>
+              <span className="font-normal text-muted-ink">
+                Click to change in Settings
+              </span>
+            </TooltipContent>
+          </Tooltip>
           <Button
             size="xs"
             variant="ghost"
@@ -357,17 +547,23 @@ function Pending({
             onClick={skipOne}
             disabled={busy}
           >
-            {plan ? 'Cancel' : 'Skip'}
+            Skip
           </Button>
-          {/* Picking one answer moves on by itself, so only pick-any and typed answers need the button, and the
-              last of several questions, to send what was answered after going back. */}
-          {(many || q.type === 'text' || (last && multi)) && (
+          {shouldShowNextButton({
+            type: q.type,
+            multiple: many,
+            last,
+            multi,
+            confirmBeforeSubmit,
+            hasStepAnswer: answers[step] !== null,
+            advancing: Boolean(shared.timer),
+          }) && (
             <Button
               size="xs"
               // Same light fill as a ticked checkbox, so finishing reads as part of picking.
               className="bg-ink text-canvas hover:bg-ink/85"
               onClick={next}
-              disabled={busy || (last && answered === 0)}
+              disabled={busy || (last && answered === 0 && !typed)}
             >
               {busy && <SpinnerIcon size={12} />}
               {nextLabel}
@@ -405,15 +601,15 @@ function QuestionInput({
   disabled: boolean;
   onChange: (value: string) => void;
 }) {
-  if (q.type === 'confirm') return null;
   const bare =
     'bg-transparent type-small text-ink outline-none placeholder:text-muted-soft';
 
-  if (q.type === 'choice')
+  if (q.type !== 'text')
     return (
       <div className="flex h-9 shrink-0 items-center gap-2.5 border-b border-hairline-soft px-4 text-muted-soft">
         <SearchIcon className="size-3.5 shrink-0" aria-hidden />
         <input
+          dir="auto"
           data-question-input=""
           value={value}
           disabled={disabled}
@@ -426,6 +622,7 @@ function QuestionInput({
     );
 
   const props = {
+    dir: 'auto' as const,
     'data-question-input': '',
     value,
     disabled,
@@ -452,15 +649,15 @@ function QuestionInput({
 function MenuRow({
   row,
   round,
-  threadPlan,
   current,
+  onFocus,
   onHover,
   onPick,
 }: {
   row: Row;
   round: boolean;
-  threadPlan?: boolean;
   current: boolean;
+  onFocus: () => void;
   onHover: () => void;
   onPick: () => void;
 }) {
@@ -469,68 +666,41 @@ function MenuRow({
   return (
     <button
       type="button"
-      role={threadPlan ? 'checkbox' : undefined}
-      aria-checked={threadPlan ? row.selected : undefined}
-      aria-pressed={own || threadPlan ? undefined : row.selected}
+      aria-pressed={own ? undefined : row.selected}
       title={row.description}
-      onFocus={onHover}
+      onFocus={onFocus}
       onMouseMove={onHover}
       onClick={onPick}
       className={cn(
-        'flex min-h-8 min-w-0 shrink-0 items-start gap-2.5 rounded-(--radius-control) px-2 py-1.5 text-left type-small outline-none',
+        'flex min-h-8 min-w-0 shrink-0 items-start gap-2.5 rounded-(--radius-control) px-2 py-1.5 text-start type-small outline-none',
         current && CURSOR,
       )}
     >
       <span className="flex h-lh shrink-0 items-center">
         <Mark selected={row.selected} round={round} dashed={own} />
       </span>
-      {threadPlan ? (
-        <ThreadBrief row={row} />
-      ) : (
-        <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5">
-          <span
-            className={cn(
-              'min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere',
-              own ? 'text-muted-ink' : 'text-ink',
-            )}
-          >
-            {row.label}
-          </span>
-          <span
-            className={cn(
-              'text-muted-soft',
-              current && row.description
-                ? 'mt-0.5 w-full whitespace-pre-wrap wrap-anywhere'
-                : 'ml-auto shrink-0',
-            )}
-          >
-            {rowMeta(row, current)}
-          </span>
+      <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5">
+        <span
+          dir="auto"
+          className={cn(
+            'min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere',
+            own ? 'text-muted-ink' : 'text-ink',
+          )}
+        >
+          {row.label}
         </span>
-      )}
-    </button>
-  );
-}
-
-function ThreadBrief({row}: {row: Row}) {
-  // The numbered label stays intact in the answer. The place line ("In a new worktree on <branch>" or
-  // "In <default branch> (no worktree)") ends at the first colon: Git branch names cannot contain one.
-  const description = row.description ?? '';
-  const separator = description.indexOf(': ');
-  const place = separator < 0 ? '' : description.slice(0, separator);
-  const prompt = separator < 0 ? description : description.slice(separator + 2);
-
-  return (
-    <span className="flex min-w-0 flex-1 flex-col gap-1 wrap-anywhere">
-      <strong className="font-semibold text-ink">
-        {row.label.replace(/^\d+\. /, '')}
-      </strong>
-      <span className="whitespace-pre-wrap text-muted-ink">{prompt}</span>
-      <span className="flex items-center gap-1 font-mono type-caption text-muted-soft">
-        <GitBranchIcon size={12} className="shrink-0" aria-hidden />
-        {place}
+        <span
+          className={cn(
+            'text-muted-soft',
+            current && row.description
+              ? 'mt-0.5 w-full whitespace-pre-wrap wrap-anywhere'
+              : 'ml-auto shrink-0',
+          )}
+        >
+          {rowMeta(row, current)}
+        </span>
       </span>
-    </span>
+    </button>
   );
 }
 
@@ -541,9 +711,11 @@ const SUBMIT_KEY = shortcutHint('submit-field', '↵') ?? '↵';
 function Hints({
   question: q,
   nextLabel,
+  waitForSubmit,
 }: {
   question: Question;
   nextLabel: string;
+  waitForSubmit: boolean;
 }) {
   if (q.type === 'text')
     return <Hint keys={q.multiline ? SUBMIT_KEY : '↵'} label={nextLabel} />;
@@ -551,6 +723,13 @@ function Hints({
     return (
       <>
         <Hint keys="↵" label="Toggle" />
+        <Hint keys={SUBMIT_KEY} label={nextLabel} />
+      </>
+    );
+  if (waitForSubmit)
+    return (
+      <>
+        <Hint keys="↵" label="Pick" />
         <Hint keys={SUBMIT_KEY} label={nextLabel} />
       </>
     );
@@ -712,13 +891,7 @@ function AnsweredRow({
           {q.details && (
             <AnsweredSection label="Details">
               <div className="type-small text-muted-ink [&_:is(h1,h2,h3,h4)]:mt-3 [&_:is(h1,h2,h3,h4)]:mb-1 [&_:is(h1,h2,h3,h4)]:type-small [&_:is(h1,h2,h3,h4)]:font-semibold [&_li]:my-0.5 [&_ol]:mb-0 [&_p]:mb-2 [&_ul]:mb-0">
-                {q.threadPlan ? (
-                  <div className="whitespace-pre-wrap wrap-anywhere">
-                    {q.details}
-                  </div>
-                ) : (
-                  <Markdown text={keepLineBreaks(q.details)} />
-                )}
+                <Markdown text={keepLineBreaks(q.details)} />
               </div>
             </AnsweredSection>
           )}

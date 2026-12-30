@@ -35,7 +35,7 @@ const add = (text: string, pinned = false) =>
 async function fixture(answer: (prompt: string) => string[] = () => ['NONE']) {
   const dir = mkdtempSync(join(tmpdir(), 'werk-project-tidy-'));
   const store = await WorkspaceStore.open(dir, join(dir, 'data'));
-  const id = store.projects[0]!.id;
+  const id = store.workspaces[0]!.id;
   const env = testEnv(join(dir, 'data'));
   const memory = new JsonMemoryStore(env, () => []);
   let projectsOn = true;
@@ -53,7 +53,7 @@ async function fixture(answer: (prompt: string) => string[] = () => ['NONE']) {
 
   const scope = (groupId: string): MemoryScope => ({
     kind: 'group',
-    projectId: id,
+    workspaceId: id,
     groupId,
   });
 
@@ -145,7 +145,7 @@ const kinds = (asked: string[]) => asked.map(a => /scope: (\w+)/.exec(a)?.[1]);
 
 test("the workspace's tidy-up goes over its named projects that have entries, and only with Projects and memory on", async () => {
   const f = await fixture();
-  const workspace: MemoryScope = {kind: 'project', projectId: f.id};
+  const workspace: MemoryScope = {kind: 'workspace', workspaceId: f.id};
 
   for (const text of ['Tests run with pnpm test', 'Releases go out from main'])
     await f.memory.apply(workspace, add(text), 'user');
@@ -154,14 +154,14 @@ test("the workspace's tidy-up goes over its named projects that have entries, an
 
   // B has nothing: not worth a pass.
   await f.handlers.memoryCleanup(f.id);
-  assert.deepEqual(kinds(f.asked), ['project', 'group']);
+  assert.deepEqual(kinds(f.asked), ['workspace', 'group']);
   assert.match(f.asked[1]!, /A ships in March/);
 
   // Projects off: named projects have no memory to tidy.
   f.asked.length = 0;
   f.projects(false);
   await f.handlers.memoryCleanup(f.id);
-  assert.deepEqual(kinds(f.asked), ['project']);
+  assert.deepEqual(kinds(f.asked), ['workspace']);
   await assert.rejects(
     async () => f.handlers.memoryCleanup(f.id, 'a'),
     /can't be tidied/,
@@ -179,7 +179,7 @@ test("the workspace's tidy-up goes over its named projects that have entries, an
     /tidied/,
   );
 
-  f.store.project(f.id)!.memoryOff = true;
+  f.store.workspace(f.id)!.memoryOff = true;
   await assert.rejects(
     async () => f.handlers.memoryCleanup(f.id, 'a'),
     /tidied/,
@@ -199,7 +199,7 @@ test("a named project's own tidy-up proposes merging its duplicates and touches 
       : ['NONE'];
   });
 
-  const workspace: MemoryScope = {kind: 'project', projectId: f.id};
+  const workspace: MemoryScope = {kind: 'workspace', workspaceId: f.id};
   const a = ['A ships on the 3rd of March', 'A ships 3 March', 'A is flagged'];
   const b = ['B ships on the 3rd of March', 'B ships 3 March'];
   const w = ['The workspace ships in March', 'Also ships March, the workspace'];
@@ -309,20 +309,10 @@ test("a named project's entries are checked only against that project's own thre
   const inB = store.createThread(id, 'In B');
   store.moveThreadToGroup(id, 'b', inB.id);
   const loose = store.createThread(id, 'No project');
-  const orchestrator = store.createThread(
-    id,
-    'A',
-    undefined,
-    undefined,
-    'local',
-    {orchestratorGroupId: 'a'},
-  );
-
   const from = (threadId: string, on = true) =>
     memorySourceThread(store, a, `thread:${threadId}`, on);
 
   assert.equal(from(inA.id), inA.id);
-  assert.equal(from(orchestrator.id), orchestrator.id);
   assert.equal(from(inB.id), undefined);
   assert.equal(from(loose.id), undefined);
   assert.equal(from('missing'), undefined);
@@ -332,7 +322,7 @@ test("a named project's entries are checked only against that project's own thre
   assert.equal(
     memorySourceThread(
       store,
-      {kind: 'group', projectId: 'other', groupId: 'a'},
+      {kind: 'group', workspaceId: 'other', groupId: 'a'},
       `thread:${inA.id}`,
       true,
     ),
@@ -356,23 +346,21 @@ test("a named project's entries are checked only against that project's own thre
     ))!;
 
   const mine = await learned(inA.id);
-  const orchestrated = await learned(orchestrator.id);
   const foreign = await learned(inB.id);
   await f.handlers.memoryCleanup(id, 'a');
 
   // B's thread was never opened or shown, so its entry was not checked.
-  assert.deepEqual([...f.read].sort(), [inA.id, orchestrator.id].sort());
+  assert.deepEqual([...f.read], [inA.id]);
   assert.match(f.asked[0]!, new RegExp(`## Source ${inA.id}`));
   assert.doesNotMatch(f.asked[0]!, new RegExp(`## Source ${inB.id}`));
   assert.ok((await f.memory.get(mine.id))?.checkedAt);
-  assert.ok((await f.memory.get(orchestrated.id))?.checkedAt);
   assert.equal((await f.memory.get(foreign.id))?.checkedAt, undefined);
 
   // A file an entry was read from is looked up in the workspace's folders, for a project that exists.
   const folder = join(f.dir, 'repo');
   mkdirSync(folder);
   writeFileSync(join(folder, 'README.md'), 'hello');
-  store.project(id)!.sources = [
+  store.workspace(id)!.sources = [
     {id: 's', kind: 'folder', path: folder},
   ] as never;
 
@@ -381,7 +369,7 @@ test("a named project's entries are checked only against that project's own thre
   assert.equal(
     readMemorySource(
       store,
-      {kind: 'group', projectId: id, groupId: 'gone'},
+      {kind: 'group', workspaceId: id, groupId: 'gone'},
       'file:README.md',
     ),
     undefined,

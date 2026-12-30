@@ -1,6 +1,13 @@
-import type {ModView} from '@n8n-werk/protocol/host-api/mods';
+import {
+  MOD_BUNDLE_EXTENSION,
+  MOD_BUNDLE_MAX_BYTES,
+  type ModImportPreview,
+  type ModView,
+  type ModWorkspaceOption,
+} from '@n8n-werk/protocol/host-api/mods';
 import {
   AlertCircleIcon,
+  DownloadIcon,
   FolderOpenIcon,
   FolderPlusIcon,
   MoreHorizontalIcon,
@@ -8,6 +15,7 @@ import {
   RefreshCwIcon,
   SearchIcon,
   SparklesIcon,
+  UploadIcon,
   XIcon,
 } from 'lucide-react';
 import {useEffect, useMemo, useRef, useState} from 'react';
@@ -51,6 +59,11 @@ import {Textarea} from '@/components/ui/textarea';
 import {cn} from '@/lib/utils';
 
 import {
+  ExportModsDialog,
+  ImportModsDialog,
+  ModDropOverlay,
+} from './mod-share-dialogs';
+import {
   computeModSlotOccupancy,
   MOD_SLOT_BY_ID,
   MOD_SLOT_CATEGORIES,
@@ -87,11 +100,33 @@ const STARTER_IDEAS = [
 ];
 
 /** The row's one line under the name: what the mod does, or what it needs from the user. */
-function rowDetail(mod: ModView): string {
+function rowDetail(
+  mod: ModView,
+  workspaces: readonly ModWorkspaceOption[],
+): string {
   if (mod.status === 'error') return 'Not working';
 
   if (mod.status === 'needs-review')
     return `Shared in ${mod.workspaceName ?? 'this workspace'}. Review it to turn it on.`;
+
+  if (mod.enabled && mod.enabledWorkspaces !== undefined) {
+    const liveIds = new Set(workspaces.map(w => w.id));
+    const activeIds =
+      workspaces.length > 0
+        ? mod.enabledWorkspaces.filter(id => liveIds.has(id))
+        : mod.enabledWorkspaces;
+
+    if (activeIds.length === 0) return `No workspaces · ${mod.description}`;
+
+    if (activeIds.length === 1) {
+      const wsName =
+        workspaces.find(w => w.id === activeIds[0])?.name ?? '1 workspace';
+
+      return `Only in ${wsName} · ${mod.description}`;
+    }
+
+    return `${activeIds.length} workspaces · ${mod.description}`;
+  }
 
   return mod.description;
 }
@@ -130,6 +165,7 @@ function ModSlotsCatalogList({
               <button
                 key={cat.id}
                 type="button"
+                aria-pressed={selected}
                 onClick={() => onSelectCategory(cat.id)}
                 className={cn(
                   'inline-flex cursor-pointer items-center rounded-full border px-2.5 py-0.5 type-caption transition-colors duration-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring',
@@ -196,7 +232,7 @@ function ModSlotsCatalogList({
                     <div className="grid shrink-0 items-center justify-items-end">
                       <span
                         className={cn(
-                          'col-start-1 row-start-1 whitespace-nowrap type-caption text-muted-soft transition-opacity duration-100 group-hover/row:pointer-events-none group-hover/row:opacity-0',
+                          'col-start-1 row-start-1 whitespace-nowrap type-caption text-muted-soft transition-opacity duration-100 group-hover/row:pointer-events-none group-hover/row:opacity-0 [@media(hover:none)]:pointer-events-none [@media(hover:none)]:opacity-0',
                           isSelected && 'pointer-events-none opacity-0',
                         )}
                       >
@@ -210,7 +246,7 @@ function ModSlotsCatalogList({
                           'col-start-1 row-start-1 whitespace-nowrap transition-opacity duration-100 focus-visible:opacity-100',
                           isSelected
                             ? 'opacity-100'
-                            : 'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100',
+                            : 'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100',
                         )}
                       >
                         <PlusIcon className="size-3.5" />
@@ -260,6 +296,17 @@ export function ModsTab({
   const [groupCreatedNotice, setGroupCreatedNotice] = useState<string | null>(
     null,
   );
+
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportInitialIds, setExportInitialIds] = useState<string[]>([]);
+  const [importBundle, setImportBundle] = useState<ModImportPreview | null>(
+    null,
+  );
+
+  const [draggingBundle, setDraggingBundle] = useState(false);
+  const dragDepthRef = useRef(0);
+  const [shareNotice, setShareNotice] = useState<string | null>(null);
+  const [shareError, setShareError] = useState<string | null>(null);
 
   const searchRef = useRef<HTMLInputElement>(null);
   const groupTabRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -440,9 +487,129 @@ export function ModsTab({
 
   const openNewModForSlot = (slot: ModSlotEntry | null) => {
     setNewModSlot(slot);
-    setNewModPrompt(slot ? slot.promptHint : '');
+    setNewModPrompt('');
     setNewModOpen(true);
   };
+
+  const exportableUserMods = useMemo(
+    () => allMods.filter(m => m.scope === 'user' && m.status !== 'error'),
+    [allMods],
+  );
+
+  const showShareNotice = (message: string) => {
+    setShareNotice(message);
+    setTimeout(() => {
+      setShareNotice(prev => (prev === message ? null : prev));
+    }, 5000);
+  };
+
+  const openExportDialog = (initialIds: string[] = []) => {
+    setExportInitialIds(initialIds);
+    setExportOpen(true);
+  };
+
+  const handleOpenImportPicker = async () => {
+    setShareError(null);
+    const res = await mods.openImport();
+
+    if (!res.ok) {
+      setShareError(res.error);
+
+      return;
+    }
+
+    if (res.preview) {
+      setImportBundle(res.preview);
+    }
+  };
+
+  // Drag-and-drop .werkmod files anywhere while on Settings → Mods.
+  useEffect(() => {
+    const hasFiles = (e: DragEvent) =>
+      Array.from(e.dataTransfer?.types ?? []).includes('Files');
+
+    const onDragEnter = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepthRef.current++;
+      setDraggingBundle(true);
+    };
+
+    const onDragOver = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    };
+
+    const onDragLeave = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+      if (dragDepthRef.current === 0) setDraggingBundle(false);
+    };
+
+    const onDrop = async (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepthRef.current = 0;
+      setDraggingBundle(false);
+
+      const file = Array.from(e.dataTransfer?.files ?? []).find(f =>
+        f.name.toLowerCase().endsWith(`.${MOD_BUNDLE_EXTENSION}`),
+      );
+
+      if (!file) {
+        setShareError(`Drop a .${MOD_BUNDLE_EXTENSION} file to import mods.`);
+
+        return;
+      }
+
+      if (file.size > MOD_BUNDLE_MAX_BYTES) {
+        setShareError('This mod file is too large (25 MB maximum).');
+
+        return;
+      }
+
+      setShareError(null);
+
+      try {
+        const buffer = await file.arrayBuffer();
+        const bytes = new Uint8Array(buffer);
+        let binary = '';
+        const chunk = 0x8000;
+
+        for (let i = 0; i < bytes.length; i += chunk) {
+          binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+        }
+
+        const res = await mods.openImport({
+          base64: btoa(binary),
+          filename: file.name,
+        });
+
+        if (!res.ok) {
+          setShareError(res.error);
+
+          return;
+        }
+
+        if (res.preview) setImportBundle(res.preview);
+      } catch (err) {
+        setShareError(err instanceof Error ? err.message : String(err));
+      }
+    };
+
+    window.addEventListener('dragenter', onDragEnter);
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('drop', onDrop);
+
+    return () => {
+      window.removeEventListener('dragenter', onDragEnter);
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('dragleave', onDragLeave);
+      window.removeEventListener('drop', onDrop);
+    };
+  }, [mods]);
 
   // Keyboard shortcuts: "/" focuses search, ArrowUp/ArrowDown steps through mod rows when focused in the list, Esc closes inspector.
   useEffect(() => {
@@ -531,7 +698,7 @@ export function ModsTab({
     setNewModPrompt('');
     setNewModSlot(null);
     onAskLoop(
-      `Create a new n8n Werk mod in ${dir}/<mod-id>/ with a mod.json manifest and host.ts entrypoint, then tell me to refresh Settings → Mods.${slotContext} What I want it to do: ${clean}`,
+      `Create a new n8n Werk mod in ${dir}/<mod-id>/ with a mod.json manifest and host.ts entrypoint, then reload it with werk_mods so it appears in Settings → Mods right away.${slotContext} What I want it to do: ${clean}`,
     );
   }
 
@@ -558,7 +725,7 @@ export function ModsTab({
   const renderModRow = (mod: ModView) => {
     const selected = mods.inspectorOpen && mods.selectedId === mod.id;
     const dimmed = paused || (!mod.enabled && mod.status !== 'error');
-    const RowIcon = modIcon(mod.icon);
+    const RowIcon = modIcon(mod);
     const modSlots = occupancy.byMod.get(mod.id) ?? [];
 
     return (
@@ -595,7 +762,7 @@ export function ModsTab({
               <ItemDetail
                 className={cn(mod.status === 'error' && 'text-error-ink')}
               >
-                {rowDetail(mod)}
+                {rowDetail(mod, view?.workspaces ?? [])}
               </ItemDetail>
             </ItemText>
           </button>
@@ -646,6 +813,26 @@ export function ModsTab({
   };
 
   const activeSearchValue = section === 'installed' ? query : slotQuery;
+  // Only once the list has loaded, so the map doesn't start at the top and then jump down.
+  const mapFirst = view !== null && allMods.length === 0;
+  const slotMap = (
+    <ModSlotMap
+      surface={surface}
+      onSurfaceChange={setSurface}
+      activeSlotId={activeSlotId}
+      selectedSlotId={selectedSlotId}
+      visibleSlotIds={visibleSlotIds}
+      occupancy={occupancy}
+      hint={
+        section === 'installed'
+          ? `Click any slot to filter installed mods ${mapFirst ? 'below' : 'above'}, or switch to All slots & APIs.`
+          : `Click any slot on the map or ${mapFirst ? 'below' : 'above'} to focus its surface and filter.`
+      }
+      onHoverSlot={setHoveredSlotId}
+      onSelectSlot={toggleSlot}
+      onClearSlot={() => setSelectedSlotId(null)}
+    />
+  );
 
   return (
     <>
@@ -680,6 +867,23 @@ export function ModsTab({
             </DropdownMenuContent>
           </DropdownMenu>
 
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={exportableUserMods.length === 0}
+            onClick={() => openExportDialog()}
+          >
+            <UploadIcon className="size-3.5" />
+            Export
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void handleOpenImportPicker()}
+          >
+            <DownloadIcon className="size-3.5" />
+            Import
+          </Button>
           <Button size="sm" onClick={() => openNewModForSlot(selectedSlot)}>
             <PlusIcon className="size-3.5" />
             New mod
@@ -687,11 +891,28 @@ export function ModsTab({
         </div>
       </SettingsHeader>
 
-      {mods.error && (
+      {(mods.error || shareError) && (
         <Alert variant="destructive" className="mb-4">
           <AlertCircleIcon />
-          <AlertDescription>{mods.error}</AlertDescription>
+          <AlertDescription>{shareError ?? mods.error}</AlertDescription>
         </Alert>
+      )}
+
+      {shareNotice && (
+        <div
+          role="status"
+          className="mb-4 flex items-center justify-between gap-3 rounded-(--radius-control) border border-hairline bg-surface-soft px-3.5 py-2"
+        >
+          <span className="type-small text-ink">{shareNotice}</span>
+          <button
+            type="button"
+            onClick={() => setShareNotice(null)}
+            className="cursor-pointer rounded-(--radius-xs) p-0.5 text-muted-ink hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+            aria-label="Dismiss notice"
+          >
+            <XIcon className="size-3.5" />
+          </button>
+        </div>
       )}
 
       {paused && (
@@ -729,25 +950,10 @@ export function ModsTab({
         </div>
       )}
 
-      {/* Interactive surface map at the top, mirroring Settings → Keyboard shortcuts */}
-      <div className="border-t border-hairline-soft pt-5">
-        <ModSlotMap
-          surface={surface}
-          onSurfaceChange={setSurface}
-          activeSlotId={activeSlotId}
-          selectedSlotId={selectedSlotId}
-          visibleSlotIds={visibleSlotIds}
-          occupancy={occupancy}
-          hint={
-            section === 'installed'
-              ? 'Click any slot to filter installed mods below, or switch to All slots & APIs.'
-              : 'Click any slot on the map or below to focus its surface and filter.'
-          }
-          onHoverSlot={setHoveredSlotId}
-          onSelectSlot={toggleSlot}
-          onClearSlot={() => setSelectedSlotId(null)}
-        />
-      </div>
+      {/* The map of where mods can go: at the top to explain mods until there are some, then below them. */}
+      {mapFirst && (
+        <div className="border-t border-hairline-soft pt-5">{slotMap}</div>
+      )}
 
       {/* Section switcher: Installed | All slots & APIs + search */}
       <Tabs
@@ -964,23 +1170,41 @@ export function ModsTab({
               const canToggle =
                 !paused && allInGroup.filter(m => m.approved).length > 1;
 
+              const exportableGroupIds = allInGroup
+                .filter(m => m.scope === 'user' && m.status !== 'error')
+                .map(m => m.id);
+
               return (
                 <SettingsSection
                   key={group.id}
                   className={index === 0 ? 'border-t-0' : undefined}
                   title={group.name}
                   hint={
-                    canToggle && (
-                      <button
-                        type="button"
-                        aria-label={`${anyEnabled ? 'Turn off' : 'Turn on'} all mods in ${group.name}`}
-                        onClick={() =>
-                          void mods.setGroupEnabled(group.id, !anyEnabled)
-                        }
-                        className="cursor-pointer rounded-(--radius-xs) text-muted-ink underline-offset-2 transition-colors hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
-                      >
-                        {anyEnabled ? 'Turn all off' : 'Turn all on'}
-                      </button>
+                    (canToggle || exportableGroupIds.length > 0) && (
+                      <span className="inline-flex items-center gap-3">
+                        {canToggle && (
+                          <button
+                            type="button"
+                            aria-label={`${anyEnabled ? 'Turn off' : 'Turn on'} all mods in ${group.name}`}
+                            onClick={() =>
+                              void mods.setGroupEnabled(group.id, !anyEnabled)
+                            }
+                            className="cursor-pointer rounded-(--radius-xs) text-muted-ink underline-offset-2 transition-colors hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                          >
+                            {anyEnabled ? 'Turn all off' : 'Turn all on'}
+                          </button>
+                        )}
+                        {exportableGroupIds.length > 0 && (
+                          <button
+                            type="button"
+                            aria-label={`Export mods in ${group.name}`}
+                            onClick={() => openExportDialog(exportableGroupIds)}
+                            className="cursor-pointer rounded-(--radius-xs) text-muted-ink underline-offset-2 transition-colors hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+                          >
+                            Export
+                          </button>
+                        )}
+                      </span>
                     )
                   }
                 >
@@ -1028,6 +1252,10 @@ export function ModsTab({
           />
         </TabsContent>
       </Tabs>
+
+      {!mapFirst && (
+        <div className="mt-8 border-t border-hairline-soft pt-5">{slotMap}</div>
+      )}
 
       <Dialog
         open={newModOpen}
@@ -1078,7 +1306,11 @@ export function ModsTab({
                     startNewMod(newModPrompt);
                   }
                 }}
-                placeholder="e.g. Send me a Telegram message whenever a task finishes, and let me reply from there"
+                placeholder={
+                  newModSlot
+                    ? newModSlot.promptHint
+                    : 'e.g. Send me a Telegram message whenever a task finishes, and let me reply from there'
+                }
                 className="resize-none rounded-(--radius-control) bg-surface type-small"
               />
             </div>
@@ -1189,6 +1421,60 @@ export function ModsTab({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {exportOpen && (
+        <ExportModsDialog
+          open={exportOpen}
+          onOpenChange={setExportOpen}
+          mods={allMods}
+          groups={groups}
+          initialSelectedIds={exportInitialIds}
+          onExport={async (modIds, includeSettings) => {
+            const res = await mods.exportMods(modIds, includeSettings);
+
+            if (res.ok && !res.cancelled) {
+              showShareNotice(
+                res.count === 1
+                  ? 'Exported 1 mod.'
+                  : `Exported ${res.count} mods.`,
+              );
+            }
+
+            return res;
+          }}
+        />
+      )}
+
+      {importBundle && (
+        <ImportModsDialog
+          key={importBundle.token}
+          open={Boolean(importBundle)}
+          onOpenChange={next => {
+            if (!next) setImportBundle(null);
+          }}
+          bundle={importBundle}
+          onDiscard={() => mods.discardImport(importBundle.token)}
+          onImport={async items => {
+            const res = await mods.applyImport(importBundle.token, items);
+            if (!res.ok) return res;
+            const {importedCount, needsSetupCount} = res.result;
+            const base =
+              importedCount === 1
+                ? 'Added 1 mod.'
+                : `Added ${importedCount} mods.`;
+
+            showShareNotice(
+              needsSetupCount > 0
+                ? `${base} ${needsSetupCount} ${needsSetupCount === 1 ? 'stays' : 'stay'} off until you add its key.`
+                : base,
+            );
+
+            return {ok: true as const};
+          }}
+        />
+      )}
+
+      {draggingBundle && <ModDropOverlay />}
     </>
   );
 }

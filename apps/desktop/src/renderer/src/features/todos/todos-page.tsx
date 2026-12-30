@@ -5,7 +5,7 @@ import type {
   TodoSourceStatus,
   TodoStatusType,
 } from '@n8n-werk/protocol/host-api/todos';
-import type {Project} from '@n8n-werk/protocol/host-api/types';
+import type {Workspace} from '@n8n-werk/protocol/host-api/types';
 import {
   CheckCircle2Icon,
   CheckIcon,
@@ -189,7 +189,7 @@ function TaskRow({
       }}
       className={cn(
         'group flex w-full cursor-pointer items-center gap-3 px-4 py-2.5 text-left transition-colors',
-        selected ? 'bg-selected/70' : 'hover:bg-hover/60',
+        selected ? 'bg-selected/70' : 'hover:bg-floor-hover/60',
       )}
     >
       {/* Leading indicator: checkbox is clickable; workflow status ring is read-only */}
@@ -204,7 +204,7 @@ function TaskRow({
           className={cn(
             'flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors',
             task.completed
-              ? 'border-ink bg-ink text-panel'
+              ? 'border-ink bg-ink text-surface'
               : 'border-muted-soft/80 hover:border-ink',
           )}
         >
@@ -274,7 +274,7 @@ function TaskRow({
               e.stopPropagation();
               onOpenThread(task.thread!.id);
             }}
-            className="h-6 px-2 text-[11px] text-muted-ink opacity-0 transition-opacity hover:text-ink group-hover:opacity-100 focus-visible:opacity-100"
+            className="h-6 px-2 text-[11px] text-muted-ink opacity-0 transition-opacity hover:text-ink group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
           >
             Open
           </Button>
@@ -283,7 +283,12 @@ function TaskRow({
             type="button"
             size="xs"
             variant="ghost"
-            disabled={running}
+            disabled={running || !task.workspaceId}
+            title={
+              task.workspaceId
+                ? 'Start a draft thread'
+                : 'Choose a workspace first'
+            }
             onClick={e => {
               e.stopPropagation();
               onRunInLoop();
@@ -292,11 +297,11 @@ function TaskRow({
               'h-6 gap-1 px-2 text-[11px] text-muted-ink transition-opacity hover:text-ink',
               running
                 ? 'opacity-100'
-                : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+                : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
             )}
           >
             {running ? <SpinnerIcon size={10} /> : <PlayIcon size={10} />}
-            {running ? 'Starting…' : 'Run'}
+            {running ? 'Opening…' : 'New thread'}
           </Button>
         )}
       </div>
@@ -327,7 +332,7 @@ function TasksEmptyState({
 }) {
   if (isFreshSetup && !search && filter === 'active') {
     return (
-      <div className="flex flex-col items-center justify-center rounded-[10px] border border-dashed border-line px-6 py-12 text-center">
+      <div className="flex flex-col items-center justify-center rounded-[10px] border border-dashed border-hairline px-6 py-12 text-center">
         <InboxIcon size={22} className="mb-3 text-muted-soft" />
         <p className="text-[13.5px] font-medium text-ink">No tasks yet</p>
         <p className="mt-1 max-w-[340px] text-[12px] leading-relaxed text-muted-ink">
@@ -398,7 +403,7 @@ function TasksEmptyState({
   }
 
   return (
-    <div className="flex flex-col items-center justify-center rounded-[10px] border border-dashed border-line px-6 py-10 text-center">
+    <div className="flex flex-col items-center justify-center rounded-[10px] border border-dashed border-hairline px-6 py-10 text-center">
       {icon}
       <p className="text-[13px] font-medium text-ink">{title}</p>
       <p className="mt-1 max-w-[320px] text-[12px] text-muted-ink">{detail}</p>
@@ -600,12 +605,17 @@ export function TodosPage({
   todos,
   projects,
   defaultProjectId,
+  onStartDraftThread,
   onOpenThread,
   onOpenMcpSettings,
 }: {
   todos: TodosState;
-  projects: Project[];
+  projects: Workspace[];
   defaultProjectId?: string | null;
+  onStartDraftThread?: (
+    task: TodoItem,
+    projectId: string,
+  ) => Promise<void> | void;
   onOpenThread: (threadId: string) => void;
   onOpenMcpSettings: () => void;
 }) {
@@ -834,27 +844,26 @@ export function TodosPage({
   };
 
   const handleRunInLoop = async (task: TodoItem) => {
-    if (runningId) return;
+    if (runningId || !task.workspaceId) return;
     setRunningId(task.id);
 
     try {
-      const updated = await todos.runInLoop(
-        task.id,
-        task.projectId ?? defaultProjectId ?? projects[0]?.id,
-      );
+      if (onStartDraftThread) {
+        await onStartDraftThread(task, task.workspaceId);
+      } else {
+        const updated = await todos.runInLoop(task.id, task.workspaceId);
 
-      selectTask(updated.id, true);
-      showNotice({
-        id: 'todo-run',
-        tone: 'done',
-        title: 'Started in n8n Werk',
-        duration: 2500,
-      });
+        selectTask(updated.id, true);
+
+        if (updated.thread) {
+          onOpenThread(updated.thread.id);
+        }
+      }
     } catch (err) {
       showNotice({
         id: 'todo-run-err',
         tone: 'error',
-        title: 'Could not start in n8n Werk',
+        title: 'Could not open draft thread',
         lines: [err instanceof Error ? err.message : String(err)],
       });
     } finally {
@@ -883,6 +892,11 @@ export function TodosPage({
       );
 
       selectTask(started.id, true);
+
+      if (started.thread) {
+        onOpenThread(started.thread.id);
+      }
+
       showNotice({
         id: 'todo-create',
         tone: 'done',
@@ -904,9 +918,11 @@ export function TodosPage({
   const defaultPlannedFor =
     view === 'today' ? 'today' : view === 'tomorrow' ? 'tomorrow' : null;
 
-  const activeSourceLabel = view.startsWith('source:')
-    ? sourceById.get(view.slice('source:'.length) as TodoSourceId)?.label
+  const activeSource = view.startsWith('source:')
+    ? sourceById.get(view.slice('source:'.length) as TodoSourceId)
     : undefined;
+
+  const activeSourceLabel = activeSource?.label;
 
   return (
     <Page wide>
@@ -992,6 +1008,30 @@ export function TodosPage({
           </div>
         )}
 
+        {/* Active source warning / sync error banner */}
+        {activeSource?.error && (
+          <div
+            role="status"
+            className={cn(
+              'mb-3 flex items-start justify-between gap-3 rounded-lg px-3 py-2 text-[12px] leading-relaxed',
+              activeSource.connectionState === 'connected'
+                ? 'bg-warning-soft text-warning-ink'
+                : 'bg-error-soft text-error-ink',
+            )}
+          >
+            <span className="min-w-0">{activeSource.error}</span>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() => setSourcesOpen(true)}
+              className="shrink-0"
+            >
+              Sources
+            </Button>
+          </div>
+        )}
+
         {/* Loading / Empty / Grouped task cards */}
         {loading && !snapshot ? (
           <div className="flex items-center justify-center py-16 text-[12.5px] text-muted-soft">
@@ -1019,12 +1059,12 @@ export function TodosPage({
                   <SettingsCount>{group.items.length}</SettingsCount>
                 </SettingsGroupHead>
                 <SettingsCard className="overflow-hidden p-0">
-                  <div className="divide-y divide-line">
+                  <div className="divide-y divide-hairline">
                     {group.items.map(task => (
                       <TaskRow
                         key={task.id}
                         task={task}
-                        capabilities={sourceById.get(task.source)?.capabilities}
+                        capabilities={task.capabilities}
                         selected={selectedId === task.id}
                         running={runningId === task.id}
                         onSelect={() => selectTask(task.id, true)}

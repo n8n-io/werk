@@ -1,4 +1,8 @@
 import type {MessageWhileRunning, SkillInfo} from '@n8n-werk/protocol';
+import {
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENT_MB,
+} from '@n8n-werk/protocol/host-api/inputs';
 import {fileView} from '@n8n-werk/protocol/host-api/preview';
 import {Maximize2Icon, Minimize2Icon} from 'lucide-react';
 import {
@@ -23,7 +27,18 @@ import {
 } from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {Dialog, DialogContent} from '@/components/ui/dialog';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipShortcut,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import type {MentionScope} from '@/features/mentions';
+import {
+  COMPOSER_INPUT,
+  dismissFocusedPopup,
+  hasFocusProtectedOverlay,
+} from '@/lib/focus';
 import {host, previewSrc} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
@@ -31,12 +46,22 @@ import {sendKeyLabel, useSendKey} from '@/lib/send-key';
 import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
+import {
+  formatOversizedFileError,
+  isUnreadableFileError,
+  normalizeAttachmentName,
+} from './attachment-validation';
 import {ComposerInput, type ComposerInputHandle} from './composer-input';
-import {keptDrafts, onResetDraft} from './kept-drafts';
+import {keptDrafts, onFillDraft, onResetDraft} from './kept-drafts';
 import {keepSentPast, shownPromptSuggestion} from './prompt-suggestion';
 import {imageTokensToSegments, type Segment, segmentsToText} from './segments';
-import type {Attachments, PendingAttachment} from './use-attachments';
+import {
+  type Attachments,
+  mapAcceptedAttachments,
+  type PendingAttachment,
+} from './use-attachments';
 import {parseBtw} from './use-btw';
+import {useDoubleEscape} from './use-double-escape';
 
 /** The strip under the transcript that holds the composer, or an error in its place. */
 export function ComposerDock({
@@ -77,7 +102,8 @@ function PendingChip({
   onRemove: () => void;
 }) {
   const {file} = attachment;
-  const kind = fileView(file.name)?.kind;
+  const normalizedName = normalizeAttachmentName(file.name);
+  const kind = fileView(normalizedName)?.kind;
   const served =
     kind === 'page' || kind === 'pdf' || kind === 'video' || kind === 'audio';
 
@@ -90,17 +116,46 @@ function PendingChip({
   useEffect(() => {
     if (!served) return;
     let live = true;
-    (kind === 'page'
-      ? file.text().then(html => host.stagePendingPage(html))
-      : file
-          .arrayBuffer()
-          .then(data => host.stagePendingFile(file.name, new Uint8Array(data)))
-    )
+    const label = normalizedName || 'file';
+
+    const stage = async (): Promise<string | null> => {
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        throw new Error(formatOversizedFileError(label, file.size));
+      }
+
+      if (kind === 'page') {
+        const html = await file.text();
+
+        if (html.length > MAX_ATTACHMENT_BYTES) {
+          throw new Error(
+            `${label} is too large. Files must be under ${MAX_ATTACHMENT_MB} MB.`,
+          );
+        }
+
+        return host.stagePendingPage(html);
+      }
+
+      const bytes = new Uint8Array(await file.arrayBuffer());
+
+      if (bytes.byteLength > MAX_ATTACHMENT_BYTES) {
+        throw new Error(formatOversizedFileError(label, bytes.byteLength));
+      }
+
+      return host.stagePendingFile(normalizedName, bytes);
+    };
+
+    stage()
       .then(staged => live && setUrl(staged))
       .catch(err => {
         if (!live) return;
+        const message = isUnreadableFileError(err)
+          ? `Couldn't read ${label}. Check that the file still exists and is readable.`
+          : ipcErrorMessage(err);
+
         notify(
-          `Couldn't attach ${file.name || 'file'}: ${ipcErrorMessage(err)}`,
+          message.includes(label)
+            ? message
+            : `Couldn't attach ${label}: ${message}`,
           'error',
         );
 
@@ -110,7 +165,7 @@ function PendingChip({
     return () => {
       live = false;
     };
-  }, [file, kind, served]);
+  }, [file, kind, normalizedName, served]);
 
   const loadText = useCallback(() => file.text(), [file]);
   const view: AttachmentView | undefined =
@@ -122,7 +177,7 @@ function PendingChip({
 
   return (
     <AttachmentChip
-      name={file.name || 'Pasted image'}
+      name={normalizedName || 'Pasted image'}
       preview={attachment.preview}
       view={view}
       onRemove={onRemove}
@@ -130,25 +185,25 @@ function PendingChip({
   );
 }
 
-/** What sending does while the agent works, per the user's setting: the box's hint and the send button's title. */
+/** What sending does while the agent works, per the user's setting: the box's hint and the send button's label. */
 const WHILE_RUNNING: Record<
   MessageWhileRunning,
-  {placeholder: string; later: string; title: string}
+  {placeholder: string; later: string; label: string}
 > = {
   steer: {
     placeholder: 'Steer the agent while it works…',
     later: 'or steer the agent',
-    title: 'Steer (Enter)',
+    label: 'Steer',
   },
   queue: {
     placeholder: 'Queue a message for when the agent is done…',
     later: 'or queue a message for later',
-    title: 'Queue (Enter)',
+    label: 'Queue',
   },
   interrupt: {
     placeholder: 'Interrupt the agent with a new message…',
     later: 'or interrupt with a new message',
-    title: 'Interrupt (Enter)',
+    label: 'Interrupt',
   },
 };
 
@@ -161,6 +216,7 @@ export function Composer({
   draftKey,
   disabled,
   running,
+  turnStartedAt,
   sending = false,
   restored,
   onRestored,
@@ -184,6 +240,7 @@ export function Composer({
   bot = false,
   tray,
   comments = 0,
+  pinned = false,
   onComposingChange,
   suggestion = null,
 }: {
@@ -193,6 +250,8 @@ export function Composer({
   tray?: React.ReactNode;
   /** How many comments wait in the tray: the box can send with no text, which is then their note. */
   comments?: number;
+  /** True when a pinned item (e.g. a task) waits in the tray and can be sent with or without extra instructions. */
+  pinned?: boolean;
   /** In a bot's conversation, where the dock lines up with its chat (see ComposerDock). */
   bot?: boolean;
   /** The hint in an idle, empty box; e.g. a bot's conversation says who the message goes to. */
@@ -207,6 +266,8 @@ export function Composer({
   mentions?: MentionScope;
   /** Which thread's draft the box shows; each keeps its own unsent text. */
   draftKey: string;
+  /** When the running turn started, which tells it from the thread's next one. */
+  turnStartedAt?: number;
   disabled: boolean;
   running: boolean;
   /** A message is on its way to starting a turn; stopping then brings it back into the box. */
@@ -216,9 +277,21 @@ export function Composer({
   onRestored?: () => void;
   /** Files to send with the message; the composer adds pasted and picked files to them. */
   attachments: Attachments;
-  onSend: (text: string, attachments: PendingAttachment[]) => void;
+  /**
+   * `typed`: the text is what the user wrote in the box, rather than the suggested prompt taken as it was. It lets
+   * the turn act on the user's word (see `typed` on `turn.started`).
+   */
+  onSend: (
+    text: string,
+    attachments: PendingAttachment[],
+    typed: boolean,
+  ) => void;
   /** Takes a message sent while the agent works, to go out after it; without it, sending waits for the agent. */
-  onQueue?: (text: string, attachments: PendingAttachment[]) => void;
+  onQueue?: (
+    text: string,
+    attachments: PendingAttachment[],
+    typed: boolean,
+  ) => void;
   /** Handles a `/btw <question>` ephemeral side question without interrupting or queueing on the thread. */
   onBtw?: (question: string) => void;
   onStop: () => void;
@@ -257,6 +330,17 @@ export function Composer({
       onResetDraft(key => {
         if (key !== draftKey) return;
         setDraft({key, segments: []});
+        setResets(n => n + 1);
+      }),
+    [draftKey],
+  );
+
+  // A mod filled this page's box while it was open: show what's kept now, in a fresh input.
+  useEffect(
+    () =>
+      onFillDraft(key => {
+        if (key !== draftKey) return;
+        setDraft({key, segments: keptDrafts.get(key) ?? []});
         setResets(n => n + 1);
       }),
     [draftKey],
@@ -315,8 +399,17 @@ export function Composer({
   const picker = useRef<HTMLInputElement>(null);
   const btwQuestion = onBtw ? parseBtw(text) : null;
   const canSend = Boolean(
-    text.trim() || attachments.items.length || comments > 0,
+    text.trim() || attachments.items.length || comments > 0 || pinned,
   );
+
+  const box = useRef<HTMLDivElement>(null);
+  const stopArmed = useDoubleEscape({
+    box,
+    run: running || sending ? `${draftKey} ${turnStartedAt ?? ''}` : null,
+    onStop,
+  });
+
+  const escapeHint = stopArmed ? 'Press Esc again to stop' : '';
 
   const queueing = running && onQueue !== undefined;
   const mode = WHILE_RUNNING[whileRunning];
@@ -324,12 +417,18 @@ export function Composer({
   const modSubmit = sendKey === 'mod-enter';
   const submitShortcut = sendKeyLabel(sendKey);
   const focusShortcut = shortcutHint('focus-composer');
+  const stopShortcut = shortcutHint('stop-agent');
+  const sendLabel = btwQuestion
+    ? 'Ask side question'
+    : running
+      ? mode.label
+      : 'Send';
 
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const focused = !disabled && focusKey === draftKey;
   const wasFocused = useRef(false);
   useEffect(() => {
-    if (wasFocused.current && !focused) {
+    if (wasFocused.current && !focused && !hasFocusProtectedOverlay()) {
       input.current?.focus();
     }
 
@@ -361,6 +460,7 @@ export function Composer({
         const target = e.target as HTMLElement | null;
         if (!focused && target?.closest?.('.xterm, [role="dialog"]')) return;
         e.preventDefault();
+        dismissFocusedPopup();
         setFocused(v => !v);
       }
     };
@@ -399,8 +499,10 @@ export function Composer({
 
     if (running && !onQueue) return;
     setSentPast(suggestion);
-    if (running) onQueue?.(text.trim(), attachments.items);
-    else onSend(text.trim(), attachments.items);
+    // The agent's suggestion sent unchanged is the agent's wording, not the user's.
+    const typed = text.trim() !== suggestion?.trim();
+    if (running) onQueue?.(text.trim(), attachments.items, typed);
+    else onSend(text.trim(), attachments.items, typed);
     input.current?.set([]);
     attachments.clear();
     setFocused(false);
@@ -423,19 +525,37 @@ export function Composer({
   const {add} = attachments;
   useEffect(() => {
     if (!restored) return;
-    const keys = add(restored.files.map(a => a.file))
-      .filter(isImage)
-      .map(a => a.key);
+    const originalFiles = restored.files.map(a => a.file);
+    const added = add(originalFiles);
+    const byPosition = mapAcceptedAttachments(originalFiles, added);
 
-    for (const key of keys) placedImages.add(key);
+    // Preserve each original image's 1-based slot so [Image n] always maps to the same image;
+    // null slots strip tokens whose image was rejected (e.g. draft already at the 10-file cap).
+    const imageKeys: Array<string | null> = [];
+    const addedImages: PendingAttachment[] = [];
+
+    for (let i = 0; i < restored.files.length; i++) {
+      const original = restored.files[i];
+      if (!original || !isImage(original)) continue;
+      const accepted = byPosition[i] ?? null;
+
+      if (accepted) {
+        imageKeys.push(accepted.key);
+        addedImages.push(accepted);
+        placedImages.add(accepted.key);
+      } else {
+        imageKeys.push(null);
+      }
+    }
+
     const current = input.current?.get() ?? keptDrafts.get(draftKey) ?? [];
-    const message = imageTokensToSegments(restored.text, keys);
+    const message = imageTokensToSegments(restored.text, imageKeys);
     const next = segmentsToText(current).trim()
       ? [...message, '\n', ...current]
       : message;
 
     if (input.current) {
-      input.current.set(next);
+      input.current.set(next, addedImages);
     } else {
       keptDrafts.set(draftKey, next);
       setDraft({key: draftKey, segments: next});
@@ -460,15 +580,17 @@ export function Composer({
           ? 'Starting the agent…'
           : comments > 0
             ? 'Add a note for these comments…'
-            : sameHint
-              ? placeholder
-              : queueing && awaiting
-                ? `${awaiting === 'answers' ? 'Answer the questions above' : 'Respond above'}, ${mode.later}…`
-                : queueing
-                  ? mode.placeholder
-                  : sending
-                    ? 'Starting…'
-                    : placeholder)
+            : pinned
+              ? 'Add instructions for this task, or send as is…'
+              : sameHint
+                ? placeholder
+                : queueing && awaiting
+                  ? `${awaiting === 'answers' ? 'Answer the questions above' : 'Respond above'}, ${mode.later}…`
+                  : queueing
+                    ? mode.placeholder
+                    : sending
+                      ? 'Starting…'
+                      : placeholder)
       }
       onChange={onInputChange}
       onSubmit={submit}
@@ -499,16 +621,23 @@ export function Composer({
       {/* Pulled left so the chips' text lines up with the text box. In a narrow window or a narrow pane the chips
           scroll under the send button rather than run into it. */}
       <div className="-ml-2 flex min-w-0 flex-1 items-center gap-0 max-md:overflow-x-auto max-md:[scrollbar-width:none] @max-[440px]/chat:overflow-x-auto @max-[440px]/chat:[scrollbar-width:none]">
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="shrink-0 rounded-full text-muted-ink"
-          onClick={() => picker.current?.click()}
-          disabled={disabled}
-          title="Attach files"
-        >
-          <PaperclipIcon />
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="shrink-0 rounded-full text-muted-ink"
+                onClick={() => picker.current?.click()}
+                disabled={disabled}
+                aria-label="Attach files"
+              />
+            }
+          >
+            <PaperclipIcon />
+          </TooltipTrigger>
+          <TooltipContent side="top">Attach files</TooltipContent>
+        </Tooltip>
         <input
           ref={picker}
           type="file"
@@ -521,42 +650,72 @@ export function Composer({
         />
         {left}
       </div>
+      <span role="status" className="sr-only">
+        {escapeHint}
+      </span>
       <div className="flex shrink-0 items-center justify-end gap-1.5">
+        {escapeHint && (
+          <span
+            aria-hidden
+            className="type-caption whitespace-nowrap text-muted-ink"
+          >
+            {escapeHint}
+          </span>
+        )}
         {right}
         {/* While the agent works, typing something brings back the send button, which queues it (or sends /btw). */}
         {(!running || ((queueing || Boolean(btwQuestion)) && canSend)) && (
-          <Button
-            size="icon-sm"
-            className={cn(
-              'rounded-full transition-colors duration-(--duration-fast) disabled:opacity-100',
-              // Neutral until there's something to send, so the empty state doesn't look broken.
-              canSend && !disabled
-                ? 'bg-accent-3 text-on-accent-3 hover:bg-accent-3 active:bg-accent-3'
-                : 'border border-hairline bg-surface-soft text-muted-soft',
-            )}
-            onClick={submit}
-            disabled={disabled || !canSend}
-            title={
-              btwQuestion
-                ? `Ask side question (${submitShortcut})`
-                : running
-                  ? mode.title.replace('Enter', submitShortcut)
-                  : `Send (${submitShortcut})`
-            }
-          >
-            {/* Sent, and no turn runs yet: the thread, and the worktree it may start in, are being made. */}
-            {sending && !canSend ? <SpinnerIcon size={13} /> : <ArrowUpIcon />}
-          </Button>
+          <Tooltip>
+            {/* Span wrapper lets the tooltip open even while the empty send button is disabled. */}
+            <TooltipTrigger render={<span className="inline-flex" />}>
+              <Button
+                size="icon-sm"
+                className={cn(
+                  'rounded-full transition-colors duration-(--duration-fast) disabled:opacity-100',
+                  // Neutral until there's something to send, so the empty state doesn't look broken.
+                  canSend && !disabled
+                    ? 'bg-accent-3 text-on-accent-3 hover:bg-accent-3 active:bg-accent-3'
+                    : 'border border-hairline bg-surface-soft text-muted-soft',
+                )}
+                onClick={submit}
+                disabled={disabled || !canSend}
+                aria-label={sendLabel}
+              >
+                {/* Sent, and no turn runs yet: the thread, and the worktree it may start in, are being made. */}
+                {sending && !canSend ? (
+                  <SpinnerIcon size={13} />
+                ) : (
+                  <ArrowUpIcon />
+                )}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top">
+              <span>{sendLabel}</span>
+              <TooltipShortcut>{submitShortcut}</TooltipShortcut>
+            </TooltipContent>
+          </Tooltip>
         )}
         {(running || sending) && (
-          <Button
-            size="icon-sm"
-            className="rounded-full"
-            onClick={onStop}
-            title="Stop"
-          >
-            <StopIcon size={18} />
-          </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="icon-sm"
+                  className="rounded-full"
+                  onClick={onStop}
+                  aria-label="Stop"
+                />
+              }
+            >
+              <StopIcon size={18} />
+            </TooltipTrigger>
+            <TooltipContent side="top">
+              <span>Stop</span>
+              {stopShortcut && (
+                <TooltipShortcut>{stopShortcut}</TooltipShortcut>
+              )}
+            </TooltipContent>
+          </Tooltip>
         )}
       </div>
     </div>
@@ -569,24 +728,33 @@ export function Composer({
         showCloseButton={false}
         initialFocus={() =>
           document.querySelector<HTMLElement>(
-            '[role="dialog"] [data-composer-input]',
+            `[role="dialog"] ${COMPOSER_INPUT}`,
           )
         }
         overlayClassName="bg-canvas/80 backdrop-blur-md"
         className="flex h-[min(80vh,720px)] w-[min(92vw,820px)] flex-col overflow-hidden rounded-[20px] pt-5 pr-5 pb-3.5 pl-6 sm:max-w-none max-md:h-[85dvh] max-md:w-full max-md:pt-4 max-md:pr-4 max-md:pb-3 max-md:pl-4"
       >
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          className="absolute top-3 right-3 z-10 rounded-full text-muted-soft transition-colors duration-(--duration-fast) hover:text-ink"
-          onMouseDown={e => e.preventDefault()}
-          onClick={() => setFocused(false)}
-          title="Exit focus mode (Esc)"
-          aria-label="Exit focus mode"
-        >
-          <Minimize2Icon className="size-3.5" />
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="absolute top-3 right-3 z-10 rounded-full text-muted-soft transition-colors duration-(--duration-fast) hover:text-ink"
+                onMouseDown={e => e.preventDefault()}
+                onClick={() => setFocused(false)}
+                aria-label="Exit focus mode"
+              />
+            }
+          >
+            <Minimize2Icon className="size-3.5" />
+          </TooltipTrigger>
+          <TooltipContent side="bottom" align="end">
+            <span>Exit focus mode</span>
+            <TooltipShortcut>Esc</TooltipShortcut>
+          </TooltipContent>
+        </Tooltip>
         <div className="flex min-h-0 flex-1 flex-col gap-2 pr-8 pb-2">
           {tray}
           {attachmentStrip}
@@ -602,6 +770,7 @@ export function Composer({
       <Stack {...(docked ? {bot} : {className: 'flex flex-col gap-2.5'})}>
         {above}
         <div
+          ref={box}
           data-composer-box=""
           className={cn(
             // Relative so it sits over anything above that tucks under its top edge, like the changes bar.
@@ -610,17 +779,28 @@ export function Composer({
           )}
         >
           {!disabled && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="absolute top-2 right-2 z-10 rounded-full text-muted-soft transition-colors duration-(--duration-fast) hover:text-ink"
-              onClick={() => setFocused(true)}
-              title={`Focus editor (${focusShortcut})`}
-              aria-label="Open focus editor"
-            >
-              <Maximize2Icon className="size-3.5" />
-            </Button>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="absolute top-2 right-2 z-10 rounded-full text-muted-soft transition-colors duration-(--duration-fast) hover:text-ink"
+                    onClick={() => setFocused(true)}
+                    aria-label="Open focus editor"
+                  />
+                }
+              >
+                <Maximize2Icon className="size-3.5" />
+              </TooltipTrigger>
+              <TooltipContent side="top" align="end">
+                <span>Focus editor</span>
+                {focusShortcut && (
+                  <TooltipShortcut>{focusShortcut}</TooltipShortcut>
+                )}
+              </TooltipContent>
+            </Tooltip>
           )}
           {tray}
           {!focused && attachmentStrip}

@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   type BotWaitingNodeLike,
+  botsInWorkspace,
   buildBotTree,
   canMoveBotUnder,
   computeBotWaitingMap,
@@ -10,6 +11,7 @@ import {
   descendantIdsOf,
   flattenBotTree,
   formatWaitingSource,
+  fullSiblingIndex,
   type ThreadWaitingLike,
   validMoveTargets,
   waitingLabel,
@@ -32,12 +34,17 @@ const tree = buildBotTree(bots);
 test('preorder preserves sibling order, including when parent arrives later, and skips folded descendants', () => {
   const rows = flattenBotTree(tree, new Set(['lead', 'missing']));
   assert.deepEqual(
-    rows.map(row => [row.bot.id, row.depth, row.collapsed]),
+    rows.map(row => [
+      row.bot.id,
+      row.depth,
+      row.collapsed,
+      row.descendantCount,
+    ]),
     [
-      ['vp', 0, false],
-      ['lead', 1, true],
-      ['other', 1, false],
-      ['solo', 0, false],
+      ['vp', 0, false, 3],
+      ['lead', 1, true, 1],
+      ['other', 1, false, 0],
+      ['solo', 0, false, 0],
     ],
   );
 });
@@ -52,6 +59,26 @@ test('Move to excludes current parent, self, cycles and destinations too deep fo
   assert.equal(canMoveBotUnder(bots, 'vp', 'dev'), false);
   assert.equal(canMoveBotUnder(bots, 'vp', 'solo'), true);
   assert.equal(canMoveBotUnder(bots, 'vp', 'solo', 3), false);
+});
+
+test('a filtered list still counts hidden reports towards the depth limit', () => {
+  // A workspace's sidebar shows lead but not its report dev.
+  const shown = bots.filter(b => b.id !== 'dev');
+  const parents = (all?: typeof bots) =>
+    validMoveTargets(shown, 'lead', 2, all).parents.map(p => p.bot.id);
+
+  assert.deepEqual(parents(), ['solo']);
+  assert.deepEqual(parents(bots), []);
+
+  const solo = flattenBotTree(buildBotTree(shown), new Set()).find(
+    row => row.bot.id === 'solo',
+  )!;
+
+  assert.equal(computeDropTarget(shown, 'lead', solo, 0.5, 2).valid, true);
+  assert.equal(
+    computeDropTarget(shown, 'lead', solo, 0.5, 2, {all: bots}).valid,
+    false,
+  );
 });
 
 test('drop quarters reorder relative to remaining siblings; center appends a child within depth limits', () => {
@@ -154,4 +181,39 @@ test('waiting traversal tolerates cycles', () => {
 
   assert.equal(map.get('a')?.allWaiting.length, 1);
   assert.equal(map.get('b')?.delegatedWaiting.length, 0);
+});
+
+test('a workspace lists bots scoped to it or to none, plus the managers above them', () => {
+  const known = new Set(['w1', 'w2']);
+  const scoped = [
+    {...bot('vp'), workspaces: ['w2']},
+    {...bot('lead', 'vp'), workspaces: ['w1']},
+    {...bot('other', 'vp'), workspaces: ['w2']},
+    bot('solo'),
+    {...bot('gone'), workspaces: ['deleted']},
+  ];
+
+  const ids = (ws: string | null) =>
+    botsInWorkspace(scoped, ws, known).map(b => b.id);
+
+  assert.deepEqual(ids('w1'), ['vp', 'lead', 'solo', 'gone']);
+  assert.deepEqual(ids('w2'), ['vp', 'other', 'solo', 'gone']);
+  // No workspace open, or one it doesn't know: every bot.
+  assert.equal(botsInWorkspace(scoped, null, known), scoped);
+  assert.equal(botsInWorkspace(scoped, 'w3', known), scoped);
+});
+
+test('a move among shown bots lands at the same place among every sibling', () => {
+  const all = [bot('a'), bot('h1'), bot('b'), bot('h2'), bot('c')];
+  const shown = all.filter(b => !b.id.startsWith('h'));
+
+  // c moved to the top or between a and b; a moved past the last shown one.
+  assert.equal(fullSiblingIndex(shown, all, 'c', 0, null), 0);
+  assert.equal(fullSiblingIndex(shown, all, 'c', 1, null), 2);
+  assert.equal(fullSiblingIndex(shown, all, 'a', 2, null), 4);
+  // Under a parent with no shown children: the end of its children.
+  assert.equal(
+    fullSiblingIndex(shown, [...all, bot('k', 'a')], 'b', 0, 'a'),
+    1,
+  );
 });

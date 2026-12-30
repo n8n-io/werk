@@ -60,7 +60,90 @@ export function filenames(version) {
     linux: `n8n-Werk-${version}-linux-x86_64.AppImage`,
     appImage: 'n8n-Werk-linux-x86_64.AppImage',
     linuxFeed: 'latest-linux.yml',
+    win: `n8n-Werk-${version}-setup.exe`,
+    winInstaller: 'n8n-Werk-setup.exe',
+    winMap: `n8n-Werk-${version}-setup.exe.blockmap`,
+    winFeed: 'latest.yml',
   };
+}
+
+function parseScalar(raw) {
+  const value = raw.trim();
+  if (value === '') return '';
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  if (value === 'null' || value === '~') return null;
+
+  if (
+    value.length >= 2 &&
+    ((value.startsWith("'") && value.endsWith("'")) ||
+      (value.startsWith('"') && value.endsWith('"')))
+  ) {
+    if (value.startsWith("'")) return value.slice(1, -1).replaceAll("''", "'");
+
+    return JSON.parse(value);
+  }
+
+  if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) return Number(value);
+
+  return value;
+}
+
+// Strict parser for electron-builder's flat updater manifests (latest-*.yml)
+// so verify and delivery jobs don't need pnpm install just to import the yaml package.
+export function parseUpdaterYaml(text) {
+  const result = {};
+  let currentList = null;
+  let currentItem = null;
+
+  for (const rawLine of text.replaceAll('\r\n', '\n').split('\n')) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+
+    const indent = rawLine.length - rawLine.trimStart().length;
+
+    if (indent === 0) {
+      currentList = null;
+      currentItem = null;
+      const sep = trimmed.indexOf(':');
+      assert(sep > 0, `Unexpected YAML line: ${rawLine}`);
+      const key = trimmed.slice(0, sep).trim();
+      const rest = trimmed.slice(sep + 1).trim();
+
+      if (rest === '') {
+        currentList = [];
+        result[key] = currentList;
+      } else {
+        result[key] = parseScalar(rest);
+      }
+
+      continue;
+    }
+
+    assert(currentList, `Unexpected indented YAML line: ${rawLine}`);
+
+    if (trimmed.startsWith('- ')) {
+      currentItem = {};
+      currentList.push(currentItem);
+      const entry = trimmed.slice(2).trim();
+      const sep = entry.indexOf(':');
+      assert(sep > 0, `Unexpected YAML sequence entry: ${rawLine}`);
+      currentItem[entry.slice(0, sep).trim()] = parseScalar(
+        entry.slice(sep + 1),
+      );
+
+      continue;
+    }
+
+    assert(currentItem, `Unexpected indented YAML mapping: ${rawLine}`);
+    const sep = trimmed.indexOf(':');
+    assert(sep > 0, `Unexpected YAML mapping line: ${rawLine}`);
+    currentItem[trimmed.slice(0, sep).trim()] = parseScalar(
+      trimmed.slice(sep + 1),
+    );
+  }
+
+  return result;
 }
 
 export async function verifyPackagedFeed(path) {
@@ -99,7 +182,6 @@ export async function hashStream(stream) {
 
 // One set of invariants for the staged files and the actual public downloads.
 export async function verifyMetadata(version, hashes, read) {
-  const {parse} = await import('yaml');
   const names = filenames(version);
   assert.deepEqual(Object.keys(hashes).sort(), Object.values(names).sort());
 
@@ -108,6 +190,7 @@ export async function verifyMetadata(version, hashes, read) {
     [names.dmg, names.loop],
     [names.cli, names.loopCli],
     [names.linux, names.appImage],
+    [names.win, names.winInstaller],
   ]) {
     assert.deepEqual(
       hashes[name],
@@ -119,6 +202,7 @@ export async function verifyMetadata(version, hashes, read) {
   for (const [feed, payloads] of [
     [names.macFeed, [names.zip, names.dmg]],
     [names.linuxFeed, [names.linux]],
+    [names.winFeed, [names.win]],
   ]) {
     const bytes = await read(feed);
     assert.equal(
@@ -127,7 +211,7 @@ export async function verifyMetadata(version, hashes, read) {
       `${feed} changed`,
     );
 
-    const info = parse(bytes.toString());
+    const info = parseUpdaterYaml(bytes.toString());
     assert.equal(info.version, version);
     assert.equal(info.path, payloads[0]);
     assert.equal(info.sha512, hashes[info.path].sha512);
@@ -142,11 +226,26 @@ export async function verifyMetadata(version, hashes, read) {
 
 export async function stagedHashes(dir, version) {
   const names = filenames(version);
-  // Avoid storing a duplicate AppImage in Actions.
-  const image = join(dir, names.linux);
-  assert(lstatSync(image).isFile(), 'Expected a regular AppImage.');
-  if (!readdirSync(dir).includes(names.appImage))
-    copyFileSync(image, join(dir, names.appImage), constants.COPYFILE_EXCL);
+  // Avoid storing duplicate desktop installers and CLI tarballs in Actions.
+  const existing = new Set(readdirSync(dir));
+
+  for (const [source, aliases, label] of [
+    [names.dmg, [names.installer, names.loop], 'macOS DMG'],
+    [names.cli, [names.loopCli], 'CLI tarball'],
+    [names.linux, [names.appImage], 'AppImage'],
+    [names.win, [names.winInstaller], 'Windows NSIS installer'],
+  ]) {
+    const srcPath = join(dir, source);
+    assert(lstatSync(srcPath).isFile(), `Expected a regular ${label}.`);
+
+    for (const alias of aliases) {
+      if (!existing.has(alias)) {
+        copyFileSync(srcPath, join(dir, alias), constants.COPYFILE_EXCL);
+        existing.add(alias);
+      }
+    }
+  }
+
   assert.deepEqual(
     readdirSync(dir).sort(),
     Object.values(names).sort(),

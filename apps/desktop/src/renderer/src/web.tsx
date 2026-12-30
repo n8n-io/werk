@@ -8,6 +8,7 @@ import {finishSignIn} from '@/app/sign-in';
 import {SignInPage} from '@/app/sign-in-page';
 import {applyAccessibility} from '@/lib/accessibility';
 import {HOST_RECONNECTED_EVENT, installHost} from '@/lib/host';
+import {applyIconTheme} from '@/lib/icon-theme';
 import {remoteHost} from '@/lib/remote-host';
 import {applyTheme} from '@/lib/theme';
 import {
@@ -59,10 +60,17 @@ function clearLegacyToken(): void {
 async function readCapabilities(): Promise<{
   signIn: SignInMode;
   telemetryDisabled: boolean;
+  ownMachine: boolean;
+  serverFolders?: string;
 }> {
   const caps = (await fetch(`${BASE}${API_ROUTES.capabilities}`)
     .then(r => (r.ok ? r.json() : {}))
-    .catch(() => ({}))) as {signIn?: SignInMode; telemetryDisabled?: boolean};
+    .catch(() => ({}))) as {
+    signIn?: SignInMode;
+    telemetryDisabled?: boolean;
+    ownMachine?: boolean;
+    serverFolders?: string;
+  };
 
   return {
     signIn:
@@ -70,10 +78,24 @@ async function readCapabilities(): Promise<{
         ? caps.signIn
         : 'pairing',
     telemetryDisabled: caps.telemetryDisabled === true,
+    ownMachine: caps.ownMachine === true,
+    ...(typeof caps.serverFolders === 'string' &&
+      caps.serverFolders && {serverFolders: caps.serverFolders}),
   };
 }
 
-function start(signedInEmail?: string, telemetryDisabled = false): void {
+function start(
+  signedInEmail?: string,
+  {
+    telemetryDisabled = false,
+    ownMachine = false,
+    serverFolders,
+  }: {
+    telemetryDisabled?: boolean;
+    ownMachine?: boolean;
+    serverFolders?: string;
+  } = {},
+): void {
   let unauthorizedCheck: Promise<void> | null = null;
   let notified = false;
 
@@ -122,6 +144,8 @@ function start(signedInEmail?: string, telemetryDisabled = false): void {
         window.dispatchEvent(new Event(HOST_RECONNECTED_EVENT));
       },
       telemetryDisabled,
+      ownMachine,
+      ...(serverFolders && {serverFolders}),
     }),
   );
 
@@ -164,10 +188,10 @@ async function boot(): Promise<void> {
     if (signedIn) {
       // POST /auth/token already set the HttpOnly session cookie; remove any legacy localStorage token.
       clearLegacyToken();
-      const {telemetryDisabled} = await capsPromise;
+      const caps = await capsPromise;
       root.unmount();
 
-      return start(undefined, telemetryDisabled);
+      return start(undefined, caps);
     }
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
@@ -190,10 +214,10 @@ async function boot(): Promise<void> {
         account?: {email?: string};
       };
 
-      const {telemetryDisabled} = await capsPromise;
+      const caps = await capsPromise;
       root.unmount();
 
-      return start(body.account?.email, telemetryDisabled);
+      return start(body.account?.email, caps);
     }
 
     if (res.status === 401) {
@@ -230,4 +254,5 @@ async function boot(): Promise<void> {
 
 applyAccessibility();
 applyTheme();
+applyIconTheme();
 void boot();
