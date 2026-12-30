@@ -236,6 +236,7 @@ export const invokeChannels = {
   memoryThreadNotes: 'memory:thread-notes',
   memoryCleanup: 'memory:cleanup',
   findFile: 'file:find',
+  findFiles: 'file:find-batch',
   filePath: 'file:path',
   openFile: 'file:open',
   pagePath: 'file:page-path',

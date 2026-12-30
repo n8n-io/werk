@@ -1748,9 +1748,16 @@ export function App() {
     return () => window.cancelAnimationFrame(frame);
   }, [explorerKey, activeStop, showingThreadArea, paneOfTab]);
 
+  const fileScope = place
+    ? cloudHere
+      ? `cloud:${place.workspaceId}:${threadId ?? 'main'}`
+      : `local:${place.workspaceId}:${place.worktreeId ?? 'main'}`
+    : null;
+
   const artifactsContext = useMemo(
     (): ArtifactsContextValue => ({
       threadId,
+      fileScope,
       artifacts,
       canSplit: !isMobile,
       onDraft: draft,
@@ -1817,6 +1824,7 @@ export function App() {
     }),
     [
       threadId,
+      fileScope,
       artifacts,
       isMobile,
       draft,

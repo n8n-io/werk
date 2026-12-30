@@ -63,6 +63,7 @@ export function fileHandlers(
 ): Pick<
   Handlers,
   | 'findFile'
+  | 'findFiles'
   | 'filePath'
   | 'openFile'
   | 'pagePath'
@@ -224,6 +225,28 @@ export function fileHandlers(
       const fs = activeWorkspaceFS();
 
       return fs ? fs.findFile(path) : null;
+    },
+
+    async findFiles(paths) {
+      if (paths.length === 0) return [];
+      const fs = activeWorkspaceFS();
+      if (!fs) return paths.map(() => null);
+
+      const unique = new Map<
+        string,
+        Promise<{folder: string; relative: string; dir?: boolean} | null>
+      >();
+
+      for (const path of paths) {
+        if (!unique.has(path)) {
+          unique.set(
+            path,
+            fs.findFile(path).catch(() => null),
+          );
+        }
+      }
+
+      return Promise.all(paths.map(path => unique.get(path) ?? null));
     },
 
     async readFile(path, mode): Promise<FileArtifact> {

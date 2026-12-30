@@ -1319,6 +1319,13 @@ export const invokes = {
     z.tuple([z.string().min(1).max(4096)]),
   ),
   /**
+   * Batched version of `findFile`: resolves up to 256 paths in the open project in one call, returning results in the
+   * same order as `paths`.
+   */
+  findFiles: returns<
+    Array<{folder: string; relative: string; dir?: boolean} | null>
+  >()(z.tuple([z.array(z.string().min(1).max(4096)).max(256)])),
+  /**
    * The full path on this computer of a file in the open local project (even before a new file is first saved), or
    * null when it isn't in the project.
    */

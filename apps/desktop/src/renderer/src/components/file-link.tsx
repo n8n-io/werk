@@ -6,7 +6,7 @@ import {
   GlobeIcon,
   PanelTopIcon,
 } from 'lucide-react';
-import {type ReactNode, useEffect, useState} from 'react';
+import {type ReactNode, useEffect, useMemo, useState} from 'react';
 
 import {FileThemeIcon} from '@/components/file-theme-icon';
 import {FolderIcon} from '@/components/icons';
@@ -35,28 +35,32 @@ import {host, local as localApi} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 import {
+  type FindFilesBatchFn,
+  type FoundFile,
+  peekFileCandidates,
+  resolveFileCandidates,
+  sameFoundFile,
+} from './file-link-cache';
+import {
   parseLocationLine,
   revealLabel,
   splitFilePath,
   stripLocation,
 } from './file-paths';
 
-/**
- * A file the agent mentioned. Once it's found in the open project it becomes a button with a menu to open it as an
- * artifact in its own tab, in the browser, show it in Finder or open it in its default app; until then, or when it isn't there, `fallback` is shown.
- */
-interface FoundFile {
-  target: string;
-  folder: string;
-  relative: string;
-  dir?: boolean;
-}
-
 const CHIP_TRIGGER =
   'mx-px inline cursor-pointer rounded-[6px] box-decoration-clone bg-ink/6 py-px pr-1.5 pl-1 align-baseline font-mono text-[0.86em] whitespace-normal wrap-anywhere text-ink no-underline transition-colors duration-(--duration-fast) hover:bg-ink/11 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent data-popup-open:bg-ink/11';
 
 const INLINE_TRIGGER =
   'cursor-pointer wrap-anywhere underline decoration-link-underline/40 decoration-dotted underline-offset-3 hover:decoration-current hover:decoration-solid focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent data-popup-open:decoration-current';
+
+/** Batches lookups over `host.findFiles`, falling back to per-path `host.findFile` on older remote hosts. */
+const findFilesBatch: FindFilesBatchFn = paths =>
+  host
+    .findFiles(paths)
+    .catch(() =>
+      Promise.all(paths.map(path => host.findFile(path).catch(() => null))),
+    );
 
 function FileLinkChip({
   rawPath,
@@ -210,40 +214,58 @@ export function FileLink({
   const extrasKey =
     fallbackPaths?.map(p => stripLocation(p.trim())).join('\0') ?? '';
 
-  const {openFile, canSplit} = useArtifacts();
+  const {openFile, canSplit, fileScope, threadId} = useArtifacts();
   // Opening, revealing and the browser all hand the file to an app on the host's machine.
   const local = localApi();
-  const [found, setFound] = useState<FoundFile | null>(null);
+  const scope = fileScope === undefined ? (threadId ?? 'default') : fileScope;
+  const candidates = useMemo(
+    () =>
+      [primary, ...(extrasKey ? extrasKey.split('\0') : [])].filter(Boolean),
+    [primary, extrasKey],
+  );
+
+  const lookupKey =
+    scope === null || candidates.length === 0
+      ? null
+      : `${scope}\0${primary}\0${extrasKey}`;
+
+  // Read the cache synchronously so switching back to a thread renders chips on the first paint without flashing
+  // the raw full path first. Stale entries still render their cached match while revalidating quietly in the effect.
+  const peek =
+    scope === null || candidates.length === 0
+      ? {found: null, fresh: true}
+      : peekFileCandidates(scope, candidates);
+
+  const [resolved, setResolved] = useState<{
+    key: string;
+    found: FoundFile | null;
+  } | null>(null);
+
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
 
+  const found = resolved?.key === lookupKey ? resolved.found : peek.found;
+
   useEffect(() => {
+    if (scope === null || lookupKey === null || peek.fresh) return;
     let live = true;
-    const candidates = [
-      primary,
-      ...(extrasKey ? extrasKey.split('\0') : []),
-    ].filter(Boolean);
 
-    void (async () => {
-      for (const candidate of candidates) {
-        const hit = await host.findFile(candidate).catch(() => null);
-        if (!live) return;
+    void resolveFileCandidates(scope, candidates, findFilesBatch).then(hit => {
+      if (!live) return;
+      setResolved(prev => {
+        const current = prev?.key === lookupKey ? prev.found : peek.found;
+        if (prev?.key === lookupKey && sameFoundFile(current, hit)) return prev;
+        if (prev === null && sameFoundFile(peek.found, hit)) return prev;
 
-        if (hit) {
-          setFound({...hit, target: candidate});
-
-          return;
-        }
-      }
-
-      if (live) setFound(null);
-    })();
+        return {key: lookupKey, found: hit};
+      });
+    });
 
     return () => {
       live = false;
     };
-  }, [primary, extrasKey]);
+  }, [scope, lookupKey, candidates, peek.fresh, peek.found]);
 
   if (!found) return <>{fallback}</>;
 
