@@ -2,9 +2,17 @@ import {
   BlocksIcon,
   BrainIcon,
   CalendarClockIcon,
+  GitPullRequestIcon,
+  GlobeIcon,
   LayersIcon,
+  LayoutDashboardIcon,
+  MessageSquareIcon,
   PlugIcon,
   SparklesIcon,
+  TerminalIcon,
+  UsersIcon,
+  WorkflowIcon,
+  ZapIcon,
 } from 'lucide-react';
 
 export type FeatureId =
@@ -73,3 +81,36 @@ export const SHOWCASE_FEATURES: ShowcaseFeature[] = [
     icon: LayersIcon,
   },
 ];
+
+export interface SubTabOption {
+  value: string;
+  label: string;
+  icon: typeof MessageSquareIcon;
+}
+
+export const FEATURE_SUBTABS: Partial<Record<FeatureId, SubTabOption[]>> = {
+  'bots-team': [
+    {value: 'spawn', label: 'Threads', icon: MessageSquareIcon},
+    {value: 'team', label: 'Bot teams', icon: UsersIcon},
+    {value: 'trigger', label: 'Triggers', icon: ZapIcon},
+  ],
+  prototypes: [
+    {value: 'prototypes', label: 'Prototypes', icon: SparklesIcon},
+    {value: 'diagrams', label: 'Diagrams', icon: WorkflowIcon},
+    {value: 'views', label: 'Rich views', icon: LayoutDashboardIcon},
+  ],
+  browser: [
+    {value: 'browser', label: 'Browser', icon: GlobeIcon},
+    {value: 'terminal', label: 'Terminal', icon: TerminalIcon},
+    {value: 'review', label: 'Code review', icon: GitPullRequestIcon},
+  ],
+};
+
+export const DEFAULT_SUBTAB: Record<FeatureId, string> = {
+  'bots-team': 'spawn',
+  memory: '',
+  mods: '',
+  apps: '',
+  prototypes: 'prototypes',
+  browser: 'browser',
+};

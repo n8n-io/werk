@@ -9,8 +9,92 @@ import {useEffect, useRef, useState} from 'react';
 import {Logo} from '@/components/logo';
 import {cn} from '@/lib/utils';
 
-import {type FeatureId, SHOWCASE_FEATURES} from './showcase-features';
+import {
+  DEFAULT_SUBTAB,
+  FEATURE_SUBTABS,
+  type FeatureId,
+  SHOWCASE_FEATURES,
+} from './showcase-features';
 import {ShowcaseStage} from './showcase-stages';
+
+/** Contextual title, 1-line description, and interaction hint for each tab/sub-tab. */
+const SUBTAB_COPY: Record<
+  string,
+  {title: string; description: string; hint: string}
+> = {
+  'bots-team:spawn': {
+    title: 'Threads for deep work',
+    description:
+      'Run multi-step work across your code and connected apps, with scheduled follow-ups built in.',
+    hint: 'Click the activity line to expand or fold the steps.',
+  },
+  'bots-team:team': {
+    title: 'Bots that team up',
+    description:
+      'Specialised bots run on a schedule and hand tasks off to each other automatically.',
+    hint: 'Weekly Digest asks Customer Inbox for trends, then hands the fix to Docs Writer.',
+  },
+  'bots-team:trigger': {
+    title: 'Bots that wake on triggers',
+    description:
+      'Wake a bot automatically when a thread finishes, code is saved, or something needs your reply.',
+    hint: 'Pick a trigger example below to see which bot wakes up.',
+  },
+  'prototypes:prototypes': {
+    title: 'Compare interactive prototypes',
+    description:
+      'Test UI options side by side using your real components — click around to try each variant live.',
+    hint: 'Click either preview to expand it, or click Choose to pick your favourite.',
+  },
+  'prototypes:diagrams': {
+    title: 'Live diagrams right in chat',
+    description:
+      'Map architectures and request flows as interactive diagrams instead of walls of text.',
+    hint: 'Click any node in the diagram to inspect what that step does.',
+  },
+  'prototypes:views': {
+    title: 'Rich views for data and metrics',
+    description:
+      'Turn metrics, schedules, and comparisons into native interactive cards you can scan at a glance.',
+    hint: 'Switch between the Revenue and Support tabs inside the card.',
+  },
+  'browser:browser': {
+    title: 'Built-in browser with persistent sign-ins',
+    description:
+      'Let Werk browse and extract data for you, or click Take over anytime to interact yourself.',
+    hint: 'Click Take over to pause Werk, or select an invoice row.',
+  },
+  'browser:terminal': {
+    title: 'Live terminals beside your thread',
+    description:
+      'Run dev servers, test suites, and shell commands in tabs right next to your conversation.',
+    hint: 'Switch between the tests and dev server tabs.',
+  },
+  'browser:review': {
+    title: 'Code review with pinned annotations',
+    description:
+      'Inspect diffs and pin comments on exact lines so Werk knows precisely what to change.',
+    hint: 'Click Send to thread on the pinned line-42 note.',
+  },
+  'memory:': {
+    title: 'Remembers how you work across every thread',
+    description:
+      'Learns your preferences and workspace facts, and always lets you edit or forget anything.',
+    hint: 'Edit the memory inline, or click Remember / Cancel to try it.',
+  },
+  'mods:': {
+    title: 'Add custom tools right inside Werk',
+    description:
+      'Ask Werk to build your own sidebar panels, status badges, or shortcuts — turn them on or off anytime.',
+    hint: 'Toggle the switch to turn the mod off, or check off the last item to see the top bar badge update.',
+  },
+  'apps:': {
+    title: 'Work across all your tools in one thread',
+    description:
+      'Connect Gmail, Calendar, Drive, Linear, Notion, and more, then pull them in with @.',
+    hint: 'Mention any connected app with @ and Werk coordinates across all of them in one turn.',
+  },
+};
 
 /**
  * First onboarding step: left brand rail with interactive feature tour and primary Get started CTA,
@@ -18,6 +102,10 @@ import {ShowcaseStage} from './showcase-stages';
  */
 export function WelcomeStep({onStart}: {onStart: () => void}) {
   const [activeId, setActiveId] = useState<FeatureId>('bots-team');
+  const [subTabs, setSubTabs] = useState<Record<FeatureId, string>>(() => ({
+    ...DEFAULT_SUBTAB,
+  }));
+
   const tabRefs = useRef<Partial<Record<FeatureId, HTMLButtonElement | null>>>(
     {},
   );
@@ -64,6 +152,10 @@ export function WelcomeStep({onStart}: {onStart: () => void}) {
   }, [activeIndex]);
 
   if (!feature) return null;
+
+  const options = FEATURE_SUBTABS[feature.id];
+  const currentSubTab = subTabs[feature.id] ?? '';
+  const copy = SUBTAB_COPY[`${feature.id}:${currentSubTab}`];
 
   return (
     <div
@@ -145,26 +237,23 @@ export function WelcomeStep({onStart}: {onStart: () => void}) {
                         {f.shortLabel}
                       </span>
                     </span>
-                    <ChevronRightIcon
-                      className={cn(
-                        'size-3.5 shrink-0 text-muted-soft transition-opacity',
-                        selected ? 'opacity-100' : 'opacity-0',
-                      )}
-                    />
+                    {selected && (
+                      <ChevronRightIcon className="size-3.5 shrink-0 text-muted-soft" />
+                    )}
                   </button>
                 );
               })}
             </div>
           </div>
 
-          <div className="mt-4 flex flex-col gap-2.5">
-            <p className="px-0.5 text-[11px] leading-[1.45] text-muted-soft">
+          <div className="mt-6 flex flex-col gap-3">
+            <p className="px-1 text-[11.5px] leading-relaxed text-muted-soft">
               By clicking Get started, you agree to the{' '}
               <a
                 href={WERK_TERMS_URL}
                 target="_blank"
                 rel="noreferrer"
-                className="text-muted-ink underline decoration-hairline underline-offset-2 transition-colors hover:text-ink hover:decoration-current"
+                className="font-medium text-muted-ink underline decoration-hairline-strong underline-offset-2 transition-colors hover:text-ink"
               >
                 n8n Werk Terms of Use
               </a>
@@ -173,7 +262,7 @@ export function WelcomeStep({onStart}: {onStart: () => void}) {
                 href={WERK_PRIVACY_URL}
                 target="_blank"
                 rel="noreferrer"
-                className="text-muted-ink underline decoration-hairline underline-offset-2 transition-colors hover:text-ink hover:decoration-current"
+                className="font-medium text-muted-ink underline decoration-hairline-strong underline-offset-2 transition-colors hover:text-ink"
               >
                 Privacy Policy
               </a>{' '}
@@ -182,7 +271,7 @@ export function WelcomeStep({onStart}: {onStart: () => void}) {
             <button
               type="button"
               onClick={onStart}
-              className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-ink text-[14px] font-medium text-canvas shadow-sm transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-ink px-4 text-[13.5px] font-medium text-canvas shadow-[0_1px_0_0_rgba(255,255,255,0.12)_inset,0_10px_24px_-12px_rgba(0,0,0,0.65)] transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
               Get started
               <kbd className="hidden items-center gap-0.5 rounded bg-canvas/15 px-1.5 py-0.5 font-sans text-[11px] font-normal text-canvas/80 sm:inline-flex">
@@ -197,17 +286,66 @@ export function WelcomeStep({onStart}: {onStart: () => void}) {
           role="tabpanel"
           className="flex flex-col overflow-hidden rounded-2xl border border-hairline bg-surface-card/35 shadow-[0_12px_36px_-18px_rgba(0,0,0,0.28)] animate-in fade-in duration-150 md:h-[556px]"
         >
-          <div className="shrink-0 border-b border-hairline-soft bg-surface px-5 py-3.5 md:h-[88px]">
+          <div className="shrink-0 border-b border-hairline-soft bg-surface px-5 pt-4">
             <div className="text-[14px] font-semibold text-ink">
-              {feature.title}
+              {copy?.title ?? feature.title}
             </div>
-            <p className="mt-0.5 line-clamp-2 text-[12.5px] leading-relaxed text-muted-soft">
-              {feature.subtitle}
+            <p className="mt-1 text-[12.5px] leading-snug text-muted-soft">
+              {copy?.description ?? feature.subtitle}
             </p>
+
+            {options ? (
+              <div
+                role="tablist"
+                aria-label={`${feature.shortLabel} views`}
+                className="mt-3.5 flex items-center gap-5"
+              >
+                {options.map(opt => {
+                  const Icon = opt.icon;
+                  const active = currentSubTab === opt.value;
+
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() =>
+                        setSubTabs(prev => ({
+                          ...prev,
+                          [feature.id]: opt.value,
+                        }))
+                      }
+                      className={cn(
+                        'relative inline-flex items-center gap-1.5 pb-2.5 text-[12px] font-medium transition-colors',
+                        active
+                          ? 'text-ink'
+                          : 'text-muted-soft hover:text-muted-ink',
+                      )}
+                    >
+                      <Icon className="size-3.5 shrink-0" />
+                      {opt.label}
+                      {active && (
+                        <span className="absolute inset-x-0 bottom-[-1px] h-[2px] rounded-full bg-ink" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="h-4" />
+            )}
           </div>
+
           <div className="min-h-[340px] flex-1 overflow-y-auto">
-            <ShowcaseStage id={feature.id} />
+            <ShowcaseStage id={feature.id} subTab={currentSubTab} />
           </div>
+
+          {copy?.hint && (
+            <div className="shrink-0 border-t border-hairline-soft bg-surface/60 px-5 py-2 text-center text-[11px] text-muted-soft">
+              {copy.hint}
+            </div>
+          )}
         </div>
 
         <p className="mb-2 px-1 text-center text-[11.5px] leading-relaxed text-muted-soft md:col-start-2">
