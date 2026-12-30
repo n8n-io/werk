@@ -356,7 +356,8 @@ export function McpPanel() {
                     <ServerRow
                       key={s.name}
                       server={s}
-                      title={entry?.name}
+                      // A renamed server shows the user's name, not the catalog's.
+                      title={entry?.server === s.name ? entry.name : undefined}
                       description={entry?.description}
                       actions={rowActions(s)}
                       canSaveSecrets={view.canSaveSecrets}
