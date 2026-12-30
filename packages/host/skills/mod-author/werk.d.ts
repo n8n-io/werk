@@ -118,7 +118,7 @@ export interface HostModContext {
     setThreadBadge(threadId: string, badge: ModThreadBadgeInput | null): void;
     setStatusPill(id: string, pill: ModStatusPillInput | null): void;
     setComposerBanner(id: string, banner: ModComposerBannerInput | null): void;
-    /** Shows a native toast notification (with optional RPC action button), and with `system` a system one when the user is in another app. Needs `ui.slots`. */
+    /** Shows a native toast notification (with optional RPC action button), and with `system` a system one when the user is in another app. Needs `ui.slots` (and `notifications` for `system: true`). */
     notify(input: ModNotifyInput): void;
     /** Navigates the window to an existing thread. Only works while handling a command, menu item or RPC call. Needs `ui.slots`. */
     openThread(threadId: string): Promise<void>;
@@ -260,6 +260,7 @@ export interface ModManifest {
     | 'mcp.read'
     | 'mcp.write'
     | 'network'
+    | 'notifications'
     | 'tasks.read'
     | 'tasks.write'
     | 'threads.approvals'

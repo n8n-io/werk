@@ -86,7 +86,7 @@ test('a mod that notifies as it starts knows whether the user is in the window',
         name: 'Greeter',
         description: 'Says hello',
         host: 'host.mjs',
-        permissions: ['ui.slots'],
+        permissions: ['ui.slots', 'notifications'],
       }),
     );
 

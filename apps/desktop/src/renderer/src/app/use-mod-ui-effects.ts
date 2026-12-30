@@ -18,10 +18,25 @@ const TONE_MAP: Record<ModNotifyTone, NoticeTone> = {
   error: 'error',
 };
 
+/** Mod notice IDs currently waiting for the window to regain focus, so updates by the same id keep waiting. */
+const waitingNoticeIds = new Set<string>();
+
+function clearWaitingNoticeIds(): void {
+  waitingNoticeIds.clear();
+}
+
 /** Shows a mod's notice, and tells the host so when it kept the notice for a window to show. */
 function showModNotice(effect: Extract<ModUiEffect, {kind: 'notify'}>): void {
   const ownId = effect.id ?? effect.heldId;
   const noticeId = ownId ? `mod:${effect.modId}:${ownId}` : undefined;
+  const waitForFocus =
+    Boolean(effect.heldId) ||
+    (noticeId !== undefined && waitingNoticeIds.has(noticeId));
+
+  if (waitForFocus && noticeId && !document.hasFocus()) {
+    waitingNoticeIds.add(noticeId);
+    window.addEventListener('focus', clearWaitingNoticeIds);
+  }
 
   const action = effect.action;
   showNotice({
@@ -30,7 +45,8 @@ function showModNotice(effect: Extract<ModUiEffect, {kind: 'notify'}>): void {
     title: effect.title,
     ...(effect.detail ? {lines: [effect.detail]} : {}),
     ...(effect.durationMs ? {duration: effect.durationMs} : {}),
-    ...(effect.heldId ? {waitForFocus: true} : {}),
+    ...(waitForFocus ? {waitForFocus: true} : {}),
+    ...(noticeId ? {onDismiss: () => waitingNoticeIds.delete(noticeId)} : {}),
     ...(action
       ? {
           actions: [

@@ -310,8 +310,6 @@ interface ActiveMod {
   tools: Map<string, ModToolDef>;
   triggerEvents: Map<string, ModTriggerEventSpec>;
   triggerEmitTimestamps: number[];
-  /** When the mod's latest system notifications went out, oldest first. */
-  systemNotifyTimestamps: number[];
   rpcHandlers: Map<string, (payload: unknown) => unknown | Promise<unknown>>;
   panels: Map<string, ModPanelDef>;
   railPages: Map<string, ModRailPageDef>;
@@ -348,9 +346,29 @@ const MAX_TRIGGER_EVENTS_PER_MOD = 20;
 const MAX_TRIGGER_EMITS_PER_MINUTE = 60;
 const TRIGGER_RATE_WINDOW_MS = 60_000;
 const MAX_SYSTEM_NOTIFICATIONS = 5;
+const MAX_GLOBAL_SYSTEM_NOTIFICATIONS = 15;
 const SYSTEM_NOTIFICATION_WINDOW_MS = 10 * 60_000;
 /** Notices kept for a window that isn't open, over all mods; the oldest goes first. */
 const MAX_HELD_NOTICES = 20;
+
+/** Strips ASCII control characters (except newline/CR) and Unicode BiDi overrides that can spoof or break OS notifications. */
+function stripControlAndBidi(text: string): string {
+  let out = '';
+
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    const isControl =
+      (code < 0x20 && code !== 0x0a && code !== 0x0d) || code === 0x7f;
+
+    const isBidi =
+      (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069);
+
+    if (!isControl && !isBidi) out += text[i];
+  }
+
+  return out;
+}
+
 const MAX_TRIGGER_SUMMARY_CHARS = 500;
 const MAX_TRIGGER_DETAILS = 20;
 const MAX_TRIGGER_DETAIL_LABEL_CHARS = 80;
@@ -1109,6 +1127,10 @@ export class ModManager {
 
   /** By `heldId`, oldest first (see `heldNotices`). */
   private readonly held = new Map<string, ModNoticeEffect>();
+  /** Per-mod system notification timestamps (kept across reloads/toggles so reloading cannot reset the limit). */
+  private readonly systemNotifyTimestamps = new Map<string, number[]>();
+  /** Global system notification timestamps across all mods, oldest first. */
+  private readonly globalSystemNotifyTimestamps: number[] = [];
 
   private readonly pendingPrompts = new Map<
     string,
@@ -4106,15 +4128,32 @@ export class ModManager {
       if (!active.starting) this.deps.changed();
     };
 
+    const cleanNoticeLine = (text: string, allowNewlines = false): string => {
+      const stripped = stripControlAndBidi(text);
+
+      return allowNewlines
+        ? stripped.replace(/\r\n?/g, '\n').trim()
+        : stripped.replace(/[\r\n]+/g, ' ').trim();
+    };
+
     // Tells a user who is in another app, and says whether it did. A mod past its limit is left with its toasts.
     const notifySystem = (note: {title: string; detail?: string}): boolean => {
       if (!this.deps.systemNotify || this.deps.windowFocused?.()) return false;
       const what = 'system notification';
       const now = Date.now();
-      const sent = active.systemNotifyTimestamps;
+      const cutoff = now - SYSTEM_NOTIFICATION_WINDOW_MS;
+      let sent = this.systemNotifyTimestamps.get(modId);
 
-      while (sent.length > 0 && sent[0]! <= now - SYSTEM_NOTIFICATION_WINDOW_MS)
-        sent.shift();
+      if (!sent) {
+        sent = [];
+        this.systemNotifyTimestamps.set(modId, sent);
+      }
+
+      while (sent.length > 0 && sent[0]! <= cutoff) sent.shift();
+
+      const globalSent = this.globalSystemNotifyTimestamps;
+      while (globalSent.length > 0 && globalSent[0]! <= cutoff)
+        globalSent.shift();
 
       if (sent.length >= MAX_SYSTEM_NOTIFICATIONS) {
         warn(
@@ -4125,13 +4164,32 @@ export class ModManager {
         return false;
       }
 
+      if (globalSent.length >= MAX_GLOBAL_SYSTEM_NOTIFICATIONS) {
+        warn(
+          what,
+          `mods can send ${MAX_GLOBAL_SYSTEM_NOTIFICATIONS} in ${SYSTEM_NOTIFICATION_WINDOW_MS / 60_000} minutes at most`,
+        );
+
+        return false;
+      }
+
+      const title = cleanNoticeLine(this.displayName(modId)) || modId;
+      const heading = cleanNoticeLine(note.title);
+      const detail = note.detail ? cleanNoticeLine(note.detail, true) : '';
+      const body = detail ? `${heading}\n${detail}` : heading;
+
+      try {
+        // The mod's name is the title, so its own text can neither pass for the app's nor cut the name off.
+        this.deps.systemNotify({title, body});
+      } catch (err) {
+        warn(what, err);
+
+        return false;
+      }
+
       sent.push(now);
+      globalSent.push(now);
       if (active.warnings.delete(what)) this.deps.changed();
-      // The mod's name is the title, so its own text can neither pass for the app's nor cut the name off.
-      this.deps.systemNotify({
-        title: item.manifest.name,
-        body: note.detail ? `${note.title}\n${note.detail}` : note.title,
-      });
 
       return true;
     };
@@ -4771,8 +4829,14 @@ export class ModManager {
         },
         notify: input => {
           requirePerm('ui.slots');
+          if (input?.system === true) requirePerm('notifications');
           if (this.active.get(modId) !== active) return;
-          const effect = parseNotifyInput(input, modId, item.manifest.name);
+          const effect = parseNotifyInput(
+            input,
+            modId,
+            this.displayName(modId),
+          );
+
           const system = input.system === true && notifySystem(effect);
           // An update keeps waiting in the place of what it updates.
           const waiting = effect.id
@@ -5488,7 +5552,6 @@ export class ModManager {
         tools: new Map(),
         triggerEvents: new Map(),
         triggerEmitTimestamps: [],
-        systemNotifyTimestamps: [],
         rpcHandlers: new Map(),
         panels: new Map(),
         railPages: new Map(),
@@ -5527,6 +5590,7 @@ export class ModManager {
       active.starting = false;
       this.runtimeErrors.delete(item.id);
       this.pushUi();
+      if (active.warnings.size > 0) this.deps.changed();
 
       if (active.tools.size > 0 || active.threadPromptExtenders.size > 0) {
         this.pushTools();

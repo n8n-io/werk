@@ -1,4 +1,5 @@
 import {execFile} from 'node:child_process';
+import {existsSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -23,7 +24,7 @@ import {
 import {takeDevHubImport} from './devhub-import';
 import {inspectPage} from './page-inspector';
 import {getMainTelemetry} from './telemetry';
-import type {MainWindow} from './window';
+import {APP_ICON, type MainWindow} from './window';
 
 /**
  * How far below the edge an image still too heavy is shrunk: one step of 3/4 (1568 to 1176). Models still read 11px text
@@ -86,6 +87,30 @@ export const electronImages: ImageCodec = {
 
 const exec = promisify(execFile);
 
+/** Retains live Notification objects until close/click/failed so V8 GC never drops click listeners. */
+const activeNotifications = new Set<Notification>();
+const MAX_ACTIVE_NOTIFICATIONS = 50;
+
+/** Cached 128px icon for Linux D-Bus notifications (avoids sending a 4 MB 1024x1024 RGBA buffer per notification). */
+let linuxNotifyIcon: NativeImage | null | undefined;
+
+function getLinuxNotifyIcon(): NativeImage | undefined {
+  if (process.platform !== 'linux') return undefined;
+
+  if (linuxNotifyIcon === undefined) {
+    if (existsSync(APP_ICON)) {
+      const img = nativeImage.createFromPath(APP_ICON);
+      linuxNotifyIcon = img.isEmpty()
+        ? null
+        : img.resize({width: 128, height: 128});
+    } else {
+      linuxNotifyIcon = null;
+    }
+  }
+
+  return linuxNotifyIcon ?? undefined;
+}
+
 /**
  * What main does for the host that needs Electron; `onNotificationClick` tells the host which thread to open, and
  * `onAgentsWorking` hears from it whether agents are working.
@@ -139,15 +164,42 @@ export function desktopShell(
       return result.canceled ? null : (result.filePaths[0] ?? null);
     },
     notify({title, body, threadId}) {
-      if (!Notification.isSupported()) return;
-      const note = new Notification({title, body});
+      try {
+        if (!Notification.isSupported()) return;
+        const icon = getLinuxNotifyIcon();
+        const note = new Notification({
+          title,
+          body,
+          ...(icon ? {icon} : {}),
+        });
 
-      note.on('click', () => {
-        window.show();
-        if (threadId) onNotificationClick(threadId);
-      });
+        if (activeNotifications.size >= MAX_ACTIVE_NOTIFICATIONS) {
+          const oldest = activeNotifications.values().next().value;
+          if (oldest) activeNotifications.delete(oldest);
+        }
 
-      note.show();
+        activeNotifications.add(note);
+        const release = () => activeNotifications.delete(note);
+
+        note.on('click', () => {
+          release();
+          window.show();
+          if (threadId) onNotificationClick(threadId);
+        });
+
+        note.on('close', release);
+        note.on('failed', (_event, error) => {
+          release();
+          console.warn(
+            '[notify] system notification failed:',
+            error || 'unavailable',
+          );
+        });
+
+        note.show();
+      } catch (err) {
+        console.warn('[notify] system notification error:', err);
+      }
     },
     inspectPage,
     async openInBrowser(path) {

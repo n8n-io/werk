@@ -95,6 +95,7 @@ export const ModPermission = z.enum([
   'bots.prompt',
   'bots.triggers',
   'ui.slots',
+  'notifications',
   'browser.open',
   'workspace.read',
   'mcp.read',
@@ -140,7 +141,7 @@ export const ModManifest = z.object({
   host: z.string().min(1).max(120).optional(),
   settings: z.array(ModSettingSpec).max(30).optional(),
   secrets: z.array(ModSecretSpec).max(20).optional(),
-  permissions: z.array(ModPermission).max(20).optional(),
+  permissions: z.array(ModPermission).max(25).optional(),
   mcp: ModMcpPermissions.optional(),
   mcpSlots: z.array(ModMcpSlotSpec).max(10).optional(),
 });

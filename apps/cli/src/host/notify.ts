@@ -20,7 +20,18 @@ export function terminalNotifier(
   return ({title, body}) => {
     out.write('\x07');
     if (!banner) return;
-    const quote = (s: string) => JSON.stringify(s.slice(0, 200));
+
+    // Strip ASCII control chars so JSON.stringify never emits \u00XX escapes that AppleScript rejects.
+    const quote = (s: string) => {
+      let clean = '';
+
+      for (const ch of s.replace(/[\r\n]+/g, ' ')) {
+        const code = ch.charCodeAt(0);
+        if (code >= 0x20 && code !== 0x7f) clean += ch;
+      }
+
+      return JSON.stringify(clean.slice(0, 200));
+    };
 
     execFile(
       'osascript',

@@ -107,6 +107,13 @@ installStdioEpipeGuard();
 // supplies a Chromium sandbox override. Development and other platforms are unchanged.
 if (app.isPackaged && process.platform === 'linux') app.enableSandbox();
 
+// Windows 10/11 silently drops Electron toast notifications unless AppUserModelId matches the installer's appId.
+if (process.platform === 'win32') {
+  app.setAppUserModelId(
+    app.isPackaged ? 'com.riqwan.rokura' : process.execPath,
+  );
+}
+
 mark('main-loaded');
 
 // The data folder is "n8n Werk"; an existing "n8n Loop" (or legacy "Rokura") folder moves there once, leaving a
