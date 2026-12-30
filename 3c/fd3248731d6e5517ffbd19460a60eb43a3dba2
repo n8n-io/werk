@@ -1,0 +1,16 @@
+apps/desktop/src/renderer/src/lib/notify.tsx
+  h_8a472ace01776f 39-40,87-93,130,149
+apps/desktop/test/notice-focus.test.ts
+  h_8a472ace01776f 95-112
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3cfd3248731d6e5517ffbd19460a60eb43a3dba2",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
