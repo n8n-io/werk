@@ -1385,6 +1385,8 @@ export function runInIsolatedWorker(
     [0, initialBaseline],
   ]);
 
+  const deferredBgWaitReplies: Array<{id: number; value: unknown}> = [];
+
   const clockEpoch = Date.now();
   const clockSab = opts.timeoutControl ? new SharedArrayBuffer(16) : null;
   const clockView = clockSab ? new Int32Array(clockSab) : null;
@@ -1650,6 +1652,17 @@ export function runInIsolatedWorker(
           }
         }
 
+        if (
+          deferredBgWaitReplies.length > 0 &&
+          syncVersion - lastAckedVersion < MAX_UNACKED_SYNCS
+        ) {
+          syncStateToWorker();
+
+          for (const reply of deferredBgWaitReplies.splice(0)) {
+            postToWorker({type: 'rpc-ok', id: reply.id, value: reply.value});
+          }
+        }
+
         return;
       }
 
@@ -1737,6 +1750,12 @@ export function runInIsolatedWorker(
         void dispatchRpc(msg.target, msg.method, msg.args).then(
           value => {
             if (msg.target === 'bg' && msg.method === 'wait') {
+              if (syncVersion - lastAckedVersion >= MAX_UNACKED_SYNCS) {
+                deferredBgWaitReplies.push({id: msg.id, value});
+
+                return;
+              }
+
               syncStateToWorker();
             }
 
