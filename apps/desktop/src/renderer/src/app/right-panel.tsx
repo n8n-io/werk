@@ -12,7 +12,7 @@ import {
   SendIcon,
   SquareTerminalIcon,
 } from 'lucide-react';
-import {memo, type ReactNode, useState} from 'react';
+import {memo, type ReactNode, useEffect, useRef, useState} from 'react';
 
 import {
   ContextMenu,
@@ -160,6 +160,29 @@ export function PanelTabs({
 }) {
   const side = position === 'side';
   const modPanelById = panelsByTab(modPanels);
+  const tabsListRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (side) return;
+    const container = tabsListRef.current;
+    if (!container) return;
+
+    const scrollActiveIntoView = () => {
+      const active = container.querySelector<HTMLElement>(
+        '[aria-selected="true"], [data-active]',
+      );
+
+      active?.scrollIntoView({inline: 'nearest', block: 'nearest'});
+    };
+
+    scrollActiveIntoView();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(scrollActiveIntoView);
+    observer.observe(container);
+    if (container.parentElement) observer.observe(container.parentElement);
+
+    return () => observer.disconnect();
+  }, [tab, side, tabs.length]);
 
   return (
     <ContextMenu>
@@ -178,6 +201,7 @@ export function PanelTabs({
         }
       >
         <TabsList
+          ref={tabsListRef}
           aria-label="Panel tools"
           variant="line"
           className={cn(side && 'gap-1')}

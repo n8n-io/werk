@@ -963,7 +963,7 @@ function wrapModSlotHtml(
   );
 
   const uiKitScript = buildModUiKitScript();
-  const injected = `<style id="n8n-werk-mod-theme">${MOD_UI_KIT_FONT_CSS}html,body{margin:0;padding:0;background:var(--color-canvas,transparent);color:var(--color-body,var(--color-ink,inherit));font-family:var(--font-sans,'Inter Variable',-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif);font-size:var(--text-small-size,13px);line-height:var(--text-small-leading,18px);font-feature-settings:'liga' 1,'cv11','ss01';-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;}*,*::before,*::after{box-sizing:border-box;}h1,h2,h3,p{margin:0;}${MOD_UI_KIT_CSS}</style>
+  const injected = `<style id="n8n-werk-mod-theme">${MOD_UI_KIT_FONT_CSS}html,body{margin:0;padding:0;background:var(--color-canvas,transparent);color:var(--color-body,var(--color-ink,inherit));font-family:var(--font-sans,'Inter Variable',-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif);font-size:var(--text-small-size,13px);line-height:var(--text-small-leading,18px);font-feature-settings:'liga' 1,'cv11','ss01';-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;}*,*::before,*::after{box-sizing:border-box;}${MOD_UI_KIT_CSS}</style>
 <script>
 (function(){
   var params = new URLSearchParams(location.search);

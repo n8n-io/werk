@@ -387,18 +387,28 @@ export function buildModUiKitScript(): string {
   var ICONS = ${iconsJson};
   var ALIASES = ${aliasesJson};
   var FALLBACK = ${fallbackJson};
+  function hasOwn(obj, key) {
+    return Object.prototype.hasOwnProperty.call(obj, key);
+  }
+  function escapeAttr(val) {
+    return String(val).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+  function normalizeSize(raw) {
+    var n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? n : 14;
+  }
   function lookupIcon(name) {
     var key = String(name || '').toLowerCase().trim();
-    if (ICONS[key]) return { body: ICONS[key], fallback: false };
-    var aliased = ALIASES[key];
-    if (aliased && ICONS[aliased]) return { body: ICONS[aliased], fallback: false };
+    if (hasOwn(ICONS, key)) return { body: ICONS[key], fallback: false };
+    var aliased = hasOwn(ALIASES, key) ? ALIASES[key] : '';
+    if (aliased && hasOwn(ICONS, aliased)) return { body: ICONS[aliased], fallback: false };
     return { body: FALLBACK, fallback: true };
   }
   function renderIcon(name, opts) {
-    var size = (opts && opts.size) || 14;
+    var size = normalizeSize(opts && opts.size);
     var resolved = lookupIcon(name);
-    var cls = (opts && opts.className) ? ' class="' + String(opts.className).replace(/"/g, '&quot;') + '"' : '';
-    var fb = resolved.fallback ? ' data-werk-icon-fallback="1" data-werk-icon-name="' + String(name || '').replace(/"/g, '&quot;') + '"' : '';
+    var cls = (opts && opts.className) ? ' class="' + escapeAttr(opts.className) + '"' : '';
+    var fb = resolved.fallback ? ' data-werk-icon-fallback="1" data-werk-icon-name="' + escapeAttr(name || '') + '"' : '';
     return '<svg xmlns="http://www.w3.org/2000/svg" width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"' + cls + fb + '>' + resolved.body + '</svg>';
   }
   if (window.n8nWerkMod) {
@@ -411,7 +421,7 @@ export function buildModUiKitScript(): string {
       attributeChangedCallback() { this._draw(); }
       _draw() {
         var name = this.getAttribute('name') || '';
-        var size = Number(this.getAttribute('size') || 14);
+        var size = normalizeSize(this.getAttribute('size'));
         var resolved = lookupIcon(name);
         if (resolved.fallback) this.setAttribute('data-fallback', '1');
         else this.removeAttribute('data-fallback');

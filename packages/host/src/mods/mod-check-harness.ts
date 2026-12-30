@@ -143,7 +143,7 @@ export const MOD_CHECK_THEME_VARS: Record<
     '--color-error-soft': 'oklch(97.05% 0.0129 17.38)',
     '--shadow-sm': '0 1px 2px rgb(0 0 0 / 6%)',
     '--shadow-card-edge':
-      '0 0 0 0.5px rgb(0 0 0 / 12%), 0 1px 2px rgb(0 0 0 / 8%)',
+      '0 0 0 0.5px rgb(0 0 0 / 12%), 0 1px 2px rgb(0 0 0 / 6%)',
     '--radius-xs': '4px',
     '--radius-control': '8px',
     '--radius-card': '12px',
