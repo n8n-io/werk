@@ -142,9 +142,9 @@ function formatRelativeTime(iso: string): string {
 
 export function NewWorkspacePage({onClose}: {onClose: () => void}) {
   const [name, setName] = useState('');
-  const [icon, setIcon] = useState<WorkspaceIcon | null>(() =>
-    randomWorkspaceIcon(),
-  );
+  // A new workspace starts with a random icon, which gives way to its repository's logo unless the user picks one.
+  const [startingIcon] = useState(() => randomWorkspaceIcon());
+  const [icon, setIcon] = useState<WorkspaceIcon | null>(startingIcon);
 
   const [items, setItems] = useState<WorkspaceItem[]>([]);
   const [picker, setPicker] = useState<'github' | 'blank' | null>(null);
@@ -448,6 +448,7 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
         name: name.trim(),
         sources: resolvedSources,
         icon,
+        ...(icon === startingIcon && {autoIcon: true}),
         warnSharedCommits: false,
         memoryOff: false,
       });

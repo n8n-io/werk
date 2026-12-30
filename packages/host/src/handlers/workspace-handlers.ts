@@ -37,6 +37,7 @@ import type {WorkspaceStore} from '../stores/workspace-store';
 import {destroyThread, pruneThreadDrafts} from '../threads/archive-purge';
 import {threadOwnSettings} from '../threads/thread-defaults';
 import {listWorkspaceThreadsView} from '../views/workspace';
+import {identifyNewWorkspaces} from '../workspace-icon/find-icon';
 import {listWslDistros, toWslUncPath} from '../wsl/wsl';
 
 type ProjectHandlers = Pick<
@@ -334,9 +335,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
 
       ctx.activate(project.id, null);
       if (ctx.env.ephemeral) return;
-      void refreshRepoIdentities(store, project.id).catch(err =>
-        console.error('Repo identity refresh failed:', err),
-      );
+      void identifyNewWorkspaces(ctx, [project.id]);
     },
 
     // Opens the project on the Personal folder, making both when they don't exist yet.

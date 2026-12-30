@@ -15,7 +15,6 @@ import type {
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
-import {refreshRepoIdentities} from '../git/repo-identity';
 import {
   findSetups,
   type FoundServer,
@@ -23,6 +22,7 @@ import {
   liftSecrets,
   secretName,
 } from '../import-sources';
+import {identifyNewWorkspaces} from '../workspace-icon/find-icon';
 
 /** What the other agents have, with what this host already has marked. */
 function scan(ctx: AppContext): FoundSetup {
@@ -183,6 +183,7 @@ export function importHandlers(
       if (result.connections > 0) ctx.threads.invalidateAll();
 
       const folders = wanted(selection.projects);
+      const created: string[] = [];
 
       for (const {path: folder} of found.projects.filter(
         p => !p.existing && folders.has(p.path),
@@ -193,10 +194,7 @@ export function importHandlers(
             sources: [{kind: 'folder', path: folder}],
           });
 
-          void refreshRepoIdentities(ctx.store, project.id).catch(err =>
-            console.error('Repo identity refresh failed:', err),
-          );
-
+          created.push(project.id);
           result.projects++;
         } catch (err) {
           result.problems.push({
@@ -207,6 +205,7 @@ export function importHandlers(
       }
 
       if (result.projects > 0) ctx.broadcastWorkspace();
+      void identifyNewWorkspaces(ctx, created);
 
       const skills = wanted(selection.skills);
       const skillsDir = path.join(ctx.env.homeDir, '.agents', 'skills');

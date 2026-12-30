@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 
 import type {WorkspaceInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
@@ -14,6 +15,7 @@ import type {
   Workspace,
   RepoIdentity,
   WorkspaceGroup,
+  WorkspaceIcon,
   WorktreeCopy,
 } from '@n8n-werk/protocol/host-api/types';
 import {randomWorkspaceIcon} from '@n8n-werk/protocol/host-api/workspace-icons';
@@ -42,6 +44,8 @@ export class WorkspaceRepo {
   private indexedArray: readonly StoredWorkspace[] | null = null;
   private indexedLength = -1;
   private byId = new Map<string, StoredWorkspace>();
+  /** The icons new workspaces started with that the user didn't pick, until a better one is found or they pick one. */
+  private readonly startingIcons = new Map<string, WorkspaceIcon>();
 
   constructor(private readonly file: WorkspaceRecords) {}
 
@@ -130,7 +134,10 @@ export class WorkspaceRepo {
     };
   }
 
-  /** A project made without saying anything about its icon gets a random one; a null icon keeps the default. */
+  /**
+   * A project made without saying anything about its icon gets a random one; a null icon keeps the default. A random one
+   * waits for `settleIcon`, except a bot's: its folder is the app's own.
+   */
   create(input: WorkspaceInput, opts?: {botId?: string}): StoredWorkspace {
     this.file.refresh();
     const sources = normalizeSources(input.sources, []);
@@ -160,8 +167,31 @@ export class WorkspaceRepo {
 
     this.file.data.workspaces.push(workspace);
     this.file.save();
+    if (icon && (input.icon === undefined || input.autoIcon) && !opts?.botId)
+      this.startingIcons.set(workspace.id, {...icon});
 
     return workspace;
+  }
+
+  awaitsIcon(id: string): boolean {
+    return this.startingIcons.has(id);
+  }
+
+  /**
+   * Shows `image` instead of the icon a new project started with, unless the user picked one since: here, or in
+   * another copy of the app on the same data. Null keeps the icon. Either way the project is no longer waiting for one.
+   */
+  settleIcon(id: string, image: string | null): boolean {
+    const started = this.startingIcons.get(id);
+    this.startingIcons.delete(id);
+    if (!started || !image) return false;
+    this.file.refresh();
+    const workspace = this.get(id);
+    if (!workspace || !isDeepStrictEqual(workspace.icon, started)) return false;
+    workspace.icon = {...started, image};
+    this.file.save();
+
+    return true;
   }
 
   /** Stamps a bot's id onto its backing project; saves only when it changed. */
@@ -188,6 +218,7 @@ export class WorkspaceRepo {
       input.name.trim() || sources[0]?.name.trim() || workspace.name;
 
     workspace.sources = sources;
+    if (input.icon !== undefined) this.startingIcons.delete(id);
     if (input.icon) workspace.icon = input.icon;
     else if (input.icon === null) delete workspace.icon;
     if (input.warnSharedCommits) workspace.warnSharedCommits = true;

@@ -459,6 +459,16 @@ export class WorkspaceStore {
     return this.workspaceRepo.create(input, opts);
   }
 
+  /** Whether a new workspace's icon is still the random one it started with, for `settleIcon` to improve on. */
+  awaitsIcon(id: string): boolean {
+    return this.workspaceRepo.awaitsIcon(id);
+  }
+
+  /** Ends the look for a new workspace's icon with the image found, if any; returns whether it was put on. */
+  settleIcon(id: string, image: string | null): boolean {
+    return this.workspaceRepo.settleIcon(id, image);
+  }
+
   setWorkspaceBotId(id: string, botId: string): boolean {
     return this.workspaceRepo.setBotId(id, botId);
   }

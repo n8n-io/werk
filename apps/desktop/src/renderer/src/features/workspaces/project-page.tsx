@@ -361,9 +361,21 @@ function ProjectEditor({
     setError(null);
     setSaving(true);
 
+    // An icon the user left alone isn't their pick: a new project's gives way to its repository's logo, and one found
+    // while this page was open stays.
+    const iconLeft = icon === initial.icon;
+
     try {
-      if (project) await host.updateWorkspace(project.id, input);
-      else await host.createWorkspace(input);
+      if (project)
+        await host.updateWorkspace(project.id, {
+          ...input,
+          ...(iconLeft && {icon: undefined}),
+        });
+      else
+        await host.createWorkspace({
+          ...input,
+          ...(iconLeft && {autoIcon: true}),
+        });
       setInitial(input);
       leave();
     } catch (err) {
