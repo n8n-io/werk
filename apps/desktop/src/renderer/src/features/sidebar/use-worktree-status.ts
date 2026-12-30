@@ -4,7 +4,14 @@ import type {
   ThreadSummary,
   WorktreeStatus,
 } from '@n8n-werk/protocol/host-api/types';
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import {shareStructure} from '@/app/share-structure';
 import {host} from '@/lib/host';
@@ -315,7 +322,15 @@ export function useWorktreeStatus(
     typeof enabledWhen === 'function' ? enabledWhen(status) : enabledWhen;
 
   const latest = useRef(0);
-  const load = useCallback(async () => {
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const signatureRef = useRef(signature);
+  useLayoutEffect(() => {
+    signatureRef.current = signature;
+  }, [signature]);
+
+  const coveredSignatureRef = useRef<string | null>(null);
+
+  const fetchStatus = useCallback(async () => {
     // Several loads can be in flight at once; only the newest may land, or an old answer overwrites a new one.
     const id = ++latest.current;
     const next = await host
@@ -335,23 +350,51 @@ export function useWorktreeStatus(
     }
   }, [workspaceId, cacheKey, placement]);
 
+  const load = useCallback(() => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+
+    coveredSignatureRef.current = signatureRef.current;
+
+    return fetchStatus();
+  }, [fetchStatus]);
+
   // `signature` is what says the places changed. The first load runs at once; later ones wait for the burst to
   // settle, since each one spawns git per worktree.
   const loadedOnce = useRef(false);
   useEffect(() => {
-    if (!enabled) return;
-
-    if (!loadedOnce.current) {
-      loadedOnce.current = true;
-      load();
+    if (!enabled) {
+      coveredSignatureRef.current = null;
 
       return;
     }
 
-    const timer = setTimeout(load, REFRESH_DELAY_MS);
+    if (!loadedOnce.current) {
+      loadedOnce.current = true;
+      coveredSignatureRef.current = signature;
+      void fetchStatus();
 
-    return () => clearTimeout(timer);
-  }, [enabled, load, signature]);
+      return;
+    }
+
+    // Skip scheduling a debounced reload when an explicit reload already covered this signature.
+    if (coveredSignatureRef.current === signature) return;
+
+    const timer = setTimeout(() => {
+      timerRef.current = null;
+      coveredSignatureRef.current = signature;
+      void fetchStatus();
+    }, REFRESH_DELAY_MS);
+
+    timerRef.current = timer;
+
+    return () => {
+      clearTimeout(timer);
+      if (timerRef.current === timer) timerRef.current = null;
+    };
+  }, [enabled, fetchStatus, signature]);
 
   useEffect(() => {
     if (!enabled) return;

@@ -374,7 +374,7 @@ export function threadHandlers(
         throw new Error('A bot has just the one conversation.');
       ctx.store.batch(() => store.setOverview(workspaceId));
       ctx.broadcastWorkspace();
-      void ctx.broadcastSession();
+      void ctx.broadcastSession(true);
     },
 
     openBoard(workspaceId) {
@@ -383,7 +383,7 @@ export function threadHandlers(
         throw new Error('A bot has just the one conversation.');
       ctx.store.batch(() => store.setBoard(workspaceId));
       ctx.broadcastWorkspace();
-      void ctx.broadcastSession();
+      void ctx.broadcastSession(true);
     },
 
     prefetchThread(id) {
@@ -514,7 +514,7 @@ export function threadHandlers(
 
       await ctx.threads.repairHistory(id);
       ctx.broadcastWorkspace();
-      await ctx.broadcastSession();
+      if (store.activeThreadId === id) await ctx.broadcastSession(true);
       if (ctx.bots.ofThread(id)) ctx.events.push('botsChanged', null);
     },
 

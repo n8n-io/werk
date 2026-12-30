@@ -71,3 +71,50 @@ test("a resume can't start in the middle of a step", () => {
   assert.equal(resumeFrom(thread(), 2), undefined);
   assert.equal(resumeFrom(thread(), 5), undefined);
 });
+
+test('the files written before a resume point are listed again when only an early message changed', () => {
+  const wrote = (path: string) =>
+    [
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool-call',
+            toolCallId: path,
+            toolName: 'write_file',
+            input: {path},
+          },
+        ],
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: path,
+            toolName: 'write_file',
+            output: {type: 'text', value: 'ok'},
+          },
+        ],
+      },
+    ] as ModelMessage[];
+
+  const messages = [
+    {role: 'user', content: 'build it'} as ModelMessage,
+    ...wrote('first.ts'),
+    ...wrote('second.ts'),
+    withResume(
+      {role: 'user', content: 'next question'},
+      {from: 5, observation: 4, changed: []},
+    ),
+  ];
+
+  messages[4] = withObservation(messages[4]!, observation(5));
+  const told = (m: ModelMessage[]) => JSON.stringify(modelView(m)[0]);
+  assert.match(told(messages), /first\.ts/);
+
+  // The messages next to the resume point are still the very same ones.
+  const edited = told(messages.toSpliced(1, 2, ...wrote('other.ts')));
+  assert.match(edited, /other\.ts/);
+  assert.doesNotMatch(edited, /first\.ts/);
+});

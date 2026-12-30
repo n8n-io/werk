@@ -8,6 +8,7 @@ import {
   looksBinary,
   looksBinaryText,
 } from '../../../shared/file-kind.ts';
+import {validateImage} from '../../../shared/image-validation.ts';
 import {safeSlice} from '../../../shared/text.ts';
 import {toolFromDef, fail, ok, type ToolResult} from './define-tool.ts';
 
@@ -84,10 +85,16 @@ async function readWorkspaceFile(
         ),
       };
 
+    const checked = validateImage(bytes, mediaType);
+    if (!checked.ok)
+      return {
+        result: fail(`${p} could not be read as an image: ${checked.reason}.`),
+      };
+
     return {
       result: {
-        ...ok(`${p} (${mediaType}, ${size})`, `Viewed ${p}`),
-        images: [{data: bytes, mediaType}],
+        ...ok(`${p} (${checked.mediaType}, ${size})`, `Viewed ${p}`),
+        images: [{data: bytes, mediaType: checked.mediaType}],
       },
     };
   }

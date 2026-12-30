@@ -21,7 +21,12 @@ import {
 } from '../../src/intelligence/attachments.ts';
 import {callsStep, tempSandbox, textStep} from '../helpers.ts';
 
-const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+const PNG = new Uint8Array(
+  Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+    'base64',
+  ),
+);
 
 /** A conversation of `n` screenshot calls, each answered with one stored image. */
 function shots(n: number): ModelMessage[] {
@@ -70,7 +75,7 @@ test('images are left out in whole batches once over the limit, so the prefix ch
 });
 
 /** Reads each stored image as `size` bytes, and records which were read. */
-function reader(size = 7) {
+function reader(size = PNG.byteLength) {
   const read: string[] = [];
 
   return {
@@ -78,7 +83,10 @@ function reader(size = 7) {
     fn: async (id: string) => {
       read.push(id);
 
-      return new Uint8Array(size);
+      const buf = new Uint8Array(Math.max(size, PNG.byteLength));
+      buf.set(PNG);
+
+      return buf;
     },
   };
 }
@@ -103,7 +111,7 @@ test('fitImages leaves the oldest tool images out by count, naming the call that
   assert.ok(text.includes(leftOutFrom(1)));
   assert.ok(!text.includes(leftOutFrom(2)));
   assert.deepEqual(read, ['f2.png', 'f3.png']);
-  assert.deepEqual(fitted.sent, {images: 2, bytes: 14});
+  assert.deepEqual(fitted.sent, {images: 2, bytes: PNG.byteLength * 2});
   assert.equal(fitted.leftOut, 2);
 
   // Under the limits, nothing is left out.
@@ -438,9 +446,9 @@ test('a limit the provider names is kept in a shared learnedLimits map without l
     ConstructorParameters<typeof Session>[0]['learnedLimits']
   > = new Map();
 
-  // 0.014 KB less a tenth: 12 bytes, room for one 7-byte screenshot of two.
+  // 0.14 KB less a tenth: 126 bytes, room for one 70-byte screenshot of two.
   const first = snapSession(
-    call => (call === 2 ? imagesTooHeavy('0.014KB') : textStep('ok')),
+    call => (call === 2 ? imagesTooHeavy('0.14KB') : textStep('ok')),
     {modelId, learnedLimits},
   );
 

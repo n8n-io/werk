@@ -1257,3 +1257,135 @@ test('createForNewThread prefers the suggested slug, avoids local and origin col
     host.dispose();
   }
 });
+
+test('removing an unrelated worktree does not push sessionChanged for the open thread', async () => {
+  const {h, ctx, workspaceId, worktree, thread, host} = await setup();
+
+  try {
+    const openWt = await worktree('open-wt');
+    const otherWt = await worktree('other-wt');
+    const openThreadId = thread('Open thread', openWt.id);
+    thread('Other thread', otherWt.id);
+
+    ctx.activate(workspaceId, openThreadId, openWt.id);
+    await new Promise(r => setImmediate(r));
+
+    const sessionPushes: Array<{
+      threadId: string | null;
+      eventsOmitted?: boolean;
+    }> = [];
+
+    const off = ctx.events.subscribe((channel, payload) => {
+      if (channel === 'sessionChanged') {
+        const info = payload as {
+          threadId: string | null;
+          eventsOmitted?: boolean;
+        };
+
+        sessionPushes.push({
+          threadId: info.threadId,
+          eventsOmitted: info.eventsOmitted,
+        });
+      }
+    });
+
+    try {
+      await h.removeWorktree(workspaceId, otherWt.id, {
+        threads: 'archive',
+        force: false,
+      });
+
+      await new Promise(r => setImmediate(r));
+      assert.equal(sessionPushes.length, 0);
+    } finally {
+      off();
+    }
+  } finally {
+    host.dispose();
+  }
+});
+
+test('removing the active thread worktree sends metadata-only when moving to local, and a single push when archiving', async () => {
+  const {h, ctx, workspaceId, worktree, thread, host} = await setup();
+
+  try {
+    const moveWt = await worktree('move-wt');
+    const archiveWt = await worktree('archive-wt');
+    const draftWt = await worktree('draft-wt');
+    const moveThreadId = thread('Move thread', moveWt.id);
+    const archiveThreadId = thread('Archive thread', archiveWt.id);
+
+    // 1. Active thread moves to Local: metadata-only push (eventsOmitted: true), no full replay.
+    ctx.activate(workspaceId, moveThreadId, moveWt.id);
+    await new Promise(r => setImmediate(r));
+
+    const pushes: Array<{
+      threadId: string | null;
+      eventsOmitted?: boolean;
+      eventsLen: number;
+    }> = [];
+
+    const off = ctx.events.subscribe((channel, payload) => {
+      if (channel === 'sessionChanged') {
+        const info = payload as {
+          threadId: string | null;
+          eventsOmitted?: boolean;
+          events: unknown[];
+        };
+
+        pushes.push({
+          threadId: info.threadId,
+          eventsOmitted: info.eventsOmitted,
+          eventsLen: info.events.length,
+        });
+      }
+    });
+
+    try {
+      await h.removeWorktree(workspaceId, moveWt.id, {
+        threads: 'local',
+        force: false,
+      });
+
+      await new Promise(r => setImmediate(r));
+      assert.equal(pushes.length, 1);
+      assert.equal(pushes[0]!.threadId, moveThreadId);
+      assert.equal(pushes[0]!.eventsOmitted, true);
+      assert.equal(pushes[0]!.eventsLen, 0);
+
+      // 2. Active thread is archived: activate() pushes once with events, not clobbered by a second push.
+      ctx.activate(workspaceId, archiveThreadId, archiveWt.id);
+      await new Promise(r => setImmediate(r));
+      pushes.length = 0;
+
+      await h.removeWorktree(workspaceId, archiveWt.id, {
+        threads: 'archive',
+        force: false,
+      });
+
+      await new Promise(r => setImmediate(r));
+      assert.equal(pushes.length, 1);
+      assert.equal(pushes[0]!.threadId, null);
+      assert.equal(pushes[0]!.eventsOmitted, undefined);
+
+      // 3. Blank draft in the deleted worktree: metadata-only push updates draft session.
+      ctx.activate(workspaceId, null, draftWt.id);
+      await new Promise(r => setImmediate(r));
+      pushes.length = 0;
+
+      await h.removeWorktree(workspaceId, draftWt.id, {
+        threads: 'archive',
+        force: false,
+      });
+
+      await new Promise(r => setImmediate(r));
+      assert.equal(pushes.length, 1);
+      assert.equal(pushes[0]!.threadId, null);
+      assert.equal(pushes[0]!.eventsOmitted, true);
+    } finally {
+      off();
+    }
+  } finally {
+    host.dispose();
+  }
+});

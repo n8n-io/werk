@@ -1,8 +1,9 @@
 import type {JSONObject} from '@ai-sdk/provider';
 
 import {BIFROST_PROVIDER_ID} from '../bifrost.ts';
-import type {ModelConfig} from '../model-config.ts';
+import {acceptsUnlistedEffort, type ModelConfig} from '../model-config.ts';
 import type {ModelHarnessLayer} from './harness.ts';
+import {stripPriorTurnReasoning} from './prior-reasoning.ts';
 import {markWorkspace} from './prompt-cache.ts';
 import {splitSteeredTurns} from './steer-turns.ts';
 import {wrapToolTextAsJson} from './tool-json.ts';
@@ -15,14 +16,6 @@ const ANTHROPIC_MAX_IMAGE_BYTES = 22 * 1024 * 1024;
 /** OpenRouter refuses requests whose inline image payload exceeds 30 MB (base64 adds ~33%, so cap raw bytes under 20 MB). */
 const OPENROUTER_MAX_IMAGES = 20;
 const OPENROUTER_MAX_IMAGE_BYTES = 20 * 1024 * 1024;
-
-/**
- * Guide Gemini to batch independent ops into one `run_script` with `Promise.all`, inspect unfamiliar MCP/CLI return
- * shapes before indexing, and keep individual `run_script` payloads small enough not to trip upstream stream idle
- * timeouts while tool arguments buffer.
- */
-const GEMINI_SCRIPT_GUIDANCE =
-  '\n\nIn script mode, batch independent file reads, searches, small targeted edits, shell checks, and MCP calls into a single `run_script` using `Promise.all` rather than calling `run_script` once per file or step (guard speculative or unverified paths with `.catch(() => null)` so one missing file does not abort the batch, and use `fs.batchEdit` for multi-file edits so one mismatch returns per-file errors without aborting the rest). Keep scripts concise, inspect unfamiliar MCP/CLI return shapes before chaining `.map`/`.slice`, and split large file writes (e.g. big new components, HTML pages, or prototypes) across separate `run_script` calls (one large file per call) rather than packing hundreds of lines of generated code into a single tool call.';
 
 /** Applies to every model. */
 export const base: ModelHarnessLayer = {
@@ -181,13 +174,17 @@ export const googleVertex: ModelHarnessLayer = {
 export const openaiCompatible: ModelHarnessLayer = {
   name: 'openai-compatible',
   match: {adapter: 'openai-compatible'},
+  // Clear prior-turn reasoning_content before moveToolMedia runs so synthetic image-carrier user messages never
+  // look like a new user turn; active-turn tool-call reasoning stays intact.
   // Chat completions' tool results take only text: an image left there would be sent as its base64, a token for every
   // few bytes. Images in a user message are standard, so they go in one right after the results.
-  messages: messages => moveToolMedia(messages),
+  messages: messages => moveToolMedia(stripPriorTurnReasoning(messages)),
   // Most compatible servers ignore unknown options, and those that support effort use this field.
-  providerOptions: ({reasoning, effort, fast, fastMode}, prev) => {
+  providerOptions: (config, prev) => {
+    const {reasoning, effort, fast, fastMode} = config;
     const extra: JSONObject = {
-      ...(reasoning?.via === 'effort' && effort
+      ...(effort &&
+      (reasoning?.via === 'effort' || acceptsUnlistedEffort(config))
         ? {reasoningEffort: effort}
         : {}),
       ...(fast && fastMode?.body ? (fastMode.body as JSONObject) : {}),
@@ -280,12 +277,6 @@ export const openrouterWorkspace: ModelHarnessLayer = {
 
     return {...options, openrouter: {...rest, session_id: workspaceKey}};
   },
-};
-
-export const gemini: ModelHarnessLayer = {
-  name: 'gemini',
-  match: {model: /gemini/i},
-  system: prompt => `${prompt}${GEMINI_SCRIPT_GUIDANCE}`,
 };
 
 export const openrouterGemini: ModelHarnessLayer = {

@@ -28,11 +28,19 @@ import {
   PanelRightIcon,
   PanelTopIcon,
 } from 'lucide-react';
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type {CSSProperties, ReactNode, SetStateAction} from 'react';
 import {flushSync} from 'react-dom';
 
 import {AppContextMenu} from '@/components/app-context-menu';
+import {setActiveFileScope} from '@/components/file-link-cache';
 import {PaperclipIcon} from '@/components/icons';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
@@ -171,6 +179,7 @@ import {
   ModUiContext,
   openModTab,
   runModCommand,
+  slotHeading,
   useModNotices,
   useMods,
   useModUi,
@@ -622,7 +631,7 @@ export function App() {
     oneOf(BAR_POSITIONS),
   );
 
-  // The panel on the page's right, or across its bottom for tall windows; each keeps its own size.
+  // The panel on the page's right or left, or across its bottom for tall windows; the sides share a width, the bottom keeps its own height.
   const [panelDock, setPanelDock] = useStoredState<PanelDock>(
     'rokura.panel.dock',
     'right',
@@ -1659,13 +1668,26 @@ export function App() {
     ],
   );
 
+  const selectMod = mods.selectMod;
   const modUiValue = useMemo(
     () => ({
       ...modUi,
       activeWorkspaceId,
       openBrowserTab: openModBrowserTab,
+      openModOverview: (modId: string) => {
+        selectMod(modId);
+        setSettingsTab('mods');
+        dispatch({type: 'cover', cover: {kind: 'rail', page: 'settings'}});
+      },
     }),
-    [modUi, activeWorkspaceId, openModBrowserTab],
+    [
+      modUi,
+      activeWorkspaceId,
+      openModBrowserTab,
+      selectMod,
+      setSettingsTab,
+      dispatch,
+    ],
   );
 
   // The workspace's Overview or Board: its own page, with no thread open, so nothing of a thread's (tabs, files) shows.
@@ -1748,9 +1770,20 @@ export function App() {
     return () => window.cancelAnimationFrame(frame);
   }, [explorerKey, activeStop, showingThreadArea, paneOfTab]);
 
+  const fileScope = place
+    ? !botProjectIds.has(place.workspaceId) && cloudHere
+      ? `cloud:${place.workspaceId}:${threadId ?? 'main'}`
+      : `local:${place.workspaceId}:${place.worktreeId ?? 'main'}`
+    : null;
+
+  useLayoutEffect(() => {
+    setActiveFileScope(fileScope);
+  }, [fileScope]);
+
   const artifactsContext = useMemo(
     (): ArtifactsContextValue => ({
       threadId,
+      fileScope,
       artifacts,
       canSplit: !isMobile,
       onDraft: draft,
@@ -1817,6 +1850,7 @@ export function App() {
     }),
     [
       threadId,
+      fileScope,
       artifacts,
       isMobile,
       draft,
@@ -7100,6 +7134,7 @@ export function App() {
         }
 
         case 'dock_panel_right':
+        case 'dock_panel_left':
         case 'dock_panel_bottom':
           if (!frontPanel)
             return runForVoice('toggle-panel', 'No side panel here');
@@ -7111,7 +7146,16 @@ export function App() {
               detail: 'Moving the side panel needs a wider window.',
             };
 
-          setPanelDock(action === 'dock_panel_right' ? 'right' : 'bottom');
+          setPanelDock(
+            (
+              {
+                dock_panel_right: 'right',
+                dock_panel_left: 'left',
+                dock_panel_bottom: 'bottom',
+              } as const
+            )[action],
+          );
+
           frontPanel.setOpen(true);
           break;
 
@@ -7716,7 +7760,7 @@ export function App() {
         }
       },
       modPanels: openableModPanels.map(p => {
-        const Icon = modIcon(p.icon);
+        const Icon = modIcon(p);
 
         return {
           id: `${p.modId}:${p.id}`,
@@ -7968,6 +8012,7 @@ export function App() {
                           modId: activeModRailPage.modId,
                           pageId: activeModRailPage.id,
                           title: activeModRailPage.title,
+                          heading: slotHeading(activeModRailPage),
                         }
                       : null
                   }
@@ -8833,6 +8878,10 @@ export function App() {
                           onChangeGroup={groupId =>
                             mods.setGroup(selectedMod.id, groupId)
                           }
+                          onChangeIcon={icon =>
+                            mods.setIcon(selectedMod.id, icon)
+                          }
+                          onRename={name => mods.setName(selectedMod.id, name)}
                           onSaveSecrets={secrets =>
                             mods.setSecrets(selectedMod.id, secrets)
                           }

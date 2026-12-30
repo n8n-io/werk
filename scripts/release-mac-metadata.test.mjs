@@ -59,7 +59,8 @@ test('rejects stale, incomplete or conflicting update metadata', async t => {
 
   for (const change of [
     {version: '1.2.2'},
-    {files: [zip]},
+    {files: []},
+    {files: [dmg]},
     {files: [zip, dmg, dmg]},
     {files: [zip, {...dmg, url: 'other.dmg'}]},
     {files: [{...zip, size: 10}, dmg]},
@@ -71,6 +72,21 @@ test('rejects stale, incomplete or conflicting update metadata', async t => {
     await assert.rejects(finalizeMacMetadata(files), /latest-mac\.yml/);
     assert.equal(readFileSync(files.manifest, 'utf8'), original);
   }
+});
+
+test('appends the stapled DMG entry when latest-mac.yml comes from a prepackaged ZIP build', async t => {
+  const {files, info} = fixture(t);
+  const [zipEntry] = info.files;
+  writeFileSync(files.manifest, stringify({...info, files: [zipEntry]}));
+  await finalizeMacMetadata(files);
+  const bytes = readFileSync(files.dmg);
+  assert.deepEqual(parse(readFileSync(files.manifest, 'utf8')), {
+    ...info,
+    files: [
+      zipEntry,
+      {url: basename(files.dmg), sha512: sha512(bytes), size: bytes.length},
+    ],
+  });
 });
 
 test('refuses to publish an empty DMG', async t => {

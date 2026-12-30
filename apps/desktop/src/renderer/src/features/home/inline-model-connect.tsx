@@ -54,7 +54,7 @@ export function InlineModelConnect({
   );
 
   return (
-    <div className="relative isolate flex min-h-full w-full animate-[rise-in_260ms_var(--ease-out)] flex-col items-center justify-center px-6 py-10">
+    <div className="relative isolate flex min-h-full w-full animate-[rise-in_260ms_var(--ease-out)] flex-col items-center px-6 pt-[clamp(32px,10vh,96px)] pb-10">
       <PixelDither />
 
       <div className="flex w-full flex-col items-center">
@@ -95,6 +95,9 @@ export function InlineModelConnect({
               onAuthModeChange={mc.handleAuthModeChange}
               apiKey={mc.apiKey}
               baseURL={mc.baseURL}
+              claudeConfigDir={mc.claudeConfigDir}
+              connectedConfigDir={mc.connectedConfigDir}
+              onClaudeConfigDirChange={mc.handleClaudeConfigDirChange}
               showOthers={mc.showOthers}
               onShowOthersChange={mc.setShowOthers}
               onPickProvider={id => mc.pickProvider(id)}

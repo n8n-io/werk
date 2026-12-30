@@ -1,4 +1,9 @@
-import {type ModelConfig, norm, pick} from '@n8n-werk/core';
+import {
+  acceptsUnlistedEffort,
+  type ModelConfig,
+  norm,
+  pick,
+} from '@n8n-werk/core';
 
 import type {SettingsStore} from '../stores/settings-store';
 import type {ThreadMeta} from '../stores/workspace/types';
@@ -40,7 +45,14 @@ export function threadOwnSettings(
 ): ThreadOwnSettings {
   const model = settings.modelFor(modelId);
   // Effort and context window belong to a model: only carried over when the new thread runs on the same one.
-  const sameModel = from && model && settings.modelFor(from.modelId) === model;
+  // Require the stored modelId to match directly so a removed model falling back to `model` never carries stale effort.
+  const sameModel =
+    from &&
+    model &&
+    (from.modelId
+      ? from.modelId === model.id
+      : settings.modelFor(from.modelId) === model);
+
   const fav = !sameModel ? settings.favoriteModel?.(model?.id) : undefined;
 
   return {
@@ -87,7 +99,12 @@ export function chooseModel(
   settings: Pick<SettingsStore, 'models' | 'modelFor' | 'favoriteModels'> & {
     usableModels?: readonly ModelConfig[];
   },
-  parent: Pick<ThreadMeta, 'modelId' | 'effort' | 'contextLimit'> | undefined,
+  parent:
+    | (Pick<ThreadMeta, 'modelId' | 'effort' | 'contextLimit'> & {
+        /** Model ID that supplied `parent.effort`, when it differs from `parent.modelId` (e.g. subagent fallback). */
+        effortModelId?: string;
+      })
+    | undefined,
   request: ModelRequest,
   /** The model when none is asked for; the parent's by default. */
   fallbackId: string | null | undefined = parent?.modelId,
@@ -120,22 +137,35 @@ export function chooseModel(
   if (!model) throw new Error('There is no model to run it on.');
   const parentModel = parent && settings.modelFor(parent.modelId);
   const sameModel = parentModel?.id === model.id;
+  const effortSourceModelId = parent?.effortModelId ?? parent?.modelId;
+  const sameEffortModel = Boolean(
+    effortSourceModelId && effortSourceModelId === model.id,
+  );
+
   const levels = model.reasoning?.levels ?? [];
 
   let effort: string | undefined;
 
   if (request.effort?.trim()) {
-    if (!levels.length)
-      throw new Error(`${model.name} has no reasoning effort to set.`);
-    effort = levels.find(l => norm(l) === norm(request.effort!));
-    if (!effort)
-      throw new Error(`${model.name} offers ${levels.join(', ')} effort.`);
+    if (!levels.length) {
+      if (acceptsUnlistedEffort(model)) {
+        effort = request.effort.trim().toLowerCase();
+      } else {
+        throw new Error(`${model.name} has no reasoning effort to set.`);
+      }
+    } else {
+      effort = levels.find(l => norm(l) === norm(request.effort!));
+      if (!effort)
+        throw new Error(`${model.name} offers ${levels.join(', ')} effort.`);
+    }
   } else {
     const inherited =
       parent?.effort ?? (sameModel ? parentModel?.effort : undefined);
 
     effort =
-      inherited && levels.includes(inherited)
+      inherited &&
+      (levels.includes(inherited) ||
+        (sameEffortModel && acceptsUnlistedEffort(model)))
         ? inherited
         : (model.effort ?? undefined);
   }

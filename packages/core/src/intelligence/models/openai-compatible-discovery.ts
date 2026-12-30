@@ -21,7 +21,6 @@ import {
 import type {ModelConfig} from './model-config.ts';
 
 const DEFAULT_OPENAI_COMPATIBLE_CONTEXT = 128_000;
-const DEFAULT_CONTEXT_LIMIT = 200_000;
 
 function friendlyModelName(modelId: string): string {
   const leaf = modelId.includes('/')
@@ -272,6 +271,16 @@ export async function discoverOpenAICompatibleModels(
         ? (rec.meta as Record<string, unknown>)
         : undefined;
 
+    const topProvider =
+      rec.top_provider && typeof rec.top_provider === 'object'
+        ? (rec.top_provider as Record<string, unknown>)
+        : undefined;
+
+    const limits =
+      rec.limits && typeof rec.limits === 'object'
+        ? (rec.limits as Record<string, unknown>)
+        : undefined;
+
     const contextFromApi =
       positiveInt(rec.loaded_context_length) ??
       positiveInt(rec.max_model_len) ??
@@ -279,6 +288,16 @@ export async function discoverOpenAICompatibleModels(
       positiveInt(rec.max_context_length) ??
       positiveInt(meta?.n_ctx_train) ??
       proxy?.contextWindow;
+
+    const maxOutputFromApi =
+      positiveInt(rec.max_output_tokens) ??
+      positiveInt(rec.max_completion_tokens) ??
+      positiveInt(topProvider?.max_completion_tokens) ??
+      positiveInt(topProvider?.max_output_tokens) ??
+      positiveInt(limits?.output) ??
+      positiveInt(rec.output_token_limit) ??
+      positiveInt(rec.max_tokens) ??
+      proxy?.maxOutput;
 
     const localEndpoint = isLocalProvider(providerId) || isLocalBaseURL(root);
     const hasVision =
@@ -314,7 +333,10 @@ export async function discoverOpenAICompatibleModels(
         contextFromApi ??
         match?.contextWindow ??
         DEFAULT_OPENAI_COMPATIBLE_CONTEXT,
-      maxOutput: proxy?.maxOutput ?? match?.maxOutput ?? 0,
+      ...(contextFromApi !== undefined
+        ? {reportedContextWindow: contextFromApi}
+        : {}),
+      maxOutput: maxOutputFromApi ?? match?.maxOutput ?? 0,
       reasoning: reasoningControl,
       // The proxy's own rates over models.dev's: it bills by them, custom pricing included.
       cost: proxy?.cost ?? match?.cost,
@@ -373,9 +395,6 @@ export function configFromOpenAICompatibleModel(
     baseURL: baseURL ?? provider?.baseURL,
     envKey: provider?.env[0],
     contextWindow,
-    ...(contextWindow > DEFAULT_CONTEXT_LIMIT
-      ? {contextLimit: DEFAULT_CONTEXT_LIMIT}
-      : {}),
     maxOutput: meta?.maxOutput ?? 0,
     reasoning,
     effort: defaultEffort(reasoning),

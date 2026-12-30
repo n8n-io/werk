@@ -1,11 +1,11 @@
 import {createHash, randomBytes} from 'node:crypto';
 import {mkdir, writeFile as writeFsFile} from 'node:fs/promises';
 import path from 'node:path';
-import {createContext} from 'node:vm';
 
 import type {
   ScriptCatalogCall,
   ScriptStep,
+  ScriptWorkerMetrics,
   ToolFileEdit,
 } from '@n8n-werk/protocol';
 import {z} from 'zod';
@@ -59,11 +59,11 @@ import {
 import {
   type PausableTimeout,
   clip,
-  compileScript,
   createPausableTimeout,
   scriptErrorLocation,
   unwrapToolReturn,
 } from './script/vm-helpers.ts';
+import {runInIsolatedWorker} from './script/worker-runner.ts';
 import {search as searchTool} from './search.ts';
 import type {ToolNamespace} from './tool-catalog.ts';
 import {writeFile} from './write-file.ts';
@@ -89,6 +89,8 @@ const MAX_STEP_OUTPUT_CHARS = 2_000;
 const MAX_TRACE_OUTPUT_CHARS = 12_000;
 /** How long before the script's own timeout a command it waits on moves to the background, so the timeout doesn't kill it. */
 const DEADLINE_MARGIN_MS = 3_000;
+/** Consecutive 1-op foreground scripts before emitting a batching hint in `meta.hint`. */
+const SINGLE_OP_STREAK_HINT_AT = 2;
 
 /** `sh()`: a command still running at its timeout keeps running as a background job. */
 const runCommandInScript = runCommandTool();
@@ -142,6 +144,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
   /** Background scripts started in this session. */
   const bgScripts = new Map<string, BgScriptRecord>();
+  /** Per-session consecutive 1-op foreground script counter (WeakMap keeps it out of script-visible `state`). */
+  const singleOpStreaks = new WeakMap<Record<string, unknown>, number>();
 
   const currentByName = () => {
     const live = options.liveNamespaces?.();
@@ -360,6 +364,10 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         timeoutControl?: PausableTimeout,
         /** Jobs detached by `sh()` during this script, so timeouts/returns/errors never hide them. */
         detachedJobs: Job[] = [],
+        workerHooks?: {
+          isTimedOut?: () => boolean;
+          onMetrics?: (metrics: ScriptWorkerMetrics) => void;
+        },
       ): Promise<unknown> => {
         const track = async <T>(
           label: string,
@@ -702,11 +710,12 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           Object.create(null) as Record<string, unknown>,
           {
             list: async (
-              dir?: string,
+              dir?: string | null,
               globOrOpts?: string | {optional?: boolean; maxDepth?: number},
               optsArg?: {optional?: boolean; maxDepth?: number},
             ): Promise<string[] | null> => {
               bumpCalls();
+              const effectiveDir = dir ?? undefined;
               const glob =
                 typeof globOrOpts === 'string' ? globOrOpts : undefined;
 
@@ -722,7 +731,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
               try {
                 res = await authorizeAndRun(listFiles, 'list_files', {
-                  ...(dir !== undefined ? {path: dir} : {}),
+                  ...(effectiveDir !== undefined ? {path: effectiveDir} : {}),
                   ...(glob !== undefined ? {glob} : {}),
                   ...(maxDepth !== undefined ? {max_depth: maxDepth} : {}),
                 });
@@ -736,8 +745,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 throw new Error(res.output);
               }
 
-              const cleanDir = dir
-                ? dir.replace(/^\.\//, '').replace(/\/+$/, '')
+              const cleanDir = effectiveDir
+                ? effectiveDir.replace(/^\.\//, '').replace(/\/+$/, '')
                 : '';
 
               const prefix =
@@ -953,10 +962,11 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
             search: async (
               pattern: string,
-              dir = '.',
+              dir?: string | null,
               opts?: SearchOptions,
             ): Promise<SearchMatch[] | string[]> => {
               bumpCalls();
+              const effectiveDir = dir || '.';
               const effectiveMaxResults =
                 opts?.maxResults ?? scriptCtx.reviewProfile?.searchMatches;
 
@@ -977,7 +987,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 scriptSearches.push(
                   JSON.stringify([
                     pattern,
-                    dir,
+                    effectiveDir,
                     opts?.glob ?? '',
                     Boolean(opts?.ignoreCase),
                     Boolean(opts?.literal),
@@ -989,7 +999,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
               const parsed = searchTool.spec.parse({
                 pattern,
-                path: dir,
+                path: effectiveDir,
                 ...(opts?.glob ? {glob: opts.glob} : {}),
                 ...(opts?.ignoreCase ? {ignore_case: true} : {}),
                 ...(opts?.literal ? {literal: true} : {}),
@@ -1032,7 +1042,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               const fileFilterArgs = opts?.glob
                 ? ['-g', opts.glob]
                 : !/(?:pnpm-lock\.yaml|package-lock\.json|yarn\.lock|bun\.lock|Cargo\.lock)$/.test(
-                      dir,
+                      effectiveDir,
                     )
                   ? [
                       '-g',
@@ -1052,21 +1062,23 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
               const multi = scriptCtx.sandbox.mounts.length > 1;
               const targets = (await isToolOutput(
-                dir,
+                effectiveDir,
                 scriptCtx.sandbox.toolOutputFiles,
               ))
                 ? [
                     {
-                      cwd: path.dirname(dir),
-                      target: path.basename(dir),
+                      cwd: path.dirname(effectiveDir),
+                      target: path.basename(effectiveDir),
                       name: '',
                     },
                   ]
-                : scriptCtx.sandbox.locate(dir).map(({mount, abs}) => ({
-                    cwd: mount.path,
-                    target: path.relative(mount.path, abs) || '.',
-                    name: mount.name,
-                  }));
+                : scriptCtx.sandbox
+                    .locate(effectiveDir)
+                    .map(({mount, abs}) => ({
+                      cwd: mount.path,
+                      target: path.relative(mount.path, abs) || '.',
+                      name: mount.name,
+                    }));
 
               if (opts?.filesOnly) {
                 const files: string[] = [];
@@ -1839,14 +1851,6 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           }),
         );
 
-        const logFn = (...args: unknown[]) => {
-          const line = args
-            .map(a => (typeof a === 'string' ? a : JSON.stringify(a)))
-            .join(' ');
-
-          if (logs.length < 200) logs.push(line);
-        };
-
         const rawHistoryApi = ctx.history
           ? createHistoryApi(
               ctx.history,
@@ -1922,65 +1926,13 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             )
           : undefined;
 
-        const globals: Record<string, unknown> = Object.assign(
-          Object.create(null) as Record<string, unknown>,
-          {
-            call: callNamespaceTool,
-            fs: fsApi,
-            sh: shFn,
-            bg: bgApi,
-            ...(historyApi ? {history: historyApi} : {}),
-            state: sessionState,
-            cwd: scriptCtx.sandbox.mounts[0]?.path ?? '',
-            log: logFn,
-            remainingMs: () => {
-              const left = rawTimeLeft();
-
-              return Number.isFinite(left)
-                ? Math.max(0, Math.floor(left))
-                : Infinity;
-            },
-            setTimeout,
-            clearTimeout,
-            Buffer,
-            atob,
-            btoa,
-            TextEncoder,
-            TextDecoder,
-            URL,
-            URLSearchParams,
-            structuredClone,
-            console: Object.freeze(
-              Object.assign(Object.create(null) as Record<string, unknown>, {
-                log: logFn,
-                warn: logFn,
-                error: logFn,
-              }),
-            ),
-          },
-        );
-
-        const bindNamespaceGlobal = (name: string) => {
-          if (/^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(name) && !(name in globals)) {
-            globals[name] = new Proxy(
-              Object.create(null) as Record<string, unknown>,
-              {
-                get(_target, prop) {
-                  if (typeof prop !== 'string') return undefined;
-
-                  return (args?: Record<string, unknown>) =>
-                    callNamespaceTool(name, prop, args ?? {});
-                },
-              },
-            );
-          }
-        };
+        const namespaces: string[] = [];
 
         for (const ns of currentByName().values()) {
-          bindNamespaceGlobal(ns.name);
+          namespaces.push(ns.name);
 
           for (const alias of ns.aliases ?? []) {
-            bindNamespaceGlobal(alias);
+            namespaces.push(alias);
           }
         }
 
@@ -1998,14 +1950,46 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           return {written: writtenFiles};
         }
 
-        const vmContext = createContext(globals);
-        const wrapped = `(async () => {\n${code}\n})()`;
         checkAborted();
-        const script = compileScript(wrapped);
 
-        return script.runInContext(vmContext, {
-          timeout: Math.min(timeout_ms, 5_000),
-        }) as Promise<unknown>;
+        return runInIsolatedWorker({
+          code,
+          timeoutMs: timeout_ms,
+          cwd: scriptCtx.sandbox.mounts[0]?.path ?? '',
+          state: sessionState,
+          namespaces,
+          handlers: {
+            fs: fsApi as unknown as Record<
+              string,
+              (...args: never[]) => Promise<unknown>
+            >,
+            sh: shFn as unknown as (...args: never[]) => Promise<unknown>,
+            bg: bgApi as unknown as Record<
+              string,
+              (...args: never[]) => Promise<unknown>
+            >,
+            ...(historyApi
+              ? {
+                  history: historyApi as unknown as Record<
+                    string,
+                    (...args: never[]) => Promise<unknown>
+                  >,
+                }
+              : {}),
+            call: callNamespaceTool,
+          },
+          onLog: line => {
+            if (logs.length < 200) logs.push(line);
+          },
+          signal: scriptSignal,
+          timeoutControl,
+          deadlineMarginMs: isBackground ? 0 : deadlineMargin,
+          unref: isBackground,
+          ...(workerHooks?.isTimedOut
+            ? {isTimedOut: workerHooks.isTimedOut}
+            : {}),
+          ...(workerHooks?.onMetrics ? {onMetrics: workerHooks.onMetrics} : {}),
+        });
       };
 
       if (background) {
@@ -2123,6 +2107,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       const fileEdits: ToolFileEdit[] = [];
       const failedEdits: Array<{path: string; error: string}> = [];
       const images: ToolImage[] = [];
+      let workerMetrics: ScriptWorkerMetrics | undefined;
 
       // Pending operations can settle after timeout or a parallel rejection.
       const metadata = (spill?: ToolSpillHint, value?: unknown) => {
@@ -2130,6 +2115,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           !scriptSteps.length &&
           !scriptStepCount &&
           !scriptCatalogCalls.length &&
+          !workerMetrics &&
           !fileEdits.length &&
           !spill
         ) {
@@ -2144,10 +2130,15 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           meta.scriptSearches = [...scriptSearches];
         }
 
-        if (scriptStepCount > 0 || scriptCatalogCalls.length > 0) {
+        if (
+          scriptStepCount > 0 ||
+          scriptCatalogCalls.length > 0 ||
+          workerMetrics !== undefined
+        ) {
           meta.scriptTelemetry = {
             stepCount: scriptStepCount,
             catalogCalls: scriptCatalogCalls.map(entry => ({...entry})),
+            ...(workerMetrics ? {worker: workerMetrics} : {}),
           };
         }
 
@@ -2249,7 +2240,16 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           failedEdits,
           timeoutControl,
           detachedJobs,
+          {
+            isTimedOut: () => timedOut,
+            onMetrics: metrics => {
+              workerMetrics = metrics;
+            },
+          },
         );
+
+        // Prevent unhandled rejections if timeoutRace settles before the terminated worker rejects.
+        void promise.catch(() => undefined);
 
         const value = await Promise.race([promise, timeoutRace]);
 
@@ -2261,6 +2261,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         const backgroundJobs = runningDetachedJobs();
 
         if (timedOut) {
+          singleOpStreaks.set(sessionState, 0);
           const payload = {
             timedOut: true,
             timeoutMs: timeout_ms,
@@ -2282,13 +2283,29 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           };
         }
 
+        const singleOpStreak =
+          !hasFiles && callCount === 1
+            ? (singleOpStreaks.get(sessionState) ?? 0) + 1
+            : 0;
+
+        singleOpStreaks.set(sessionState, singleOpStreak);
+
+        const batchHint =
+          singleOpStreak >= SINGLE_OP_STREAK_HINT_AT
+            ? `${singleOpStreak} consecutive 1-op scripts. Combine independent reads, searches, edits, or edit+test verification into one run_script using Promise.all / fs.batchEdit.`
+            : undefined;
+
         const formatted = formatBudgetedScriptOutput(
           {
             result: value,
             backgroundJobs,
             failedEdits,
             logs,
-            meta: {calls: callCount, durationMs},
+            meta: {
+              calls: callCount,
+              durationMs,
+              ...(batchHint ? {hint: batchHint} : {}),
+            },
           },
           sessionState,
         );
@@ -2312,7 +2329,17 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           ...(images.length ? {images} : {}),
         };
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
+        singleOpStreaks.set(sessionState, 0);
+        const rawMsg = err instanceof Error ? err.message : String(err);
+        const sandboxHint = /\bfetch is not defined\b/.test(rawMsg)
+          ? ' (pure JS sandbox — use sh(["curl", ...]) or a connected MCP tool instead)'
+          : /\bprocess is not defined\b/.test(rawMsg)
+            ? ' (pure JS sandbox — use cwd for the workspace path or sh() for env/commands)'
+            : /\brequire is not defined\b|dynamic import callback/i.test(rawMsg)
+              ? ' (pure JS sandbox — use fs.*, sh(), or call() instead)'
+              : '';
+
+        const msg = `${rawMsg}${sandboxHint}`;
         const loc = scriptErrorLocation(err);
         const appliedPaths = [...new Set(fileEdits.map(e => e.path))];
         const appliedTail = appliedPaths.length

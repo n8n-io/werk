@@ -76,6 +76,10 @@ export function CustomTab({
     String(model?.contextWindow ?? 128000),
   );
 
+  const [maxOutput, setMaxOutput] = useState(
+    model?.maxOutput ? String(model.maxOutput) : '',
+  );
+
   const initialReasoning = model ? reasoningOption(model) : 'none';
   const [reasoning, setReasoning] = useState(initialReasoning);
 
@@ -101,11 +105,15 @@ export function CustomTab({
   const price = parsePrice(prices);
 
   const credential = credentials.find(c => c.id === credentialId);
+  const maxOutputNum = maxOutput.trim() === '' ? 0 : Number(maxOutput);
+  const maxOutputValid = Number.isInteger(maxOutputNum) && maxOutputNum >= 0;
+
   const valid =
     credential &&
     name.trim() &&
     modelId.trim() &&
     Number(contextWindow) >= 1000 &&
+    maxOutputValid &&
     'price' in price;
 
   return (
@@ -121,6 +129,7 @@ export function CustomTab({
             modelId,
             credentialId,
             contextWindow: Number(contextWindow),
+            ...(maxOutputNum > 0 ? {maxOutput: maxOutputNum} : {}),
             reasoning: CUSTOM_REASONING.find(r => r.id === reasoning)!.value,
             ...('price' in price && price.price && {price: price.price}),
             ...(() => {
@@ -214,6 +223,22 @@ export function CustomTab({
           value={contextWindow}
           onChange={e => setContextWindow(e.target.value)}
         />
+      </Field>
+      <Field>
+        <FieldLabel htmlFor="custom-model-max-output">
+          Max output tokens
+        </FieldLabel>
+        <Input
+          id="custom-model-max-output"
+          type="number"
+          min={0}
+          placeholder="Provider default"
+          value={maxOutput}
+          onChange={e => setMaxOutput(e.target.value)}
+        />
+        <FieldDescription>
+          Leave blank to use the provider's default cap.
+        </FieldDescription>
       </Field>
       <Field>
         <FieldLabel htmlFor="custom-model-reasoning">

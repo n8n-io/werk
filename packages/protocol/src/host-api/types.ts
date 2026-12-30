@@ -1219,6 +1219,11 @@ export interface SessionInfo {
    * keeps its transcript instead of rebuilding it. One showing another thread asks for the whole session.
    */
   eventsOmitted?: boolean;
+  /**
+   * Set when events a window may already show were changed or taken out, rather than only new ones added. One that shows
+   * this thread builds its transcript again, asking for the whole session if the events were left out of this push.
+   */
+  eventsChanged?: boolean;
   /** True when older events precede `events[0]` and can be paged in via `getEarlierThreadEvents`. */
   hasEarlierEvents?: boolean;
   /** The `seq` of the earliest event included in `events`, used to page older events. */
@@ -1479,6 +1484,13 @@ export interface GitHubRepoSummary {
   url: string;
   isPrivate: boolean;
   updatedAt: string;
+}
+
+/** Result of searching GitHub by repository name for the New workspace picker. */
+export interface GitHubRepoSearchResult {
+  status: 'connected' | 'unauthenticated' | 'missing' | 'error';
+  repos: GitHubRepoSummary[];
+  error?: string;
 }
 
 /** Result of listing GitHub repositories for the New workspace picker, plus default App data locations. */

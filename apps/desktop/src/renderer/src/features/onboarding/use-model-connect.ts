@@ -1,4 +1,5 @@
 import type {SubscriptionProvider} from '@n8n-werk/protocol';
+import {HostError} from '@n8n-werk/protocol/host-api/errors';
 import type {HostErrorInfo} from '@n8n-werk/protocol/host-api/errors';
 import type {
   AppSettings,
@@ -16,6 +17,7 @@ import {capitalize} from '@/lib/model-format';
 import {
   BIFROST,
   type ClaudeSessionInfo,
+  type ConnectAuthMode,
   LOCAL,
   type ProviderId,
   type ProviderRow,
@@ -86,11 +88,16 @@ const defaultLocalURL = (id: ProviderId): string =>
       ? 'http://localhost:11434/v1'
       : '';
 
-/** One connection per provider and sign-in method, so a subscription and an API key can sit side by side. */
-const connectionKey = (id: ProviderId, mode: 'subscription' | 'api-key') =>
+const supportsClaudeCliConfig = (id: ProviderId) =>
+  id === 'anthropic' && subscriptionSignIn('anthropic') === 'host';
+
+/** One connection per provider and sign-in method, so a subscription, local config, and API key can sit side by side. */
+const connectionKey = (id: ProviderId, mode: ConnectAuthMode) =>
   subscriptionSignIn(id) !== null && mode === 'subscription'
     ? `${id}:subscription`
-    : id;
+    : supportsClaudeCliConfig(id) && mode === 'claude-cli-config'
+      ? `${id}:claude-cli-config`
+      : id;
 
 /** What the connect step shows for a provider that already connected, to bring back on returning to it. */
 interface Connection {
@@ -102,6 +109,7 @@ interface Connection {
   defaultModelId: string | null;
   connectedAccount: ClaudeSessionInfo | null;
   baseURL?: string;
+  claudeConfigDir?: string;
 }
 
 const providerRow = (p: ProviderSummary): ProviderRow => ({
@@ -125,13 +133,16 @@ export function useModelConnect({
   onSettings: (s: AppSettings) => void;
 }) {
   const [provider, setProvider] = useState<ProviderId>('anthropic');
-  const [authMode, setAuthMode] = useState<'subscription' | 'api-key'>(
-    'subscription',
-  );
+  const [authMode, setAuthMode] = useState<ConnectAuthMode>('api-key');
 
   const [apiKey, setApiKey] = useState('');
   const [localBaseURL, setLocalBaseURL] = useState('');
   const [bifrostBaseURL, setBifrostBaseURL] = useState('');
+  const [claudeConfigDir, setClaudeConfigDir] = useState('');
+  const [connectedConfigDir, setConnectedConfigDir] = useState<string | null>(
+    null,
+  );
+
   const baseURL = provider === BIFROST ? bifrostBaseURL : localBaseURL;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -331,6 +342,7 @@ export function useModelConnect({
     setError(null);
     setErrorInfo(undefined);
     setConnectedModel(null);
+    setConnectedConfigDir(null);
     setConnectedAccount(null);
     setDefaultModelId(null);
     if (!credentialId) return;
@@ -366,7 +378,7 @@ export function useModelConnect({
   }, []);
 
   const switchConnection = useCallback(
-    (id: ProviderId, mode: 'subscription' | 'api-key', restore = true) => {
+    (id: ProviderId, mode: ConnectAuthMode, restore = true) => {
       const works =
         connectedModel !== null || (credentialId !== null && needsModel);
 
@@ -383,6 +395,10 @@ export function useModelConnect({
             : isLocalProvider(provider) || provider === LOCAL
               ? {baseURL: localBaseURL}
               : {}),
+          ...(supportsClaudeCliConfig(provider) &&
+          authMode === 'claude-cli-config'
+            ? {claudeConfigDir}
+            : {}),
         });
       } else {
         resetConnection();
@@ -409,6 +425,10 @@ export function useModelConnect({
           setLocalBaseURL(next.baseURL);
       }
 
+      if (next?.claudeConfigDir !== undefined) {
+        setClaudeConfigDir(next.claudeConfigDir);
+      }
+
       return Boolean(next);
     },
     [
@@ -423,6 +443,7 @@ export function useModelConnect({
       connectedAccount,
       bifrostBaseURL,
       localBaseURL,
+      claudeConfigDir,
       resetConnection,
       clearManualChatGpt,
     ],
@@ -431,8 +452,14 @@ export function useModelConnect({
   const pickProvider = useCallback(
     (id: ProviderId, clearKey = true, mode = authMode, restore = true) => {
       if (id === provider) return;
-      const restored = switchConnection(id, mode, restore);
+      const nextMode: ConnectAuthMode =
+        mode === 'claude-cli-config' && !supportsClaudeCliConfig(id)
+          ? 'api-key'
+          : mode;
+
+      const restored = switchConnection(id, nextMode, restore);
       setProvider(id);
+      if (nextMode !== authMode) setAuthMode(nextMode);
       if (clearKey) setApiKey('');
 
       if (!restored) {
@@ -471,12 +498,20 @@ export function useModelConnect({
   );
 
   const handleAuthModeChange = useCallback(
-    (next: 'subscription' | 'api-key') => {
+    (next: ConnectAuthMode) => {
       if (next === authMode) return;
       switchConnection(provider, next);
       setAuthMode(next);
     },
     [authMode, provider, switchConnection],
+  );
+
+  const handleClaudeConfigDirChange = useCallback(
+    (v: string) => {
+      resetConnection();
+      setClaudeConfigDir(v);
+    },
+    [resetConnection],
   );
 
   const cancelSignIn = useCallback(() => {
@@ -571,10 +606,14 @@ export function useModelConnect({
 
         const credential = s.credentials.find(c => c.id === id);
         // Local servers may cold-load a model (host allows 60s per candidate, up to 3 candidates).
+        // Claude Code local-config runs model discovery (30s) and connection probe (30s) sequentially plus CLI startup.
         const timeoutMs =
           credential?.isLocal || isLocalProvider(provider) || provider === LOCAL
             ? 190_000
-            : 40_000;
+            : credential?.authKind === 'claude-cli-config' ||
+                authMode === 'claude-cli-config'
+              ? 90_000
+              : 40_000;
 
         if (
           credential?.status !== 'checking' ||
@@ -588,12 +627,14 @@ export function useModelConnect({
         await new Promise(r => setTimeout(r, 300));
       }
     },
-    [onSettings, provider],
+    [onSettings, provider, authMode],
   );
 
   const isSubscriptionProvider = subscriptionSignIn(provider) !== null;
 
   const useSubscription = isSubscriptionProvider && authMode === 'subscription';
+  const useClaudeCliConfig =
+    supportsClaudeCliConfig(provider) && authMode === 'claude-cli-config';
 
   /** Connects the picked provider; resolves to what comes next, or undefined when it failed or was superseded. */
   const connect = useCallback(async (): Promise<ConnectOutcome | undefined> => {
@@ -722,6 +763,9 @@ export function useModelConnect({
         }
 
         setCredentialId(credential.id);
+        setConnectedConfigDir(
+          credential.resolvedConfigDir ?? credential.configDir ?? null,
+        );
 
         let models: CatalogModelSummary[] = [];
 
@@ -783,7 +827,16 @@ export function useModelConnect({
 
       let credentialInput: Parameters<typeof host.addCredential>[0];
 
-      if (provider === LOCAL) {
+      if (useClaudeCliConfig) {
+        credentialInput = {
+          name: 'Claude Code (local config)',
+          providerId: 'anthropic',
+          authKind: 'claude-cli-config',
+          ...(claudeConfigDir.trim()
+            ? {configDir: claudeConfigDir.trim()}
+            : {}),
+        };
+      } else if (provider === LOCAL) {
         credentialInput = {
           name: 'Custom',
           providerId: 'custom',
@@ -838,11 +891,21 @@ export function useModelConnect({
           }),
         );
 
-        throw new Error(
+        const message =
           credential.status === 'checking'
             ? 'The connection test timed out. Try again.'
-            : (credential.statusMessage ?? 'The connection test failed.'),
-        );
+            : (credential.statusMessage ?? 'The connection test failed.');
+
+        if (credential.status === 'error' && credential.statusCode) {
+          throw new HostError(message, {
+            code: credential.statusCode,
+            ...(credential.statusDetail
+              ? {detail: credential.statusDetail}
+              : {}),
+          });
+        }
+
+        throw new Error(message);
       }
 
       setCredentialId(credential.id);
@@ -867,14 +930,20 @@ export function useModelConnect({
 
       if (!mountedRef.current || attemptRef.current !== attempt) return;
 
-      const models =
+      let models =
         provider === BIFROST
           ? await host.discoverCredentialModels(credential.id)
-          : catalogProvider?.adapter === 'openai-compatible'
-            ? await host
-                .discoverCredentialModels(credential.id)
-                .catch(() => catalogProvider.models)
-            : (catalogProvider?.models ?? []);
+          : useClaudeCliConfig
+            ? await host.discoverCredentialModels(credential.id).catch(() => [])
+            : catalogProvider?.adapter === 'openai-compatible'
+              ? await host
+                  .discoverCredentialModels(credential.id)
+                  .catch(() => catalogProvider.models)
+              : (catalogProvider?.models ?? []);
+
+      if (useClaudeCliConfig && models.length === 0) {
+        models = catalogProvider?.models ?? [];
+      }
 
       if (!mountedRef.current || attemptRef.current !== attempt) return;
 
@@ -914,6 +983,11 @@ export function useModelConnect({
 
       setConnectedModel(name);
 
+      if (useClaudeCliConfig) {
+        // Stay on the confirmation summary so the user sees what connected and clicks Continue.
+        return;
+      }
+
       // Let "Using <model>" show for a beat, then move on by itself.
       await new Promise(r => setTimeout(r, 650));
       if (!mountedRef.current || attemptRef.current !== attempt) return;
@@ -926,6 +1000,8 @@ export function useModelConnect({
     run,
     settings.credentials,
     useSubscription,
+    useClaudeCliConfig,
+    claudeConfigDir,
     provider,
     baseURL,
     apiKey,
@@ -1045,10 +1121,15 @@ export function useModelConnect({
     provider,
     providerInfo,
     authMode,
-    effectiveAuthMode: (useSubscription ? 'subscription' : 'api-key') as
-      | 'subscription'
-      | 'api-key',
+    effectiveAuthMode: (useSubscription
+      ? 'subscription'
+      : useClaudeCliConfig
+        ? 'claude-cli-config'
+        : 'api-key') as ConnectAuthMode,
     handleAuthModeChange,
+    claudeConfigDir,
+    connectedConfigDir,
+    handleClaudeConfigDirChange,
     cancelSignIn,
     manualChatGpt,
     manualCallbackUrl,

@@ -1178,9 +1178,57 @@ test('Phase 5: HTML mod slots automatically receive Werk UI kit CSS and Lucide i
   });
 
   assert.equal(rendered.kind, 'html');
-  assert.match(rendered.html, /\.werk-btn-primary/);
+  assert.match(
+    rendered.html,
+    /@font-face\{font-family:'Inter Variable';src:url\('werk-preview:\/\/kit\/inter\.woff2'\)/,
+  );
+
+  assert.match(
+    rendered.html,
+    /\.werk-btn-primary\{background:var\(--color-ink/,
+  );
+
+  assert.match(
+    rendered.html,
+    /\.werk-badge\{[^}]*background:var\(--color-surface-soft/,
+  );
+
+  assert.match(rendered.html, /\.werk-toolbar\{/);
+  assert.match(rendered.html, /\.werk-stats\{/);
+  assert.match(rendered.html, /\.werk-row\{/);
+  assert.match(rendered.html, /"git-pull-request":/);
+  assert.match(rendered.html, /"check-circle-2":"circle-check"/);
+  assert.match(rendered.html, /data-werk-icon-fallback/);
   assert.match(rendered.html, /window\.n8nWerkMod\.icon = renderIcon/);
   assert.match(rendered.html, /customElements\.define\('werk-icon'/);
+
+  // Verify icon helper sanitizes size and ignores prototype properties
+  const {buildModUiKitScript} = await import('../src/mods/mod-ui-kit.ts');
+  const mockWin: {
+    n8nWerkMod: {
+      icon?: (
+        name: string,
+        opts?: {size?: unknown; className?: unknown},
+      ) => string;
+    };
+  } = {n8nWerkMod: {}};
+
+  new Function('window', buildModUiKitScript())(mockWin);
+  assert.equal(typeof mockWin.n8nWerkMod.icon, 'function');
+
+  const injected = mockWin.n8nWerkMod.icon!('git-pull-request', {
+    size: '" onload="alert(1)',
+  });
+
+  assert.match(injected, /width="14" height="14"/);
+  assert.doesNotMatch(injected, /onload/);
+
+  const protoIcon = mockWin.n8nWerkMod.icon!('constructor');
+  assert.match(protoIcon, /data-werk-icon-fallback="1"/);
+
+  const validAlias = mockWin.n8nWerkMod.icon!('check-circle-2', {size: 16});
+  assert.match(validAlias, /width="16" height="16"/);
+  assert.doesNotMatch(validAlias, /data-werk-icon-fallback/);
 
   await h.manager.stop();
 });

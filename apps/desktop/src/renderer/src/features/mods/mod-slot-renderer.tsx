@@ -10,6 +10,7 @@ import {Button} from '@/components/ui/button';
 import {ViewCard} from '@/features/views/view-card';
 import {host, local, previewSrc} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {lucideIcon} from '@/lib/lucide-icons';
 import {notify} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 import {useOpenWebLink} from '@/lib/web-link-context';
@@ -80,21 +81,25 @@ function SlotProblem({
 const ROOT_THEME_VARS = [
   '--color-canvas',
   '--color-floor',
+  '--color-floor-hover',
   '--color-surface',
   '--color-surface-soft',
   '--color-surface-card',
   '--color-surface-strong',
   '--color-ink',
   '--color-body',
+  '--color-prose',
   '--color-muted',
   '--color-muted-soft',
   '--color-hairline',
   '--color-hairline-soft',
   '--color-hairline-strong',
+  '--color-focus-ring',
   '--color-primary',
   '--color-on-primary',
   '--color-attention-ink',
   '--color-selected',
+  '--color-on-selected',
   '--color-danger',
   '--color-success-ink',
   '--color-success-soft',
@@ -104,10 +109,20 @@ const ROOT_THEME_VARS = [
   '--color-warning-soft',
   '--color-error-ink',
   '--color-error-soft',
+  '--shadow-sm',
+  '--shadow-card-edge',
   '--radius-xs',
   '--radius-control',
   '--radius-card',
   '--radius-pill',
+  '--text-h3-size',
+  '--text-h3-leading',
+  '--text-body-size',
+  '--text-body-leading',
+  '--text-small-size',
+  '--text-small-leading',
+  '--text-caption-size',
+  '--text-caption-leading',
   '--font-sans',
   '--font-mono',
 ] as const;
@@ -284,6 +299,7 @@ export function ModSlotRenderer({
   kind,
   slotId,
   title,
+  heading,
   context,
   className,
 }: {
@@ -291,6 +307,8 @@ export function ModSlotRenderer({
   kind: 'panel' | 'rail' | 'artifact' | 'rail-sidebar';
   slotId: string;
   title: string;
+  /** What the user renamed the panel or page to, drawn over the heading the mod's view gives itself. */
+  heading?: {title?: string; icon?: string};
   context?: ModRenderContext;
   className?: string;
 }) {
@@ -430,7 +448,7 @@ export function ModSlotRenderer({
     return checkView(result.view.spec);
   }, [result]);
 
-  const isRailHtml = kind === 'rail' && result?.kind === 'html';
+  const isFlushHtml = result?.kind === 'html';
 
   return (
     <ModBoundary
@@ -450,11 +468,11 @@ export function ModSlotRenderer({
         data-mod-slot={`${kind}:${modId}:${slotId}`}
         className={cn(
           'flex h-full min-h-0 flex-col',
-          kind === 'rail'
-            ? isRailHtml
-              ? 'h-full w-full'
-              : 'mx-auto w-full max-w-[1040px] px-6 py-5'
-            : 'p-3',
+          isFlushHtml
+            ? 'h-full w-full'
+            : kind === 'rail'
+              ? 'mx-auto w-full max-w-[1040px] px-6 py-5'
+              : 'p-3',
           className,
         )}
       >
@@ -465,7 +483,7 @@ export function ModSlotRenderer({
             message={error}
             busy={loading}
             onRetry={retry}
-            className={cn(isRailHtml && 'm-4')}
+            className={cn(isFlushHtml && 'm-3')}
           />
         ) : loading && !result ? (
           <div
@@ -492,7 +510,12 @@ export function ModSlotRenderer({
             <div className="min-h-0 flex-1 overflow-y-auto">
               <ViewCard
                 callId={`mod:${modId}:${slotId}`}
-                input={result.view}
+                input={
+                  heading?.title
+                    ? {...result.view, title: heading.title}
+                    : result.view
+                }
+                icon={heading?.icon ? lucideIcon(heading.icon) : undefined}
                 onRpc={handleRpc}
               />
             </div>
@@ -505,11 +528,7 @@ export function ModSlotRenderer({
             title={title}
             url={result.url}
             html={result.html}
-            className={
-              kind === 'rail'
-                ? 'min-h-0 flex-1'
-                : 'min-h-[240px] flex-1 rounded-(--radius-control) border border-hairline-soft'
-            }
+            className="min-h-0 flex-1"
           />
         ) : null}
       </div>

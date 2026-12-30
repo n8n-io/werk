@@ -3,6 +3,7 @@ import {CheckIcon, Loader2Icon, SearchIcon, XIcon} from 'lucide-react';
 import {useEffect, useId, useMemo, useRef, useState} from 'react';
 
 import {ModelCapabilityBadges} from '@/components/model-capability-badges';
+import {formatTokens} from '@/lib/model-format';
 import {cn} from '@/lib/utils';
 
 import {BIFROST, LOCAL, type ProviderId} from './connect-step';
@@ -216,7 +217,7 @@ export function ModelStep({
                     />
                   </div>
                   <span className="shrink-0 text-[12px] text-muted-soft tabular-nums">
-                    {Math.round(m.contextWindow / 1000)}k
+                    {formatTokens(m.contextWindow)}
                   </span>
                 </button>
               );

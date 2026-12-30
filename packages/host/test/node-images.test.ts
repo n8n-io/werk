@@ -96,11 +96,12 @@ test('a PNG too heavy in its own format becomes a JPEG, a step smaller if it mus
   assert.equal((await sizeOf(over.bytes)).width, 1176);
 });
 
-test('bytes that are not an image come back as they were', async () => {
+test('bytes that are not an image fail instead of passing through corrupt data', async () => {
   const bytes = Buffer.from('not an image');
-  const out = await sharpImages.downscale(bytes, 'image/png', FIT);
-
-  assert.equal(out.bytes, bytes);
+  await assert.rejects(
+    () => sharpImages.downscale(bytes, 'image/png', FIT),
+    /Could not decode image\/png image/,
+  );
 });
 
 test('dataUrl gives a PNG data URL fitted to the edge, or null for what is not an image', async () => {

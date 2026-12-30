@@ -59,7 +59,12 @@ export interface ModelConfig {
 
 /** Subscription transport for models backed by a user's Claude or ChatGPT plan. */
 export type ModelSubscription =
-  | {kind: 'claude-cli'; configDir?: string; accountId?: string}
+  | {
+      kind: 'claude-cli';
+      mode?: 'plan' | 'user-config';
+      configDir?: string;
+      accountId?: string;
+    }
   | {
       kind: 'chatgpt-oauth';
       getAccessToken: (forceRefresh?: boolean) => Promise<string>;
@@ -138,6 +143,8 @@ export interface ResolvedModel {
   /** "Provider: Model name" */
   label: string;
   contextWindow: number;
+  /** Maximum output tokens per reply, or 0 when unset (provider default). */
+  maxOutput: number;
   providerOptions?: ProviderOptions;
   /** How to shape each call for this model; pass it to the session with the model. */
   modelHarness: ModelHarness;
@@ -227,6 +234,22 @@ export function findApiKey(
 }
 
 /**
+ * Whether a model without declared reasoning levels accepts an explicit thread effort override (e.g. CLI `--effort`).
+ * Limited to providers served by the generic `@ai-sdk/openai-compatible` adapter (custom gateways, Ollama, LM Studio),
+ * excluding OpenRouter and DeepSeek which use their own SDKs and option builders.
+ */
+export function acceptsUnlistedEffort(
+  config: Pick<ModelConfig, 'adapter' | 'providerId' | 'reasoning'>,
+): boolean {
+  return (
+    config.adapter === 'openai-compatible' &&
+    !config.reasoning &&
+    config.providerId !== 'openrouter' &&
+    config.providerId !== 'deepseek'
+  );
+}
+
+/**
  * The context window a thread gets: the model's, lowered by the model's cap and then the thread's, if set.
  * A cap can never raise the window above what the model accepts.
  */
@@ -240,17 +263,7 @@ export function effectiveContextWindow(
   );
 }
 
-/** The context window a newly added model is capped at; the user can raise it up to the model's full window. */
-const DEFAULT_CONTEXT_LIMIT = 200_000;
-
-/** The cap a newly added model starts with: `DEFAULT_CONTEXT_LIMIT`, or none when the model's window is no larger. */
-function defaultContextLimit(contextWindow: number): {contextLimit?: number} {
-  return contextWindow > DEFAULT_CONTEXT_LIMIT
-    ? {contextLimit: DEFAULT_CONTEXT_LIMIT}
-    : {};
-}
-
-/** Builds a config for a catalog or discovered model, starting at its default effort and context cap. */
+/** Builds a config for a catalog or discovered model, starting at its default effort and full context window. */
 export function configFromCatalogModel(
   provider: {
     id: string;
@@ -273,7 +286,6 @@ export function configFromCatalogModel(
     baseURL: provider.baseURL,
     envKey: provider.env?.[0],
     contextWindow: model.contextWindow,
-    ...defaultContextLimit(model.contextWindow),
     maxOutput: model.maxOutput,
     reasoning: model.reasoning,
     effort: defaultEffort(model.reasoning),
@@ -282,7 +294,7 @@ export function configFromCatalogModel(
   };
 }
 
-/** Builds a config for a catalog model, starting at its default effort and context cap. */
+/** Builds a config for a catalog model, starting at its default effort and full context window. */
 export function configFromCatalog(
   catalog: Catalog,
   providerId: string,
@@ -301,6 +313,8 @@ export interface CustomModelInput {
   adapter: AdapterId;
   baseURL?: string;
   contextWindow: number;
+  /** Maximum output tokens per reply, or 0 / omitted for provider default. */
+  maxOutput?: number;
   /** Reasoning levels the model accepts, lowest first; empty for none. `toggle` for an on/off switch. */
   reasoning: string[] | 'toggle';
   price?: CustomModelPrice;
@@ -329,8 +343,10 @@ export function configFromCustom(
     adapter: input.adapter,
     baseURL: input.baseURL || undefined,
     contextWindow: input.contextWindow,
-    ...defaultContextLimit(input.contextWindow),
-    maxOutput: 0,
+    maxOutput:
+      input.maxOutput && Number.isFinite(input.maxOutput) && input.maxOutput > 0
+        ? Math.floor(input.maxOutput)
+        : 0,
     reasoning,
     effort: defaultEffort(reasoning),
     ...(input.price ? {price: input.price} : {}),

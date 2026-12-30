@@ -14,6 +14,8 @@ export interface HarnessModel {
   inputs?: SessionOptions['modelInputs'];
   /** The window the thread may use: the model's, lowered by its cap (see `effectiveContextWindow`). */
   contextWindow?: number;
+  /** Maximum output tokens per reply, or 0 when unset (provider default). */
+  maxOutput?: number;
 }
 
 export interface HarnessSessionOptions {
@@ -42,6 +44,7 @@ export function harnessSessionOptions(
   | 'modelHarness'
   | 'modelInputs'
   | 'contextWindow'
+  | 'maxOutput'
   | 'policy'
   | 'maxSteps'
   | 'maxImages'
@@ -58,6 +61,7 @@ export function harnessSessionOptions(
     ...(model.modelHarness && {modelHarness: model.modelHarness}),
     ...(model.inputs && {modelInputs: model.inputs}),
     ...(model.contextWindow ? {contextWindow: model.contextWindow} : {}),
+    ...(model.maxOutput ? {maxOutput: model.maxOutput} : {}),
     policy: o.policy,
     maxSteps: o.limits?.maxSteps ?? HARNESS_DEFAULTS.maxSteps,
     maxImages: o.limits?.maxImages ?? HARNESS_DEFAULTS.maxImages,

@@ -349,7 +349,6 @@ test('openrouter-gemini wraps plain-text tool results as JSON without mutating h
     'openai-compatible',
     'openrouter',
     'openrouter-workspace',
-    'gemini',
     'openrouter-gemini',
   ]);
 
@@ -518,7 +517,7 @@ test('openrouter layer sets sticky user routing, reasoning options, and caps inl
   );
 });
 
-test('gemini layer appends anti-micro-read guidance across direct and OpenRouter Gemini models', () => {
+test('direct and OpenRouter Gemini harnesses leave the system prompt unchanged (script batching lives in default SCRIPT_MODE_SECTION)', () => {
   const direct = modelHarnessFor({
     adapter: 'google',
     providerId: 'google',
@@ -531,17 +530,8 @@ test('gemini layer appends anti-micro-read guidance across direct and OpenRouter
     modelId: 'google/gemini-4-neon',
   });
 
-  const claude = modelHarnessFor({
-    adapter: 'anthropic',
-    providerId: 'anthropic',
-    modelId: 'claude-opus-5-5',
-  });
-
-  assert.match(direct.system('BASE', call), /Promise\.all/);
-  assert.match(viaOpenRouter.system('BASE', call), /Promise\.all/);
-  assert.match(direct.system('BASE', call), /split large file writes/);
-  assert.doesNotMatch(direct.system('BASE', call), /read_file/);
-  assert.equal(claude.system('BASE', call), 'BASE');
+  assert.equal(direct.system('BASE', call), 'BASE');
+  assert.equal(viaOpenRouter.system('BASE', call), 'BASE');
 });
 
 test('anthropic layer splits tool results from steered user messages without mutating history', () => {

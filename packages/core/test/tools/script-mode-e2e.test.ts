@@ -1073,3 +1073,43 @@ test('E2E #21: formatBudgetedScriptOutput guarantees valid JSON <= budget even f
     assert.equal(parsed.meta.failedEditsCount, 50);
   }
 });
+
+test('E2E #22: run_script runtime failure records error-text tool result in Session history', async () => {
+  const {dir, sandbox} = tempSandbox();
+
+  try {
+    const {session, events} = await runScriptTurn({
+      dir,
+      sandbox,
+      scripts: [
+        {
+          id: 'c-boom',
+          title: 'boom',
+          code: 'return await fetch("https://example.com");',
+        },
+      ],
+    });
+
+    const finished = events.find(
+      e => e.type === 'tool.finished' && e.callId === 'c-boom',
+    );
+
+    assert.ok(finished && finished.type === 'tool.finished');
+    assert.equal(finished.ok, false);
+
+    const toolParts = session.history.flatMap(m =>
+      m.role === 'tool' ? m.content : [],
+    );
+
+    const boomPart = toolParts.find(
+      p => p.type === 'tool-result' && p.toolCallId === 'c-boom',
+    );
+
+    assert.ok(boomPart && boomPart.type === 'tool-result');
+    assert.equal(boomPart.output.type, 'error-text');
+    assert.match(boomPart.output.value, /fetch is not defined/);
+    assert.match(boomPart.output.value, /sh\(\["curl"/);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});

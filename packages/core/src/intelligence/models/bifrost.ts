@@ -242,7 +242,6 @@ function friendlyBifrostName(modelId: string): string {
 }
 
 const DEFAULT_BIFROST_CONTEXT = 200_000;
-const DEFAULT_CONTEXT_LIMIT = 200_000;
 
 /**
  * Queries a Bifrost gateway's `/openai/v1/models` endpoint using the user's virtual key
@@ -326,13 +325,22 @@ export async function discoverBifrostModels(
     if (!id || seen.has(id) || !isBifrostChatModel(id)) continue;
     seen.add(id);
 
+    const rec = item as Record<string, unknown>;
+    const positiveInt = (v: unknown): number | undefined =>
+      typeof v === 'number' && Number.isFinite(v) && v >= 1024 ? v : undefined;
+
+    const maxOutputFromApi =
+      positiveInt(rec.max_output_tokens) ??
+      positiveInt(rec.max_completion_tokens) ??
+      positiveInt(rec.max_tokens);
+
     const {model: match, lab} = bifrostModelLookup(catalog, id);
     models.push({
       id,
       name: match?.name ?? friendlyBifrostName(id),
       providerId: BIFROST_PROVIDER_ID,
       contextWindow: match?.contextWindow ?? DEFAULT_BIFROST_CONTEXT,
-      maxOutput: match?.maxOutput ?? 0,
+      maxOutput: maxOutputFromApi ?? match?.maxOutput ?? 0,
       reasoning: match?.reasoning ?? null,
       cost: match?.cost,
       ...(match?.fastMode ? {fastMode: match.fastMode} : {}),
@@ -373,9 +381,6 @@ export function configFromBifrostModel(
     adapter,
     envKey: 'BIFROST_API_KEY',
     contextWindow,
-    ...(contextWindow > DEFAULT_CONTEXT_LIMIT
-      ? {contextLimit: DEFAULT_CONTEXT_LIMIT}
-      : {}),
     maxOutput: meta?.maxOutput ?? 0,
     reasoning,
     effort: defaultEffort(reasoning),

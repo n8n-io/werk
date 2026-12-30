@@ -54,6 +54,7 @@ import {
   bifrostRoute,
   capitalize,
   contextLimitOptions,
+  formatContextOption,
   formatTokens,
   matchesModelSearch,
 } from '@/lib/model-format';
@@ -155,9 +156,12 @@ function FavoriteModelsSection({
     : null;
 
   const currentContext = focusedModel
-    ? (focusedFav?.contextLimit ??
-      focusedModel.contextLimit ??
-      focusedModel.contextWindow)
+    ? Math.min(
+        focusedFav?.contextLimit ??
+          focusedModel.contextLimit ??
+          focusedModel.contextWindow,
+        focusedModel.contextWindow,
+      )
     : 0;
 
   const contextSizes = focusedModel
@@ -412,7 +416,7 @@ function FavoriteModelsSection({
                           {contextSizes.map(n => (
                             <PickerOption
                               key={n}
-                              label={formatTokens(n)}
+                              label={formatContextOption(n, contextSizes)}
                               checked={n === currentContext}
                               onClick={() =>
                                 // The full window is kept as a number, or the favorite falls back to the model's lower default cap.
@@ -1015,11 +1019,15 @@ function connectedDetail(c: CredentialSummary) {
       ? c.accountEmail
         ? `Claude plan · ${c.accountEmail}`
         : 'Claude plan'
-      : c.authKind === 'chatgpt-subscription'
-        ? c.accountEmail
-          ? `ChatGPT plan · ${c.accountEmail}`
-          : 'ChatGPT plan'
-        : null;
+      : c.authKind === 'claude-cli-config'
+        ? c.configDir
+          ? `Claude Code · ${c.configDir}`
+          : 'Claude Code · local config'
+        : c.authKind === 'chatgpt-subscription'
+          ? c.accountEmail
+            ? `ChatGPT plan · ${c.accountEmail}`
+            : 'ChatGPT plan'
+          : null;
 
   return [
     `${count} ${count === 1 ? 'model' : 'models'}`,

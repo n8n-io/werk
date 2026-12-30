@@ -163,15 +163,13 @@ test('the bundled snapshot has the preset providers with sane defaults', () => {
   const catalog = snapshotCatalog();
   const sonnet = configFromCatalog(catalog, 'anthropic', 'claude-sonnet-5-5')!;
   assert.equal(sonnet.effort, 'medium');
-  assert.equal(
-    sonnet.contextLimit,
-    sonnet.contextWindow > 200_000 ? 200_000 : undefined,
-  );
+  assert.equal(sonnet.contextLimit, undefined);
 
   assert.equal(sonnet.adapter, 'anthropic');
   assert.equal(sonnet.envKey, 'ANTHROPIC_API_KEY');
   const gpt = configFromCatalog(catalog, 'openai', 'gpt-5.5')!;
   assert.equal(gpt.effort, 'medium');
+  assert.equal(gpt.contextLimit, undefined);
   assert.ok(gpt.contextWindow > 100_000);
   assert.ok(
     !catalog.anthropic!.models.some(

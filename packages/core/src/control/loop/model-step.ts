@@ -13,7 +13,12 @@ import {errorMessage} from '../../shared/errors.ts';
 import type {ToolNamespace} from '../capabilities/tools/tool-catalog.ts';
 import type {ContextBudget} from './context-budget.ts';
 import {sleepAbortable} from './empty-reply.ts';
-import {contextOverflow, ModelCallError, staleThinking} from './errors.ts';
+import {
+  contextOverflow,
+  imageDecodeError,
+  ModelCallError,
+  staleThinking,
+} from './errors.ts';
 import {
   capToolResultOutputs,
   MAX_SDK_TOOL_RESULT_CHARS,
@@ -689,7 +694,7 @@ export async function runModelStep(
       !accumulated &&
       calls.length === 0 &&
       ctx.state.lastSent.images > 0 &&
-      contextOverflow(streamError)
+      (contextOverflow(streamError) || imageDecodeError(streamError))
     ) {
       ctx.lowerImageLimits(streamError);
       ctx.budget.unmeasure();

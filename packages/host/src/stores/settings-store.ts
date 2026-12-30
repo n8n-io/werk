@@ -154,6 +154,8 @@ interface StoredCredential {
   accountEmail?: string;
   /** Connected plan name for subscription credentials (e.g. "pro", "max"), when available. */
   accountPlan?: string;
+  /** Optional Claude Code config directory (`CLAUDE_CONFIG_DIR`) for `claude-cli-config` credentials. */
+  configDir?: string;
   /** Host installation id where a local-only subscription credential was connected. */
   hostId?: string;
   /** Versions 1 to 3 kept the key here; moved to `auth.json` by the version 4 migration. */
@@ -169,7 +171,7 @@ interface StoredCredential {
   /** Previous credentialId (or null if unbound) for pre-existing catalog models adopted when this subscription was connected. */
   adoptedModelBindings?: Record<string, string | null>;
   /** The last connection check of this key and endpoint; dropped when either changes. */
-  check?: {ok: boolean; message?: string};
+  check?: {ok: boolean; message?: string; code?: string; detail?: string};
 }
 
 interface StoredSettings {
@@ -973,9 +975,15 @@ export class SettingsStore {
 
   private isSubscriptionCredential(
     c: Pick<StoredCredential, 'authKind'> | undefined,
-  ): c is {authKind: 'claude-subscription' | 'chatgpt-subscription'} {
+  ): c is {
+    authKind:
+      | 'claude-subscription'
+      | 'claude-cli-config'
+      | 'chatgpt-subscription';
+  } {
     return (
       c?.authKind === 'claude-subscription' ||
+      c?.authKind === 'claude-cli-config' ||
       c?.authKind === 'chatgpt-subscription'
     );
   }
@@ -1164,10 +1172,7 @@ export class SettingsStore {
 
     if (!credential) return {config: model, keys: {}, env: process.env};
 
-    if (
-      credential.authKind === 'claude-subscription' ||
-      credential.authKind === 'chatgpt-subscription'
-    ) {
+    if (this.isSubscriptionCredential(credential)) {
       const subscription = this.subscriptionFor(credential);
       if (!subscription) return undefined;
 
@@ -1365,6 +1370,38 @@ export class SettingsStore {
     if (!provider && input.providerId !== 'custom')
       throw new Error('Unknown provider.');
     const adapter = provider?.adapter ?? input.adapter ?? 'openai-compatible';
+
+    if (input.authKind === 'claude-cli-config') {
+      if (input.providerId !== 'anthropic') {
+        throw new Error(
+          'Claude Code configuration credentials are only supported for Anthropic.',
+        );
+      }
+
+      if (!this.ownMachine) {
+        throw new Error(
+          'Claude Code configuration is only available on the local desktop app.',
+        );
+      }
+
+      const configDir = input.configDir?.trim() || undefined;
+      const credential: StoredCredential = {
+        id: randomUUID(),
+        name: input.name.trim() || 'Claude Code (local config)',
+        providerId: 'anthropic',
+        adapter: 'anthropic',
+        authKind: 'claude-cli-config',
+        ...(configDir ? {configDir} : {}),
+        ...(this.installHostId ? {hostId: this.installHostId} : {}),
+      };
+
+      this.data.credentials.push(credential);
+      this.available = undefined;
+      this.save();
+
+      return credential.id;
+    }
+
     const apiKey = input.apiKey?.trim();
     const project =
       adapter === 'google-vertex'
@@ -1443,6 +1480,7 @@ export class SettingsStore {
         m.source === 'catalog' &&
         m.providerId === credential.providerId &&
         !m.id.startsWith('claude-subscription/') &&
+        !m.id.startsWith('claude-cli-config/') &&
         !m.id.startsWith('chatgpt-subscription/') &&
         adapterMatch &&
         // Also models whose credential's key can't be read, e.g. one the OS keychain encrypted before keys moved to
@@ -1722,7 +1760,13 @@ export class SettingsStore {
   }
 
   private isLocalSubscriptionUsable(credential: StoredCredential): boolean {
-    if (credential.authKind !== 'claude-subscription') return true;
+    if (
+      credential.authKind !== 'claude-subscription' &&
+      credential.authKind !== 'claude-cli-config'
+    ) {
+      return true;
+    }
+
     if (!this.ownMachine) return false;
 
     if (credential.hostId && credential.hostId !== this.installHostId) {
@@ -1735,6 +1779,16 @@ export class SettingsStore {
   private subscriptionFor(
     credential: StoredCredential,
   ): ModelSubscription | undefined {
+    if (credential.authKind === 'claude-cli-config') {
+      if (!this.isLocalSubscriptionUsable(credential)) return undefined;
+
+      return {
+        kind: 'claude-cli',
+        mode: 'user-config',
+        ...(credential.configDir ? {configDir: credential.configDir} : {}),
+      };
+    }
+
     if (credential.authKind === 'claude-subscription') {
       if (!this.isLocalSubscriptionUsable(credential)) return undefined;
 
@@ -1746,6 +1800,7 @@ export class SettingsStore {
 
       return {
         kind: 'claude-cli',
+        mode: 'plan',
         configDir: parsed.data.configDir,
         accountId: parsed.data.accountId,
       };
@@ -1828,10 +1883,7 @@ export class SettingsStore {
   private credentialHasAuth(id: string): boolean {
     const c = this.data.credentials.find(x => x.id === id);
 
-    if (
-      c?.authKind === 'claude-subscription' ||
-      c?.authKind === 'chatgpt-subscription'
-    ) {
+    if (this.isSubscriptionCredential(c)) {
       return Boolean(this.subscriptionFor(c));
     }
 
@@ -1854,7 +1906,7 @@ export class SettingsStore {
       }
     }
 
-    return `${c.authKind ?? ''}\n${this.auth.credentials?.[c.id]}\n${this.auth.credentialHeaders?.[c.id] ?? ''}\n${c.baseURL ?? ''}\n${c.project ?? ''}\n${c.location ?? ''}`;
+    return `${c.authKind ?? ''}\n${this.auth.credentials?.[c.id]}\n${this.auth.credentialHeaders?.[c.id] ?? ''}\n${c.baseURL ?? ''}\n${c.configDir ?? ''}\n${c.project ?? ''}\n${c.location ?? ''}`;
   }
 
   updateCredential(id: string, u: CredentialUpdate): void {
@@ -1870,6 +1922,17 @@ export class SettingsStore {
     ) {
       throw new Error(
         'Subscription credentials cannot be edited with an API key, custom endpoint, or custom headers. Reconnect your subscription in Settings → Models.',
+      );
+    }
+
+    if (
+      credential.authKind === 'claude-cli-config' &&
+      (u.apiKey !== undefined ||
+        u.baseURL !== undefined ||
+        u.headers !== undefined)
+    ) {
+      throw new Error(
+        'Claude Code local configuration credentials read their endpoint and authentication from your Claude Code settings.',
       );
     }
 
@@ -1930,6 +1993,22 @@ export class SettingsStore {
     }
 
     if (u.name?.trim()) credential.name = u.name.trim();
+
+    if (
+      credential.authKind === 'claude-cli-config' &&
+      u.configDir !== undefined
+    ) {
+      const nextConfigDir = u.configDir.trim() || undefined;
+
+      if (nextConfigDir !== credential.configDir) {
+        credential.configDir = nextConfigDir;
+        delete credential.check;
+        delete credential.subscriptionModelIds;
+        delete credential.discoveredModels;
+        this.discoveredByCredential.delete(id);
+        this.available = undefined;
+      }
+    }
 
     if (baseURLChanged) {
       credential.baseURL = nextBaseURL;
@@ -2229,6 +2308,40 @@ export class SettingsStore {
                 fallbackCred.baseURL,
               );
 
+              // Only apply client-probed metadata when the host has no cached discovery entry for this model.
+              if (!discoveredMeta && input.discovered) {
+                if (input.discovered.contextWindow !== undefined) {
+                  config.contextWindow = Math.floor(
+                    input.discovered.contextWindow,
+                  );
+                }
+
+                if (
+                  input.discovered.maxOutput !== undefined &&
+                  input.discovered.maxOutput > 0
+                ) {
+                  config.maxOutput = Math.floor(input.discovered.maxOutput);
+                }
+
+                if (input.discovered.reasoning !== undefined) {
+                  const r =
+                    input.discovered.reasoning === 'toggle'
+                      ? ({via: 'toggle', levels: ['off', 'on']} as const)
+                      : input.discovered.reasoning.length > 0
+                        ? ({
+                            via: 'effort',
+                            levels: [...input.discovered.reasoning],
+                          } as const)
+                        : null;
+
+                  if (r) {
+                    config.reasoning = {via: r.via, levels: [...r.levels]};
+                    config.effort =
+                      r.via === 'toggle' ? 'off' : (r.levels[0] ?? null);
+                  }
+                }
+              }
+
               config.credentialId = fallbackCred.id;
             }
 
@@ -2277,6 +2390,9 @@ export class SettingsStore {
               ? bifrostAdapterForModel(modelId)
               : credential.adapter,
           contextWindow: Math.floor(input.contextWindow),
+          ...(input.maxOutput !== undefined
+            ? {maxOutput: Math.floor(input.maxOutput)}
+            : {}),
           reasoning: input.reasoning,
           price: input.price,
           capabilities: input.capabilities,
@@ -2380,6 +2496,11 @@ export class SettingsStore {
           else model.contextLimit = next.contextLimit;
         }
       }
+    }
+
+    if (u.maxOutput !== undefined) {
+      model.maxOutput =
+        u.maxOutput === null || u.maxOutput <= 0 ? 0 : Math.floor(u.maxOutput);
     }
 
     if (u.effort !== undefined) {
@@ -2526,11 +2647,18 @@ export class SettingsStore {
         ...(c.authKind ? {authKind: c.authKind} : {}),
         ...(c.accountEmail ? {accountEmail: c.accountEmail} : {}),
         ...(c.accountPlan ? {accountPlan: c.accountPlan} : {}),
-        hasKey:
-          c.authKind === 'claude-subscription' ||
-          c.authKind === 'chatgpt-subscription'
-            ? Boolean(this.subscriptionFor(c))
-            : Boolean(this.decrypt(this.auth.credentials?.[c.id])),
+        ...(c.configDir ? {configDir: c.configDir} : {}),
+        ...(c.authKind === 'claude-cli-config'
+          ? {
+              resolvedConfigDir:
+                c.configDir ||
+                process.env.CLAUDE_CONFIG_DIR?.trim() ||
+                '~/.claude',
+            }
+          : {}),
+        hasKey: this.isSubscriptionCredential(c)
+          ? Boolean(this.subscriptionFor(c))
+          : Boolean(this.decrypt(this.auth.credentials?.[c.id])),
         status: this.checking.has(c.id)
           ? 'checking'
           : !c.check
@@ -2539,6 +2667,12 @@ export class SettingsStore {
               ? 'connected'
               : 'error',
         statusMessage: c.check?.ok === false ? c.check.message : undefined,
+        ...(c.check?.ok === false && c.check.code
+          ? {statusCode: c.check.code}
+          : {}),
+        ...(c.check?.ok === false && c.check.detail
+          ? {statusDetail: c.check.detail}
+          : {}),
         ...(isLocalBaseURL(
           c.baseURL ??
             localProviderDef(c.providerId)?.defaultBaseURL ??
@@ -2587,6 +2721,7 @@ export class SettingsStore {
         baseURL: config.baseURL,
         contextWindow: config.contextWindow,
         contextLimit: config.contextLimit ?? null,
+        maxOutput: config.maxOutput,
         reasoning: config.reasoning,
         effort: validEffort(config.reasoning, config.effort),
         ...(config.fastMode
@@ -2684,17 +2819,11 @@ export class SettingsStore {
     if (!credential || credential.providerId === BIFROST_PROVIDER_ID)
       return undefined;
     const stored = this.auth.credentials?.[id];
-    const subscription =
-      credential.authKind === 'claude-subscription' ||
-      credential.authKind === 'chatgpt-subscription'
-        ? this.subscriptionFor(credential)
-        : undefined;
+    const subscription = this.isSubscriptionCredential(credential)
+      ? this.subscriptionFor(credential)
+      : undefined;
 
-    if (
-      (credential.authKind === 'claude-subscription' ||
-        credential.authKind === 'chatgpt-subscription') &&
-      !subscription
-    ) {
+    if (this.isSubscriptionCredential(credential) && !subscription) {
       return undefined;
     }
 
@@ -2832,6 +2961,7 @@ export class SettingsStore {
         adapter: AdapterId;
         authKind?: CredentialAuthKind;
         baseURL?: string;
+        configDir?: string;
         apiKey?: string;
         headers?: Record<string, string>;
         fingerprint: string;
@@ -2848,6 +2978,7 @@ export class SettingsStore {
       adapter: credential.adapter,
       authKind: credential.authKind,
       baseURL: credential.baseURL,
+      ...(credential.configDir ? {configDir: credential.configDir} : {}),
       apiKey: this.decrypt(this.auth.credentials?.[id]),
       ...(headers ? {headers} : {}),
       fingerprint: this.credentialFingerprint(credential),
@@ -2885,6 +3016,8 @@ export class SettingsStore {
       | {
           ok: boolean;
           message?: string;
+          code?: string;
+          detail?: string;
           fingerprint: string;
           models?: CatalogModel[];
         },
@@ -2945,7 +3078,12 @@ export class SettingsStore {
 
     credential.check = result.ok
       ? {ok: true}
-      : {ok: false, message: result.message};
+      : {
+          ok: false,
+          message: result.message,
+          ...(result.code ? {code: result.code} : {}),
+          ...(result.detail ? {detail: result.detail} : {}),
+        };
 
     this.save();
   }

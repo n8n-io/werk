@@ -63,6 +63,7 @@ export function EditModelDialog({
                 modelId: input.modelId,
                 credentialId: input.credentialId,
                 contextWindow: input.contextWindow,
+                maxOutput: input.maxOutput ?? 0,
                 reasoning: input.reasoning,
                 // Blank boxes clear a price that was set.
                 price: input.price ?? null,

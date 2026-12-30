@@ -21,6 +21,7 @@ import {
   testModelConnection,
 } from '@n8n-werk/core';
 import type {SettingsRequest} from '@n8n-werk/protocol';
+import {hostErrorInfo} from '@n8n-werk/protocol/host-api/errors';
 
 import type {AppContext} from './app-context';
 import {propagateBotPolicy} from './composition/bots';
@@ -134,6 +135,7 @@ export function applySettings(
       if (
         req.update.apiKey !== undefined ||
         req.update.baseURL !== undefined ||
+        req.update.configDir !== undefined ||
         req.update.project !== undefined ||
         req.update.location !== undefined ||
         req.update.headers !== undefined
@@ -437,9 +439,11 @@ export function startCredentialCheck(
   settings.setCredentialCheck(id, 'checking');
 
   if (probe.keys.subscription?.kind === 'claude-cli') {
-    const stored = claudeCliAuthSchema.safeParse(
-      settings.subscriptionSecret(id),
-    ).data;
+    const claudeSub = probe.keys.subscription;
+    const isUserConfig = claudeSub.mode === 'user-config';
+    const stored = isUserConfig
+      ? undefined
+      : claudeCliAuthSchema.safeParse(settings.subscriptionSecret(id)).data;
 
     void (async () => {
       let fingerprint = probe.fingerprint;
@@ -448,7 +452,13 @@ export function startCredentialCheck(
         | undefined;
 
       try {
-        if (stored) {
+        if (isUserConfig) {
+          discoveredModels = await discoverClaudeSubscriptionModels(
+            claudeSub.configDir,
+            ctx.catalog,
+            {mode: 'user-config'},
+          );
+        } else if (stored) {
           const refreshed = await claudeCliRefresh(stored);
           const nextFingerprint = settings.refreshSubscriptionMetadata(
             id,
@@ -510,9 +520,11 @@ export function startCredentialCheck(
           ...(discoveredModels ? {models: discoveredModels} : {}),
         });
       } catch (err: unknown) {
+        const info = hostErrorInfo(err);
         settings.setCredentialCheck(id, {
           ok: false,
           message: err instanceof Error ? err.message : 'The check failed.',
+          ...(info ? {code: info.code, detail: info.detail} : {}),
           fingerprint,
         });
       }
