@@ -1,0 +1,16 @@
+apps/desktop/src/renderer/src/features/mods/run-mod-action.ts
+  h_8fb27e0cdf6d1e 29
+apps/desktop/test/run-mod-action.test.ts
+  h_8fb27e0cdf6d1e 1-38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "537a75a7db6a71b4c08d391376d763c4be59bc09",
+  "prompts": {},
+  "humans": {
+    "h_8fb27e0cdf6d1e": {
+      "author": "Tomi Turtiainen <10324676+tomi@users.noreply.github.com>"
+    }
+  }
+}
