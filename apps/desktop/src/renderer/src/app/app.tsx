@@ -159,9 +159,9 @@ import {WebFindBar} from '@/features/find/web-find-bar';
 import {BackdropHostContext} from '@/features/home';
 import type {HubView} from '@/features/hub';
 import {
-  McpIconsContext,
+  McpBrandsContext,
   OpenMcpSettingsContext,
-  useMcpIcons,
+  useMcpBrands,
   useMcpInstallListener,
 } from '@/features/mcp';
 import {MemoryNav, type MemoryView, useMemory} from '@/features/memory';
@@ -989,7 +989,7 @@ export function App() {
 
   const attachments = useAttachments(draftKey);
   const drop = useFileDrop(attachments.add);
-  const mcpIcons = useMcpIcons();
+  const mcpBrands = useMcpBrands();
   // What `@` can name in the composer, and what the chips in sent messages draw with.
   const mentionApps = useMentionApps();
   const mentionDirectory = useMemo(
@@ -8036,7 +8036,7 @@ export function App() {
                   onRunBotRoutine={runRoutineNow}
                   queued={queued}
                   hub={hubPage}
-                  mcpIcons={mcpIcons}
+                  mcpBrands={mcpBrands}
                   place={where}
                   tabs={tabs}
                   artifacts={artifacts}
@@ -9017,13 +9017,13 @@ export function App() {
   return (
     <ModUiContext.Provider value={modUiValue}>
       <WebLinkContext.Provider value={openWebLink}>
-        <McpIconsContext.Provider value={mcpIcons}>
+        <McpBrandsContext.Provider value={mcpBrands}>
           <Navigation params={navigation} historyRef={navHistoryRef}>
             <PaneDragProvider enabled={stripsShown && !isMobile}>
               {shell}
             </PaneDragProvider>
           </Navigation>
-        </McpIconsContext.Provider>
+        </McpBrandsContext.Provider>
       </WebLinkContext.Provider>
     </ModUiContext.Provider>
   );

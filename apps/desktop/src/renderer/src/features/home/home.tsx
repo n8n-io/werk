@@ -174,14 +174,6 @@ function StartingPoints({
   return <Tools onOpenMcpSettings={onOpenMcpSettings} />;
 }
 
-function formatToolName(name: string): string {
-  return name
-    .split(/[-_]+/)
-    .filter(Boolean)
-    .map(part => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
-}
-
 /**
  * A server's state on the home page as one short action, or a quiet note while it's busy. Calmer than the settings
  * labels: nothing is coloured as a warning here, since a server that isn't signed in yet is a next step, not a fault.
@@ -321,7 +313,7 @@ function Tools({onOpenMcpSettings}: {onOpenMcpSettings: () => void}) {
               <McpLogo server={s.name} size={16} />
               <div className="flex min-w-0 flex-1 items-center gap-1.5">
                 <span className="truncate font-medium text-ink">
-                  {formatToolName(s.name)}
+                  {s.catalogName ?? s.name}
                 </span>
                 {isN8nOnlyClient(s.client) && (
                   <N8nOnlyBadge client={s.client} />

@@ -83,6 +83,10 @@ export function curatedName(config: McpServerConfig): string | undefined {
   )?.name;
 }
 
+export function catalogNameOf(server: string): string | undefined {
+  return CURATED.find(e => e.server === server)?.name;
+}
+
 export const N8N_MCP_URL = '${N8N_INSTANCE_URL}/mcp-server/http';
 const instanceUrl = {
   name: 'N8N_INSTANCE_URL',

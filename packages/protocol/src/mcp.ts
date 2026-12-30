@@ -220,6 +220,7 @@ export const McpServerStatus = z.object({
   /** The global or repository file that defines this server. */
   file: z.string(),
   name: McpServerName,
+  catalogName: z.string().optional(),
   /** The config as written, before `${NAME}` values are filled in. */
   config: McpServerConfig,
   state: McpServerState,

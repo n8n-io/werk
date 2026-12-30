@@ -48,7 +48,7 @@ import {
   Welcome,
 } from '@/features/home';
 import {HubPages, type HubView} from '@/features/hub';
-import {McpIconsContext} from '@/features/mcp';
+import {type McpBrand, McpBrandsContext} from '@/features/mcp';
 import {MemoryPage, type MemoryView, type useMemory} from '@/features/memory';
 import {modIcon, ModSlotRenderer, type ModsState} from '@/features/mods';
 import {ScratchpadPage, type ScratchpadState} from '@/features/scratchpad';
@@ -198,7 +198,7 @@ interface Props {
   /** Messages the open thread's running turn hasn't taken yet. */
   queued: QueuedMessage[];
   hub: HubView | null;
-  mcpIcons: Record<string, string>;
+  mcpBrands: Record<string, McpBrand>;
   place: ReturnType<typeof usePlace>;
   tabs: ThreadTabs;
   artifacts: Artifacts;
@@ -310,7 +310,7 @@ export function MainPage(props: Props): ReactNode {
   switch (kind) {
     case 'todos':
       return (
-        <McpIconsContext.Provider value={props.mcpIcons}>
+        <McpBrandsContext.Provider value={props.mcpBrands}>
           <TodosPage
             todos={props.todos}
             projects={props.todoProjects}
@@ -321,7 +321,7 @@ export function MainPage(props: Props): ReactNode {
             onOpenThread={nav.openThread}
             onOpenMcpSettings={() => nav.openSettings('mcp')}
           />
-        </McpIconsContext.Provider>
+        </McpBrandsContext.Provider>
       );
 
     case 'bots':
@@ -436,7 +436,7 @@ export function MainPage(props: Props): ReactNode {
     case 'hub':
       return (
         props.hub && (
-          <McpIconsContext.Provider value={props.mcpIcons}>
+          <McpBrandsContext.Provider value={props.mcpBrands}>
             <HubPages
               hub={props.hub}
               onLeave={nav.leaveBotPage}
@@ -444,7 +444,7 @@ export function MainPage(props: Props): ReactNode {
               threads={workspace.threads}
               onOpenBot={nav.openBot}
             />
-          </McpIconsContext.Provider>
+          </McpBrandsContext.Provider>
         )
       );
 
@@ -705,7 +705,7 @@ export function MainPage(props: Props): ReactNode {
       );
 
       return (
-        <McpIconsContext.Provider value={props.mcpIcons}>
+        <McpBrandsContext.Provider value={props.mcpBrands}>
           <NewThread
             project={project}
             projects={workspace.workspaces.filter(
@@ -750,7 +750,7 @@ export function MainPage(props: Props): ReactNode {
             onOpenThread={id => void host.openThread(id)}
             onOpenMcpSettings={() => nav.openSettings('mcp')}
           />
-        </McpIconsContext.Provider>
+        </McpBrandsContext.Provider>
       );
     }
 
@@ -929,7 +929,7 @@ function Transcript({
   answer,
   fork,
   rewind,
-  mcpIcons,
+  mcpBrands,
   nav,
   bots,
   queued,
@@ -954,7 +954,7 @@ function Transcript({
     : undefined;
 
   return (
-    <McpIconsContext.Provider value={mcpIcons}>
+    <McpBrandsContext.Provider value={mcpBrands}>
       <ThreadsProvider
         threads={workspace.threads}
         projects={workspace.workspaces}
@@ -1104,6 +1104,6 @@ function Transcript({
           }
         />
       </ThreadsProvider>
-    </McpIconsContext.Provider>
+    </McpBrandsContext.Provider>
   );
 }

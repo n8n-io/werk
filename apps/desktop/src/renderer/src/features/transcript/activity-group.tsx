@@ -7,7 +7,7 @@ import {
   SpinnerIcon,
   XIcon,
 } from '@/components/icons';
-import {McpLogo} from '@/features/mcp';
+import {McpBrandsContext, McpLogo} from '@/features/mcp';
 import {cn} from '@/lib/utils';
 
 import {ExpandedContext, groupKeys, isOpen, setOpen} from './expanded';
@@ -51,13 +51,16 @@ export function ActivityGroup({
   // Only mount the tool rows while open so collapsed activity groups add zero inner DOM nodes.
   const [renderBody, setRenderBody] = useState(open);
 
+  const brands = useContext(McpBrandsContext);
+  const serverName = (server: string) => brands[server]?.catalogName ?? server;
+
   const {done, live} = activitySummary(items);
   const shown = done.slice(0, MAX_VISIBLE_PARTS);
   const hidden = done.slice(MAX_VISIBLE_PARTS);
   const hiddenTitle = hidden
     .map(p =>
       p.mcp
-        ? `${p.mcp.server} ${mcpSummary(p.mcp.tools, p.mcp.count)}`
+        ? `${serverName(p.mcp.server)} ${mcpSummary(p.mcp.tools, p.mcp.count)}`
         : p.title
           ? `${p.text} (${p.title})`
           : p.text,
@@ -110,8 +113,8 @@ export function ActivityGroup({
                 <>
                   <McpLogo server={part.mcp.server} />
                   <span className="truncate" title={part.mcp.tools.join(', ')}>
-                    <span className="text-muted-ink capitalize">
-                      {part.mcp.server}
+                    <span className="text-muted-ink">
+                      {serverName(part.mcp.server)}
                     </span>{' '}
                     {mcpSummary(part.mcp.tools, part.mcp.count)}
                   </span>

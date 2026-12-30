@@ -33,6 +33,7 @@ import type {
 } from '@n8n-werk/protocol/host-api/triggers';
 
 import {
+  catalogNameOf,
   CURATED,
   N8N_MCP_URL,
   curatedIcon,
@@ -1557,6 +1558,7 @@ export class McpService {
         : {}),
       ...(client ? {client} : {}),
       name: server.name,
+      catalogName: catalogNameOf(server.name),
       scope: server.scope,
       file: server.file,
       config: server.config,

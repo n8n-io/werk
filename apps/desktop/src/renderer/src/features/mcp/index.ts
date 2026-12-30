@@ -6,6 +6,6 @@ export {McpProposalCard} from './mcp-proposal-card';
 export {OpenMcpSettingsContext} from './open-mcp-settings';
 export {ServerRow} from './server-row';
 export {serverRowActions} from './server-status';
-export {McpIconsContext, useMcpIcons} from './use-mcp-icons';
+export {type McpBrand, McpBrandsContext, useMcpBrands} from './use-mcp-brands';
 export {useMcpView} from './use-mcp-view';
 export {WorkspaceMcpSection} from './workspace-mcp-section';
