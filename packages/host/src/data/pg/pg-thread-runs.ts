@@ -87,6 +87,8 @@ export function accountsWithWork(
 /** The saved conversations that runs keep up to date, as tables that search and sync read. */
 export interface SavedThreads {
   read(id: string): Promise<ThreadData>;
+  /** As `read`, but shared with what was last written, so not to be changed: a fold makes its own lists from it. */
+  latest(id: string): Promise<ThreadData>;
   /** Works out what to change for the thread to hold `data`; `save` does it in `tx`, `saved` follows its commit. */
   prepare(
     id: string,
@@ -305,7 +307,7 @@ export class PgThreadRuns implements ThreadRuns {
   /** The conversation with `more` added, for the tables search and sync read. */
   private async folded(id: string, more: readonly LogEntry[]) {
     const [saved, entries] = await Promise.all([
-      this.saved.read(id),
+      this.saved.latest(id),
       this.entries(id),
     ]);
 

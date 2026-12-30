@@ -21,6 +21,7 @@ import {
   testModelConnection,
 } from '@n8n-werk/core';
 import type {SettingsRequest} from '@n8n-werk/protocol';
+import {hostErrorInfo} from '@n8n-werk/protocol/host-api/errors';
 
 import type {AppContext} from './app-context';
 import {propagateBotPolicy} from './composition/bots';
@@ -519,9 +520,11 @@ export function startCredentialCheck(
           ...(discoveredModels ? {models: discoveredModels} : {}),
         });
       } catch (err: unknown) {
+        const info = hostErrorInfo(err);
         settings.setCredentialCheck(id, {
           ok: false,
           message: err instanceof Error ? err.message : 'The check failed.',
+          ...(info ? {code: info.code, detail: info.detail} : {}),
           fingerprint,
         });
       }

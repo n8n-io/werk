@@ -1,6 +1,7 @@
 import {types} from 'node:util';
 
 import {safeSlice} from '../../../../shared/text.ts';
+import {fitsScriptStateBudget} from './worker-runner.ts';
 
 export const INLINE_OUTPUT_BUDGET = 24_000;
 export const MAX_OUTPUT_CHARS = 32_000;
@@ -360,10 +361,19 @@ export function formatBudgetedScriptOutput(
     return {rawText: raw};
   }
 
-  const savedInState = Boolean(sessionState && input.result !== undefined);
+  let savedInState = false;
 
-  if (savedInState && sessionState) {
-    sessionState._last = input.result;
+  if (sessionState && input.result !== undefined) {
+    const projected: Record<string, unknown> = Object.assign(
+      Object.create(null) as Record<string, unknown>,
+      sessionState,
+      {_last: input.result},
+    );
+
+    if (fitsScriptStateBudget(projected)) {
+      sessionState._last = input.result;
+      savedInState = true;
+    }
   }
 
   const stateLastShape = savedInState

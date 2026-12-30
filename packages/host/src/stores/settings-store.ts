@@ -171,7 +171,7 @@ interface StoredCredential {
   /** Previous credentialId (or null if unbound) for pre-existing catalog models adopted when this subscription was connected. */
   adoptedModelBindings?: Record<string, string | null>;
   /** The last connection check of this key and endpoint; dropped when either changes. */
-  check?: {ok: boolean; message?: string};
+  check?: {ok: boolean; message?: string; code?: string; detail?: string};
 }
 
 interface StoredSettings {
@@ -2606,6 +2606,14 @@ export class SettingsStore {
         ...(c.accountEmail ? {accountEmail: c.accountEmail} : {}),
         ...(c.accountPlan ? {accountPlan: c.accountPlan} : {}),
         ...(c.configDir ? {configDir: c.configDir} : {}),
+        ...(c.authKind === 'claude-cli-config'
+          ? {
+              resolvedConfigDir:
+                c.configDir ||
+                process.env.CLAUDE_CONFIG_DIR?.trim() ||
+                '~/.claude',
+            }
+          : {}),
         hasKey: this.isSubscriptionCredential(c)
           ? Boolean(this.subscriptionFor(c))
           : Boolean(this.decrypt(this.auth.credentials?.[c.id])),
@@ -2617,6 +2625,12 @@ export class SettingsStore {
               ? 'connected'
               : 'error',
         statusMessage: c.check?.ok === false ? c.check.message : undefined,
+        ...(c.check?.ok === false && c.check.code
+          ? {statusCode: c.check.code}
+          : {}),
+        ...(c.check?.ok === false && c.check.detail
+          ? {statusDetail: c.check.detail}
+          : {}),
         ...(isLocalBaseURL(
           c.baseURL ??
             localProviderDef(c.providerId)?.defaultBaseURL ??
@@ -2959,6 +2973,8 @@ export class SettingsStore {
       | {
           ok: boolean;
           message?: string;
+          code?: string;
+          detail?: string;
           fingerprint: string;
           models?: CatalogModel[];
         },
@@ -3019,7 +3035,12 @@ export class SettingsStore {
 
     credential.check = result.ok
       ? {ok: true}
-      : {ok: false, message: result.message};
+      : {
+          ok: false,
+          message: result.message,
+          ...(result.code ? {code: result.code} : {}),
+          ...(result.detail ? {detail: result.detail} : {}),
+        };
 
     this.save();
   }

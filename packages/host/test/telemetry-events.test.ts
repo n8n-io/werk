@@ -856,6 +856,13 @@ describe('End-to-end telemetry emission & scrubbing', () => {
         scriptTelemetry: {
           stepCount: 75,
           catalogCalls: manyCalls,
+          worker: {
+            heapUsedMb: 18.4,
+            heapTotalMb: 32.0,
+            warm: true,
+            startMs: 1.2,
+            exitReason: 'ok',
+          },
         },
       });
 
@@ -871,6 +878,11 @@ describe('End-to-end telemetry emission & scrubbing', () => {
       assert.equal(scriptEvent.properties.script_step_count, 75);
       assert.equal(scriptEvent.properties.script_call_tool_count, 70);
       assert.equal(scriptEvent.properties.duration_ms, 200);
+      assert.equal(scriptEvent.properties.script_worker_heap_used_mb, 18.4);
+      assert.equal(scriptEvent.properties.script_worker_heap_total_mb, 32.0);
+      assert.equal(scriptEvent.properties.script_worker_warm, true);
+      assert.equal(scriptEvent.properties.script_worker_start_ms, 1.2);
+      assert.equal(scriptEvent.properties.script_worker_exit_reason, 'ok');
 
       const nestedDenied = captured.find(
         c =>
@@ -919,6 +931,11 @@ describe('End-to-end telemetry emission & scrubbing', () => {
             {target: 'linear.ListIssues', status: 'ok'},
             {target: 'mod:release-helper.publish', status: 'denied'},
           ],
+          worker: {
+            warm: false,
+            startMs: 9.8,
+            exitReason: 'timeout',
+          },
         },
       });
 
@@ -935,6 +952,10 @@ describe('End-to-end telemetry emission & scrubbing', () => {
       assert.equal(subScript.properties.script_call_tool_count, 2);
       assert.equal(subScript.properties.provider, undefined);
       assert.equal(subScript.properties.model, undefined);
+      assert.equal(subScript.properties.script_worker_warm, false);
+      assert.equal(subScript.properties.script_worker_start_ms, 9.8);
+      assert.equal(subScript.properties.script_worker_exit_reason, 'timeout');
+      assert.equal(subScript.properties.script_worker_heap_used_mb, undefined);
 
       const subLinear = captured.find(
         c =>

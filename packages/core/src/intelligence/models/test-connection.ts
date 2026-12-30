@@ -1,3 +1,4 @@
+import {HostError} from '@n8n-werk/protocol/host-api/errors';
 import {APICallError, generateText, type LanguageModel} from 'ai';
 
 import {withTimeout} from '../../shared/signal.ts';
@@ -168,11 +169,24 @@ export async function testModelConnection(opts: {
         say(`The provider refused the request (HTTP ${err.statusCode}).`);
     }
 
+    if (err instanceof HostError) {
+      throw err;
+    }
+
     if (
       err instanceof Error &&
       ACTIONABLE_SUBSCRIPTION_ERROR.test(err.message)
     ) {
       throw err;
+    }
+
+    if (
+      err instanceof Error &&
+      /^Claude upstream request failed:/i.test(err.message)
+    ) {
+      throw new Error(
+        'Could not reach your configured Claude Code endpoint. Check ANTHROPIC_BASE_URL in ~/.claude/settings.json and try again.',
+      );
     }
 
     if (

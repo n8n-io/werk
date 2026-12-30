@@ -161,6 +161,11 @@ describe('classifyTelemetryTool', () => {
       is_subagent: false,
       script_step_count: 5,
       script_call_tool_count: 3,
+      script_worker_heap_used_mb: 14.2,
+      script_worker_heap_total_mb: 24.5,
+      script_worker_warm: true,
+      script_worker_start_ms: 0.9,
+      script_worker_exit_reason: 'ok',
     });
 
     assert.equal(captured.length, 2);
@@ -177,6 +182,11 @@ describe('classifyTelemetryTool', () => {
     assert.equal(captured[0]!.properties.is_subagent, false);
     assert.equal(captured[1]!.properties.script_step_count, 5);
     assert.equal(captured[1]!.properties.script_call_tool_count, 3);
+    assert.equal(captured[1]!.properties.script_worker_heap_used_mb, 14.2);
+    assert.equal(captured[1]!.properties.script_worker_heap_total_mb, 24.5);
+    assert.equal(captured[1]!.properties.script_worker_warm, true);
+    assert.equal(captured[1]!.properties.script_worker_start_ms, 0.9);
+    assert.equal(captured[1]!.properties.script_worker_exit_reason, 'ok');
   });
 });
 
