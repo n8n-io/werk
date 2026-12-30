@@ -1,0 +1,30 @@
+apps/desktop/src/renderer/src/app/app-actions.ts
+  h_8a472ace01776f 20-23,29,61-67,101,104-113,117-119,122-128,138-143,147-166,167-186,206-207,222-227,230,235-238,240-244,246,251,253
+apps/desktop/src/renderer/src/app/app.tsx
+  h_8a472ace01776f 324,351,450-456,2174-2181,2183,2185-2189,2217,2219,2221,2224-2231,2233,2235,2237,2239,2241,2244,2246,2248,2269,2276,2278-2280,3358-3360,3364,3377-3381,3384-3389,3392-3395,3411-3412,3419-3420,3427-3429,4158-4160,4169-4179,4219-4221,4225-4226,4238-4250,4253-4257,4275-4284,4319,4323-4326,4329-4331,4341,4344-4348,4356,4358-4362,4364-4365,4368-4369,4381,4386,5485,5605-5629,5810-5823,7109-7113,8424-8426
+apps/desktop/src/renderer/src/features/command-palette/app-commands.tsx
+  h_8a472ace01776f 24-25,38-39,41,294-298,465-468,470-484,486-490,492,605-612
+apps/desktop/src/renderer/src/features/voice/voice-actions.ts
+  h_8a472ace01776f 809,813-814,852,856-857
+apps/desktop/src/renderer/src/features/voice/voice-types.ts
+  h_8a472ace01776f 275-282
+apps/desktop/test/app-actions.test.ts
+  h_8a472ace01776f 8-9,19,35-38,49-52,58,68-69,80-98,101-110,209-264,270-294,297-299,301-304,306-317,319-331,333-339,374-427
+apps/desktop/test/voice-actions.test.ts
+  h_8a472ace01776f 2262-2286,2295,2301-2304
+apps/desktop/src/renderer/src/app/use-app-shortcuts.ts
+  h_8a472ace01776f 21-23,31,33,37,39,41,43,45,47,49,51,53,55,59,61,142,206,219,249,272,291,315,325,343,354,373
+apps/desktop/src/renderer/src/features/vim/use-vim-navigation.ts
+  h_8a472ace01776f 41-44,48,50,52-54,391-393,395,398,404,409,438,497,510,619,643-646
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e02e91fdd8276f088cb23e49cf521578c784f7e0",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
