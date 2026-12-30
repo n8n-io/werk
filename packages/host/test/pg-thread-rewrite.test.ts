@@ -228,6 +228,66 @@ test('a save and any other change to its thread wait for each other', async () =
     }
 });
 
+test('a save that hears of its commit after a later one did is not taken for the last', async () => {
+  for (const [shared, patched] of [
+    [false, false],
+    [true, false],
+    [true, true],
+  ] as const) {
+    let hear = () => {};
+
+    const heard = new Promise<void>(r => (hear = r));
+    let committed: (() => void) | undefined;
+
+    const transaction: Sql['transaction'] = async fn => {
+      const tell = committed;
+      committed = undefined;
+      const result = await sql.transaction(fn);
+      tell?.();
+      if (tell) await heard;
+
+      return result;
+    };
+
+    const id = `late-${shared}-${patched}`;
+    const log = new PgThreadLog(through({transaction}), 0, 'local', shared);
+    const data = thread(6);
+    const but = (at: number, text: string): ThreadData => ({
+      ...data,
+      history: data.history.with(at, answer(text) as never),
+    });
+
+    await log.write(id, data);
+    const saved = new Promise<void>(r => (committed = r));
+    const early = log.write(id, but(1, 'early'));
+    await saved;
+    await log.write(id, but(3, 'late'));
+    hear();
+    await early;
+    assert.deepEqual(await log.read(id), but(3, 'late'));
+    const [kept] = await sql.query<{v: string}>(
+      'select version::text as v from thread_logs where thread_id = $1',
+      [id],
+    );
+
+    assert.equal(await log.version(id), Number(kept!.v));
+
+    // One that only adds, here nothing, says of the rest that it stays as it is.
+    const end = {msgFrom: 12, evtFrom: 12, messages: [], events: []};
+    if (patched)
+      await log.writePatch(id, {...end, baseVersion: Number(kept!.v)});
+
+    // It takes out what the later one changed, which the early one knew nothing of.
+    await log.write(id, but(5, 'last'));
+    await assertKept(id, but(5, 'last'));
+    await turn(log, id, 6);
+    await assertKept(id, {
+      ...thread(7),
+      history: [...but(5, 'last').history, ...thread(7).history.slice(12)],
+    });
+  }
+});
+
 test('going back in a thread takes out what another instance added to it', async () => {
   // With no room for text, neither is told by it that the other saved the thread.
   const [a, b] = [1, 2].map(() => new PgThreadLog(sql, 0, 'local', true));

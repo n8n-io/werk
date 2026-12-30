@@ -89,8 +89,14 @@ function spliceCachedJson(
 const MAX_WRITTEN_STATE = 6;
 const MAX_KEPT_HASHES = 64;
 
+/** The hashes of a thread's rows. */
+interface RowHashes {
+  messages: string[];
+  events: string[];
+}
+
 interface WrittenState {
-  /** The saved version this describes. */
+  /** The saved version this describes: it says nothing about any other. */
   version: number;
   historyRefs: readonly unknown[];
   msgLengths: number[];
@@ -202,11 +208,8 @@ const NO_META: ThreadMeta = {version: 0, journal: 0, size: 0};
  * parses, like reading a file. Text rather than parsed objects, so every read hands out its own copy to change.
  */
 export class PgThreadLog implements ThreadLog {
-  /** The hashes of each thread's kept rows, as last read or written. */
-  private readonly kept = new Map<
-    string,
-    {messages: string[]; events: string[]}
-  >();
+  /** The hashes of each thread's kept rows as last written, and the saved version that has them. */
+  private readonly kept = new Map<string, RowHashes & {version: number}>();
 
   /** Bounded LRU of last-written element references for O(tail) incremental `write()` in single-writer mode. */
   private readonly written = new Map<string, WrittenState>();
@@ -872,12 +875,7 @@ export class PgThreadLog implements ThreadLog {
     return row.body;
   }
 
-  private rememberKept(
-    id: string,
-    entry: {messages: string[]; events: string[]},
-  ): void {
-    // Another instance can change the rows at any time, so each save there looks them up, in its own transaction.
-    if (this.sharedWriter) return;
+  private rememberKept(id: string, entry: RowHashes & {version: number}): void {
     this.kept.delete(id);
     this.kept.set(id, entry);
 
@@ -922,56 +920,62 @@ export class PgThreadLog implements ThreadLog {
 
     return {
       save: async tx => {
-        await this.lockSaved(tx, [id]);
+        const version = (await this.lockSaved(tx, [id])).get(id) ?? 0;
 
-        // Another save came first, or this one is tried again: what it was to leave as it is may be different now.
-        if (plan.prev && plan.prev !== this.written.get(id))
-          plan = this.plan(id, data);
+        // Another change came first, so what this one was to leave as it is may be different now.
+        if (plan.prev && plan.prev.version !== version)
+          plan = this.plan(id, data, version);
 
-        await plan.save(tx);
+        await plan.save(tx, version);
       },
       saved: () => plan.saved(),
     };
   }
 
   /**
-   * Makes other changes to these threads wait for this one. Everything that changes a thread's rows does this first, but
-   * for its run, which comes before: in another order, two of them could wait for each other.
+   * Makes other changes to these threads wait for this one, and gives the version each has now. What's remembered of a
+   * thread is only right for its own version: a change can hear of its commit after a later one did. Everything that
+   * changes a thread's rows does this first, but for its run, which comes before: in another order, two of them could
+   * wait for each other.
    */
-  private async lockSaved(tx: Sql, ids: readonly string[]): Promise<void> {
-    await tx.query(
-      `select 1 from thread_logs where account_id = $1 and thread_id = any($2::text[])
+  private async lockSaved(
+    tx: Sql,
+    ids: readonly string[],
+  ): Promise<Map<string, number>> {
+    const rows = await tx.query<{thread_id: string; version: string}>(
+      `select thread_id, version::text as version from thread_logs
+       where account_id = $1 and thread_id = any($2::text[])
        order by thread_id for update`,
       [this.accountId, pgTextArray(ids)],
     );
+
+    return new Map(rows.map(r => [r.thread_id, Number(r.version)]));
   }
 
-  /** The next save reads what's kept from the database: for a change to it, before that can be seen. */
-  private forgetSaved(id: string): void {
-    this.kept.delete(id);
-    this.written.delete(id);
-  }
-
+  /** `version` is the one to go on from, once it's known for certain; until then it's the last one written here. */
   private plan(
     id: string,
     data: ThreadData,
+    version?: number,
   ): {
     /** What it goes on from: only right for as long as that is what's saved. */
     prev: WrittenState | undefined;
-    save(tx: Sql): Promise<void>;
+    save(tx: Sql, from: number): Promise<void>;
     saved(): Promise<void>;
   } {
-    const prev = !this.sharedWriter ? this.written.get(id) : undefined;
-    const prevKept = prev ? this.kept.get(id) : undefined;
+    const written = this.sharedWriter ? undefined : this.written.get(id);
+    const prev =
+      version === undefined || written?.version === version
+        ? written
+        : undefined;
+
+    const kept = this.kept.get(id);
+    const prevKept = kept?.version === prev?.version ? kept : undefined;
 
     // Messages: reuse unchanged reference-identical prefix (packHistory, search text, JSON, SHA-1).
     let msgPrefix = 0;
 
-    if (
-      prev &&
-      prevKept &&
-      prevKept.messages.length === prev.historyRefs.length
-    ) {
+    if (prev && prevKept) {
       const maxMsg = Math.min(data.history.length, prev.historyRefs.length);
 
       while (
@@ -1028,7 +1032,7 @@ export class PgThreadLog implements ThreadLog {
 
     if (
       prev &&
-      prevKept?.events.length === prev.eventRefs.length &&
+      prevKept &&
       data.events.length >= prev.eventRefs.length &&
       prev.eventRefs.every((e, i) => e === data.events[i])
     ) {
@@ -1068,16 +1072,17 @@ export class PgThreadLog implements ThreadLog {
     for (let i = 0; i < msgLengths.length; i++) size += msgLengths[i]!;
     for (let i = 0; i < evtLengths.length; i++) size += evtLengths[i]!;
 
-    let version = 0;
+    let newVersion = 0;
     let journal = 0;
     // A read that started before the last save can have left the text from before it here.
     const text = this.texts.get(id);
     const prevText = text?.version === prev?.version ? text : undefined;
 
-    const save = async (tx: Sql) => {
-      version = await this.writeRows(
+    const save = async (tx: Sql, from: number) => {
+      newVersion = await this.writeRows(
         tx,
         id,
+        from,
         msgPrefix,
         tailMsgRows,
         tailHistory,
@@ -1091,7 +1096,8 @@ export class PgThreadLog implements ThreadLog {
 
       // Until this is known to be saved, the next write reads what's kept from the database.
       this.dropText(id);
-      this.forgetSaved(id);
+      this.kept.delete(id);
+      this.written.delete(id);
 
       // What an app from before logs left of a running turn is in the thread now.
       if (await this.dropJournal(tx, id))
@@ -1100,13 +1106,14 @@ export class PgThreadLog implements ThreadLog {
 
     const saved = async () => {
       this.rememberKept(id, {
+        version: newVersion,
         messages: msgHashes,
         events: evtHashes,
       });
 
       if (!this.sharedWriter) {
         this.rememberWritten(id, {
-          version,
+          version: newVersion,
           historyRefs: [...data.history],
           msgLengths,
           userCounts,
@@ -1123,7 +1130,7 @@ export class PgThreadLog implements ThreadLog {
       const prevMeta = await this.meta(id);
       await this.setMeta(id, {
         ...prevMeta,
-        version,
+        version: newVersion,
         ...(journal > 0 && {journal}),
         size,
       });
@@ -1144,7 +1151,7 @@ export class PgThreadLog implements ThreadLog {
 
       if (nextMessagesText !== undefined || nextEventsText !== undefined) {
         this.keepText(id, {
-          version,
+          version: newVersion,
           ...(nextMessagesText !== undefined && {messages: nextMessagesText}),
           ...(nextEventsText !== undefined && {events: nextEventsText}),
         });
@@ -1206,21 +1213,15 @@ export class PgThreadLog implements ThreadLog {
     try {
       await this.runs.change([id], async tx => {
         await this.runs.check(tx, id, writer);
-        await this.lockSaved(tx, [id]);
+        const currentVersion = (await this.lockSaved(tx, [id])).get(id) ?? 0;
 
-        if (patch.baseVersion !== undefined) {
-          const cur = await tx.query<{version: string}>(
-            'select version::text as version from thread_logs where account_id = $1 and thread_id = $2',
-            [this.accountId, id],
-          );
+        if (
+          patch.baseVersion !== undefined &&
+          currentVersion !== patch.baseVersion
+        ) {
+          applied = false;
 
-          const currentVersion = cur[0] ? Number(cur[0].version) : 0;
-
-          if (currentVersion !== patch.baseVersion) {
-            applied = false;
-
-            return;
-          }
+          return;
         }
 
         await tx.query(
@@ -1350,10 +1351,10 @@ export class PgThreadLog implements ThreadLog {
         );
 
         if (cleared.length > 0) journal = await this.bumpJournal(tx, id);
-        this.forgetSaved(id);
       });
     } catch (err) {
-      this.forgetSaved(id);
+      this.kept.delete(id);
+      this.written.delete(id);
       throw err;
     }
 
@@ -1363,15 +1364,18 @@ export class PgThreadLog implements ThreadLog {
 
     if (patch.msgFrom === 0 && patch.evtFrom === 0) {
       this.rememberKept(id, {
+        version,
         messages: msgRows.map(r => r.hash),
         events: evtRows.map(r => r.hash),
       });
     } else if (
       prevKept &&
+      prevKept.version === patch.baseVersion &&
       patch.msgFrom <= prevKept.messages.length &&
       patch.evtFrom <= prevKept.events.length
     ) {
       this.rememberKept(id, {
+        version,
         messages: [
           ...prevKept.messages.slice(0, patch.msgFrom),
           ...msgRows.map(r => r.hash),
@@ -1600,11 +1604,12 @@ export class PgThreadLog implements ThreadLog {
         for (const row of res) {
           versions.set(row.thread_id, Number(row.version));
         }
-
-        for (const id of ids) this.forgetSaved(id);
       });
     } catch (err) {
-      for (const {id} of prepared) this.forgetSaved(id);
+      for (const entry of prepared) {
+        this.kept.delete(entry.id);
+        this.written.delete(entry.id);
+      }
 
       throw err;
     }
@@ -1613,6 +1618,7 @@ export class PgThreadLog implements ThreadLog {
       const version = versions.get(entry.id) ?? 0;
       this.written.delete(entry.id);
       this.rememberKept(entry.id, {
+        version,
         messages: entry.messages.map(m => m.hash),
         events: entry.events.map(e => e.hash),
       });
@@ -1631,10 +1637,11 @@ export class PgThreadLog implements ThreadLog {
     }
   }
 
-  /** Replaces what changed of a thread's rows; gives its new version. */
+  /** Replaces what changed of a thread's rows since version `from`, the one it has; gives its new version. */
   private async writeRows(
     tx: Sql,
     id: string,
+    from: number,
     msgPrefix: number,
     tailMessages: readonly Row[],
     tailHistory: History,
@@ -1645,7 +1652,10 @@ export class PgThreadLog implements ThreadLog {
     compactedTail: readonly CoreEvent[],
     size: number,
   ): Promise<number> {
-    const kept = this.kept.get(id) ?? (await this.keptHashes(tx, id));
+    const known = this.kept.get(id);
+    const kept =
+      known?.version === from ? known : await this.keptHashes(tx, id);
+
     const replaced = await this.rewrite(
       tx,
       'thread_messages',
@@ -1853,11 +1863,11 @@ export class PgThreadLog implements ThreadLog {
           `delete from ${table} where account_id = $1 and thread_id = $2`,
           [this.accountId, id],
         );
-      this.forgetSaved(id);
     });
 
     this.runs.forget(id);
-    this.forgetSaved(id);
+    this.kept.delete(id);
+    this.written.delete(id);
     this.dropText(id);
     this.emptyJournals.delete(id);
     this.metas?.delete(id);
@@ -2100,7 +2110,14 @@ export class PgThreadLog implements ThreadLog {
 
   private async setMeta(id: string, meta: ThreadMeta): Promise<void> {
     if (this.sharedWriter) return;
-    (await this.allMetas()).set(id, meta);
+    const metas = await this.allMetas();
+    const now = metas.get(id);
+    // Changes can hear of their commits in another order than they were made in.
+    const latest = now && now.version > meta.version ? now : meta;
+    metas.set(id, {
+      ...latest,
+      journal: Math.max(now?.journal ?? 0, meta.journal),
+    });
   }
 
   private async allMetas(): Promise<Map<string, ThreadMeta>> {
@@ -2155,10 +2172,7 @@ export class PgThreadLog implements ThreadLog {
     return Number(rows[0]!.v);
   }
 
-  private async keptHashes(
-    tx: Sql,
-    id: string,
-  ): Promise<{messages: string[]; events: string[]}> {
+  private async keptHashes(tx: Sql, id: string): Promise<RowHashes> {
     const hashes = async (table: string) => {
       const rows = await tx.query<{hash: string}>(
         `select hash from ${table} where account_id = $1 and thread_id = $2 order by idx`,
