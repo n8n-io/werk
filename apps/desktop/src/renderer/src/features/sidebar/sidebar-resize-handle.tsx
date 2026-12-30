@@ -6,7 +6,8 @@ import {cn} from '@/lib/utils';
 import {SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH} from './use-sidebar-width';
 
 /**
- * A thin grab strip on the sidebar's right edge, a right-hand panel's left edge, or a bottom panel's top edge. Drag to
+ * A thin grab strip on the sidebar's or a left-hand panel's right edge, a right-hand panel's left edge, or a bottom
+ * panel's top edge. Drag to
  * resize; double-click to reset. On the top edge `width` is the panel's height.
  */
 export function SidebarResizeHandle({

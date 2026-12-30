@@ -141,7 +141,8 @@ function layout(): NavLayout {
   return {
     sidebar: Boolean(sidebarEl()),
     composer: Boolean(composerEl()),
-    panel: dock === 'bottom' || dock === 'right' ? dock : null,
+    panel:
+      dock === 'bottom' || dock === 'left' || dock === 'right' ? dock : null,
   };
 }
 
