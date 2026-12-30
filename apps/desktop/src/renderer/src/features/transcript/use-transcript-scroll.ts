@@ -17,6 +17,14 @@ export const SCROLL_EPSILON = 1;
 /** How long a user fold-expand click stays armed before expiring if no content growth consumes it. */
 export const FOLD_EXPAND_TIMEOUT_MS = 250;
 
+/** Dispatched on a transcript element (bubbling to its scroller) before programmatic navigation opens folds and scrolls to it. */
+export const TRANSCRIPT_HOLD_EVENT = 'werk:transcript-hold';
+
+/** Pauses auto-following on the enclosing transcript before opening folds and scrolling to `target`. */
+export function holdTranscriptScroll(target: Element): void {
+  target.dispatchEvent(new CustomEvent(TRANSCRIPT_HOLD_EVENT, {bubbles: true}));
+}
+
 /** Where the reader was in a thread they scrolled up in: a turn by its index (and segment key), and how far its top was below the view's. */
 export interface Place {
   turn: number;
@@ -1018,6 +1026,23 @@ export function useFollowEnd(
       }
     };
 
+    const onHold = () => {
+      if (
+        machine.current.mode === 'following' ||
+        machine.current.mode === 'jumping'
+      ) {
+        clearFoldExpandTimer();
+        machine.current.mode = 'reading';
+        machine.current.pendingFoldExpand = false;
+        machine.current.userScrolledUp = false;
+        setAwayIfChanged(
+          syncScrollMachine(machine.current, readMetrics(scroller)),
+        );
+
+        unfollowCb.current?.(scroller);
+      }
+    };
+
     const content = end.current?.parentElement ?? null;
 
     const scrollerResized = new ResizeObserver(() => {
@@ -1055,6 +1080,8 @@ export function useFollowEnd(
       passive: true,
     });
 
+    target.addEventListener(TRANSCRIPT_HOLD_EVENT, onHold, passive);
+
     window.addEventListener('keydown', onWindowKeyDown, passive);
 
     scrollerResized.observe(scroller);
@@ -1072,6 +1099,8 @@ export function useFollowEnd(
       target.removeEventListener('click', onClickCapture as EventListener, {
         capture: true,
       });
+
+      target.removeEventListener(TRANSCRIPT_HOLD_EVENT, onHold);
 
       window.removeEventListener('keydown', onWindowKeyDown);
       scrollerResized.disconnect();

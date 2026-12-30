@@ -17,7 +17,9 @@ import {
   createScrollMachine,
   didPrepend,
   FOLLOW_SLACK,
+  holdTranscriptScroll,
   isExpandControl,
+  TRANSCRIPT_HOLD_EVENT,
   type PrependSnapshot,
   resetScrollMachine,
   syncScrollMachine,
@@ -555,4 +557,21 @@ test('async content growth after a thread switch stays pinned when no fold click
   assert.equal(t.shouldPin, true);
   assert.equal(t.unfollowed, false);
   assert.equal(t.away, false);
+});
+
+test('holdTranscriptScroll dispatches a bubbling transcript-hold event', () => {
+  let received: CustomEvent | null = null;
+  const fakeTarget = {
+    dispatchEvent(e: Event) {
+      received = e as CustomEvent;
+
+      return true;
+    },
+  };
+
+  holdTranscriptScroll(fakeTarget as unknown as Element);
+
+  assert.ok(received);
+  assert.equal((received as CustomEvent).type, TRANSCRIPT_HOLD_EVENT);
+  assert.equal((received as CustomEvent).bubbles, true);
 });
