@@ -57,7 +57,8 @@ const toolResults = (history: readonly ModelMessage[]) =>
   history.flatMap(m =>
     m.role === 'tool'
       ? m.content.flatMap(p =>
-          p.type === 'tool-result' && p.output.type === 'text'
+          p.type === 'tool-result' &&
+          (p.output.type === 'text' || p.output.type === 'error-text')
             ? [p.output.value]
             : [],
         )

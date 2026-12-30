@@ -3905,3 +3905,90 @@ test('run_script exposes cwd, remainingMs(), sh({background: true}), fs.list dot
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('run_script appends one-line sandbox hints on blocked globals and rejects no-op edits', async () => {
+  const {dir, sandbox} = tempSandbox();
+  writeFileSync(path.join(dir, 'sample.txt'), 'hello world\n');
+  const tool = runScriptTool();
+  const ctx = {
+    sandbox,
+    callId: 'c-invariants',
+    signal: new AbortController().signal,
+    onOutput: () => {},
+    authorizeTool: async () => ({}),
+  };
+
+  try {
+    const typeofRes = await tool.run(
+      {
+        title: 'typeof blocked globals',
+        code: 'return {f: typeof fetch, p: typeof process, r: typeof require};',
+      },
+      ctx,
+    );
+
+    assert.equal(typeofRes.ok, true);
+    assert.deepEqual(JSON.parse(typeofRes.output).result, {
+      f: 'undefined',
+      p: 'undefined',
+      r: 'undefined',
+    });
+
+    const fetchRes = await tool.run(
+      {
+        title: 'fetch blocked',
+        code: 'return await fetch("https://example.com");',
+      },
+      ctx,
+    );
+
+    assert.equal(fetchRes.ok, false);
+    assert.match(fetchRes.output, /fetch is not defined/);
+    assert.match(fetchRes.output, /sh\(\["curl"/);
+
+    const procRes = await tool.run(
+      {title: 'process blocked', code: 'return process.env.HOME;'},
+      ctx,
+    );
+
+    assert.equal(procRes.ok, false);
+    assert.match(procRes.output, /process is not defined/);
+    assert.match(procRes.output, /use cwd/);
+
+    const reqRes = await tool.run(
+      {title: 'require blocked', code: 'return require("node:fs");'},
+      ctx,
+    );
+
+    assert.equal(reqRes.ok, false);
+    assert.match(reqRes.output, /require is not defined/);
+    assert.match(reqRes.output, /use fs\.\*, sh\(\)/);
+
+    const noopRes = await tool.run(
+      {
+        title: 'no-op edits rejected',
+        code: `
+          const e1 = await fs.edit('sample.txt', 'hello', 'hello');
+          const e2 = await fs.batchEdit([{path: 'sample.txt', edits: [{old_string: 'world', new_string: 'world'}]}]);
+          return {e1, e2};
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(noopRes.ok, true);
+    const {result} = JSON.parse(noopRes.output) as {
+      result: {
+        e1: {ok: boolean; error?: string};
+        e2: {ok: boolean; failed: Array<{error: string}>};
+      };
+    };
+
+    assert.equal(result.e1.ok, false);
+    assert.match(result.e1.error ?? '', /identical/i);
+    assert.equal(result.e2.ok, false);
+    assert.match(result.e2.failed[0]?.error ?? '', /identical/i);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});

@@ -2312,7 +2312,16 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           ...(images.length ? {images} : {}),
         };
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
+        const rawMsg = err instanceof Error ? err.message : String(err);
+        const sandboxHint = /\bfetch is not defined\b/.test(rawMsg)
+          ? ' (pure JS sandbox — use sh(["curl", ...]) or a connected MCP tool instead)'
+          : /\bprocess is not defined\b/.test(rawMsg)
+            ? ' (pure JS sandbox — use cwd for the workspace path or sh() for env/commands)'
+            : /\brequire is not defined\b|dynamic import callback/i.test(rawMsg)
+              ? ' (pure JS sandbox — use fs.*, sh(), or call() instead)'
+              : '';
+
+        const msg = `${rawMsg}${sandboxHint}`;
         const loc = scriptErrorLocation(err);
         const appliedPaths = [...new Set(fileEdits.map(e => e.path))];
         const appliedTail = appliedPaths.length

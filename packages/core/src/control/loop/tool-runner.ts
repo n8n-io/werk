@@ -533,12 +533,13 @@ export class ToolRunner {
    */
   private async toolOutput(r: ToolResult): Promise<ToolResultPart['output']> {
     const output = (r.modelPrefix ?? '') + r.output;
+    const textType = r.ok ? OUTPUT.text : OUTPUT.errorText;
     const images = r.images ?? [];
-    if (!images.length) return {type: OUTPUT.text, value: output};
+    if (!images.length) return {type: textType, value: output};
     const save = this.host.opts.saveImage;
     const inputs = this.host.opts.modelInputs ?? DEFAULT_MODEL_INPUTS;
     const note = (why: string) => ({
-      type: OUTPUT.text,
+      type: textType,
       value: `${output}\n\n[${images.length === 1 ? 'An image' : `${images.length} images`} left out: ${why}.]`,
     });
 
