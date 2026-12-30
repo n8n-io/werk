@@ -9,6 +9,7 @@ import {
   POSITIVE_TTL_MS,
   resolveFileCandidates,
   sameFoundFile,
+  setActiveFileScope,
 } from '../src/renderer/src/components/file-link-cache';
 
 describe('file-link-cache', () => {
@@ -341,6 +342,38 @@ describe('file-link-cache', () => {
       found: null,
       fresh: false,
     });
+  });
+
+  it('drops in-flight results without caching when active checkout scope changes mid-flight', async () => {
+    setActiveFileScope('local:w1:wt-a');
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+
+    // Simulates an older host whose unscoped fallback resolves after the user switched checkouts.
+    const findFiles = async (paths: string[]) => {
+      await gate;
+
+      return paths.map(p => ({folder: 'repo-b', relative: p}));
+    };
+
+    const pending = resolveFileCandidates(
+      'local:w1:wt-a',
+      ['src/only-in-b.ts'],
+      findFiles,
+      {now: () => 1000},
+    );
+
+    await Promise.resolve();
+    setActiveFileScope('local:w2:main');
+    release();
+
+    assert.equal(await pending, null);
+    assert.deepEqual(
+      peekFileCandidates('local:w1:wt-a', ['src/only-in-b.ts'], 1000),
+      {found: null, fresh: false},
+    );
   });
 
   it('compares FoundFile values accurately', () => {

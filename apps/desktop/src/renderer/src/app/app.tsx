@@ -28,11 +28,19 @@ import {
   PanelRightIcon,
   PanelTopIcon,
 } from 'lucide-react';
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type {CSSProperties, ReactNode, SetStateAction} from 'react';
 import {flushSync} from 'react-dom';
 
 import {AppContextMenu} from '@/components/app-context-menu';
+import {setActiveFileScope} from '@/components/file-link-cache';
 import {PaperclipIcon} from '@/components/icons';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
@@ -1749,10 +1757,14 @@ export function App() {
   }, [explorerKey, activeStop, showingThreadArea, paneOfTab]);
 
   const fileScope = place
-    ? cloudHere
+    ? !botProjectIds.has(place.workspaceId) && cloudHere
       ? `cloud:${place.workspaceId}:${threadId ?? 'main'}`
       : `local:${place.workspaceId}:${place.worktreeId ?? 'main'}`
     : null;
+
+  useLayoutEffect(() => {
+    setActiveFileScope(fileScope);
+  }, [fileScope]);
 
   const artifactsContext = useMemo(
     (): ArtifactsContextValue => ({

@@ -37,6 +37,7 @@ import {cn} from '@/lib/utils';
 import {
   type FindFilesBatchFn,
   type FoundFile,
+  isActiveFileScope,
   peekFileCandidates,
   resolveFileCandidates,
   sameFoundFile,
@@ -61,14 +62,28 @@ const SCOPE_MISMATCH_RE = /active checkout/i;
  * dropped rather than cached; other errors fall back to per-path `host.findFile` for older remote hosts.
  */
 const findFilesBatch: FindFilesBatchFn = (paths, scope) =>
-  host.findFiles(paths, scope).catch(err => {
+  host.findFiles(paths, scope).catch(async err => {
     if (err instanceof Error && SCOPE_MISMATCH_RE.test(err.message)) {
       throw err;
     }
 
-    return Promise.all(
+    if (!isActiveFileScope(scope)) {
+      throw new Error(
+        'File lookup scope no longer matches the active checkout.',
+      );
+    }
+
+    const results = await Promise.all(
       paths.map(path => host.findFile(path).catch(() => null)),
     );
+
+    if (!isActiveFileScope(scope)) {
+      throw new Error(
+        'File lookup scope no longer matches the active checkout.',
+      );
+    }
+
+    return results;
   });
 
 function FileLinkChip({

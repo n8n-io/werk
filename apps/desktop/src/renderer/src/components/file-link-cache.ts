@@ -55,6 +55,17 @@ export const NEGATIVE_TTL_MS = 10_000;
 const cache = new LruMap<string, CacheEntry>(MAX_CACHED_LOOKUPS);
 const inflight = new Map<string, Promise<FoundFile | null>>();
 const pendingBatches = new Map<string, PendingBatch>();
+let activeScope: string | null | undefined;
+
+/** Tracks the active checkout scope so stale lookups never write into another checkout's cache. */
+export function setActiveFileScope(scope: string | null): void {
+  activeScope = scope;
+}
+
+/** Whether `scope` still matches the active checkout (true when no scope tracker is installed). */
+export function isActiveFileScope(scope: string): boolean {
+  return activeScope === undefined || activeScope === scope;
+}
 
 const keyOf = (scope: string, candidate: string) => `${scope}\0${candidate}`;
 
@@ -113,6 +124,18 @@ function flushBatch(scope: string): void {
   pendingBatches.delete(scope);
 
   const {paths, resolvers, findFiles} = batch;
+
+  if (!isActiveFileScope(scope)) {
+    const err = new Error(
+      'File lookup scope no longer matches the active checkout.',
+    );
+
+    for (const path of paths) {
+      for (const {reject} of resolvers.get(path) ?? []) reject(err);
+    }
+
+    return;
+  }
 
   for (let i = 0; i < paths.length; i += MAX_FIND_FILES_BATCH) {
     const chunk = paths.slice(i, i + MAX_FIND_FILES_BATCH);
@@ -200,6 +223,12 @@ export async function resolveFileCandidates(
       pending = enqueueLookup(scope, candidate, findFiles)
         .then(hit => (hit ? {...hit, target: candidate} : null))
         .then(found => {
+          if (!isActiveFileScope(scope)) {
+            throw new Error(
+              'File lookup scope no longer matches the active checkout.',
+            );
+          }
+
           cache.set(key, {found, at: now()});
 
           return found;
@@ -231,4 +260,5 @@ export function clearFileLinkCache(): void {
   cache.clear();
   inflight.clear();
   pendingBatches.clear();
+  activeScope = undefined;
 }
