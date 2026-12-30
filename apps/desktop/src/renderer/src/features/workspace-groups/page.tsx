@@ -19,7 +19,14 @@ import {
   Pencil,
   Trash2,
 } from 'lucide-react';
-import {useCallback, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import {Page, PageHeader, PageTitle, PageDescription} from '@/components/page';
 import {Button} from '@/components/ui/button';
@@ -62,6 +69,7 @@ import {cn} from '@/lib/utils';
 import {CatchUp} from './catch-up';
 import {DeleteProject} from './delete-project';
 import {ProjectMemory} from './discover-memory';
+import {iconSaves} from './icon-saves';
 import {ProjectPRs} from './project-prs';
 import {ProjectTasks} from './project-tasks';
 import {startPlainTask} from './start-plain-task';
@@ -171,6 +179,25 @@ function useProjectMode(
   return {plain: candidate ? plain : false, read};
 }
 
+/** The project's icon as last picked here, and a way to pick another. */
+function useGroupIcon(workspaceId: string, group: WorkspaceGroup) {
+  const [saves] = useState(() =>
+    iconSaves(
+      group,
+      (latest, icon) =>
+        host.saveWorkspaceGroup(workspaceId, {...latest, icon}, 'edit'),
+      failed,
+    ),
+  );
+
+  useLayoutEffect(() => saves.arrived(group), [group, saves]);
+
+  return [
+    useSyncExternalStore(saves.subscribe, saves.shown),
+    saves.pick,
+  ] as const;
+}
+
 function Details({
   todos,
   project,
@@ -179,6 +206,7 @@ function Details({
   create,
 }: Props & {group: WorkspaceGroup}) {
   const [action, setAction] = useState<'edit' | 'delete'>();
+  const [icon, pickIcon] = useGroupIcon(project.id, group);
   const [moving, setMoving] = useState(false);
   const [active, setActive] = useState<Worktree>();
   const [issue, setIssue] = useState<LinearIssue | TodoItem>();
@@ -421,12 +449,8 @@ function Details({
                 <WorkspaceIconPicker
                   key={group.id}
                   kind="project"
-                  value={group.icon ?? null}
-                  onChange={icon =>
-                    void host
-                      .saveWorkspaceGroup(project.id, {...group, icon}, 'edit')
-                      .catch(failed)
-                  }
+                  value={icon}
+                  onChange={pickIcon}
                 />
               )}
               <PageTitle className="min-w-0 wrap-anywhere">
@@ -544,7 +568,9 @@ function Details({
       )}
       {(create || action === 'edit') && (
         <ProjectForm
-          editing={action === 'edit' ? group : undefined}
+          editing={
+            action === 'edit' ? {...group, icon: icon ?? undefined} : undefined
+          }
           project={project}
           groups={[defaultGroup, ...groups]}
           onClose={() => {
