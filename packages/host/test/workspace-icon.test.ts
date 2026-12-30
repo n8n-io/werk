@@ -612,10 +612,11 @@ test('the form is told the icon a workspace would get, before there is one', asy
 test('a link inside a server’s folder root does not lead the look out of it', async t => {
   const {home, host} = await hostWith(t, picture);
   const root = join(home, 'root');
-  const outside = repo(join(home, 'outside'), {
-    'icon.svg': svg('secret'),
-    'sub/x': 'x',
-  });
+  const outside = repo(
+    join(home, 'outside'),
+    {'sub/x': 'x'},
+    'https://github.com/acme/x',
+  );
 
   mkdirSync(root);
 
