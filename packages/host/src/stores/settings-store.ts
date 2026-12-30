@@ -2308,14 +2308,18 @@ export class SettingsStore {
                 fallbackCred.baseURL,
               );
 
-              if (input.discovered) {
+              // Only apply client-probed metadata when the host has no cached discovery entry for this model.
+              if (!discoveredMeta && input.discovered) {
                 if (input.discovered.contextWindow !== undefined) {
                   config.contextWindow = Math.floor(
                     input.discovered.contextWindow,
                   );
                 }
 
-                if (input.discovered.maxOutput !== undefined) {
+                if (
+                  input.discovered.maxOutput !== undefined &&
+                  input.discovered.maxOutput > 0
+                ) {
                   config.maxOutput = Math.floor(input.discovered.maxOutput);
                 }
 
@@ -2330,15 +2334,11 @@ export class SettingsStore {
                           } as const)
                         : null;
 
-                  config.reasoning = r
-                    ? {via: r.via, levels: [...r.levels]}
-                    : null;
-
-                  config.effort = r
-                    ? r.via === 'toggle'
-                      ? 'off'
-                      : (r.levels[0] ?? null)
-                    : null;
+                  if (r) {
+                    config.reasoning = {via: r.via, levels: [...r.levels]};
+                    config.effort =
+                      r.via === 'toggle' ? 'off' : (r.levels[0] ?? null);
+                  }
                 }
               }
 
