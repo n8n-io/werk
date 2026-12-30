@@ -308,7 +308,7 @@ function ProjectEditor({
     sources.push(pending);
 
   // A new project's is found from what it starts with, and shown here so it can be changed before creating.
-  const first = sources[0];
+  const first = project ? undefined : sources[0];
   const newIcon = useNewWorkspaceIcon(
     first?.kind === 'folder' ? first.path : first && null,
   );

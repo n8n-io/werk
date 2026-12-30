@@ -331,6 +331,7 @@ async function hostWith(t: TestContext) {
     env: {
       ...testEnv(join(home, 'data')),
       homeDir: home,
+      mcp: 'disabled',
       images: {
         ...passthroughImages,
         dataUrl: async file => {
