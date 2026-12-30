@@ -17,6 +17,7 @@ import {
   createScrollMachine,
   didPrepend,
   FOLLOW_SLACK,
+  isExpandControl,
   type PrependSnapshot,
   resetScrollMachine,
   syncScrollMachine,
@@ -462,6 +463,96 @@ test('resetScrollMachine prevents the first scroll event after a thread switch f
   });
 
   assert.equal(m.mode, 'following');
+  assert.equal(t.unfollowed, false);
+  assert.equal(t.away, false);
+});
+
+test('isExpandControl matches closed inline folds and ignores open folds and popup triggers', () => {
+  const prevElement = globalThis.Element;
+  const prevDetails = globalThis.HTMLDetailsElement;
+
+  class FakeElement {
+    attrs = new Map<string, string>();
+    parentElement: FakeElement | null = null;
+    summary: FakeElement | null = null;
+    expandable: FakeElement | null = null;
+
+    getAttribute(name: string) {
+      return this.attrs.get(name) ?? null;
+    }
+
+    hasAttribute(name: string) {
+      return this.attrs.has(name);
+    }
+
+    closest(selector: string) {
+      if (selector === 'summary') return this.summary;
+      if (selector === '[aria-expanded]') return this.expandable;
+
+      return null;
+    }
+  }
+
+  class FakeDetails extends FakeElement {
+    open = false;
+  }
+
+  globalThis.Element = FakeElement as unknown as typeof Element;
+  globalThis.HTMLDetailsElement =
+    FakeDetails as unknown as typeof HTMLDetailsElement;
+
+  try {
+    const closedDetails = new FakeDetails();
+    closedDetails.open = false;
+    const closedSummary = new FakeElement();
+    closedSummary.parentElement = closedDetails;
+    closedSummary.summary = closedSummary;
+    assert.equal(
+      isExpandControl(closedSummary as unknown as EventTarget),
+      true,
+    );
+
+    const openDetails = new FakeDetails();
+    openDetails.open = true;
+    const openSummary = new FakeElement();
+    openSummary.parentElement = openDetails;
+    openSummary.summary = openSummary;
+    assert.equal(isExpandControl(openSummary as unknown as EventTarget), false);
+
+    const foldBtn = new FakeElement();
+    foldBtn.attrs.set('aria-expanded', 'false');
+    foldBtn.expandable = foldBtn;
+    assert.equal(isExpandControl(foldBtn as unknown as EventTarget), true);
+
+    const menuBtn = new FakeElement();
+    menuBtn.attrs.set('aria-expanded', 'false');
+    menuBtn.attrs.set('aria-haspopup', 'menu');
+    menuBtn.expandable = menuBtn;
+    assert.equal(isExpandControl(menuBtn as unknown as EventTarget), false);
+  } finally {
+    globalThis.Element = prevElement;
+    globalThis.HTMLDetailsElement = prevDetails;
+  }
+});
+
+test('async content growth after a thread switch stays pinned when no fold click occurred', () => {
+  const m = createScrollMachine();
+  resetScrollMachine(m);
+  syncScrollMachine(m, {
+    scrollTop: 3255,
+    scrollHeight: 3835,
+    clientHeight: 580,
+  });
+
+  // Simulates an inline show_page iframe reporting its full height (+988px) after fill().
+  const t = applyResizeEvent(m, 'content', {
+    scrollTop: 3255,
+    scrollHeight: 4823,
+    clientHeight: 580,
+  });
+
+  assert.equal(m.mode, 'following');
+  assert.equal(t.shouldPin, true);
   assert.equal(t.unfollowed, false);
   assert.equal(t.away, false);
 });
