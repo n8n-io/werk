@@ -190,7 +190,6 @@ function memoryHost() {
       voiceControl: false,
       mods: false,
       projects: false,
-      shortcutReasons: false,
     },
     archiveRetentionDays: 3,
     turnHistoryMB: 50,

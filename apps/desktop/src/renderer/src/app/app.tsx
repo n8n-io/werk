@@ -341,6 +341,7 @@ import {
   getPinnedWorkspaces,
   orderProjectsWithPins,
 } from '@/lib/rail-workspaces';
+import {useShortcutReasons} from '@/lib/shortcut-reasons';
 import {telemetry} from '@/lib/telemetry';
 import {setThemePreference} from '@/lib/theme';
 import {transcriptLink} from '@/lib/transcript-links';
@@ -455,7 +456,7 @@ const KEY_REASON = {
   clear: () => dismissNotice('key-reason'),
 };
 
-/** For shortcuts while the `shortcutReasons` flag is off: nothing new is said, but what a Vim key said still clears. */
+/** For shortcuts while "Explain unavailable shortcuts" is off in Settings: nothing new is said, but what a Vim key said still clears. */
 const QUIET_KEY_REASON = {...KEY_REASON, show: () => {}};
 
 export function App() {
@@ -535,7 +536,7 @@ export function App() {
   const voiceControlOn = useFeatureFlag('voiceControl');
   const modsOn = useFeatureFlag('mods');
   const projectsOn = useFeatureFlag('projects');
-  const shortcutReasonsOn = useFeatureFlag('shortcutReasons');
+  const shortcutReasonsOn = useShortcutReasons();
   const availableSettingsTabs = useSettingsTabs();
   // A tab whose feature flag is off (e.g. Cloud, opened from an old error) shows Feature flags, where it's turned on.
   const settingsTab = tabToOpen<SettingsTabId>(
@@ -4351,7 +4352,7 @@ export function App() {
     },
   );
 
-  /** What a shortcut runs: the action or, with the `shortcutReasons` flag on, a notice with why it can't run now. */
+  /** What a shortcut runs: the action or, if chosen in Settings, a notice with why it can't run now. */
   const byKey = (id: AppActionId) => (held?: boolean) =>
     runByKey(
       actions[id],

@@ -42,6 +42,7 @@ import {
 import {setRailNames, useRailNames} from '@/lib/rail-names';
 import {setRailScratchpad, useRailScratchpad} from '@/lib/rail-scratchpad';
 import {isSendKey, sendKeyLabel, setSendKey, useSendKey} from '@/lib/send-key';
+import {setShortcutReasons, useShortcutReasons} from '@/lib/shortcut-reasons';
 import {
   BUILT_IN_THEME,
   type ColorMode,
@@ -528,6 +529,7 @@ export function EditorTab({
   const sendOptions = sendKeyOptions();
   const chosenSendKey = sendOptions.find(option => option.value === sendKey);
   const vimMode = useVimMode();
+  const shortcutReasons = useShortcutReasons();
   const {problems: keymapProblems, path: keymapPath} = useUserKeymap(vimMode);
 
   return (
@@ -614,6 +616,16 @@ export function EditorTab({
         hint="How you move around the app without the mouse."
       >
         <SettingsCard>
+          <SettingsRow
+            title="Explain unavailable shortcuts"
+            description="Show a short notice with the reason when a keyboard shortcut can't do anything right now. Vim keys always say why."
+          >
+            <Switch
+              aria-label="Explain unavailable shortcuts"
+              checked={shortcutReasons}
+              onCheckedChange={setShortcutReasons}
+            />
+          </SettingsRow>
           <SettingsRow
             title="Vim-style navigation"
             description={`Esc leaves the composer for normal mode: j and k scroll, H and L switch threads, ${IS_MAC ? 'Ctrl' : 'Alt'}+h/j/k/l move between panes, Space opens a menu of keys, and i goes back to typing.`}
