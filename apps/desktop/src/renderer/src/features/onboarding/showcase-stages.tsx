@@ -723,6 +723,7 @@ export function ShowcaseStage({id, subTab}: {id: FeatureId; subTab: string}) {
                       >
                         <button
                           type="button"
+                          aria-pressed={done}
                           onClick={() =>
                             setLinearDone(prev => ({
                               ...prev,
@@ -990,6 +991,7 @@ export function ShowcaseStage({id, subTab}: {id: FeatureId; subTab: string}) {
                       <button
                         key={item.id}
                         type="button"
+                        aria-pressed={checked}
                         onClick={() =>
                           setDeployChecks(prev => ({
                             ...prev,
