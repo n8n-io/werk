@@ -474,6 +474,26 @@ export function useModelConnect({
         nextMode = 'subscription';
       }
 
+      if (mode === undefined && restore) {
+        const candidates: ConnectAuthMode[] =
+          subscriptionSignIn(id) !== null
+            ? [
+                nextMode,
+                'subscription',
+                ...(supportsClaudeCliConfig(id)
+                  ? (['claude-cli-config'] as const)
+                  : []),
+                'api-key',
+              ]
+            : ['api-key'];
+
+        const saved = candidates.find(candidate =>
+          connectionsRef.current.has(connectionKey(id, candidate)),
+        );
+
+        if (saved) nextMode = saved;
+      }
+
       const restored = switchConnection(id, nextMode, restore);
       setProvider(id);
       if (nextMode !== authMode) setAuthMode(nextMode);
