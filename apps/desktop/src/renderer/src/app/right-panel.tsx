@@ -428,6 +428,8 @@ export function PanelAside({
         width={size.width}
         onWidth={size.setWidth}
         onResizing={size.setResizing}
+        // On the left the handle's edge is where the content's scrollbar is, so it sits just outside it.
+        outside={left}
         {...(bottom ? {min: PANEL_MIN_HEIGHT, max: PANEL_MAX_HEIGHT} : {})}
       />
       <div className="flex min-w-0 flex-1 flex-col">

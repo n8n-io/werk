@@ -16,6 +16,7 @@ import {
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
+  LeftPanelIcon,
   SidebarIcon,
 } from '@/components/icons';
 import {Button} from '@/components/ui/button';
@@ -36,6 +37,12 @@ import {cn} from '@/lib/utils';
 import {panelShortcutLabel} from './panel-shortcut';
 import type {PanelDock} from './panel-state';
 import {useNavHistory} from './use-nav-history';
+
+const PANEL_ICON = {
+  right: SidebarIcon,
+  left: LeftPanelIcon,
+  bottom: PanelBottomIcon,
+} as const;
 
 const History = createContext<ReturnType<typeof useNavHistory> | null>(null);
 
@@ -110,10 +117,11 @@ export function WindowBar({
   const forwardShortcut = shortcutHint('nav-forward');
   const panelToggleShortcut = panelShortcutLabel('toggle', IS_MAC);
   const toggleTitle = `${panelOpen ? 'Hide' : 'Show'} ${panelDock} panel`;
-  const PanelIcon = panelDock === 'bottom' ? PanelBottomIcon : SidebarIcon;
-  // The sidebar icon draws its bar on the left; mirrored, it shows a right-hand panel.
+  // The sidebar icon draws its bar on the left; mirrored, it shows a right-hand panel. On the left the panel has its
+  // own icon, as it sits beside the sidebar's toggle.
+  const PanelIcon = PANEL_ICON[panelDock];
   const onLeft = panelDock === 'left';
-  const mirrored = !onLeft;
+  const mirrored = panelDock === 'right';
   const toggleNote = need
     ? `${need.count} ${need.count === 1 ? 'thread needs' : 'threads need'} you`
     : undefined;
@@ -139,7 +147,6 @@ export function WindowBar({
           <PanelIcon
             size={15}
             className={cn(
-              // The bottom panel's icon is symmetrical, so mirroring it keeps the notch where the mask puts it.
               mirrored && '-scale-x-100',
               need &&
                 (mirrored
