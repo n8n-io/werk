@@ -504,6 +504,31 @@ test('failed run_script clears credit when a recorded commit step succeeded, but
 
   assert.deepEqual(t.trailers()?.assistedLabels, ['Helper']);
 
+  // Failed script whose recorded commit step is still running (no exitCode) must not clear credit.
+  await source.check({
+    moment: 'step',
+    calls: [
+      {
+        tool: 'run_script',
+        input: {
+          code: "await sh('git commit -m fix'); throw new Error('boom');",
+        },
+        ok: false,
+        meta: {
+          scriptSteps: [
+            {
+              tool: 'run_command',
+              subject: 'git commit -m fix',
+              status: 'ok',
+            },
+          ],
+        },
+      },
+    ],
+  });
+
+  assert.deepEqual(t.trailers()?.assistedLabels, ['Helper']);
+
   // Failed script whose recorded steps include a successful git commit must clear credit.
   await source.check({
     moment: 'step',
