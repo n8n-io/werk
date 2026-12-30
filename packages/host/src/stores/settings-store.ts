@@ -2308,6 +2308,40 @@ export class SettingsStore {
                 fallbackCred.baseURL,
               );
 
+              // Only apply client-probed metadata when the host has no cached discovery entry for this model.
+              if (!discoveredMeta && input.discovered) {
+                if (input.discovered.contextWindow !== undefined) {
+                  config.contextWindow = Math.floor(
+                    input.discovered.contextWindow,
+                  );
+                }
+
+                if (
+                  input.discovered.maxOutput !== undefined &&
+                  input.discovered.maxOutput > 0
+                ) {
+                  config.maxOutput = Math.floor(input.discovered.maxOutput);
+                }
+
+                if (input.discovered.reasoning !== undefined) {
+                  const r =
+                    input.discovered.reasoning === 'toggle'
+                      ? ({via: 'toggle', levels: ['off', 'on']} as const)
+                      : input.discovered.reasoning.length > 0
+                        ? ({
+                            via: 'effort',
+                            levels: [...input.discovered.reasoning],
+                          } as const)
+                        : null;
+
+                  if (r) {
+                    config.reasoning = {via: r.via, levels: [...r.levels]};
+                    config.effort =
+                      r.via === 'toggle' ? 'off' : (r.levels[0] ?? null);
+                  }
+                }
+              }
+
               config.credentialId = fallbackCred.id;
             }
 
@@ -2356,6 +2390,9 @@ export class SettingsStore {
               ? bifrostAdapterForModel(modelId)
               : credential.adapter,
           contextWindow: Math.floor(input.contextWindow),
+          ...(input.maxOutput !== undefined
+            ? {maxOutput: Math.floor(input.maxOutput)}
+            : {}),
           reasoning: input.reasoning,
           price: input.price,
           capabilities: input.capabilities,
@@ -2459,6 +2496,11 @@ export class SettingsStore {
           else model.contextLimit = next.contextLimit;
         }
       }
+    }
+
+    if (u.maxOutput !== undefined) {
+      model.maxOutput =
+        u.maxOutput === null || u.maxOutput <= 0 ? 0 : Math.floor(u.maxOutput);
     }
 
     if (u.effort !== undefined) {
@@ -2679,6 +2721,7 @@ export class SettingsStore {
         baseURL: config.baseURL,
         contextWindow: config.contextWindow,
         contextLimit: config.contextLimit ?? null,
+        maxOutput: config.maxOutput,
         reasoning: config.reasoning,
         effort: validEffort(config.reasoning, config.effort),
         ...(config.fastMode

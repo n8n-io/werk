@@ -80,6 +80,8 @@ export interface ChildOptions {
   modelHarness?: ModelHarness;
   /** Its context window in tokens, defaulting to the parent's effective window. */
   contextWindow?: number;
+  /** Maximum output tokens per reply, defaulting to the parent's when sharing the same model. */
+  maxOutput?: number;
   sandbox?: Sandbox;
   /** Child-scoped background commands, owned by the caller and stopped when the child finishes. */
   jobs?: Jobs;

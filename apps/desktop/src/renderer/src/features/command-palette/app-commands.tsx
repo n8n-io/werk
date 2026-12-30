@@ -137,10 +137,10 @@ export interface AppCommandsInput {
   openModRail?: (modId: string, pageId: string) => void;
   openThread: (id: string) => void;
   toggleSidebar: () => void;
-  /** Where the right-hand panel sits; absent when the page has no panel to move. */
-  panelDock?: 'right' | 'bottom';
-  /** Moves the panel to the page's right or bottom. */
-  setPanelDock?: (dock: 'right' | 'bottom') => void;
+  /** Where the side panel sits; absent when the page has no panel to move. */
+  panelDock?: 'right' | 'left' | 'bottom';
+  /** Moves the panel to the page's right, left or bottom. */
+  setPanelDock?: (dock: 'right' | 'left' | 'bottom') => void;
   /** Absent while the Tasks feature flag is off. */
   openTodos?: () => void;
   openMemory: () => void;
@@ -565,7 +565,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
 
   for (const panel of a.modPanels ?? []) {
     if (!a.openModPanel) continue;
-    const Icon = modIcon(panel.icon);
+    const Icon = modIcon(panel);
     const open = a.openModPanel;
     actions.push({
       id: `mod-panel:${panel.modId}:${panel.id}`,
@@ -580,7 +580,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
 
   for (const page of a.modRailPages ?? []) {
     if (!a.openModRail) continue;
-    const Icon = modIcon(page.icon);
+    const Icon = modIcon(page);
     const open = a.openModRail;
     actions.push({
       id: `mod-rail:${page.modId}:${page.id}`,
@@ -613,15 +613,23 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
   const {panelDock, setPanelDock} = a;
 
   if (panelDock && setPanelDock) {
-    const to = panelDock === 'bottom' ? 'right' : 'bottom';
-    actions.push({
-      id: 'panel-dock',
-      group: 'Actions',
-      label: to === 'bottom' ? 'Move panel to bottom' : 'Move panel to right',
-      icon: to === 'bottom' ? <PanelBottomIcon /> : <PanelRightIcon />,
-      keywords: 'dock layout vertical monitor side panel files changes',
-      run: () => setPanelDock(to),
-    });
+    const docks = [
+      {to: 'right', label: 'Move panel to right', icon: <PanelRightIcon />},
+      {to: 'left', label: 'Move panel to left', icon: <PanelLeftIcon />},
+      {to: 'bottom', label: 'Move panel to bottom', icon: <PanelBottomIcon />},
+    ] as const;
+
+    for (const {to, label, icon} of docks) {
+      if (to === panelDock) continue;
+      actions.push({
+        id: `panel-dock-${to}`,
+        group: 'Actions',
+        label,
+        icon,
+        keywords: 'dock layout vertical monitor side panel files changes',
+        run: () => setPanelDock(to),
+      });
+    }
   }
 
   // Threads under their project: the open project first, then the others by their newest thread. A bot's own threads

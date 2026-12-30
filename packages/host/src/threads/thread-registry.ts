@@ -1516,6 +1516,7 @@ export class ThreadRegistry {
       sandbox,
       inputs,
       contextWindow,
+      maxOutput,
       memoryModel,
       placement,
       effort,
@@ -1535,6 +1536,7 @@ export class ThreadRegistry {
         modelHarness,
         inputs,
         contextWindow,
+        maxOutput,
       },
       // Agent reviews always stay read-only; bots keep the policy they were given; other threads follow the app's.
       policy: meta.reviewOf

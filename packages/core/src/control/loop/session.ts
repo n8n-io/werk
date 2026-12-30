@@ -113,6 +113,7 @@ import {
 import {
   contextOverflow,
   errorSource,
+  imageDecodeError,
   refusalLimits,
   turnErrorMessage,
 } from './errors.ts';
@@ -528,6 +529,8 @@ export class Session {
       modelHarness:
         opts.modelHarness ?? (opts.model ? undefined : this.opts.modelHarness),
       contextWindow: opts.contextWindow ?? this.opts.contextWindow,
+      maxOutput:
+        opts.maxOutput ?? (opts.model ? undefined : this.opts.maxOutput),
       sandbox: opts.sandbox ?? this.opts.sandbox,
       ...(opts.jobs && {jobs: opts.jobs}),
       policy: narrowerPolicy(asked, this.opts.policy),
@@ -1234,7 +1237,9 @@ export class Session {
               continue;
             }
 
-            const msg = emptyReplyMessage(finishReason, emptyRetries + 1);
+            const msg = emptyReplyMessage(finishReason, emptyRetries + 1, {
+              hadReasoning,
+            });
 
             if (classifyEmptyReply(finishReason) === 'safety') {
               this.emit({
@@ -1902,11 +1907,18 @@ export class Session {
       call,
     );
 
+    const maxOutputTokens = resolveMaxOutputTokens(
+      this.opts.maxOutput,
+      this.opts.contextWindow,
+      this.budget.nextRequestTokens(),
+    );
+
     return {
       names,
       params: {
         model: this.opts.model,
         providerOptions: harness.request({...this.opts.providerOptions}, call),
+        ...(maxOutputTokens ? {maxOutputTokens} : {}),
         system,
         // A string cut mid-character or an oversized tool result in history would fail every request from then on.
         messages: wellFormedDeep(
@@ -1955,6 +1967,12 @@ export class Session {
    * it named none below what was sent, this turn sends half as many images and bytes.
    */
   private lowerImageLimits(err: unknown): void {
+    if (imageDecodeError(err)) {
+      this.turnLimits = {images: 0, bytes: 0};
+
+      return;
+    }
+
     const said = refusalLimits(err);
     const sent = this.lastSent;
 
@@ -2113,4 +2131,30 @@ function repliedNote(reply: string | undefined): string {
   return reply
     ? `\n\n<system_reminder>You were busy when this came in, so it was answered at once on your behalf: "${reply}". The user has read that; don't repeat it. Do what it says you'd do, and fold anything still open into your answer.</system_reminder>`
     : '';
+}
+
+/**
+ * Computes `maxOutputTokens` for `streamText()` when `maxOutput > 0`. Clamps against remaining context
+ * (`contextWindow - estimatedInputTokens - margin`) so OpenAI-compatible servers (vLLM, DeepInfra, SGLang) don't
+ * reject requests with `prompt_tokens + max_tokens > max_model_len`, while keeping a floor of 1024 tokens (or
+ * `maxOutput` itself if smaller).
+ */
+export function resolveMaxOutputTokens(
+  maxOutput: number | undefined,
+  contextWindow: number | undefined,
+  estimatedInputTokens: number,
+): number | undefined {
+  if (!maxOutput || !Number.isFinite(maxOutput) || maxOutput <= 0)
+    return undefined;
+
+  const target = Math.floor(maxOutput);
+
+  if (!contextWindow || !Number.isFinite(contextWindow) || contextWindow <= 0)
+    return target;
+
+  const margin = Math.max(512, Math.ceil(estimatedInputTokens * 0.05));
+  const remaining = Math.floor(contextWindow - estimatedInputTokens - margin);
+  if (remaining >= target) return target;
+
+  return Math.max(Math.min(target, 1024), remaining);
 }

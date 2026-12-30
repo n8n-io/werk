@@ -57,6 +57,12 @@ export interface CliOptions {
   policy?: CliPolicy;
   /** Caps the thread's context window, like a thread's context limit in the app. */
   contextLimit?: number;
+  /** Overrides the model's context window (custom / --base-url models). */
+  contextWindow?: number;
+  /** Overrides the model's maximum output tokens per reply. */
+  maxOutput?: number;
+  /** Configures reasoning levels for a custom / --base-url model (levels list or 'toggle'). */
+  reasoning?: string[] | 'toggle';
   maxSteps?: number;
   oneShot: boolean;
   ephemeral: boolean;
@@ -121,6 +127,9 @@ Options:
   --effort <level>            Reasoning effort: low | medium | high | xhigh | max
   --policy <mode>             Approval policy: yolo | auto | ask | read-only (default: the app's)
   --context-limit <tokens>    Cap the thread's context window (default: the model's)
+  --context-window <tokens>   Set context window for a custom / --base-url model
+  --max-output <tokens>       Set maximum output tokens per reply for the model
+  --reasoning <levels>        Set reasoning for a custom / --base-url model: none | toggle | low,medium,high
   --one-shot                  -p: skip automatic titling and final memory observation
   --ephemeral                 -p: no saved session (implies --local --one-shot)
   --review-profile            Compact review tools and context (requires --ephemeral --policy read-only)
@@ -159,6 +168,9 @@ export function parseCliArgs(
       effort: {type: 'string'},
       policy: {type: 'string'},
       'context-limit': {type: 'string'},
+      'context-window': {type: 'string'},
+      'max-output': {type: 'string'},
+      reasoning: {type: 'string'},
       'one-shot': {type: 'boolean', default: false},
       ephemeral: {type: 'boolean', default: false},
       'review-profile': {type: 'boolean'},
@@ -215,6 +227,40 @@ export function parseCliArgs(
   }
 
   const contextLimit = positiveInt('--context-limit', values['context-limit']);
+  const contextWindow = positiveInt(
+    '--context-window',
+    values['context-window'],
+  );
+
+  if (contextWindow !== undefined && contextWindow < 1000) {
+    throw new Error('--context-window must be at least 1000 tokens.');
+  }
+
+  const maxOutput = positiveInt('--max-output', values['max-output']);
+  let reasoning: string[] | 'toggle' | undefined;
+
+  if (values.reasoning !== undefined) {
+    const raw = values.reasoning.trim();
+
+    if (!raw || raw.toLowerCase() === 'none') {
+      reasoning = [];
+    } else if (raw.toLowerCase() === 'toggle') {
+      reasoning = 'toggle';
+    } else {
+      const levels = raw
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean);
+
+      if (levels.length === 0) {
+        throw new Error(
+          'Invalid --reasoning. Expected "none", "toggle", or comma-separated levels (e.g. low,medium,high).',
+        );
+      }
+
+      reasoning = levels;
+    }
+  }
 
   const runPath = (flag: 'skills-dir' | 'mcp-config') => {
     const paths = values[flag];
@@ -298,6 +344,9 @@ export function parseCliArgs(
     ...(effort && {effort}),
     ...(policy && {policy: policy as CliPolicy}),
     ...(contextLimit && {contextLimit}),
+    ...(contextWindow && {contextWindow}),
+    ...(maxOutput && {maxOutput}),
+    ...(reasoning !== undefined && {reasoning}),
     oneShot: values.ephemeral || values['one-shot'],
     ephemeral: values.ephemeral,
     ...(values['review-profile'] && {reviewProfile: true}),

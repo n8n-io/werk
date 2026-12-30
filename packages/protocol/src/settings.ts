@@ -130,6 +130,8 @@ export const ModelSummary = z.object({
   contextWindow: z.number(),
   /** The user's cap below `contextWindow` for threads on this model, or null to use all of it. */
   contextLimit: z.number().nullable(),
+  /** Maximum output tokens per reply, or 0 when unset (provider default). */
+  maxOutput: z.number().optional(),
   reasoning: ModelReasoning.nullable(),
   /** The chosen level, or null when the model has no reasoning control. */
   effort: z.string().nullable(),
@@ -455,6 +457,16 @@ export const AddModelInput = z.discriminatedUnion('kind', [
     providerId: Id,
     modelId: Id,
     credentialId: Id.optional(),
+    /** Optional metadata discovered from an OpenAI-compatible endpoint when the host cache has none. */
+    discovered: z
+      .strictObject({
+        contextWindow: z.number().int().min(1000).max(100_000_000).optional(),
+        maxOutput: z.number().int().min(0).max(100_000_000).optional(),
+        reasoning: z
+          .union([z.literal('toggle'), z.array(text(40)).max(20)])
+          .optional(),
+      })
+      .optional(),
   }),
   z.strictObject({
     kind: z.literal('custom'),
@@ -463,6 +475,8 @@ export const AddModelInput = z.discriminatedUnion('kind', [
     /** Required: the credential supplies the key, endpoint and API type. */
     credentialId: Id.optional(),
     contextWindow: z.number().int().min(1000).max(100_000_000),
+    /** Maximum output tokens per reply; omit or 0 for provider default. */
+    maxOutput: z.number().int().min(0).max(100_000_000).optional(),
     /** Levels the model accepts, lowest first; empty for none. */
     reasoning: z.union([z.literal('toggle'), z.array(text(40)).max(20)]),
     /** What it costs; without one, its calls count tokens but no spend. */
@@ -488,6 +502,8 @@ export const ModelUpdate = z.strictObject({
   name: text(200).optional(),
   modelId: text(200).optional(),
   contextWindow: z.number().int().min(1000).max(100_000_000).optional(),
+  /** Maximum output tokens per reply; 0 or null resets to unset (provider default). */
+  maxOutput: z.number().int().min(0).max(100_000_000).nullable().optional(),
   reasoning: z
     .union([z.literal('toggle'), z.array(text(40)).max(20)])
     .optional(),

@@ -161,6 +161,9 @@ import {
   ModSetWorkspacesInput,
   ModSetGroupEnabledInput,
   ModSetGroupInput,
+  ModSetIconInput,
+  ModSetNameInput,
+  ModSetSlotLabelInput,
   ModSetSecretsInput,
   ModSetSettingsInput,
   ModUiActionInput,
@@ -228,6 +231,7 @@ import type {
   ToolCallDetail,
   FileDiff,
   GhTokenSyncResult,
+  GitHubRepoSearchResult,
   GitHubReposResult,
   TerminalAppearanceCatalog,
   StorageOptimizeResult,
@@ -488,6 +492,10 @@ export const invokes = {
   pickFolders: returns<string[]>()(z.tuple([z.string().max(1024).optional()])),
   /** Lists recent GitHub repositories via the local `gh` CLI and returns default App data paths. */
   listGitHubRepos: returns<GitHubReposResult>()(none),
+  /** Searches GitHub by repository name via the local `gh` CLI, across every repo the user can reach. */
+  searchGitHubRepos: returns<GitHubRepoSearchResult>()(
+    z.tuple([z.string().min(1).max(200)]),
+  ),
   /** Clones a git repository into App data (or a chosen parent folder) and returns its local path. */
   cloneGitHubRepo: returns<string>()(
     z.tuple([
@@ -516,6 +524,10 @@ export const invokes = {
   wslDistros:
     returns<{name: string; default: boolean; rootPath: string}[]>()(none),
   createWorkspace: returns()(z.tuple([WorkspaceInput])),
+  /** The logo of the repository in a folder, as a data URL, for a new workspace's icon. Null when it has none. */
+  suggestWorkspaceIcon: returns<string | null>()(
+    z.tuple([z.string().min(1).max(4096)]),
+  ),
   /** Opens the Personal project on ~/n8n Werk/Personal, creating the folder and the project when they don't exist. */
   createPersonalWorkspace: returns()(none),
   updateWorkspace: returns()(z.tuple([Id, WorkspaceInput])),
@@ -1850,6 +1862,12 @@ export const invokes = {
   modsApprove: returns<ModsView>()(z.tuple([ModId, z.boolean().optional()])),
   /** Moves a mod into another group. */
   modsSetGroup: returns<ModsView>()(z.tuple([ModSetGroupInput])),
+  /** Sets the icon a mod shows in Settings, or clears it to use the manifest's. */
+  modsSetIcon: returns<ModsView>()(z.tuple([ModSetIconInput])),
+  /** Renames a mod on this machine, or clears it to use the manifest's name. */
+  modsSetName: returns<ModsView>()(z.tuple([ModSetNameInput])),
+  /** Renames one of a mod's panels or rail pages, or changes its icon, on this machine. */
+  modsSetSlotLabel: returns<ModUiSnapshot>()(z.tuple([ModSetSlotLabelInput])),
   /** Saves encrypted secret values for a mod (empty string clears a key). */
   modsSetSecrets: returns<ModsView>()(z.tuple([ModSetSecretsInput])),
   /** Saves declarative setting values for a mod (null resets a key to its default). */

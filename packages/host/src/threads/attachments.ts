@@ -3,7 +3,7 @@ import {mkdirSync, readFileSync, statSync, writeFileSync} from 'node:fs';
 import {readFile, stat, writeFile} from 'node:fs/promises';
 import {basename, extname, join} from 'node:path';
 
-import type {AttachmentReader} from '@n8n-werk/core';
+import {type AttachmentReader, validateImage} from '@n8n-werk/core';
 import type {Attachment} from '@n8n-werk/protocol';
 import {
   type AttachmentInput,
@@ -102,11 +102,26 @@ export async function prepareAttachment(
     bytes = Buffer.from(input.data);
   }
 
-  if (mediaType === 'image/png' || mediaType === 'image/jpeg')
-    ({bytes, mediaType} = await images.downscale(bytes, mediaType, {
-      edge: MAX_IMAGE_EDGE,
-      maxBytes: MAX_IMAGE_BYTES,
-    }));
+  if (
+    mediaType === 'image/png' ||
+    mediaType === 'image/jpeg' ||
+    mediaType === 'image/gif' ||
+    mediaType === 'image/webp'
+  ) {
+    const checked = validateImage(bytes, mediaType);
+
+    if (!checked.ok) {
+      throw new Error(`${name} is not a valid image: ${checked.reason}.`);
+    }
+
+    mediaType = checked.mediaType;
+
+    if (mediaType === 'image/png' || mediaType === 'image/jpeg')
+      ({bytes, mediaType} = await images.downscale(bytes, mediaType, {
+        edge: MAX_IMAGE_EDGE,
+        maxBytes: MAX_IMAGE_BYTES,
+      }));
+  }
 
   return {
     name,

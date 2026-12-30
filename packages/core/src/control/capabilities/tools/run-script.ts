@@ -89,6 +89,8 @@ const MAX_STEP_OUTPUT_CHARS = 2_000;
 const MAX_TRACE_OUTPUT_CHARS = 12_000;
 /** How long before the script's own timeout a command it waits on moves to the background, so the timeout doesn't kill it. */
 const DEADLINE_MARGIN_MS = 3_000;
+/** Consecutive 1-op foreground scripts before emitting a batching hint in `meta.hint`. */
+const SINGLE_OP_STREAK_HINT_AT = 2;
 
 /** `sh()`: a command still running at its timeout keeps running as a background job. */
 const runCommandInScript = runCommandTool();
@@ -142,6 +144,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
   /** Background scripts started in this session. */
   const bgScripts = new Map<string, BgScriptRecord>();
+  /** Per-session consecutive 1-op foreground script counter (WeakMap keeps it out of script-visible `state`). */
+  const singleOpStreaks = new WeakMap<Record<string, unknown>, number>();
 
   const currentByName = () => {
     const live = options.liveNamespaces?.();
@@ -706,11 +710,12 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           Object.create(null) as Record<string, unknown>,
           {
             list: async (
-              dir?: string,
+              dir?: string | null,
               globOrOpts?: string | {optional?: boolean; maxDepth?: number},
               optsArg?: {optional?: boolean; maxDepth?: number},
             ): Promise<string[] | null> => {
               bumpCalls();
+              const effectiveDir = dir ?? undefined;
               const glob =
                 typeof globOrOpts === 'string' ? globOrOpts : undefined;
 
@@ -726,7 +731,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
               try {
                 res = await authorizeAndRun(listFiles, 'list_files', {
-                  ...(dir !== undefined ? {path: dir} : {}),
+                  ...(effectiveDir !== undefined ? {path: effectiveDir} : {}),
                   ...(glob !== undefined ? {glob} : {}),
                   ...(maxDepth !== undefined ? {max_depth: maxDepth} : {}),
                 });
@@ -740,8 +745,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 throw new Error(res.output);
               }
 
-              const cleanDir = dir
-                ? dir.replace(/^\.\//, '').replace(/\/+$/, '')
+              const cleanDir = effectiveDir
+                ? effectiveDir.replace(/^\.\//, '').replace(/\/+$/, '')
                 : '';
 
               const prefix =
@@ -957,10 +962,11 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
             search: async (
               pattern: string,
-              dir = '.',
+              dir?: string | null,
               opts?: SearchOptions,
             ): Promise<SearchMatch[] | string[]> => {
               bumpCalls();
+              const effectiveDir = dir || '.';
               const effectiveMaxResults =
                 opts?.maxResults ?? scriptCtx.reviewProfile?.searchMatches;
 
@@ -981,7 +987,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 scriptSearches.push(
                   JSON.stringify([
                     pattern,
-                    dir,
+                    effectiveDir,
                     opts?.glob ?? '',
                     Boolean(opts?.ignoreCase),
                     Boolean(opts?.literal),
@@ -993,7 +999,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
               const parsed = searchTool.spec.parse({
                 pattern,
-                path: dir,
+                path: effectiveDir,
                 ...(opts?.glob ? {glob: opts.glob} : {}),
                 ...(opts?.ignoreCase ? {ignore_case: true} : {}),
                 ...(opts?.literal ? {literal: true} : {}),
@@ -1036,7 +1042,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               const fileFilterArgs = opts?.glob
                 ? ['-g', opts.glob]
                 : !/(?:pnpm-lock\.yaml|package-lock\.json|yarn\.lock|bun\.lock|Cargo\.lock)$/.test(
-                      dir,
+                      effectiveDir,
                     )
                   ? [
                       '-g',
@@ -1056,21 +1062,23 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
               const multi = scriptCtx.sandbox.mounts.length > 1;
               const targets = (await isToolOutput(
-                dir,
+                effectiveDir,
                 scriptCtx.sandbox.toolOutputFiles,
               ))
                 ? [
                     {
-                      cwd: path.dirname(dir),
-                      target: path.basename(dir),
+                      cwd: path.dirname(effectiveDir),
+                      target: path.basename(effectiveDir),
                       name: '',
                     },
                   ]
-                : scriptCtx.sandbox.locate(dir).map(({mount, abs}) => ({
-                    cwd: mount.path,
-                    target: path.relative(mount.path, abs) || '.',
-                    name: mount.name,
-                  }));
+                : scriptCtx.sandbox
+                    .locate(effectiveDir)
+                    .map(({mount, abs}) => ({
+                      cwd: mount.path,
+                      target: path.relative(mount.path, abs) || '.',
+                      name: mount.name,
+                    }));
 
               if (opts?.filesOnly) {
                 const files: string[] = [];
@@ -2253,6 +2261,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         const backgroundJobs = runningDetachedJobs();
 
         if (timedOut) {
+          singleOpStreaks.set(sessionState, 0);
           const payload = {
             timedOut: true,
             timeoutMs: timeout_ms,
@@ -2274,13 +2283,29 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           };
         }
 
+        const singleOpStreak =
+          !hasFiles && callCount === 1
+            ? (singleOpStreaks.get(sessionState) ?? 0) + 1
+            : 0;
+
+        singleOpStreaks.set(sessionState, singleOpStreak);
+
+        const batchHint =
+          singleOpStreak >= SINGLE_OP_STREAK_HINT_AT
+            ? `${singleOpStreak} consecutive 1-op scripts. Combine independent reads, searches, edits, or edit+test verification into one run_script using Promise.all / fs.batchEdit.`
+            : undefined;
+
         const formatted = formatBudgetedScriptOutput(
           {
             result: value,
             backgroundJobs,
             failedEdits,
             logs,
-            meta: {calls: callCount, durationMs},
+            meta: {
+              calls: callCount,
+              durationMs,
+              ...(batchHint ? {hint: batchHint} : {}),
+            },
           },
           sessionState,
         );
@@ -2304,6 +2329,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           ...(images.length ? {images} : {}),
         };
       } catch (err) {
+        singleOpStreaks.set(sessionState, 0);
         const rawMsg = err instanceof Error ? err.message : String(err);
         const sandboxHint = /\bfetch is not defined\b/.test(rawMsg)
           ? ' (pure JS sandbox — use sh(["curl", ...]) or a connected MCP tool instead)'

@@ -115,6 +115,8 @@ export interface SessionOptions {
   saveImage?: (image: ToolImage) => Promise<{id: string; mediaType: string}>;
   /** The model's context window in tokens, so the agent can be told when the conversation nears it. */
   contextWindow?: number;
+  /** Maximum output tokens per reply; forwarded as `maxOutputTokens` when positive (clamped to remaining context). */
+  maxOutput?: number;
   /**
    * Answers a message the user steers the running turn with at once, as a chat does, rather than when the agent's
    * current step ends: a quick model's few lines from the conversation so far, or null to say nothing. The reply shows

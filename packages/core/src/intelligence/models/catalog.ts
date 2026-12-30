@@ -72,6 +72,8 @@ export interface CatalogModel {
   name: string;
   providerId: string;
   contextWindow: number;
+  /** Set when live endpoint discovery explicitly reported a context window (as opposed to falling back to a default). */
+  reportedContextWindow?: number;
   /** Maximum output tokens, 0 when unknown. */
   maxOutput: number;
   /** Null when the model has no reasoning control n8n Werk can drive. */

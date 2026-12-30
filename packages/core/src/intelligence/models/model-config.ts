@@ -143,6 +143,8 @@ export interface ResolvedModel {
   /** "Provider: Model name" */
   label: string;
   contextWindow: number;
+  /** Maximum output tokens per reply, or 0 when unset (provider default). */
+  maxOutput: number;
   providerOptions?: ProviderOptions;
   /** How to shape each call for this model; pass it to the session with the model. */
   modelHarness: ModelHarness;
@@ -311,6 +313,8 @@ export interface CustomModelInput {
   adapter: AdapterId;
   baseURL?: string;
   contextWindow: number;
+  /** Maximum output tokens per reply, or 0 / omitted for provider default. */
+  maxOutput?: number;
   /** Reasoning levels the model accepts, lowest first; empty for none. `toggle` for an on/off switch. */
   reasoning: string[] | 'toggle';
   price?: CustomModelPrice;
@@ -339,7 +343,10 @@ export function configFromCustom(
     adapter: input.adapter,
     baseURL: input.baseURL || undefined,
     contextWindow: input.contextWindow,
-    maxOutput: 0,
+    maxOutput:
+      input.maxOutput && Number.isFinite(input.maxOutput) && input.maxOutput > 0
+        ? Math.floor(input.maxOutput)
+        : 0,
     reasoning,
     effort: defaultEffort(reasoning),
     ...(input.price ? {price: input.price} : {}),
