@@ -22,6 +22,7 @@ import {
 import {
   type Attachment,
   type CoreEvent,
+  type GoalUpdate,
   type McpUpdateCard,
   memoryMarks,
   type PermissionRule,
@@ -281,6 +282,8 @@ export class ThreadRegistry {
 
   /** The threads this host runs. */
   readonly runs: RunKeeper;
+  /** What happened to a goal while its thread's turn was cut off, for when that goes on. */
+  private readonly goalNotes = new Map<string, GoalUpdate[]>();
   /** Threads whose turn waits for an answer, loaded or not, wherever they run. */
   private readonly parked = new Set<string>();
   /** Questions that are skipped when nobody answers in time, by request. */
@@ -337,6 +340,10 @@ export class ThreadRegistry {
           await this.dropHalfReply(threadId, t);
         }
       }
+
+      for (const update of this.goalNotes.get(threadId) ?? [])
+        this.addGoalUpdate(threadId, t, update);
+      this.goalNotes.delete(threadId);
 
       // What ran in an earlier start of the app, or on another computer, doesn't run here.
       if (await this.jobsLost(threadId, t.events, () => this.nextSeq(t)))
@@ -683,7 +690,9 @@ export class ThreadRegistry {
   private async dropHalfReply(threadId: string, t: LiveThread): Promise<void> {
     // Such as a background command that ended while the reply was being written.
     const beside = (e: CoreEvent) =>
-      e.type === 'job.updated' || e.type === 'mcp.update';
+      e.type === 'job.updated' ||
+      e.type === 'mcp.update' ||
+      e.type === 'goal.updated';
 
     const whole =
       t.events.findLastIndex(e => e.type !== 'assistant.delta' && !beside(e)) +
@@ -1692,6 +1701,69 @@ export class ThreadRegistry {
     return n;
   }
 
+  /** The commands running in a thread's background. */
+  backgroundCommands(id: string): string[] {
+    return (this.jobs.get(id)?.runningBackground() ?? []).map(j => j.command);
+  }
+
+  /** Puts what happened to the thread's goal in its transcript, between turns or during one. */
+  async recordGoal(id: string, update: GoalUpdate): Promise<void> {
+    let t = await this.get(id);
+    const idle = () =>
+      !t.session?.running && !this.runs.owner(id) && !openTurn(t);
+
+    // Something else may have been saved with the thread since it was loaded, such as a message kept for later.
+    while (idle()) {
+      const writes = t.writeQueue;
+      await writes;
+      const run = await this.deps.store.runs.run(id);
+      const same = await this.current(id, t, run);
+      if (same || !idle()) break;
+      // Written to meanwhile, so what was compared is no longer what's there.
+      if (t.writeQueue !== writes) continue;
+      this.outdated(id, t);
+      t = await this.get(id);
+      break;
+    }
+
+    if (this.quitting || this.live.get(id) !== t) return;
+
+    // It takes no changes until somebody goes on with it.
+    if (this.isCutOff(id, t)) {
+      this.goalNotes.set(id, [...(this.goalNotes.get(id) ?? []), update]);
+
+      return;
+    }
+
+    this.addGoalUpdate(id, t, update);
+    await t.writeQueue;
+  }
+
+  /** Whether the thread's last turn was cut off, e.g. by a restart, and nobody has gone on with it. */
+  async cutOff(id: string): Promise<boolean> {
+    return this.isCutOff(id, await this.get(id));
+  }
+
+  private isCutOff(id: string, t: LiveThread): boolean {
+    return (
+      openTurn(t) !== undefined && !this.runs.owner(id) && !this.parked.has(id)
+    );
+  }
+
+  private addGoalUpdate(id: string, t: LiveThread, update: GoalUpdate): void {
+    const event: CoreEvent = {
+      type: 'goal.updated',
+      ...update,
+      sessionId: id,
+      seq: this.nextSeq(t),
+    };
+
+    t.events.push(event);
+    this.deps.onEvent(event);
+    // During a turn it's saved with the turn's next step.
+    if (!t.session?.running) this.append(id, t, 'notice');
+  }
+
   /** Stops a thread's background commands, e.g. when it's archived. */
   stopJobs(id: string): void {
     this.jobs.get(id)?.stopAll();
@@ -1706,6 +1778,7 @@ export class ThreadRegistry {
     this.live.delete(id);
     this.tailCache.delete(id);
     this.runs.drop(id);
+    this.goalNotes.delete(id);
     this.parked.delete(id);
     this.edits.delete(id);
     this.lastStatus.delete(id);

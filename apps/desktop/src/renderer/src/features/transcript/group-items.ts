@@ -219,7 +219,9 @@ function foldTurn(
   // Previews, and threads started or moved (they go on after the turn), stay in view with the calls drawing them.
   const kept = keptInView(before);
   const inView = before.filter(i => kept.has(i));
-  const body = before.filter(i => !kept.has(i));
+  // What the user did with the thread's goal isn't the agent's work.
+  const goals = before.filter(i => i.kind === 'goal');
+  const body = before.filter(i => !kept.has(i) && i.kind !== 'goal');
   const tail = [
     ...inView,
     ...(lastReply === -1
@@ -228,9 +230,10 @@ function foldTurn(
   ];
 
   // A plain reply with no work before it has nothing to collapse.
-  if (body.length === 0) return groupActivity(tail);
+  if (body.length === 0) return groupActivity([...goals, ...tail]);
 
   return [
+    ...groupActivity(goals),
     {
       kind: 'worked',
       id: `worked-${end.id}`,

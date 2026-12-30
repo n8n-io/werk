@@ -47,6 +47,7 @@ import {
 } from './attachment-validation';
 import {ComposerInput, type ComposerInputHandle} from './composer-input';
 import {keptDrafts, onFillDraft, onResetDraft} from './kept-drafts';
+import {type GoalCommand, parseGoal} from './parse-goal';
 import {keepSentPast, shownPromptSuggestion} from './prompt-suggestion';
 import {imageTokensToSegments, type Segment, segmentsToText} from './segments';
 import {
@@ -216,6 +217,7 @@ export function Composer({
   onSend,
   onQueue,
   onBtw,
+  onGoal,
   onStop,
   left,
   above,
@@ -284,6 +286,8 @@ export function Composer({
   ) => void;
   /** Handles a `/btw <question>` ephemeral side question without interrupting or queueing on the thread. */
   onBtw?: (question: string) => void;
+  /** Handles `/goal`, in a new thread too; absent where a thread can't have a goal. False leaves it in the box. */
+  onGoal?: (command: GoalCommand, attachments: PendingAttachment[]) => boolean;
   onStop: () => void;
   /** Controls in the bottom-left of the composer, e.g. model and policy. */
   left?: React.ReactNode;
@@ -388,6 +392,7 @@ export function Composer({
   const input = useRef<ComposerInputHandle>(null);
   const picker = useRef<HTMLInputElement>(null);
   const btwQuestion = onBtw ? parseBtw(text) : null;
+  const goalCommand = onGoal ? parseGoal(text) : null;
   const canSend = Boolean(
     text.trim() || attachments.items.length || comments > 0 || pinned,
   );
@@ -467,6 +472,15 @@ export function Composer({
     if (btwQuestion && onBtw) {
       onBtw(btwQuestion);
       input.current?.set([]);
+      setFocused(false);
+
+      return;
+    }
+
+    if (goalCommand && onGoal) {
+      if (!onGoal(goalCommand, attachments.items)) return;
+      input.current?.set([]);
+      if (goalCommand.kind === 'set') attachments.clear();
       setFocused(false);
 
       return;
@@ -574,6 +588,7 @@ export function Composer({
       onPasteFiles={files => attachments.add(files)}
       skills={skills}
       allowBtw={Boolean(onBtw)}
+      allowGoal={Boolean(onGoal)}
       mentions={mentions}
       images={images}
     />
@@ -636,9 +651,11 @@ export function Composer({
             title={
               btwQuestion
                 ? `Ask side question (${submitShortcut})`
-                : running
-                  ? mode.title.replace('Enter', submitShortcut)
-                  : `Send (${submitShortcut})`
+                : goalCommand?.kind === 'set'
+                  ? `Set goal (${submitShortcut})`
+                  : running
+                    ? mode.title.replace('Enter', submitShortcut)
+                    : `Send (${submitShortcut})`
             }
           >
             {/* Sent, and no turn runs yet: the thread, and the worktree it may start in, are being made. */}

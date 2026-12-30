@@ -478,6 +478,7 @@ export async function sessionView(
   > & {
     broadcastSession?: AppContext['broadcastSession'];
     promptSuggestions?: Pick<AppContext['promptSuggestions'], 'get'>;
+    goals?: Pick<AppContext['goals'], 'checking'>;
   },
   withEvents = true,
 ): Promise<SessionInfo> {
@@ -590,6 +591,9 @@ export async function sessionView(
     queued: threadId ? ctx.queue.list(threadId) : [],
     promptSuggestion: threadId
       ? (ctx.promptSuggestions?.get(threadId) ?? null)
+      : null,
+    goal: own?.goal
+      ? {...own.goal, checking: ctx.goals?.checking(own.id) ?? false}
       : null,
     ...(() => {
       const botQueue = threadId ? ctx.queue.botQueueState(threadId) : undefined;

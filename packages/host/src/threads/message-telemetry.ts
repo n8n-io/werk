@@ -37,6 +37,7 @@ export function resolveMessageSource(opts: {
     case 'bot-reply':
     case 'task':
       return 'bot';
+    case 'goal':
     case 'thread':
     case 'task-reply':
       return 'agent';

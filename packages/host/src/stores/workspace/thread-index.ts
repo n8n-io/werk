@@ -50,6 +50,7 @@ export type ThreadPatch = Partial<
     | 'issue'
     | 'links'
     | 'linearProgress'
+    | 'goal'
   >
 >;
 

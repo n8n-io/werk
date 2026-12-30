@@ -25,6 +25,7 @@ export function unansweredAfterMs(
 /** Messages that carry on work something else started, rather than starting work of their own. */
 const CARRIES_ON: ReadonlySet<MessageIntent['kind']> = new Set([
   'resume',
+  'goal',
   'bot-reply',
   'task-reply',
 ]);

@@ -175,6 +175,11 @@ export const MessageInput = z
      * else generated. It lets the turn act on the user's word (save to project memory without a card).
      */
     typed: z.literal(true).optional(),
+    /**
+     * The thread's goal: it starts with this message and keeps working until that's met. Apart from `text`, which may
+     * also hold the user's comments. Not with an `intent`.
+     */
+    goal: z.string().optional(),
     /** Optional client origin for telemetry (e.g. `'cli'` for follow-up messages sent from the CLI). */
     source: z.enum(['cli']).optional(),
   })

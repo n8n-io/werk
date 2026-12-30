@@ -37,7 +37,7 @@ export function extractTurns(events: readonly CoreEvent[]): TurnEntry[] {
       turnIndex,
       text: e.text,
       at: e.at,
-      isResume: e.intent?.kind === 'resume',
+      isResume: e.intent?.kind === 'resume' || e.intent?.kind === 'goal',
     });
 
     turnIndex += 1;

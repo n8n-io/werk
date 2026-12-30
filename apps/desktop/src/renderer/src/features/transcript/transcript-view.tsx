@@ -45,6 +45,7 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ArtifactCard} from '@/features/artifacts';
 import type {WaitingSource} from '@/features/bots/bot-tree';
 import {parseGitErrorFixPrompt} from '@/features/changes/git-error-summary';
+import {GoalLine} from '@/features/goals';
 import {StartedThreadsCard} from '@/features/threads/started-card';
 import {parsePinnedTaskMessage} from '@/features/todos/task-draft-pin-store';
 import {useReducedMotion, useAccessibility} from '@/lib/accessibility';
@@ -2416,7 +2417,13 @@ function GroupedItemBody({
         />
       );
 
+    case 'goal':
+      return <GoalLine update={item.update} />;
+
     case 'user': {
+      // The line of the check that sent it says it already.
+      if (item.intent?.kind === 'goal') return null;
+
       if (item.intent?.kind === 'resume') {
         // Continuing a stopped turn reads as one reply, with only a faint divider where it resumed.
         if (item.intent.after === 'stopped')

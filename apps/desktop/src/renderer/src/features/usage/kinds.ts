@@ -9,6 +9,7 @@ import {
   MoonIcon,
   NetworkIcon,
   SparklesIcon,
+  TargetIcon,
   TypeIcon,
 } from 'lucide-react';
 
@@ -19,6 +20,7 @@ export type UsageKind =
   | 'review'
   | 'title'
   | 'bots'
+  | 'goals'
   | 'other'
   | 'observer'
   | 'suggestions'
@@ -37,6 +39,7 @@ const KIND_OF: Record<UsageFeature, UsageKind> = {
   'connection-test': 'other',
   btw: 'other',
   'prompt-suggestion': 'other',
+  'goal-check': 'goals',
   other: 'other',
   'memory.observer': 'observer',
   'memory.reflector': 'observer',
@@ -101,6 +104,14 @@ export const KINDS: readonly KindInfo[] = [
     icon: MessageCircleIcon,
     group: 'work',
     color: 'bg-[#c46fa8]',
+  },
+  {
+    id: 'goals',
+    label: 'Goal checks',
+    about: 'Checking after each turn whether a thread’s goal is met',
+    icon: TargetIcon,
+    group: 'work',
+    color: 'bg-[#c9534f]',
   },
   {
     id: 'other',

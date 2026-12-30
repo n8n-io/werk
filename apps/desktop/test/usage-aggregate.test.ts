@@ -30,6 +30,7 @@ import {
   todayHours,
   windowUnitCosts,
 } from '../src/renderer/src/features/usage/aggregate.ts';
+import {kindInfo, kindOf} from '../src/renderer/src/features/usage/kinds.ts';
 
 function sampleHourly(
   overrides: Partial<UsageHourlyEntry> & {hourStartMs: number},
@@ -789,4 +790,9 @@ test('dailyTotals counts the plan part of each day for the sidebar card', () => 
 
   assert.equal(t?.cost, 3);
   assert.equal(t?.planCost, 1.5);
+});
+
+test('goal checks are a kind of their own', () => {
+  assert.equal(kindOf('goal-check'), 'goals');
+  assert.equal(kindInfo('goals').label, 'Goal checks');
 });

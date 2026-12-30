@@ -1,4 +1,5 @@
 import type {
+  GoalUpdate,
   Attachment,
   ContextBreakdown,
   CoreEvent,
@@ -192,6 +193,8 @@ export type Item =
       /** Passive update delivered by an active MCP thread follow. */
       mcpUpdate?: true | McpUpdateCard;
     }
+  /** What happened to the thread's goal: one quiet line. */
+  | {kind: 'goal'; id: string; update: GoalUpdate}
   /** Observational memory changed the agent's context: shown as a divider. */
   | {
       kind: 'memory';
@@ -867,6 +870,31 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           tone: 'info',
           text: e.message,
           mcpUpdate: e.card ?? true,
+        }),
+      };
+    }
+
+    case 'goal.updated': {
+      const id = `goal:${e.seq}`;
+      if (state.items.some(item => item.id === id)) return state;
+      const {goalId, condition, change, reason, pausedBy} = e;
+      const {turns, tokens, elapsedMs} = e;
+
+      return {
+        ...state,
+        items: append(state.items, {
+          kind: 'goal',
+          id,
+          update: {
+            goalId,
+            condition,
+            change,
+            reason,
+            pausedBy,
+            turns,
+            tokens,
+            elapsedMs,
+          },
         }),
       };
     }

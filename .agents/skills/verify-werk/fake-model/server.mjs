@@ -133,6 +133,32 @@ export function createFakeModel({log, models = [], script} = {}) {
   function smallAnswer(body) {
     const format = body.response_format;
 
+    // A goal's check (`goal-check.ts`): met once a command printed "3 passed", waiting while one runs in the background.
+    const asked = contentText(body.messages?.at(-1)?.content);
+
+    const result = 'The work is done';
+
+    if (asked.includes('<goal>') && asked.includes('<running>'))
+      return JSON.stringify(
+        /^\|.*3 passed/m.test(asked)
+          ? {
+              result,
+              verdict: 'met',
+              reason: 'The last test run shows 3 passed.',
+            }
+          : asked.includes('<running>\nNone')
+            ? {
+                result,
+                verdict: 'not-met',
+                reason: 'No test run that passes is shown yet.',
+              }
+            : {
+                result,
+                verdict: 'waiting',
+                reason: 'The build is still running.',
+              },
+      );
+
     if (format?.type === 'json_schema')
       return JSON.stringify(valueFor(format.json_schema?.schema ?? {}));
     // @ai-sdk/openai-compatible sends no schema with json_object, so answer every background job's shape at once.

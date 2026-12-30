@@ -5,6 +5,7 @@ import {
   ClientMsg,
   type CoreEvent,
   MAX_ANSWER_CHARS,
+  MAX_GOAL,
   type McpCatalog,
   McpCatalogQuery,
   McpRequest,
@@ -598,6 +599,11 @@ export const invokes = {
   rewindThread: returns()(
     z.tuple([Id, z.number().int().min(0).max(100_000), z.string().min(1)]),
   ),
+  /** Gives a thread with a turn running a goal, checked once that turn ends. When idle, send a message with `goal`. */
+  setGoal: returns()(z.tuple([Id, z.string().trim().min(1).max(MAX_GOAL)])),
+  pauseGoal: returns()(z.tuple([Id])),
+  resumeGoal: returns()(z.tuple([Id])),
+  clearGoal: returns()(z.tuple([Id])),
   /**
    * Builds a thread's export, cleaned of secrets and its folders, and holds it for the user to review; nothing is
    * written yet. Save or discard it by the summary's token.

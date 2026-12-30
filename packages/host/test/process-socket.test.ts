@@ -39,8 +39,11 @@ async function releasedOnce(t: TestContext, folder: string) {
   const id = out.toString().trim();
   assert.match(id, /^[0-9a-f]{12}$/);
   assert.deepEqual(await dead(mine), [], 'it runs');
+  assert.equal(await mine.alive(id), true);
+  assert.equal(await mine.alive(mine.id), true);
   child.kill('SIGKILL');
   await once(child, 'exit');
+  assert.equal(await mine.alive(id), false);
 
   // Not released yet when that failed, as when storage can't be reached.
   await assert.rejects(

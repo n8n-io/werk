@@ -79,6 +79,16 @@ const BTW_COMMAND: SkillInfo = {
   location: '',
 };
 
+const GOAL_COMMAND: SkillInfo = {
+  name: 'goal',
+  description:
+    'Keep the agent working until a condition is met. Checked after each turn. /goal clear ends it.',
+  preview: '',
+  scope: 'app',
+  file: '',
+  location: '',
+};
+
 /**
  * When a box that held the focus was last taken down. The app puts up another in its place as a thread changes state
  * (a new thread's first message moves the composer to the dock, under the thread's own key), and that one takes the
@@ -395,6 +405,8 @@ export const ComposerInput = forwardRef<
     skills?: SkillInfo[];
     /** Whether `/btw` is offered in the `/` picker. */
     allowBtw?: boolean;
+    /** Offers `/goal` in the picker. */
+    allowGoal?: boolean;
     /** Where the message is written, which decides what `@` offers; without it, `@` is plain text. */
     mentions?: MentionScope;
     /** The attached images, which image chips point at; a chip whose image goes is taken out. */
@@ -418,6 +430,7 @@ export const ComposerInput = forwardRef<
     onPasteFiles,
     skills,
     allowBtw = false,
+    allowGoal = false,
     mentions,
     images = NO_IMAGES,
     label = 'Message',
@@ -451,11 +464,13 @@ export const ComposerInput = forwardRef<
 
   const slashItems = useMemo(() => {
     const base = skills ?? [];
-    if (!allowBtw) return base;
-    if (base.some(s => s.name === 'btw')) return base;
+    const own = [
+      ...(allowGoal ? [GOAL_COMMAND] : []),
+      ...(allowBtw ? [BTW_COMMAND] : []),
+    ].filter(c => !base.some(s => s.name === c.name));
 
-    return [BTW_COMMAND, ...base];
-  }, [skills, allowBtw]);
+    return own.length ? [...own, ...base] : base;
+  }, [skills, allowBtw, allowGoal]);
 
   const slashItemsRef = useRef(slashItems);
   slashItemsRef.current = slashItems;

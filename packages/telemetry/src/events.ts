@@ -212,6 +212,7 @@ export interface TelemetryEventMap {
       | 'trigger'
       | 'bot'
       | 'bot-reply'
+      | 'goal'
       | 'task'
       | 'thread'
       | 'task-reply'

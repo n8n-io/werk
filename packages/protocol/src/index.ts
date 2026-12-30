@@ -201,6 +201,7 @@ export const UsageFeature = z.enum([
   'bot-reply',
   'btw',
   'prompt-suggestion',
+  'goal-check',
   'connection-test',
   'other',
 ]);
@@ -290,6 +291,8 @@ export const MessageIntent = z.discriminatedUnion('kind', [
     kind: z.literal('resume'),
     after: z.enum(['context-full', 'stopped', 'failed']).optional(),
   }),
+  /** The thread's goal sent it after a check, to carry on; nobody typed it. */
+  z.object({kind: z.literal('goal'), goalId: z.string().max(200)}),
   /**
    * A routine sent it on its schedule, a bot's or a thread's own; nobody typed it. `reminder` marks a thread's one-off
    * reminder, so clients can say so.
@@ -394,6 +397,66 @@ export const MessageIntent = z.discriminatedUnion('kind', [
   }),
 ]);
 export type MessageIntent = z.infer<typeof MessageIntent>;
+
+/** Why a goal stopped by itself or was stopped, until the user resumes it. */
+export const GoalPause = z.enum([
+  'user',
+  'error',
+  'context-full',
+  'step-limit',
+  'no-progress',
+  'check-failed',
+  'restart',
+]);
+export type GoalPause = z.infer<typeof GoalPause>;
+
+/** The longest goal a user can set. */
+export const MAX_GOAL = 4_000;
+
+/** What a thread keeps working towards: after each turn a model checks it, and the thread carries on until it's met. */
+export interface ThreadGoal {
+  id: string;
+  condition: string;
+  /** `waiting`: for a background command to end. */
+  state: 'active' | 'waiting' | 'paused';
+  pausedBy?: GoalPause;
+  pausedAt?: number;
+  /** Moved forward by the time spent paused, so it measures time worked. */
+  startedAt: number;
+  /** When a turn last started or ended, so time the app was closed doesn't count as work. */
+  seenAt: number;
+  turns: number;
+  tokens: number;
+  /** Turns in a row in which the agent used no tool. */
+  idleTurns: number;
+  /** What the last check said. */
+  lastReason?: string;
+  /** The process that goes on with it, so a second one on the same data leaves it alone. */
+  runBy: string;
+}
+
+const goalUpdate = {
+  goalId: z.string(),
+  condition: z.string(),
+  change: z.enum([
+    'set',
+    'not-met',
+    'waiting',
+    'met',
+    'impossible',
+    'paused',
+    'resumed',
+    'cleared',
+  ]),
+  reason: z.string().optional(),
+  pausedBy: GoalPause.optional(),
+  turns: z.number().int().nonnegative(),
+  tokens: z.number().nonnegative(),
+  elapsedMs: z.number().nonnegative(),
+};
+
+const GoalUpdate = z.object(goalUpdate);
+export type GoalUpdate = z.infer<typeof GoalUpdate>;
 
 /** Marks a message delivered by an external channel mod (e.g. Telegram) so the local composer never reclaims it. */
 export const ExternalOrigin = z.object({
@@ -730,6 +793,8 @@ export const CoreEvent = z.discriminatedUnion('type', [
     /** The file holding all of its output. */
     logFile: z.string().optional(),
   }),
+  /** Something happened to the thread's goal: it was set, checked, paused, met or cleared. */
+  z.object({...base, type: z.literal('goal.updated'), ...goalUpdate}),
   /** How many tokens the conversation occupies in the model's context window, after each model call. */
   z.object({
     ...base,

@@ -13,6 +13,7 @@ import type {
   ScriptStep,
   SettingsView,
   StepUsage,
+  ThreadGoal,
   ThreadPlacementDefault,
   TurnStatus,
   UsageFeature,
@@ -1236,6 +1237,8 @@ export interface SessionInfo {
    * when there's none or suggestions are off.
    */
   promptSuggestion?: string | null;
+  /** What the thread keeps working towards; `checking` while a model checks it. Null without one. */
+  goal?: (ThreadGoal & {checking: boolean}) | null;
 }
 
 /** A page of older events returned by `getEarlierThreadEvents`. */

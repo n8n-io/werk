@@ -351,6 +351,7 @@ export function useFollowEnd(
   // Where the last scroll event left the view, to tell the reader scrolling up from rows growing under them.
   const lastTop = useRef(-Infinity);
   const lastHeight = useRef(0);
+  const lastView = useRef(0);
   const atEnd = useRef(onAtEnd);
   const jumpCb = useRef(onJump);
   const unfollowCb = useRef(onUnfollow);
@@ -393,6 +394,7 @@ export function useFollowEnd(
       if (!scroller) return;
       const height = knownHeight ?? scroller.scrollHeight;
       lastHeight.current = height;
+      lastView.current = scroller.clientHeight;
 
       // Record the actual clamped scrollTop (never scrollHeight) so the next scroll event doesn't look upward.
       lastTop.current = scroller.scrollTop;
@@ -470,15 +472,21 @@ export function useFollowEnd(
     // Only the reader moving up lets go. Away from the end without having moved up means rows grew below the view (a
     // page sizing itself, earlier turns rendering in), which isn't the reader leaving; letting go then would also save
     // that spot as where they were reading, and the thread would open there next time. A shrink in height (e.g. a
-    // "Worked for…" fold collapsing) clamps scrollTop down by the shrink amount and is not the reader scrolling up.
+    // "Worked for…" fold collapsing) clamps scrollTop down by the shrink amount and is not the reader scrolling up; so
+    // does the view growing, when a bar above the composer goes.
     const onScroll = () => {
       const top = scroller.scrollTop;
       const height = scroller.scrollHeight;
-      const shrink = Math.max(0, lastHeight.current - height);
+      const view = scroller.clientHeight;
+      const shrink =
+        Math.max(0, lastHeight.current - height) +
+        Math.max(0, view - (lastView.current || view));
+
       const up = top < lastTop.current - shrink;
 
       lastTop.current = top;
       lastHeight.current = height;
+      lastView.current = view;
       const distFromEnd = height - top - scroller.clientHeight;
 
       if (up && !jumping.current) {

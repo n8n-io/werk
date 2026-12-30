@@ -4,6 +4,7 @@ export {Composer, ComposerDock} from './composer';
 export {ComposerControls} from './composer-controls';
 export {ConflictGate} from './conflict-gate';
 export {GitQueueBar} from './git-queue-bar';
+export {goalProblem} from './parse-goal';
 export {QueueBar} from './queue-bar';
 export {StaleBranchTab} from './stale-branch-tab';
 export {useBtw} from './use-btw';

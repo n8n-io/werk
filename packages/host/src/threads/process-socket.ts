@@ -59,6 +59,27 @@ export class ProcessSocket {
     );
   }
 
+  /** Whether the process with that id still runs; true too when it can't be told. */
+  async alive(id: string): Promise<boolean> {
+    return id === this.id || !(await isDead(this.find(id).path));
+  }
+
+  /** Where a process listens, and what marks it in the data folder. */
+  private find(id: string): {path: string; marker: string} {
+    const {path, marker} = osPlatform.ipc.process(this.dir, id);
+
+    if (marker !== path) {
+      try {
+        const saved = readFileSync(marker, 'utf8').trim();
+        if (saved) return {path: saved, marker};
+      } catch {
+        // Fall back to the computed socket path if the marker cannot be read.
+      }
+    }
+
+    return {path, marker};
+  }
+
   /** Hands over the processes that ended without closing, each until `release` is done with it. */
   async releaseDead(release: (id: string) => Promise<void>): Promise<void> {
     let names: string[];
@@ -72,18 +93,7 @@ export class ProcessSocket {
     for (const name of names) {
       const id = /^([0-9a-f]{12})\.sock$/.exec(name)?.[1];
       if (!id || id === this.id) continue;
-      const {path: fallbackPath, marker} = osPlatform.ipc.process(this.dir, id);
-      let path = fallbackPath;
-
-      if (marker !== fallbackPath) {
-        try {
-          const saved = readFileSync(marker, 'utf8').trim();
-          if (saved) path = saved;
-        } catch {
-          // Fall back to the computed socket path if the marker cannot be read.
-        }
-      }
-
+      const {path, marker} = this.find(id);
       if (!(await isDead(path))) continue;
       await release(id);
       if (path !== marker && process.platform !== 'win32')

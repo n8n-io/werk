@@ -3,6 +3,7 @@ import type {
   ApprovalPolicy,
   CoreEvent,
   NetworkAccess,
+  ThreadGoal,
 } from '@n8n-werk/protocol';
 import type {ThreadBoardState} from '@n8n-werk/protocol/host-api/board';
 import type {ImportedFrom} from '@n8n-werk/protocol/host-api/thread-bundle';
@@ -132,6 +133,8 @@ export interface ThreadMeta {
   links?: ThreadTaskLink[];
   /** One-shot Linear actions already considered, even if skipped or unsuccessful. */
   linearProgress?: {started?: boolean; review?: boolean};
+  /** What it keeps working towards by itself (see threads/thread-goals.ts). */
+  goal?: ThreadGoal;
 }
 
 /**

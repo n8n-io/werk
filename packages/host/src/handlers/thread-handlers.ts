@@ -10,7 +10,8 @@ import {
   resolveModel,
   streamBtwAnswer,
 } from '@n8n-werk/core';
-import type {Attachment} from '@n8n-werk/protocol';
+import {type Attachment, MAX_GOAL} from '@n8n-werk/protocol';
+import {RESUME_MESSAGE} from '@n8n-werk/protocol/constants';
 import type {
   AttachmentInput,
   Checkout,
@@ -63,6 +64,23 @@ import {
 /** How long a new worktree waits for a model-written title and branch name before using the first words of the message. */
 const NAMES_TIMEOUT_MS = 4000;
 
+const GOALS_LOCAL_ONLY =
+  'Goals only work in ordinary threads on this computer for now.';
+
+/** Bots, reviews and cloud threads have their own rules for what follows a turn. */
+function assertCanHaveGoal(ctx: AppContext, threadId: string): void {
+  const meta = ctx.store.thread(threadId);
+  if (!meta) throw new Error('Thread not found.');
+
+  if (
+    !ctx.goals.available ||
+    meta.placement !== 'local' ||
+    meta.reviewOf ||
+    ctx.bots.ofThread(threadId)
+  )
+    throw new Error(GOALS_LOCAL_ONLY);
+}
+
 type ThreadHandlers = Pick<
   Handlers,
   | 'newThread'
@@ -79,6 +97,10 @@ type ThreadHandlers = Pick<
   | 'deleteThread'
   | 'forkThread'
   | 'rewindThread'
+  | 'setGoal'
+  | 'pauseGoal'
+  | 'resumeGoal'
+  | 'clearGoal'
   | 'archiveThreads'
   | 'getSession'
   | 'threadEventsSince'
@@ -458,6 +480,8 @@ export function threadHandlers(
       btwRuns.get(id)?.abort();
       btwRuns.delete(id);
       ctx.queue.clear(id);
+      // What the goal was judged on may be gone; the user picks it up again when they want to.
+      ctx.goals.pause(id, 'user');
 
       const {attachments} = await ctx.threads.rewind(id, turns);
 
@@ -498,6 +522,52 @@ export function threadHandlers(
       if (turns > 0) void topicTracker.onMessageSent(id, trimmed);
     },
 
+    async setGoal(id, condition) {
+      assertCanHaveGoal(ctx, id);
+      await claim(id);
+      if (!ctx.threads.busy(id))
+        throw new Error('The agent just finished. Send the goal again.');
+      ctx.goals.set(id, condition.trim());
+    },
+
+    pauseGoal(id) {
+      ctx.goals.pause(id, 'user');
+    },
+
+    async resumeGoal(id) {
+      assertCanHaveGoal(ctx, id);
+      await claim(id);
+      // It may be what goes on with the turn, or be back in the queue.
+      await ctx.queue.sent(id);
+
+      // Going on with the goal goes on with the turn a restart cut off, as Continue does, and is checked after it.
+      if (
+        store.thread(id)?.goal?.state === 'paused' &&
+        (await ctx.threads.cutOff(id))
+      ) {
+        const message = {
+          text: RESUME_MESSAGE,
+          attachments: [],
+          intent: {kind: 'resume' as const},
+        };
+
+        // Pressed again while the first one waits for a git change, or is left from before a restart.
+        const waits = ctx.queue.list(id).some(m => m.intent?.kind === 'resume');
+
+        if (waits) ctx.queue.resume(id);
+        else if (ctx.gitQueue.holds(id)) ctx.queue.add(id, message);
+        else await ctx.startTurn(id, message);
+
+        return;
+      }
+
+      ctx.goals.resume(id);
+    },
+
+    clearGoal(id) {
+      ctx.goals.clear(id);
+    },
+
     archiveThreads(ids, archived, next) {
       const now = Date.now();
       let leftActive: ThreadMeta | null = null;
@@ -515,6 +585,8 @@ export function threadHandlers(
         if (archived && ctx.bots.ofThread(id)) continue;
 
         if (archived) {
+          ctx.goals.clear(id, {silent: true});
+
           if (ctx.threads.status(id) !== 'idle') {
             run(ctx.tell(id, {type: 'session.cancel'}));
           }
@@ -615,7 +687,7 @@ export function threadHandlers(
       await ctx.tell(threadId, msg);
     },
 
-    async sendMessage({text, attachments, intent, freshWorktree, typed}) {
+    async sendMessage({text, attachments, intent, freshWorktree, typed, goal}) {
       // Read before waiting on images or worktree creation, so the message goes where the user sent it even if they switch meanwhile.
       let threadId = store.activeThreadId;
       // The guess at this message is used up (or wasn't it); one still coming back is stale.
@@ -625,6 +697,18 @@ export function threadHandlers(
       const placement = ctx.env.cloudOnly ? 'cloud' : store.draftPlacement;
       const draftParentId = store.draftParentId;
       const draftGroupId = store.draftGroupId;
+
+      const condition = goal?.trim();
+
+      if (condition !== undefined) {
+        if (intent || !condition) throw new Error('Describe the goal.');
+        if (condition.length > MAX_GOAL)
+          throw new Error(`A goal can have at most ${MAX_GOAL} characters.`);
+        if (threadId) assertCanHaveGoal(ctx, threadId);
+        else if (placement !== 'local' || !ctx.goals.available)
+          throw new Error(GOALS_LOCAL_ONLY);
+      }
+
       const prepared = await prepareAttachments(attachments);
       const created = !threadId;
       // Written together with the branch name when a new worktree needed one, so there is no title to fetch later.
@@ -745,11 +829,15 @@ export function threadHandlers(
         ...userTyped(typed, intent),
       };
 
+      if (condition) ctx.goals.set(threadId, condition);
+
       if (ctx.gitQueue.holds(threadId)) {
         const queuedId = ctx.queue.add(threadId, {
           ...message,
           ...(created ? {telemetryIsNewThread: true} : {}),
         });
+
+        if (condition) ctx.goals.awaitFirst(threadId);
 
         if (queuedId) {
           ctx.trackMessageSent?.(threadId, {
@@ -761,7 +849,14 @@ export function threadHandlers(
           });
         }
       } else {
-        await ctx.startTurn(threadId, message);
+        try {
+          await ctx.startTurn(threadId, message);
+        } catch (err) {
+          // Nothing works on a goal whose first message never went out.
+          if (condition) ctx.goals.clear(threadId);
+          throw err;
+        }
+
         ctx.trackMessageSent?.(threadId, {
           delivery: 'send',
           intent,

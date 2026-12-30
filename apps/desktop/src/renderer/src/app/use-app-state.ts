@@ -75,6 +75,17 @@ function sameQueued(
   return true;
 }
 
+function sameGoal(a: SessionInfo['goal'], b: SessionInfo['goal']): boolean {
+  return (
+    a?.id === b?.id &&
+    a?.state === b?.state &&
+    a?.checking === b?.checking &&
+    a?.pausedAt === b?.pausedAt &&
+    a?.turns === b?.turns &&
+    a?.lastReason === b?.lastReason
+  );
+}
+
 function sameSessionMeta(a: SessionInfo | null, b: SessionInfo): boolean {
   if (!a) return false;
 
@@ -95,6 +106,7 @@ function sameSessionMeta(a: SessionInfo | null, b: SessionInfo): boolean {
     a.error === b.error &&
     a.errorSource === b.errorSource &&
     a.promptSuggestion === b.promptSuggestion &&
+    sameGoal(a.goal, b.goal) &&
     a.hasEarlierEvents === b.hasEarlierEvents &&
     a.earliestSeq === b.earliestSeq &&
     a.totalEventCount === b.totalEventCount &&
@@ -882,6 +894,7 @@ export function useAppState(callbacks: Callbacks) {
             events: [],
             queued: [],
             promptSuggestion: null,
+            goal: null,
           };
 
           const latestWs = lastWorkspace.current ?? placeOf;
@@ -1177,18 +1190,28 @@ export function useAppState(callbacks: Callbacks) {
       intent?: MessageIntent,
       threadId?: string | null,
       typed?: boolean,
+      /** The thread's goal, which the message starts work on. */
+      goal?: string,
     ): Promise<boolean> => {
       const attempt = {stopped: false};
       attemptRef.current = attempt;
       setSending(true);
 
       const giveBack = () => {
-        if (!intent) setRestored({text, files: attachments});
+        if (!intent)
+          setRestored({
+            text: goal ? `/goal ${goal}` : text,
+            files: attachments,
+          });
 
         return false;
       };
 
-      if (!intent) lastSent.current = {text, files: attachments};
+      if (!intent)
+        lastSent.current = {
+          text: goal ? `/goal ${goal}` : text,
+          files: attachments,
+        };
 
       try {
         const inputs = await toAttachmentInputs(attachments);
@@ -1216,6 +1239,14 @@ export function useAppState(callbacks: Callbacks) {
           ...(wantFresh ? {freshWorktree: true} : {}),
           ...(typed && !intent ? {typed: true as const} : {}),
         };
+
+        if (goal) {
+          await host.sendMessage({...input, goal});
+          if (fromMainPage && workspaceId)
+            clearFreshWorktree(workspaceId, placement, groupId);
+
+          return true;
+        }
 
         const started = await (threadId
           ? host.messageThread(threadId, input)
@@ -1298,6 +1329,34 @@ export function useAppState(callbacks: Callbacks) {
         dispatch({type: 'error', text: ipcErrorMessage(err)});
       }
     },
+    [dispatch],
+  );
+
+  /** Changes the open thread's goal; a new one only while a turn runs, as an idle thread's is sent with `send`. */
+  const changeGoal = useCallback(
+    async (change: 'pause' | 'resume' | 'clear' | {set: string}) => {
+      const threadId = openThread.current;
+      if (!threadId) return;
+
+      try {
+        if (typeof change === 'object')
+          await host.setGoal(threadId, change.set);
+        else if (change === 'pause') await host.pauseGoal(threadId);
+        else if (change === 'resume') await host.resumeGoal(threadId);
+        else await host.clearGoal(threadId);
+      } catch (err) {
+        dispatch({type: 'error', text: ipcErrorMessage(err)});
+        // As with a message that couldn't be sent, the user gets back what they wrote.
+        if (typeof change === 'object')
+          setRestored({text: `/goal ${change.set}`, files: []});
+      }
+    },
+    [dispatch],
+  );
+
+  /** Says in the conversation why something the user asked for isn't done. */
+  const showError = useCallback(
+    (text: string) => dispatch({type: 'error', text}),
     [dispatch],
   );
 
@@ -1461,6 +1520,8 @@ export function useAppState(callbacks: Callbacks) {
     send,
     queue,
     actOnQueued,
+    changeGoal,
+    showError,
     setBotQueuePaused,
     setThreadComposing,
     answer,

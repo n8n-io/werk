@@ -11,6 +11,7 @@ import {
   loadCatalog,
   type SettingsHost,
   snapshotCatalog,
+  checkGoal,
   suggestNextPrompt,
   withUsage,
 } from '@n8n-werk/core';
@@ -141,11 +142,13 @@ import type {ProcessSocket} from './threads/process-socket';
 import {PromptSuggestions} from './threads/prompt-suggestions';
 import {ThreadAttention} from './threads/thread-attention';
 import type {ThreadFollows} from './threads/thread-follows';
+import {ThreadGoals} from './threads/thread-goals';
 import {ThreadRegistry} from './threads/thread-registry';
 import type {ThreadRoutines} from './threads/thread-routines';
 import {ThreadSnapshots} from './threads/thread-snapshots';
 import type {LiveRepo} from './threads/turn-history';
 import {UserEdits} from './threads/user-edits';
+import {WorkEnd} from './threads/work-end';
 import {TodoService} from './todos/todo-service';
 import {
   GitCommitWatcher,
@@ -293,6 +296,10 @@ export class AppContext {
   readonly requestThreadOutcome = createThreadOutcomes(this);
   /** The agent's guess at each thread's next message, offered in the empty composer. */
   readonly promptSuggestions: PromptSuggestions;
+  /** Keeps threads working until the goal the user gave them is met. */
+  readonly goals: ThreadGoals;
+  /** When a thread's work counts as finished, for the user, hooks, board and bots. */
+  readonly workEnd = new WorkEnd(threadId => this.workFinished(threadId));
   /** Notifications for what bots need or did while the user wasn't looking. */
   readonly botNotices: BotNotices;
   /** Threads currently in `startTurn` async pre-flight, guarded synchronously against concurrent starts. */
@@ -482,6 +489,66 @@ export class AppContext {
       },
     });
 
+    this.goals = new ThreadGoals({
+      goal: threadId => this.store.thread(threadId)?.goal,
+      save: (threadId, goal) => this.store.updateThread(threadId, {goal}),
+      withGoal: () =>
+        this.store.threads
+          .filter(t => t.goal && this.store.ownsThread(t.id))
+          .map(thread => thread.id),
+      process: this.processSocket?.id ?? randomUUID(),
+      alive: async id => (await this.processSocket?.alive(id)) ?? false,
+      archived: threadId => Boolean(this.store.thread(threadId)?.archivedAt),
+      busy: threadId =>
+        this.threads.busy(threadId) ||
+        this.startingTurns.has(threadId) ||
+        this.queue.sending(threadId),
+      queued: threadId => this.queue.list(threadId).some(m => !m.botQueue),
+      sendQueued: threadId => this.queue.resume(threadId),
+      held: threadId => this.gitQueue.holds(threadId),
+      interrupting: threadId => this.interrupting(threadId),
+      running: threadId => this.threads.backgroundCommands(threadId),
+      events: threadId => this.threads.cachedEvents(threadId),
+      check: async (threadId, goal, running, abortSignal) => {
+        const small = smallThreadModel(this, threadId);
+        if (!small)
+          throw new Error('There is no model to check the goal with.');
+
+        return checkGoal({
+          model: small.model,
+          providerOptions: small.providerOptions,
+          condition: goal.condition,
+          history: await this.threads.peekHistory(threadId),
+          turns: goal.turns,
+          elapsedMs: Date.now() - goal.startedAt,
+          running,
+          abortSignal,
+        });
+      },
+      send: async (threadId, goalId, text, canStart) => {
+        await this.startTurn(
+          threadId,
+          {text, attachments: [], intent: {kind: 'goal', goalId}},
+          canStart,
+        );
+      },
+      record: (threadId, update) =>
+        this.threads
+          .recordGoal(threadId, update)
+          .catch(err => console.error("Couldn't record a goal:", err)),
+      hold: threadId => this.workEnd.hold(threadId),
+      release: threadId => {
+        this.workEnd.release(threadId);
+        this.broadcastWorkspace();
+      },
+      drop: threadId => this.workEnd.drop(threadId),
+      forget: threadId => this.workEnd.forget(threadId),
+      changed: threadId => {
+        if (this.store.activeThreadId === threadId)
+          void this.broadcastSession(false);
+      },
+    });
+
     const runs = {
       events: (threadId: string) => this.threads.cachedEvents(threadId),
       bots: () => this.bots.all(),
@@ -548,6 +615,8 @@ export class AppContext {
       this.loopEvents.archived(ids);
 
       for (const id of ids) {
+        // Here for every way a thread is archived: its next turn would bring it back.
+        this.goals.clear(id, {silent: true});
         const meta = store.thread(id);
 
         if (
@@ -852,6 +921,7 @@ export class AppContext {
             this.threads.cachedEvents(threadId),
           );
 
+        this.goals.onThreadEvent(threadId, event);
         this.skillWatch.onEvent(threadId, event);
         this.bots.onThreadEvent(threadId, event);
         if (this.settings.featureFlag('mods'))
@@ -1267,44 +1337,14 @@ export class AppContext {
           cloud.setupThreadId === threadId
         )
           store.updateCloud(meta.workspaceId, {state: 'ready'});
-        // The status change that follows pushes the workspace. A review's news shows in its thread's Files view.
-        if (!meta?.reviewOf)
-          this.attention.markUnread(
-            threadId,
-            this.threads.lastTurnStatus(threadId) === 'failed',
-          );
-        // A bot that finished work another bot handed it sends the answer back.
+
+        // A bot gets the answer to what it asked from the turn that did it, also when a goal then carries on.
         void this.bots.onTurnFinished(threadId);
+        this.workEnd.turnFinished(threadId);
+        // Mods and todos follow single turns, also in a thread that carries on by itself.
         if (this.settings.featureFlag('mods'))
           this.mods?.onTurnFinished(threadId);
-        void this.botNotices.onTurnFinished(threadId);
-        this.loopEvents.turnFinished(threadId);
-        void boardService(this)
-          .onTurnFinished(threadId)
-          .catch(err => console.error('Board turnFinished error:', err));
-
         this.todos?.onThreadChanged(threadId);
-        this.promptSuggestions.turnFinished(
-          threadId,
-          this.threads.lastTurnStatus(threadId) === 'completed',
-        );
-
-        if (
-          meta &&
-          !meta.reviewOf &&
-          meta.placement === 'local' &&
-          !this.bots.ofWorkspace(meta.workspaceId)
-        ) {
-          void this.scripts.runHooksForTrigger(
-            {
-              workspaceId: meta.workspaceId,
-              worktreeId: meta.worktreeId,
-              placement: 'local',
-            },
-            'agent:finished',
-            {WERK_THREAD_ID: threadId, LOOP_THREAD_ID: threadId},
-          );
-        }
       },
       onAttention: threadId => {
         if (store.thread(threadId)?.reviewOf) return;
@@ -1629,6 +1669,45 @@ export class AppContext {
     );
   }
 
+  /** The thread's work is over, so the user and everything waiting for it hear about it; see `WorkEnd`. */
+  private workFinished(threadId: string): void {
+    const {store} = this;
+    const meta = store.thread(threadId);
+    // The status change that follows pushes the workspace. A review's news shows in its thread's Files view.
+    if (!meta?.reviewOf)
+      this.attention.markUnread(
+        threadId,
+        this.threads.lastTurnStatus(threadId) === 'failed',
+      );
+    void this.botNotices.onTurnFinished(threadId);
+    this.loopEvents.turnFinished(threadId);
+    void boardService(this)
+      .onTurnFinished(threadId)
+      .catch(err => console.error('Board turnFinished error:', err));
+
+    this.promptSuggestions.turnFinished(
+      threadId,
+      this.threads.lastTurnStatus(threadId) === 'completed',
+    );
+
+    if (
+      meta &&
+      !meta.reviewOf &&
+      meta.placement === 'local' &&
+      !this.bots.ofWorkspace(meta.workspaceId)
+    ) {
+      void this.scripts.runHooksForTrigger(
+        {
+          workspaceId: meta.workspaceId,
+          worktreeId: meta.worktreeId,
+          placement: 'local',
+        },
+        'agent:finished',
+        {WERK_THREAD_ID: threadId, LOOP_THREAD_ID: threadId},
+      );
+    }
+  }
+
   /**
    * Starts a turn in the thread with a message whose attachments are already saved with it. When another device runs
    * the thread, the message waits in its inbox for that device to take in.
@@ -1645,8 +1724,17 @@ export class AppContext {
     );
   }
 
+  /** Whether the thread's turn is being stopped to send a waiting message, rather than to stop the work. */
+  private interrupting(threadId: string): boolean {
+    return this.queue.list(threadId).some(m => m.interrupting);
+  }
+
   /** Gives an answer or a stop to the turn it's for, wherever that runs. */
   async tell(threadId: string, control: ControlMessage): Promise<void> {
+    // At once, since the stop may come as a turn ends, when the goal is about to start the next one.
+    if (control.type === 'session.cancel' && !this.interrupting(threadId))
+      this.goals.stopped(threadId);
+
     const elsewhere =
       !this.threads.busy(threadId) &&
       (await this.store.runsElsewhere(threadId));
@@ -1807,6 +1895,9 @@ export class AppContext {
 
         if (open) {
           this.drive(threadId, () => session.resume(open.options));
+          // Picked up by itself after a restart, a goal stays paused; the user's Continue goes on with it too.
+          if (next && messageOf(next)?.intent?.kind === 'resume')
+            this.goals.continued(threadId);
 
           return;
         }

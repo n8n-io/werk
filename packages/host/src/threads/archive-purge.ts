@@ -132,6 +132,7 @@ export async function destroyThread(
   if (!meta) return false;
 
   ctx.agentReviews.removeReviewers(id);
+  ctx.goals.clear(id, {silent: true});
   ctx.threads.discard(id);
   ctx.queue.clear(id);
   ctx.clearThreadLayout(id);

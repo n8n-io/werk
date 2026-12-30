@@ -10,7 +10,7 @@ type BotWorkContext = Pick<AppContext, 'bots' | 'store'> & {
 
 /**
  * Whether a thread is doing a bot's work: it's the bot's own, a bot's work led to it, or its current turn is a task a
- * bot sent. A resumed turn carries on what came before it, and a schedule may have been set during a bot's task. Board
+ * bot sent. A resumed turn, or a goal's, carries on what came before it, and a schedule may have been set during a bot's task. Board
  * turns count too: stages follow each other with nobody watching, and bots move cards and give feedback there.
  */
 export function isBotWork(ctx: BotWorkContext, threadId: string): boolean {
@@ -28,7 +28,9 @@ export function isBotWork(ctx: BotWorkContext, threadId: string): boolean {
     .cachedEvents(threadId)
     .flatMap(e => (e.type === 'turn.started' ? [e.intent?.kind] : []));
 
-  const current = intents.findLast(kind => kind !== 'resume');
+  const current = intents.findLast(
+    kind => kind !== 'resume' && kind !== 'goal',
+  );
 
   return (
     current === 'task' ||

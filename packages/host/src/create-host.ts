@@ -463,8 +463,18 @@ export async function createHost({
       );
 
   if (!env.ephemeral && picksUpThreads) {
+    const pauseLeftGoals = () =>
+      context.goals
+        .pauseLeft()
+        .catch(err => console.error("Couldn't pause goals left behind:", err));
+
+    context.goals.start();
+    // Before anything picks a cut-off turn up, whose end would otherwise go on with the goal.
+    await pauseLeftGoals();
+
     const pickUp = async () => {
       if (disposed) return;
+      await pauseLeftGoals();
       await context
         .pickUp()
         .catch(err => console.error("Couldn't pick up threads:", err));
@@ -536,6 +546,7 @@ export async function createHost({
         context.threadRoutines.stop();
         context.todos.dispose();
         const queued = context.queue.flush();
+        context.goals.dispose();
         context.queue.dispose();
         context.fileWatch.stop();
         context.fileIndex.dispose();

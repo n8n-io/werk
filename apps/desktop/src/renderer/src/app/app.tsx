@@ -115,6 +115,7 @@ import {
   ComposerDock,
   ConflictGate,
   GitQueueBar,
+  goalProblem,
   QueueBar,
   StaleBranchTab,
   useAttachments,
@@ -147,6 +148,7 @@ import {
 } from '@/features/feedback';
 import {useFindShortcut} from '@/features/find/use-find-shortcut';
 import {WebFindBar} from '@/features/find/web-find-bar';
+import {GoalBar, goalChecks} from '@/features/goals';
 import {BackdropHostContext} from '@/features/home';
 import type {HubView} from '@/features/hub';
 import {
@@ -540,6 +542,8 @@ export function App() {
   );
 
   const [contextOpen, setContextOpen] = useState(false);
+  /** The goal bar shows the whole goal and what its checks found. */
+  const [goalOpen, setGoalOpen] = useState(false);
   // Finished browser tasks' panels the user closed; new tasks show again.
   const [hiddenAskIds, setHiddenAskIds] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -729,6 +733,8 @@ export function App() {
     send: sendMessage,
     queue,
     actOnQueued,
+    changeGoal,
+    showError,
     setBotQueuePaused,
     setThreadComposing,
     answer,
@@ -4284,6 +4290,25 @@ export function App() {
     return message;
   };
 
+  /**
+   * What the composer sends: its text with the comments and, in a new thread, the task pinned there. `taken` clears those
+   * from the composer.
+   */
+  const outgoing = (text: string) => {
+    const comments = pendingComments > 0 ? threadComments : null;
+    const base = comments ? commentsMessage(comments, text) : text;
+    const task = session?.threadId ? null : pinnedTask;
+    if (task && blankKey) pendingTaskLinkRef.current = {key: blankKey, task};
+
+    return {
+      text: task ? formatPinnedTaskMessage(task, base) : base,
+      taken: () => {
+        comments?.clearAll();
+        if (task) clearPinnedTask(draftKey);
+      },
+    };
+  };
+
   const workspaceLine =
     project && !openBotOf ? (
       <WorkspaceLine
@@ -4447,22 +4472,9 @@ export function App() {
         onComposingChange={openBotOf ? undefined : setThreadComposing}
         attachments={attachments}
         onSend={(text, files, typed) => {
-          const base = withComments(text);
-
-          if (pinnedTask && !session.threadId) {
-            const outgoing = formatPinnedTaskMessage(pinnedTask, base);
-
-            if (blankKey) {
-              pendingTaskLinkRef.current = {key: blankKey, task: pinnedTask};
-            }
-
-            clearPinnedTask(draftKey);
-            void send(outgoing, files, undefined, undefined, typed);
-
-            return;
-          }
-
-          void send(base, files, undefined, undefined, typed);
+          const message = outgoing(text);
+          message.taken();
+          void send(message.text, files, undefined, undefined, typed);
         }}
         // A blank thread has no turn to wait for, so only a real one queues.
         onQueue={
@@ -4479,6 +4491,42 @@ export function App() {
             : undefined
         }
         onBtw={session.threadId ? askBtw : undefined}
+        onGoal={
+          openBotOf || placement !== 'local'
+            ? undefined
+            : (command, files) => {
+                const problem = goalProblem(command, {
+                  running: transcript.running,
+                  attached: files.length > 0 || pendingComments > 0,
+                });
+
+                if (problem) {
+                  showError(problem);
+
+                  return false;
+                }
+
+                if (command.kind === 'show') setGoalOpen(true);
+                else if (command.kind === 'clear') void changeGoal('clear');
+                else if (transcript.running)
+                  void changeGoal({set: command.condition});
+                else {
+                  const message = outgoing(command.condition);
+
+                  // One that couldn't go out comes back as the goal alone, so the rest stays where it is until then.
+                  void send(
+                    message.text,
+                    files,
+                    undefined,
+                    undefined,
+                    true,
+                    command.condition,
+                  ).then(sent => sent && message.taken());
+                }
+
+                return true;
+              }
+        }
         tray={
           (pinnedTask || threadComments) && (
             <>
@@ -4549,6 +4597,17 @@ export function App() {
             ) : (
               <>
                 <BtwCard btw={btw} onDismiss={dismissBtw} />
+                {session.goal && (
+                  <GoalBar
+                    key={session.goal.id}
+                    goal={session.goal}
+                    waitingOnUser={Boolean(awaitingUser(transcript.items))}
+                    open={goalOpen}
+                    onOpenChange={setGoalOpen}
+                    checks={goalChecks(transcript.items, session.goal.id)}
+                    onAction={action => void changeGoal(action)}
+                  />
+                )}
                 {/* First, so the commands stack above the queue and changes like the other tabs. */}
                 <JobBar items={transcript.items} />
                 <CloudProgressBar progress={cloudProgress} />

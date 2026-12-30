@@ -113,6 +113,8 @@ interface ThreadQueue {
  */
 export class MessageQueue {
   private readonly threads = new Map<string, ThreadQueue>();
+  /** Settles once the messages that left a thread's queue have started their turn, or failed to. */
+  private readonly leaving = new Map<string, Promise<unknown>>();
   private readonly stallMs: number;
   private readonly now: () => number;
 
@@ -123,6 +125,16 @@ export class MessageQueue {
 
   list(threadId: string): QueuedMessage[] {
     return this.threads.get(threadId)?.messages ?? [];
+  }
+
+  /** Whether a message is on its way out: no longer waiting, with no turn running yet. */
+  sending(threadId: string): boolean {
+    return this.leaving.has(threadId);
+  }
+
+  /** Waits for the messages on their way out to start their turn, or to be back in the queue. */
+  async sent(threadId: string): Promise<void> {
+    await this.leaving.get(threadId);
   }
 
   /** The threads with messages waiting. */
@@ -846,11 +858,21 @@ export class MessageQueue {
         ? q.saving.then(() => this.deps.start(threadId, message, opts))
         : this.deps.start(threadId, message, opts);
 
-      if (started)
-        void started.catch(err => {
+      if (started) {
+        const settled = started.catch(err => {
           failed(err);
           this.changed(threadId);
         });
+
+        const all = Promise.all([this.leaving.get(threadId), settled]).then(
+          () => {
+            if (this.leaving.get(threadId) === all)
+              this.leaving.delete(threadId);
+          },
+        );
+
+        this.leaving.set(threadId, all);
+      }
     } catch (err) {
       failed(err);
     }
