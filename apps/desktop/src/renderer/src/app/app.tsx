@@ -266,6 +266,7 @@ import {createVoiceScreen} from '@/features/voice/screen-control';
 import {useVoiceControl} from '@/features/voice/use-voice-control';
 import {findBestByName} from '@/features/voice/voice-actions';
 import {VoiceHud} from '@/features/voice/voice-hud';
+import {createVoiceRecords} from '@/features/voice/voice-records';
 import type {
   VoiceAppBridge,
   VoiceAppSnapshot,
@@ -444,6 +445,8 @@ const workOnMac = createMacWork({
   plan: input => host.voiceWorkPlan(input),
   check: input => host.voiceWorkCheck(input),
 });
+
+const voiceRecords = createVoiceRecords(host);
 
 const workOnScreen = createVoiceWork({
   surface: 'werk',
@@ -5259,7 +5262,7 @@ export function App() {
         : mainKind === 'project'
           ? `project:${projectTab}`
           : mainKind === 'hub' && hubPage
-            ? `hub:${hubPage}`
+            ? `hub:${hubPage.page}`
             : mainKind === 'transcript'
               ? 'conversation'
               : mainKind;
@@ -6724,6 +6727,14 @@ export function App() {
           break;
 
         case 'board': {
+          if (!boardOn) {
+            return {
+              ok: false,
+              summary: 'The board is turned off',
+              detail: 'It can be turned on in Settings → Feature flags.',
+            };
+          }
+
           const pid = workspaceId ?? project?.id;
 
           if (!pid) throw new Error('No workspace is selected.');
@@ -6877,7 +6888,16 @@ export function App() {
             await openInBrowserTab(fullUrl);
           } else {
             const id = await openBrowserTab();
-            if (id) selectTab(id);
+
+            if (!id) {
+              return {
+                ok: false,
+                summary: 'The browser needs an open thread',
+                detail: 'Open or start a thread first.',
+              };
+            }
+
+            selectTab(id);
           }
 
           break;
@@ -7492,6 +7512,7 @@ export function App() {
     },
     workOnScreen,
     workOnMac,
+    records: voiceRecords,
     endVoiceSession: () => {
       // Handled inside useVoiceControl wrapper.
     },

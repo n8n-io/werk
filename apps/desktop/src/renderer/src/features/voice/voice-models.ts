@@ -12,6 +12,11 @@ export interface VoiceModelOption {
   name: string;
   description: string;
   badge?: string;
+  /**
+   * `turns`: speech recognition writes down what was said and this model reads it with the app's state.
+   * `realtime`: the model hears the audio itself.
+   */
+  kind: 'turns' | 'realtime';
 }
 
 export interface VoiceSpeakerOption {
@@ -31,13 +36,32 @@ export const VOICE_PROVIDERS: readonly {
 
 export const VOICE_MODELS: readonly VoiceModelOption[] = [
   {
+    id: 'openai/gpt-6-sol',
+    providerId: 'openai',
+    providerName: 'OpenAI',
+    apiModel: 'gpt-6-sol',
+    name: 'GPT-6 Sol',
+    description: 'Understands best, and waits while you think.',
+    badge: 'Default',
+    kind: 'turns',
+  },
+  {
+    id: 'openai/gpt-6-luna',
+    providerId: 'openai',
+    providerName: 'OpenAI',
+    apiModel: 'gpt-6-luna',
+    name: 'GPT-6 Luna',
+    description: 'A little faster and cheaper.',
+    kind: 'turns',
+  },
+  {
     id: 'openai/gpt-realtime-2.1',
     providerId: 'openai',
     providerName: 'OpenAI',
     apiModel: 'gpt-realtime-2.1',
     name: 'GPT Realtime 2.1',
-    description: 'Best tool accuracy and natural speech.',
-    badge: 'Default',
+    description: 'Hears and speaks by itself, with the most natural voice.',
+    kind: 'realtime',
   },
   {
     id: 'openai/gpt-realtime-2.1-mini',
@@ -46,6 +70,7 @@ export const VOICE_MODELS: readonly VoiceModelOption[] = [
     apiModel: 'gpt-realtime-2.1-mini',
     name: 'GPT Realtime 2.1 Mini',
     description: 'Faster responses and lower cost.',
+    kind: 'realtime',
   },
   {
     id: 'google/gemini-live-1',
@@ -55,6 +80,7 @@ export const VOICE_MODELS: readonly VoiceModelOption[] = [
     name: 'Gemini Live 1',
     description: 'Fast native audio with natural interruption.',
     badge: 'Fast',
+    kind: 'realtime',
   },
   {
     id: 'google/gemini-4-live',
@@ -63,6 +89,7 @@ export const VOICE_MODELS: readonly VoiceModelOption[] = [
     apiModel: 'gemini-4-live',
     name: 'Gemini 4 Live',
     description: 'Stable Gemini 4 native audio.',
+    kind: 'realtime',
   },
   {
     id: 'xai/grok-voice-2.0',
@@ -71,6 +98,7 @@ export const VOICE_MODELS: readonly VoiceModelOption[] = [
     apiModel: 'grok-voice-2.0',
     name: 'Grok Voice 2.0',
     description: 'Fast, responsive realtime voice.',
+    kind: 'realtime',
   },
 ];
 

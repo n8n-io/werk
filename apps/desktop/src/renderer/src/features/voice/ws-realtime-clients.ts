@@ -16,6 +16,8 @@ export interface VoiceRealtimeConnectOpts {
   spokenReplies: boolean;
   model?: string;
   voice?: string;
+  /** The app as it is at this moment, also in the middle of a request. */
+  liveSnapshot?: () => VoiceAppSnapshot;
 }
 
 export interface VoiceRealtimeClient {
@@ -30,7 +32,7 @@ export interface VoiceRealtimeClient {
   disconnect: (keepError?: boolean) => void;
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
+export function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
   const chunkSize = 0x8000;
 
@@ -41,7 +43,7 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-function base64ToBytes(b64: string): Uint8Array {
+export function base64ToBytes(b64: string): Uint8Array {
   const binary = atob(b64);
   const bytes = new Uint8Array(binary.length);
 
@@ -289,8 +291,8 @@ class PcmAudioBridge {
   }
 }
 
-/** Shared WebSocket + PCM audio lifecycle for Gemini Live and xAI Grok Voice clients. */
-abstract class BaseWsRealtimeClient implements VoiceRealtimeClient {
+/** Shared WebSocket + PCM audio lifecycle for the voice clients that send their own audio. */
+export abstract class BaseWsRealtimeClient implements VoiceRealtimeClient {
   protected ws: WebSocket | null = null;
   protected audio = new PcmAudioBridge();
   protected mode: VoiceMode = 'vad';

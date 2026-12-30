@@ -357,8 +357,17 @@ const GroupLinks = {
 };
 
 export const VoiceRealtimeSessionInput = z.object({
-  provider: z.enum(['google', 'xai']),
+  provider: z.enum(['openai', 'google', 'xai']),
   model: z.string().min(1).max(120).optional(),
+  /** Names speech recognition should expect, such as thread titles. */
+  vocabulary: z.array(z.string().min(1).max(80)).max(100).optional(),
+  /** Languages the user may speak, as ISO 639-1 codes. */
+  languages: z
+    .array(z.string().regex(/^[a-z]{2}$/))
+    .max(4)
+    .optional(),
+  /** False when the user holds a key to talk, so silence doesn't end what they say. */
+  detectTurns: z.boolean().optional(),
 });
 
 export type VoiceRealtimeSessionInput = z.infer<
@@ -366,10 +375,76 @@ export type VoiceRealtimeSessionInput = z.infer<
 >;
 
 export interface VoiceRealtimeSessionResult {
-  provider: 'google' | 'xai';
+  provider: 'openai' | 'google' | 'xai';
   model: string;
   wsUrl: string;
   protocols?: string[];
+}
+
+const VoiceThinkCall = z.object({
+  id: z.string().max(200),
+  name: z.string().max(100),
+  args: z.record(z.string(), z.unknown()),
+});
+
+export const VoiceThinkMessage = z.discriminatedUnion('role', [
+  z.object({role: z.literal('user'), text: z.string().max(60_000)}),
+  z.object({
+    role: z.literal('assistant'),
+    text: z.string().max(8000),
+    calls: z.array(VoiceThinkCall).max(20),
+  }),
+  z.object({
+    role: z.literal('tool'),
+    results: z
+      .array(
+        z.object({
+          id: z.string().max(200),
+          name: z.string().max(100),
+          output: z.string().max(8000),
+        }),
+      )
+      .max(20),
+  }),
+]);
+
+export type VoiceThinkMessage = z.infer<typeof VoiceThinkMessage>;
+
+const VoiceThinkTool = z.object({
+  name: z.string().max(100),
+  description: z.string().max(4000),
+  parameters: z.record(z.string(), z.unknown()),
+});
+
+export type VoiceThinkTool = z.infer<typeof VoiceThinkTool>;
+
+/** What was said and what the app shows, for a model to decide what to do. */
+export const VoiceThinkInput = z.object({
+  /** An OpenAI model id, such as gpt-6-sol. */
+  model: z.string().min(1).max(120),
+  instructions: z.string().max(60_000),
+  messages: z.array(VoiceThinkMessage).min(1).max(200),
+  tools: z.array(VoiceThinkTool).max(40),
+  threadId: z.string().min(1).max(200).nullable(),
+});
+
+export type VoiceThinkInput = z.infer<typeof VoiceThinkInput>;
+
+export interface VoiceThinkResult {
+  text: string;
+  calls: z.infer<typeof VoiceThinkCall>[];
+}
+
+export const VoiceSpeakInput = z.object({
+  text: z.string().trim().min(1).max(600),
+  voice: z.string().min(1).max(60).optional(),
+});
+
+export type VoiceSpeakInput = z.infer<typeof VoiceSpeakInput>;
+
+export interface VoiceSpeakResult {
+  /** 24 kHz mono PCM16, base64. */
+  audio: string;
 }
 
 /** What voice asks a model while it works toward an outcome on screen. */
@@ -1909,10 +1984,14 @@ export const invokes = {
   voiceRealtimeConnect: returns<VoiceRealtimeConnectResult>()(
     z.tuple([VoiceRealtimeConnectInput]),
   ),
-  /** Returns WebSocket connection details (or an ephemeral client secret) for Google Gemini Live or xAI Grok Voice. */
+  /** Returns WebSocket connection details (or an ephemeral client secret) for OpenAI speech recognition, Google Gemini Live or xAI Grok Voice. */
   voiceRealtimeSession: returns<VoiceRealtimeSessionResult>()(
     z.tuple([VoiceRealtimeSessionInput]),
   ),
+  /** Decides what to do about what was said: which tools to call, or what to answer. */
+  voiceThink: returns<VoiceThinkResult>()(z.tuple([VoiceThinkInput])),
+  /** Says a short reply out loud, as audio. */
+  voiceSpeak: returns<VoiceSpeakResult>()(z.tuple([VoiceSpeakInput])),
   /** The next steps toward a spoken outcome, from what is on screen. */
   voiceWorkPlan: returns<VoiceWorkPlan>()(z.tuple([VoiceWorkPlanInput])),
   /** Whether the screen shows the outcome the user asked for. */

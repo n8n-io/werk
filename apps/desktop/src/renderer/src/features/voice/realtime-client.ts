@@ -19,6 +19,8 @@ export interface RealtimeClientCallbacks {
   onToolCall: (
     name: string,
     args: Record<string, unknown>,
+    /** False once the user stopped this one request. */
+    active?: () => boolean,
   ) => Promise<VoiceToolResult>;
   onToolEnd?: () => void;
   onModel: (model: string) => void;

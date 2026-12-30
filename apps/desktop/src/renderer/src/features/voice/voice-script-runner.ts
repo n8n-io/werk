@@ -5,6 +5,7 @@ import type {
   VoiceInputModePreference,
   VoiceNetworkAccess,
   VoicePanelTab,
+  VoiceRecords,
   VoiceSettingsTab,
   VoiceThemePreference,
   VoiceToolResult,
@@ -144,6 +145,24 @@ export async function runVoiceAppScript(
         });
       }
     }
+
+    return unwrapToolResult(res);
+  };
+
+  const record = async (
+    tool: string,
+    act: (records: VoiceRecords) => Promise<VoiceToolResult>,
+  ): Promise<VoiceToolResult & Record<string, unknown>> => {
+    const res = opts.bridge.records
+      ? await act(opts.bridge.records).catch(
+          (err: unknown): VoiceToolResult => ({
+            ok: false,
+            summary: err instanceof Error ? err.message : 'It was not saved',
+          }),
+        )
+      : {ok: false, summary: 'Not available here'};
+
+    subActions.push({tool, summary: res.summary, ok: res.ok});
 
     return unwrapToolResult(res);
   };
@@ -483,6 +502,22 @@ export async function runVoiceAppScript(
       openBot: (bot: string, message?: string) =>
         callTool('open_bot', {bot, ...(message ? {message} : {})}),
       switchProject: (project: string) => callTool('switch_project', {project}),
+    },
+    tasks: {
+      add: (task: {title: string; day?: string; notes?: string}) =>
+        record('tasks.add', r => r.addTask(task)),
+      complete: (title: string, done = true) =>
+        record('tasks.complete', r => r.completeTask(title, done)),
+      list: () => record('tasks.list', r => r.listTasks()),
+    },
+    memory: {
+      remember: (text: string) =>
+        record('memory.remember', r => r.remember(text)),
+      list: () => record('memory.list', r => r.listMemories()),
+    },
+    bots: {
+      create: (bot: Parameters<VoiceRecords['createBot']>[0]) =>
+        record('bots.create', r => r.createBot(bot)),
     },
     worktrees: {
       create: (project?: string) =>

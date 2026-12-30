@@ -218,6 +218,7 @@ export {
   type AutoApprovalDecision,
   classifyAutoAction,
 } from './intelligence/models/auto-approval.ts';
+export {thinkVoiceTurn} from './intelligence/models/voice-turn.ts';
 export {
   checkVoiceWork,
   planVoiceWork,

@@ -304,7 +304,27 @@ export interface VoiceWorkRequest {
   onStep: (text: string) => void;
 }
 
+/** Things people keep in n8n Werk that voice adds directly, without going through their forms. */
+export interface VoiceRecords {
+  addTask: (input: {
+    title: string;
+    day?: string;
+    notes?: string;
+  }) => Promise<VoiceToolResult>;
+  completeTask: (title: string, done?: boolean) => Promise<VoiceToolResult>;
+  listTasks: () => Promise<VoiceToolResult>;
+  remember: (text: string) => Promise<VoiceToolResult>;
+  listMemories: () => Promise<VoiceToolResult>;
+  createBot: (input: {
+    name: string;
+    job: string;
+    apps?: string[];
+    routine?: {prompt: string; schedule: unknown};
+  }) => Promise<VoiceToolResult>;
+}
+
 export interface VoiceAppBridge {
+  records?: VoiceRecords;
   getSnapshot: () => VoiceAppSnapshot;
   /** Snapshot captured when the user started speaking for the current voice turn, if active. */
   getTurnSnapshot?: () => VoiceAppSnapshot | null;

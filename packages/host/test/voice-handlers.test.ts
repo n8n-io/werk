@@ -254,3 +254,76 @@ test('voice work needs the feature flag and a model', async () => {
     /There is no model to use/,
   );
 });
+
+test('voiceRealtimeSession gives the page a short-lived secret and the names to listen for', async t => {
+  const bodies: Record<string, any>[] = [];
+  const server = createServer(async (req, res) => {
+    assert.equal(req.url, '/v1/realtime/client_secrets');
+    assert.equal(req.headers.authorization, 'Bearer sk-test-key');
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    bodies.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+
+    if (bodies.length === 1) {
+      res.writeHead(404, {'Content-Type': 'application/json'});
+      res.end(JSON.stringify({error: {message: 'Model not found'}}));
+
+      return;
+    }
+
+    res.writeHead(200, {'Content-Type': 'application/json'});
+    res.end(JSON.stringify({value: 'ek_test'}));
+  });
+
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const {port} = server.address() as AddressInfo;
+
+  const handlers = voiceHandlers(
+    fakeCtx({apiKey: 'sk-test-key', baseURL: `http://127.0.0.1:${port}/v1`}),
+  );
+
+  const session = await handlers.voiceRealtimeSession({
+    provider: 'openai',
+    vocabulary: ['Nod', 'home-base'],
+    languages: ['en'],
+    detectTurns: false,
+  });
+
+  const [first, second] = bodies.map(b => b.session.audio.input);
+  assert.deepEqual(first.transcription.keywords, ['Nod', 'home-base']);
+  assert.equal(first.turn_detection, null);
+  assert.match(second.transcription.prompt, /Nod, home-base/);
+  assert.equal(session.model, 'gpt-4o-transcribe');
+  assert.deepEqual(session.protocols, [
+    'realtime',
+    'openai-insecure-api-key.ek_test',
+  ]);
+
+  assert.ok(!JSON.stringify(session).includes('sk-test-key'));
+});
+
+test('voiceThink and voiceSpeak need the feature flag and an OpenAI key', async () => {
+  const think = {
+    model: 'gpt-6-sol',
+    instructions: '',
+    messages: [{role: 'user' as const, text: 'hi'}],
+    tools: [],
+    threadId: null,
+  };
+
+  const off = voiceHandlers(fakeCtx({apiKey: 'sk-test-key'}, false));
+  await assert.rejects(
+    () => off.voiceThink(think),
+    /Voice control is disabled/,
+  );
+
+  await assert.rejects(() => off.voiceSpeak({text: 'hi'}), /is disabled/);
+
+  const noKey = voiceHandlers(fakeCtx(null));
+  await assert.rejects(() => noKey.voiceThink(think), /No OpenAI API key/);
+  await assert.rejects(
+    () => noKey.voiceSpeak({text: 'hi'}),
+    /No OpenAI API key/,
+  );
+});

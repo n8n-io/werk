@@ -11,6 +11,7 @@ import {
   OpenAIRealtimeClient,
   type RealtimeClientCallbacks,
 } from './realtime-client';
+import {TurnVoiceClient} from './turn-voice-client';
 import {executeVoiceTool} from './voice-actions';
 import {
   shouldHandleVoiceEscape,
@@ -702,7 +703,7 @@ export function useVoiceControl(
           if (!isCurrent()) return;
           setActiveTool(null);
         },
-        onToolCall: async (name, args) => {
+        onToolCall: async (name, args, active) => {
           if (!isCurrent()) {
             return {ok: false, summary: 'Voice session ended'};
           }
@@ -752,7 +753,9 @@ export function useVoiceControl(
                 return () => turnAnchorRef.current;
               }
 
-              if (prop === 'sessionActive') return isCurrent;
+              if (prop === 'sessionActive') {
+                return () => isCurrent() && (active?.() ?? true);
+              }
 
               if (prop === 'showStep') {
                 return (text: string) => {
@@ -826,7 +829,9 @@ export function useVoiceControl(
           ? new GeminiLiveClient(callbacks)
           : resolvedModel.providerId === 'xai'
             ? new XaiRealtimeClient(callbacks)
-            : new OpenAIRealtimeClient(callbacks);
+            : resolvedModel.kind === 'turns'
+              ? new TurnVoiceClient(callbacks)
+              : new OpenAIRealtimeClient(callbacks);
 
       clientRef.current = client;
 
@@ -834,7 +839,9 @@ export function useVoiceControl(
         // For OpenAI, only pin a model when the user explicitly saved one so the host
         // can fall back across available realtime models and reuse its working-model cache.
         const connectModel =
-          resolvedModel.providerId === 'openai' && !prefsRef.current?.modelId
+          resolvedModel.providerId === 'openai' &&
+          resolvedModel.kind === 'realtime' &&
+          !prefsRef.current?.modelId
             ? undefined
             : resolvedModel.apiModel;
 
@@ -842,6 +849,7 @@ export function useVoiceControl(
           snapshotRef.current,
         );
 
+        const startSnapshot = snapshotRef.current;
         setSessionVoiceKey(`${resolvedModel.id}:${resolvedVoice.value}`);
         await client.connect({
           snapshot: withVoiceTurns(snapshotRef.current),
@@ -849,6 +857,7 @@ export function useVoiceControl(
           spokenReplies: spokenRef.current,
           model: connectModel,
           voice: resolvedVoice.value,
+          liveSnapshot: () => snapshotRef.current ?? startSnapshot,
         });
       } catch {
         if (clientRef.current === client) clientRef.current = null;

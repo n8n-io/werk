@@ -1,9 +1,20 @@
-import {checkVoiceWork, planVoiceWork} from '@n8n-werk/core';
+import {
+  checkVoiceWork,
+  configFromCatalog,
+  minimalReasoning,
+  planVoiceWork,
+  resolveModel,
+  thinkVoiceTurn,
+} from '@n8n-werk/core';
 import type {
   VoiceRealtimeConnectInput,
   VoiceRealtimeConnectResult,
   VoiceRealtimeSessionInput,
   VoiceRealtimeSessionResult,
+  VoiceSpeakInput,
+  VoiceSpeakResult,
+  VoiceThinkInput,
+  VoiceThinkResult,
   VoiceWorkCheckInput,
   VoiceWorkPlan,
   VoiceWorkPlanInput,
@@ -24,6 +35,15 @@ const DEFAULT_REALTIME_MODELS = [
 const DEFAULT_GEMINI_LIVE_MODEL = 'gemini-live-1';
 const DEFAULT_XAI_VOICE_MODEL = 'grok-voice-2.0';
 const UPSTREAM_FETCH_TIMEOUT_MS = 15_000;
+
+const SPEECH_MODEL = 'gpt-4o-mini-tts';
+/** The best at accents and names first, then what older projects have. */
+const TRANSCRIBE_MODELS = ['gpt-transcribe', 'gpt-4o-transcribe'] as const;
+const TRANSCRIBE_PROMPT =
+  'Someone telling the desktop app n8n Werk what to do: open threads, change settings, message a coding agent, run commands, use other Mac apps.';
+
+/** Silence that ends a piece of speech. Short, because the model reading it knows whether the sentence is finished. */
+const PIECE_SILENCE_MS = 400;
 
 // Cache the last working realtime model per endpoint so reconnects don't waste a 404/400 round-trip.
 const resolvedRealtimeModels = new Map<string, string>();
@@ -63,6 +83,32 @@ function extractApiError(
   return `${providerLabel} request failed (${status}).`;
 }
 
+function openaiBase(baseURL?: string): string {
+  return (baseURL ?? 'https://api.openai.com/v1').replace(/\/+$/, '');
+}
+
+function transcription(
+  model: (typeof TRANSCRIBE_MODELS)[number],
+  input: VoiceRealtimeSessionInput,
+): Record<string, unknown> {
+  const names = input.vocabulary ?? [];
+
+  if (model === 'gpt-transcribe') {
+    return {
+      model,
+      prompt: TRANSCRIBE_PROMPT,
+      ...(names.length ? {keywords: names} : {}),
+      ...(input.languages?.length ? {languages: input.languages} : {}),
+    };
+  }
+
+  return {
+    model,
+    prompt: `${TRANSCRIBE_PROMPT} Names: ${names.join(', ')}.`.slice(0, 900),
+    ...(input.languages?.length === 1 ? {language: input.languages[0]} : {}),
+  };
+}
+
 function toWebSocketBase(httpUrl: string): string {
   return httpUrl.replace(/\/+$/, '').replace(/^http/i, 'ws');
 }
@@ -73,13 +119,104 @@ export function voiceHandlers(
 ) {
   const fetchTimeoutMs = opts?.fetchTimeoutMs ?? UPSTREAM_FETCH_TIMEOUT_MS;
 
-  const workModel = (threadId: string | null, careful: boolean) => {
+  const requireVoice = () => {
     if (!ctx.settings.featureFlag('voiceControl')) {
       throw new Error(
         'Voice control is disabled. Turn on the Voice control feature flag in Settings → Feature flags.',
       );
     }
+  };
 
+  const requireOpenAI = () => {
+    requireVoice();
+    const conn = ctx.settings.openaiConnection();
+    if (conn) return conn;
+
+    const hasChatGptSub =
+      ctx.settings.credentials?.some(
+        c => c.authKind === 'chatgpt-subscription',
+      ) ?? false;
+
+    throw new Error(
+      hasChatGptSub
+        ? 'Voice control requires an OpenAI API key — ChatGPT subscriptions do not support OpenAI Realtime. Add an OpenAI API key in Settings → Models or set OPENAI_API_KEY.'
+        : 'No OpenAI API key found. Add an OpenAI key in Settings → Models or set OPENAI_API_KEY.',
+    );
+  };
+
+  /** Speech recognition for the page's own microphone stream, behind a short-lived secret. */
+  const openaiSession = async (
+    input: VoiceRealtimeSessionInput,
+  ): Promise<VoiceRealtimeSessionResult> => {
+    const conn = requireOpenAI();
+    const base = openaiBase(conn.baseURL);
+
+    for (const [i, model] of TRANSCRIBE_MODELS.entries()) {
+      const res = await fetch(`${base}/realtime/client_secrets`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${conn.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          expires_after: {anchor: 'created_at', seconds: 300},
+          session: {
+            type: 'transcription',
+            audio: {
+              input: {
+                format: {type: 'audio/pcm', rate: 24000},
+                transcription: transcription(model, input),
+                turn_detection:
+                  input.detectTurns === false
+                    ? null
+                    : {
+                        type: 'server_vad',
+                        threshold: 0.5,
+                        prefix_padding_ms: 300,
+                        silence_duration_ms: PIECE_SILENCE_MS,
+                      },
+              },
+            },
+          },
+        }),
+        signal: AbortSignal.timeout(fetchTimeoutMs),
+      });
+
+      const text = await res.text();
+
+      if (!res.ok) {
+        if (
+          i < TRANSCRIBE_MODELS.length - 1 &&
+          isModelUnavailable(res.status, text)
+        )
+          continue;
+
+        throw new Error(extractApiError('OpenAI voice', res.status, text));
+      }
+
+      let secret = '';
+
+      try {
+        secret = (JSON.parse(text) as {value?: string}).value ?? '';
+      } catch {
+        // Fall through to missing-secret error below.
+      }
+
+      if (!secret) break;
+
+      return {
+        provider: 'openai',
+        model,
+        wsUrl: `${toWebSocketBase(base)}/realtime?intent=transcription`,
+        protocols: ['realtime', `openai-insecure-api-key.${secret}`],
+      };
+    }
+
+    throw new Error('OpenAI did not return a client secret for voice.');
+  };
+
+  const workModel = (threadId: string | null, careful: boolean) => {
+    requireVoice();
     const resolved = quickThreadModel(ctx, threadId ?? undefined, careful);
 
     if (!resolved)
@@ -89,6 +226,63 @@ export function voiceHandlers(
   };
 
   return {
+    voiceThink: async ({
+      model: modelId,
+      threadId,
+      ...input
+    }: VoiceThinkInput): Promise<VoiceThinkResult> => {
+      const conn = requireOpenAI();
+      const config = configFromCatalog(ctx.catalog, 'openai', modelId);
+
+      if (!config)
+        throw new Error(
+          `${modelId} is not available. Pick another voice model in Settings.`,
+        );
+
+      const {model, providerOptions} = resolveModel(
+        minimalReasoning(config),
+        {model: conn.apiKey, baseURL: conn.baseURL},
+        {},
+        {},
+        {
+          threadId: threadId ?? undefined,
+          workspaceId: threadId
+            ? ctx.store.thread(threadId)?.workspaceId
+            : undefined,
+        },
+      );
+
+      return thinkVoiceTurn({model, providerOptions, ...input});
+    },
+
+    voiceSpeak: async (input: VoiceSpeakInput): Promise<VoiceSpeakResult> => {
+      const conn = requireOpenAI();
+
+      const res = await fetch(`${openaiBase(conn.baseURL)}/audio/speech`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${conn.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: SPEECH_MODEL,
+          voice: input.voice ?? 'marin',
+          input: input.text,
+          instructions: 'Brisk, friendly and matter of fact.',
+          response_format: 'pcm',
+        }),
+        signal: AbortSignal.timeout(fetchTimeoutMs),
+      });
+
+      if (!res.ok) {
+        throw new Error(
+          extractApiError('OpenAI speech', res.status, await res.text()),
+        );
+      }
+
+      return {audio: Buffer.from(await res.arrayBuffer()).toString('base64')};
+    },
+
     voiceWorkPlan: async ({
       careful,
       threadId,
@@ -202,6 +396,8 @@ export function voiceHandlers(
           'Voice control is disabled. Turn on the Voice control feature flag in Settings → Feature flags.',
         );
       }
+
+      if (input.provider === 'openai') return openaiSession(input);
 
       if (input.provider === 'google') {
         const conn = ctx.settings.googleConnection();

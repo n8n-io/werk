@@ -24,3 +24,12 @@ export function scoreMatch(candidate: string, query: string): number {
 
   return Math.round((hits / qTokens.length) * 60);
 }
+
+/** Whether the microphone picked up the app's own reply. Short answers like "yes" can repeat a word of it, so they never count. */
+export function isEcho(heard: string, spoken: string): boolean {
+  const words = norm(heard).split(' ').filter(Boolean);
+  if (words.length < 3) return false;
+  const said = new Set(norm(spoken).split(' '));
+
+  return words.filter(w => said.has(w)).length / words.length >= 0.8;
+}
