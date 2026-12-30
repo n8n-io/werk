@@ -1,0 +1,20 @@
+apps/desktop/src/renderer/src/app/app.tsx
+  h_8a472ace01776f 344,459,539,4355
+apps/desktop/src/renderer/src/features/settings/editor-tab.tsx
+  h_8a472ace01776f 45,532,619-628
+apps/desktop/src/renderer/src/features/settings/settings-search-index.ts
+  h_8a472ace01776f 125-133
+apps/desktop/src/renderer/src/lib/shortcut-reasons.ts
+  h_8a472ace01776f 1-47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "de12fbb300ae67cc782438a180842121c11c5ffd",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
