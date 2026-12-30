@@ -1,3 +1,5 @@
+import {resolve} from 'node:path';
+
 import {validateImage} from '@n8n-werk/core';
 import type {SourceInput} from '@n8n-werk/protocol/host-api/inputs';
 import {
@@ -165,23 +167,16 @@ export async function suggestIcon(
   try {
     if (source.kind === 'repo')
       return await findIcon(ctx, {dir: null, remote: source.url}, new Map());
-    // As when it's made: a cloud host has no folders, and a server's must be inside its root.
-    if (
-      ctx.env.cloudOnly ||
-      !insideFoldersRoot(ctx.env.foldersRoot, source.path)
-    )
+    // As when it's made: a cloud host has no folders, and a server's must be inside its root. Resolved first, so what is
+    // checked is what is looked in: git would follow a link before the `..` after it.
+    const dir = resolve(source.path);
+    if (ctx.env.cloudOnly || !insideFoldersRoot(ctx.env.foldersRoot, dir))
       return null;
-    const repo = await repoIdentity(source.path);
+    const repo = await repoIdentity(dir);
 
-    return (
-      (repo &&
-        (await findIcon(
-          ctx,
-          {dir: source.path, remote: repo.remote},
-          new Map(),
-        ))) ??
-      null
-    );
+    return repo
+      ? await findIcon(ctx, {dir, remote: repo.remote}, new Map())
+      : null;
   } catch (err) {
     console.error("Couldn't look for an icon to suggest:", err);
 

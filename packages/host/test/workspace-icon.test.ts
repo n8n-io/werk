@@ -609,6 +609,32 @@ test('the form is told the icon a workspace would get, before there is one', asy
   assert.equal(await from({cloudOnly: true}), null);
 });
 
+test('a link inside a server’s folder root does not lead the look out of it', async t => {
+  const {home, host} = await hostWith(t, picture);
+  const root = join(home, 'root');
+  const outside = repo(join(home, 'outside'), {
+    'icon.svg': svg('secret'),
+    'sub/x': 'x',
+  });
+
+  mkdirSync(root);
+
+  try {
+    symlinkSync(join(outside, 'sub'), join(root, 'link'));
+  } catch {
+    return t.skip('needs permission to make symlinks');
+  }
+
+  const ctx = {
+    env: {...host.context.env, foldersRoot: root},
+    settings: host.context.settings,
+  } as AppContext;
+
+  // By the link itself, and by going up from where it leads.
+  for (const path of [`${root}/link`, `${root}/link/..`])
+    assert.equal(await suggestIcon(ctx, {kind: 'folder', path}), null, path);
+});
+
 test('GitHub is not asked with internet access blocked, or by a host kept offline', async t => {
   const {home, host, asked, create, icon, settled} = await hostWith(t, picture);
   const dir = repo(join(home, 'x'), {}, 'https://github.com/acme/x');
