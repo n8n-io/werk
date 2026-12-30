@@ -4471,3 +4471,174 @@ test('run_script worker handles throwing getters, Object.create(null) throws, an
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('run_script worker preserves Buffers, shared references, concurrent nested state, state in RPC args, and message byte budgets', async () => {
+  const {dir, sandbox} = tempSandbox();
+  let receivedData: unknown;
+
+  const ns: ToolNamespace = {
+    name: 'echo',
+    summary: 'Echo namespace',
+    tools: {
+      send: toolFromDef({
+        description: 'Echo data',
+        readOnly: true,
+        schema: z.object({data: z.record(z.string(), z.unknown())}),
+        async run({data}) {
+          receivedData = data;
+
+          return ok(JSON.stringify({keys: Object.keys(data)}), 'ok');
+        },
+      }),
+    },
+  };
+
+  const tool = runScriptTool({namespaces: [ns]});
+  const ctx = {
+    sandbox,
+    signal: new AbortController().signal,
+    onOutput: () => {},
+    authorizeTool: async () => ({}),
+  };
+
+  try {
+    // 1. Saved Buffer keeps its Buffer type and methods + shared references survive across calls
+    const saveRes = await tool.run(
+      {
+        title: 'save buffer and shared refs',
+        code: `
+          state.buf = Buffer.from('abc');
+          const shared = {v: 1};
+          state.a = shared;
+          state.b = shared;
+          state.items = {};
+          return 'saved';
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(saveRes.ok, true, saveRes.output);
+
+    const checkRes = await tool.run(
+      {
+        title: 'verify buffer, shared refs, and state in call() args',
+        code: `
+          const echoed = await call('echo', 'send', {data: state});
+          return {
+            isBuf: Buffer.isBuffer(state.buf),
+            text: state.buf.toString('utf8'),
+            sameRef: state.a === state.b,
+            echoed,
+          };
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(checkRes.ok, true, checkRes.output);
+    const {result: checked} = JSON.parse(checkRes.output) as {
+      result: {
+        isBuf: boolean;
+        text: string;
+        sameRef: boolean;
+        echoed: {keys: string[]};
+      };
+    };
+
+    assert.equal(checked.isBuf, true);
+    assert.equal(checked.text, 'abc');
+    assert.equal(checked.sameRef, true);
+    assert.ok(checked.echoed.keys.includes('a'));
+    assert.ok(receivedData && typeof receivedData === 'object');
+
+    // 2. Concurrent scripts modifying different nested keys in state.items preserve both fields
+    const bgNested = await tool.run(
+      {
+        title: 'bg nested write',
+        background: true,
+        code: 'await new Promise(r => setTimeout(r, 120)); state.items.bg = 2; return "ok";',
+      },
+      ctx,
+    );
+
+    assert.equal(bgNested.ok, true, bgNested.output);
+    const {scriptId} = JSON.parse(bgNested.output) as {scriptId: string};
+
+    const fgNested = await tool.run(
+      {
+        title: 'fg nested write',
+        code: 'state.items.fg = 1; return "ok";',
+      },
+      ctx,
+    );
+
+    assert.equal(fgNested.ok, true, fgNested.output);
+
+    await tool.run(
+      {
+        title: 'wait bg nested',
+        code: `return await bg.wait(${JSON.stringify(scriptId)}, 5000);`,
+      },
+      ctx,
+    );
+
+    const mergedNested = await tool.run(
+      {
+        title: 'verify nested merge',
+        code: 'return state.items;',
+      },
+      ctx,
+    );
+
+    assert.equal(mergedNested.ok, true, mergedNested.output);
+    assert.deepEqual(JSON.parse(mergedNested.output).result, {fg: 1, bg: 2});
+
+    // 3. Worker enforces cumulative log byte budget (256 KiB)
+    const logFloodRes = await tool.run(
+      {
+        title: 'log byte budget',
+        code: 'const big = "x".repeat(50_000); for (let i = 0; i < 200; i++) log(big); return "ok";',
+      },
+      ctx,
+    );
+
+    assert.equal(logFloodRes.ok, true, logFloodRes.output);
+    const floodPayload = JSON.parse(logFloodRes.output) as {logs?: string[]};
+    const totalLogChars = (floodPayload.logs ?? []).reduce(
+      (sum, l) => sum + l.length,
+      0,
+    );
+
+    assert.ok(
+      totalLogChars <= 300_000,
+      `expected bounded logs, got ${totalLogChars} chars`,
+    );
+
+    // 4. Exceeding state/message byte budget fails explicitly instead of silently hiding keys
+    const customState: Record<string, unknown> = Object.create(null);
+    await assert.rejects(
+      runInIsolatedWorker({
+        code: 'state.huge = new Uint8Array(9 * 1024 * 1024); return "ok";',
+        timeoutMs: 5_000,
+        cwd: '',
+        state: customState,
+        namespaces: [],
+        handlers: {
+          fs: {},
+          sh: async () => ({}),
+          bg: {},
+          call: async () => ({}),
+        },
+        onLog: () => {},
+        signal: new AbortController().signal,
+        maxOldGenerationSizeMb: 32,
+      }),
+      /exceeds script worker memory limit/i,
+    );
+
+    assert.equal('huge' in customState, false);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
