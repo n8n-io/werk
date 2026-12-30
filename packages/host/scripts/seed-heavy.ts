@@ -254,7 +254,7 @@ const add = async (
     planned.sort(
       (a, b) => Number(a === 'sshPython') - Number(b === 'sshPython'),
     );
-  const startedAt = Math.round(startFor(report.length, bytes));
+  const startedAt = startFor(report.length, bytes);
   const built = buildThread(
     {id, bytes, startedAt, cwd: place.cwd, traps: planned, interrupted},
     r,

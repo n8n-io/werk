@@ -111,7 +111,7 @@ class ThreadBuilder {
     private plan: ThreadPlan,
     private r: Rand,
   ) {
-    this.now = Math.round(plan.startedAt);
+    this.now = plan.startedAt;
     this.traps = [...plan.traps];
   }
 
@@ -156,8 +156,7 @@ class ThreadBuilder {
   }
 
   private tick(ms: number): void {
-    // Whole milliseconds, as Date.now() gives: the database refuses fractions.
-    this.now += Math.round(ms);
+    this.now += ms;
   }
 
   private marks(index: number): Record<string, unknown> {
@@ -194,25 +193,6 @@ class ThreadBuilder {
     });
   }
 
-  /**
-   * What the app last told the model, whole on every user message as it has it in memory: saving leaves out what repeats.
-   * The environment, which comes first, has today's date in it, so it changes in any thread that goes on for days.
-   */
-  private context(): Record<string, string> {
-    const today = new Date(this.now).toLocaleDateString('en-US', {
-      weekday: 'long',
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-    });
-
-    return {
-      Environment: `- Workspace root: ${this.plan.cwd}\n- Today's date: ${today}`,
-      Skills: '- review: Review a change\n- release: Cut a release',
-      'Tool catalog': '- github: Issues and pull requests',
-    };
-  }
-
   // --- Turns ------------------------------------------------------------------------------------------------------
 
   private turn(): void {
@@ -243,10 +223,14 @@ class ThreadBuilder {
       first
         ? {
             at: this.now,
-            context: this.context(),
+            context: {Environment: `- Workspace root: ${this.plan.cwd}`},
             contextFull: true,
           }
-        : {at: this.now, context: this.context()},
+        : {
+            at: this.now,
+            context: {},
+            contextSame: ['Environment', 'Skills', 'Tool catalog'],
+          },
     );
 
     // A compaction at the end of the last turn: this turn starts from it.

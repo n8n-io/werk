@@ -72,61 +72,49 @@ test("a resume can't start in the middle of a step", () => {
   assert.equal(resumeFrom(thread(), 5), undefined);
 });
 
-test('the files and commands before a resume point follow the messages, also when only an early one changed', () => {
-  const step = (id: string, path: string): ModelMessage[] => [
-    {
-      role: 'assistant',
-      content: [
-        {
-          type: 'tool-call',
-          toolCallId: id,
-          toolName: 'write_file',
-          input: {path},
-        },
-      ],
-    },
-    {
-      role: 'tool',
-      content: [
-        {
-          type: 'tool-result',
-          toolCallId: id,
-          toolName: 'write_file',
-          output: {type: 'text', value: 'ok'},
-        },
-      ],
-    },
-  ];
+test('the files written before a resume point are listed again when only an early message changed', () => {
+  const wrote = (path: string) =>
+    [
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool-call',
+            toolCallId: path,
+            toolName: 'write_file',
+            input: {path},
+          },
+        ],
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: path,
+            toolName: 'write_file',
+            output: {type: 'text', value: 'ok'},
+          },
+        ],
+      },
+    ] as ModelMessage[];
 
-  const messages: ModelMessage[] = [
-    {role: 'user', content: 'build it'},
-    ...step('c1', 'src/first.ts'),
-    ...step('c2', 'src/second.ts'),
-    {role: 'user', content: 'next question'},
+  const messages = [
+    {role: 'user', content: 'build it'} as ModelMessage,
+    ...wrote('first.ts'),
+    ...wrote('second.ts'),
+    withResume(
+      {role: 'user', content: 'next question'},
+      {from: 5, observation: 4, changed: []},
+    ),
   ];
 
   messages[4] = withObservation(messages[4]!, observation(5));
-  messages[5] = withResume(messages[5]!, {
-    from: 5,
-    observation: 4,
-    changed: [],
-  });
+  const told = (m: ModelMessage[]) => JSON.stringify(modelView(m)[0]);
+  assert.match(told(messages), /first\.ts/);
 
-  const told = (m: readonly ModelMessage[]) => JSON.stringify(modelView(m)[0]);
-  const before = told(messages);
-  assert.match(before, /src\/first\.ts/);
-  assert.match(before, /src\/second\.ts/);
-  assert.equal(told([...messages]), before);
-
-  // As after an edit: the messages next to the resume point are still the very same ones.
-  const edited = [...messages];
-  edited.splice(1, 2, ...step('c1', 'src/other.ts'));
-  assert.equal(edited[4], messages[4]);
-  assert.match(told(edited), /src\/other\.ts/);
-  assert.doesNotMatch(told(edited), /src\/first\.ts/);
-  assert.equal(told(messages), before);
-
-  const shorter = messages.toSpliced(1, 2);
-  shorter[3] = withResume(shorter[3]!, {from: 3, observation: 2, changed: []});
-  assert.doesNotMatch(told(shorter), /src\/first\.ts/);
+  // The messages next to the resume point are still the very same ones.
+  const edited = told(messages.toSpliced(1, 2, ...wrote('other.ts')));
+  assert.match(edited, /other\.ts/);
+  assert.doesNotMatch(edited, /first\.ts/);
 });

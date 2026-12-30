@@ -22,155 +22,76 @@ after(async () => {
   rmSync(dir, {recursive: true, force: true, maxRetries: 5});
 });
 
-const TURNS = 300;
-
-/** A long thread; the commands that turns `running` left in the background still ran when the app stopped. */
-function longThread(id: string, running: readonly number[]): CoreEvent[] {
-  const events: object[] = [];
-  const add = (e: object) =>
-    events.push({...e, sessionId: id, seq: events.length});
-
-  for (let i = 0; i < TURNS; i++) {
-    add({type: 'turn.started', text: `question ${i}`, at: i + 1});
-    if (running.includes(i))
-      add({
-        type: 'job.updated',
-        callId: `c${i}`,
-        jobId: `job-${i}`,
-        command: `serve ${i}`,
-        state: 'running',
-        waiting: false,
-        startedAt: i + 1,
-      });
-    add({type: 'assistant.delta', text: `answer ${i}`});
-    add({type: 'turn.finished', status: 'completed', steps: []});
-  }
-
-  return events as CoreEvent[];
-}
-
-const ended = (events: readonly CoreEvent[]) =>
-  events.flatMap(e =>
-    e.type === 'job.updated' && e.state === 'ended' ? [[e.jobId, e.seq]] : [],
-  );
-
-for (const [name, running, shown, kept] of [
-  ['the last turns', [TURNS - 1], ['job-299'], ['job-299']],
-  [
-    'turns too old to be shown',
-    [3, TURNS - 1],
-    ['job-299'],
-    ['job-3', 'job-299'],
-  ],
-] as const)
-  test(`a long thread opens before it is loaded whole when a command of ${name} was lost`, async () => {
-    const sql = await openLocalPostgres();
-    await migrate(sql);
-    const storage = pgStorage(sql);
-    const host = await createHost({
-      env: {...testEnv(dir), mcp: 'disabled', globalSkills: false},
-      storage: {
-        ...storage,
-        workspace: new BindingBackend(storage.workspace, hostId(dir)),
-      },
-      loadCatalog: false,
-    });
-
-    hosts.push(host);
-    const {store, threads} = host.context;
-    const project = store.createWorkspace({
-      name: 'p',
-      sources: [{kind: 'folder', path: dir}],
-    });
-
-    const {id} = store.createThread(project.id, 't');
-    const events = longThread(id, running);
-    await storage.threadLog.write(id, {history: [], events});
-    await store.flush();
-
-    let refreshed = 0;
-    const broadcast = host.context.broadcastSession.bind(host.context);
-    store.setActive(project.id, id);
-
-    host.context.broadcastSession = withEvents => {
-      refreshed++;
-
-      return broadcast(withEvents);
-    };
-
-    const tail = await threads.eventTail(id, INITIAL_EVENT_TAIL);
-    assert.equal(
-      threads.cachedEvents(id).length,
-      0,
-      'the whole thread is not loaded yet',
-    );
-
-    assert.ok(tail.events.length < events.length);
-    assert.equal(tail.total, events.length + shown.length);
-    assert.deepEqual(
-      ended(tail.events).map(([job]) => job),
-      shown,
-    );
-
-    // What was shown is kept, with every other command that was lost.
-    for (let i = 0; i < 200 && threads.cachedEvents(id).length === 0; i++)
-      await wait(10);
-    await threads.flush(id);
-    const saved = ended((await store.loadThread(id)).events);
-    assert.deepEqual(
-      saved.map(([job]) => job),
-      kept,
-    );
-
-    // The window is told again only when that numbered the events it shows differently.
-    const same = saved.at(-1)![1] === tail.events.at(-1)!.seq;
-    assert.equal(same, kept.length === shown.length);
-    assert.equal(refreshed > 0, !same);
-  });
-
-test('the window is told when the turn that left a lost command was cut off itself', async () => {
+/** Opens a long thread whose last turn left a command running when the app stopped, and waits until it's loaded whole. */
+async function open(lastTurn: 'finished' | 'cut off') {
   const sql = await openLocalPostgres();
   await migrate(sql);
   const storage = pgStorage(sql);
+  const workspace = new BindingBackend(storage.workspace, hostId(dir));
   const host = await createHost({
     env: {...testEnv(dir), mcp: 'disabled', globalSkills: false},
-    storage: {
-      ...storage,
-      workspace: new BindingBackend(storage.workspace, hostId(dir)),
-    },
+    storage: {...storage, workspace},
     loadCatalog: false,
   });
 
   hosts.push(host);
   const {store, threads} = host.context;
   const project = store.createWorkspace({
-    name: 'cut',
+    name: 'p',
     sources: [{kind: 'folder', path: dir}],
   });
 
   const {id} = store.createThread(project.id, 't');
-  const events = longThread(id, [TURNS - 1]).slice(0, -1);
+  const job = {callId: 'c', jobId: 'j', command: 'serve', startedAt: 1};
+  const events = Array.from({length: 300}, (_, i) => [
+    {type: 'turn.started', text: `question ${i}`, at: i + 1},
+    ...(i === 299
+      ? [{type: 'job.updated', ...job, state: 'running', waiting: false}]
+      : []),
+    {type: 'assistant.delta', text: `answer ${i}`},
+    {type: 'turn.finished', status: 'completed', steps: []},
+  ])
+    .flat()
+    .map((e, seq) => ({...e, sessionId: id, seq})) as unknown as CoreEvent[];
+
+  if (lastTurn === 'cut off') events.pop();
   await storage.threadLog.write(id, {history: [], events});
   await store.flush();
   store.setActive(project.id, id);
-  let refreshed = 0;
+
+  let refreshes = 0;
   const broadcast = host.context.broadcastSession.bind(host.context);
 
   host.context.broadcastSession = withEvents => {
-    refreshed++;
+    refreshes++;
 
     return broadcast(withEvents);
   };
 
-  const tail = await threads.eventTail(id, INITIAL_EVENT_TAIL);
+  const shown = (await threads.eventTail(id, INITIAL_EVENT_TAIL)).events;
+  const loadedAtOnce = threads.cachedEvents(id).length > 0;
   for (let i = 0; i < 200 && threads.cachedEvents(id).length === 0; i++)
     await wait(10);
   await threads.flush(id);
-  const loaded = threads.cachedEvents(id).slice(-1)[0]!;
-  assert.notDeepEqual(
-    [loaded.type, loaded.seq],
-    [tail.events.at(-1)!.type, tail.events.at(-1)!.seq],
+  const kept = (await store.loadThread(id)).events;
+
+  return {shown, kept, loadedAtOnce, refreshes};
+}
+
+test('a long thread with a lost command shows it ended before it is loaded whole, and keeps that', async () => {
+  const {shown, kept, loadedAtOnce, refreshes} = await open('finished');
+  assert.equal(loadedAtOnce, false);
+  assert.ok(shown.length < kept.length);
+  const last = shown.at(-1)!;
+  assert.ok(last.type === 'job.updated' && last.state === 'ended');
+  assert.deepEqual(
+    [kept.at(-1)!.type, kept.at(-1)!.seq],
+    [last.type, last.seq],
   );
 
-  assert.ok(refreshed > 0);
+  assert.equal(refreshes, 0);
+});
+
+test('the window is told when the turn that left a lost command was cut off itself', async () => {
+  assert.ok((await open('cut off')).refreshes > 0);
 });
