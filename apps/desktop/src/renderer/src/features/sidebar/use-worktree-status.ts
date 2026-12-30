@@ -365,7 +365,11 @@ export function useWorktreeStatus(
   // settle, since each one spawns git per worktree.
   const loadedOnce = useRef(false);
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      coveredSignatureRef.current = null;
+
+      return;
+    }
 
     if (!loadedOnce.current) {
       loadedOnce.current = true;
