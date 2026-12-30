@@ -35,6 +35,7 @@ type WorkerToHostMessage =
       result: unknown;
       state: Record<string, unknown>;
       deletedKeys: string[];
+      baselineVersion: number;
       heap?: WorkerHeapSnapshot;
     }
   | {
@@ -42,6 +43,7 @@ type WorkerToHostMessage =
       error: SerializedError;
       state?: Record<string, unknown>;
       deletedKeys?: string[];
+      baselineVersion?: number;
       heap?: WorkerHeapSnapshot;
       uncaughtAsync?: boolean;
     };
@@ -61,7 +63,7 @@ interface WorkerStartPayload {
 
 type HostToWorkerMessage =
   | {type: 'start'; payload: WorkerStartPayload}
-  | {type: 'state-sync'; state: Record<string, unknown>}
+  | {type: 'state-sync'; version: number; state: Record<string, unknown>}
   | {type: 'rpc-ok'; id: number; value: unknown}
   | {type: 'rpc-err'; id: number; error: SerializedError};
 
@@ -139,6 +141,7 @@ let settled = false;
 let VmErrorCtor = Error;
 let VmObjectProto = null;
 let baselineState = Object.create(null);
+let appliedSyncVersion = 0;
 let rawState = Object.create(null);
 let stateProxy = null;
 let logCount = 0;
@@ -260,13 +263,23 @@ function decodeBuffers(value, seen) {
 }
 
 function valuesEqual(a, b, seen) {
-  if (Object.is(a, b)) return true;
+  if (Object.is(a, b)) {
+    if (a && typeof a === 'object' && seen) {
+      if (seen.aToB.has(a) || seen.bToA.has(b)) {
+        return seen.aToB.get(a) === b && seen.bToA.get(b) === a;
+      }
+      seen.aToB.set(a, b);
+      seen.bToA.set(b, a);
+    }
+    return true;
+  }
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
-  if (!seen) seen = new WeakMap();
-  let set = seen.get(a);
-  if (set && set.has(b)) return true;
-  if (!set) { set = new WeakSet(); seen.set(a, set); }
-  set.add(b);
+  if (!seen) seen = { aToB: new WeakMap(), bToA: new WeakMap() };
+  if (seen.aToB.has(a) || seen.bToA.has(b)) {
+    return seen.aToB.get(a) === b && seen.bToA.get(b) === a;
+  }
+  seen.aToB.set(a, b);
+  seen.bToA.set(b, a);
   if (Buffer.isBuffer(a) || Buffer.isBuffer(b)) {
     if (!Buffer.isBuffer(a) || !Buffer.isBuffer(b)) return false;
     return a.equals(b);
@@ -456,10 +469,11 @@ function mergeIncomingObject(localObj, baseObj, incomingObj, visited) {
   }
 }
 
-function mergeExternalStateSync(encodedSync) {
+function mergeExternalStateSync(encodedSync, version) {
   const incoming = Object.assign(Object.create(null), decodeBuffers(encodedSync || {}));
   mergeIncomingObject(rawState, baselineState, incoming);
   baselineState = Object.assign(Object.create(null), decodeBuffers(structuredClone(encodedSync || {})));
+  if (typeof version === 'number') appliedSyncVersion = version;
 }
 
 function readHeapSnapshot() {
@@ -491,30 +505,23 @@ function sendDone(result) {
     const snap = snapshotState(rawState);
     const heap = readHeapSnapshot();
     const unwrappedResult = result === stateProxy ? rawState : result;
-    let payload = {
+    // Clone once into getter-free plain values before measuring so stateful getters cannot bypass the budget.
+    let frozenResult;
+    try {
+      frozenResult = structuredClone(unwrappedResult);
+    } catch {
+      frozenResult = sanitizeForClone(unwrappedResult);
+    }
+    const payload = {
       type: 'done',
-      result: unwrappedResult,
+      result: frozenResult,
       state: snap.state,
       deletedKeys: snap.deletedKeys,
+      baselineVersion: appliedSyncVersion,
       heap,
     };
-    try {
-      checkMessageBudget(payload, 'Script result/state');
-      parentPort.postMessage(payload);
-    } catch (err) {
-      if (err instanceof RangeError && /exceeds script worker memory limit/.test(err.message)) {
-        throw err;
-      }
-      payload = {
-        type: 'done',
-        result: sanitizeForClone(unwrappedResult),
-        state: snap.state,
-        deletedKeys: snap.deletedKeys,
-        heap,
-      };
-      checkMessageBudget(payload, 'Script result/state');
-      parentPort.postMessage(payload);
-    }
+    checkMessageBudget(payload, 'Script result/state');
+    parentPort.postMessage(payload);
     parentPort.close();
   } catch (err) {
     settled = false;
@@ -538,6 +545,7 @@ function sendError(err, uncaughtAsync) {
     error: serializedErr,
     state: snap ? snap.state : undefined,
     deletedKeys: snap ? snap.deletedKeys : undefined,
+    baselineVersion: appliedSyncVersion,
     heap,
     uncaughtAsync: Boolean(uncaughtAsync),
   };
@@ -570,14 +578,16 @@ const pending = new Map();
 function rpc(target, method, args) {
   return new Promise((resolve, reject) => {
     const id = nextRpcId++;
-    let wireArgs = args;
+    // Clone once into getter-free values before measuring so stateful getters cannot bypass the budget.
+    let frozenArgs;
     let bytes;
     try {
-      bytes = measureMessageBytes(wireArgs);
+      frozenArgs = structuredClone(args);
+      bytes = measureMessageBytes(frozenArgs);
     } catch {
       try {
-        wireArgs = unwrapStateProxy(args);
-        bytes = measureMessageBytes(wireArgs);
+        frozenArgs = structuredClone(unwrapStateProxy(args));
+        bytes = measureMessageBytes(frozenArgs);
       } catch (err) {
         reject(deserializeError(serializeError(err)));
         return;
@@ -595,7 +605,7 @@ function rpc(target, method, args) {
     inFlightRpcBytes += bytes;
     pending.set(id, { resolve, reject, bytes });
     try {
-      parentPort.postMessage({ type: 'rpc', id, target, method, args: wireArgs });
+      parentPort.postMessage({ type: 'rpc', id, target, method, args: frozenArgs });
     } catch (err) {
       inFlightRpcBytes = Math.max(0, inFlightRpcBytes - bytes);
       pending.delete(id);
@@ -770,7 +780,7 @@ parentPort.on('message', msg => {
     return;
   }
   if (msg.type === 'state-sync') {
-    mergeExternalStateSync(msg.state);
+    mergeExternalStateSync(msg.state, msg.version);
     return;
   }
   const entry = pending.get(msg.id);
@@ -1356,10 +1366,15 @@ export function runInIsolatedWorker(
     );
   }
 
-  let currentBaseline = decodeHostBuffers(initialState) as Record<
+  const initialBaseline = decodeHostBuffers(initialState) as Record<
     string,
     unknown
   >;
+
+  let syncVersion = 0;
+  const baselinesByVersion = new Map<number, Record<string, unknown>>([
+    [0, initialBaseline],
+  ]);
 
   const clockEpoch = Date.now();
   const clockSab = opts.timeoutControl ? new SharedArrayBuffer(16) : null;
@@ -1557,8 +1572,13 @@ export function runInIsolatedWorker(
     const syncStateToWorker = () => {
       try {
         const synced = cloneInitialState(opts.state, maxMessageBytes);
-        currentBaseline = decodeHostBuffers(synced) as Record<string, unknown>;
-        postToWorker({type: 'state-sync', state: synced});
+        const version = ++syncVersion;
+        baselinesByVersion.set(
+          version,
+          decodeHostBuffers(synced) as Record<string, unknown>,
+        );
+
+        postToWorker({type: 'state-sync', version, state: synced});
       } catch {
         // Ignore if state cannot be synced.
       }
@@ -1626,11 +1646,14 @@ export function runInIsolatedWorker(
 
       if (msg.type === 'done') {
         try {
+          const baseline =
+            baselinesByVersion.get(msg.baselineVersion) ?? initialBaseline;
+
           applyStateSnapshot(
             opts.state,
             msg.state,
             msg.deletedKeys,
-            currentBaseline,
+            baseline,
             maxMessageBytes,
           );
         } catch (err) {
@@ -1651,11 +1674,15 @@ export function runInIsolatedWorker(
       if (msg.type === 'error') {
         if (msg.state) {
           try {
+            const baseline =
+              baselinesByVersion.get(msg.baselineVersion ?? 0) ??
+              initialBaseline;
+
             applyStateSnapshot(
               opts.state,
               msg.state,
               msg.deletedKeys,
-              currentBaseline,
+              baseline,
               maxMessageBytes,
             );
           } catch {

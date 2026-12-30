@@ -4782,6 +4782,37 @@ test('run_script worker preserves Buffers, shared references, concurrent nested 
       n: 5 * 1024 * 1024,
       fresh: 5 * 1024 * 1024,
     });
+
+    // 10. Splitting a shared reference (state.pair = [o, o] -> state.pair[1] = {...o}) is detected as a state change
+    await tool.run(
+      {
+        title: 'seed shared pair',
+        code: 'const o = {v: 1}; state.pair = [o, o]; return "ok";',
+      },
+      ctx,
+    );
+
+    await tool.run(
+      {
+        title: 'split shared pair',
+        code: 'state.pair[1] = {...state.pair[0]}; return "ok";',
+      },
+      ctx,
+    );
+
+    const pairCheck = await tool.run(
+      {
+        title: 'verify pair no longer aliased',
+        code: 'state.pair[1].v = 2; return {first: state.pair[0].v, second: state.pair[1].v};',
+      },
+      ctx,
+    );
+
+    assert.equal(pairCheck.ok, true, pairCheck.output);
+    assert.deepEqual(JSON.parse(pairCheck.output).result, {
+      first: 1,
+      second: 2,
+    });
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
