@@ -956,9 +956,18 @@ export class ThreadRegistry {
             void this.backfillContextBreakdown(id, t);
             this.evict(id);
           } else if (tail.version !== undefined) {
-            // Reconcile any background jobs still marked running after a restart by promoting through get() so the fix persists.
+            const saved = tail.events.length;
+
+            // Commands that ran when the app last stopped show as ended at once. Keeping that takes the whole thread,
+            // which a long one needn't wait for to be shown.
             if (await this.jobsLost(id, tail.events)) {
-              return this.sliceEventTail((await this.get(id)).events, limit);
+              this.keepLostJobs(id, tail.events.slice(saved));
+
+              return {
+                events: tail.events,
+                total: tail.total + tail.events.length - saved,
+                omittedFinishedTurns: tail.omittedFinishedTurns,
+              };
             }
 
             this.tailCache.delete(id);
@@ -993,6 +1002,27 @@ export class ThreadRegistry {
     this.tailLoading.set(id, load);
 
     return load;
+  }
+
+  /** Loads the whole thread, which ends and saves its lost commands. `shown` are the endings shown meanwhile. */
+  private keepLostJobs(id: string, shown: readonly CoreEvent[]): void {
+    const same = (a: CoreEvent, b: CoreEvent | undefined) =>
+      a.seq === b?.seq &&
+      a.type === 'job.updated' &&
+      b.type === 'job.updated' &&
+      a.jobId === b.jobId;
+
+    setImmediate(() => {
+      void this.get(id).then(
+        ({events}) => {
+          // Something from before the tail ended too, or the turn itself was cut off, so what was shown isn't what's kept.
+          const kept = events.slice(-shown.length);
+          if (!shown.every((e, i) => same(e, kept[i])))
+            this.deps.onThreadChanged(id);
+        },
+        err => console.error(`Couldn't load thread ${id}:`, err),
+      );
+    });
   }
 
   private sliceEventTail(
