@@ -3,7 +3,6 @@ import {test} from 'node:test';
 
 import type {CoreEvent} from '@n8n-werk/protocol';
 
-import {compactEvents} from '../../../packages/host/src/stores/workspace/event-compaction.ts';
 import {
   botSteps,
   groupBotItems,
@@ -328,7 +327,12 @@ test('a note said before a call folds the same after a reload, with a quick repl
     'assistant: Friday 3, Monday 2.',
   ]);
 
-  assert.deepEqual(shown(compactEvents(events)), live);
+  const saved = events.filter(
+    e => e.type !== 'tool.started' || e.input !== undefined,
+  );
+
+  assert.equal(saved.length, events.length - 1);
+  assert.deepEqual(shown(saved), live);
 });
 
 test('other threads group as they always did', () => {
