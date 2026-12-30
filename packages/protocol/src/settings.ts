@@ -451,6 +451,16 @@ export const AddModelInput = z.discriminatedUnion('kind', [
     providerId: Id,
     modelId: Id,
     credentialId: Id.optional(),
+    /** Optional metadata discovered from an OpenAI-compatible endpoint when the host cache has none. */
+    discovered: z
+      .strictObject({
+        contextWindow: z.number().int().min(1000).max(100_000_000).optional(),
+        maxOutput: z.number().int().min(0).max(100_000_000).optional(),
+        reasoning: z
+          .union([z.literal('toggle'), z.array(text(40)).max(20)])
+          .optional(),
+      })
+      .optional(),
   }),
   z.strictObject({
     kind: z.literal('custom'),

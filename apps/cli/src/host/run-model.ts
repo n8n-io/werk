@@ -74,10 +74,7 @@ export async function modelForRun(
     p => p.id === providerId,
   );
 
-  const key =
-    (provider?.envKey && env[provider.envKey]) ||
-    (baseUrl ? env.OPENAI_API_KEY : undefined) ||
-    undefined;
+  const key = (provider?.envKey && env[provider.envKey]) || undefined;
 
   let credentialId: string | undefined;
 
@@ -303,6 +300,30 @@ async function registerModel(
         },
       ]);
     } else {
+      const discoveredPayload =
+        discovered ||
+        overrides.contextWindow !== undefined ||
+        overrides.maxOutput !== undefined ||
+        overrides.reasoning !== undefined
+          ? {
+              ...(overrides.contextWindow !== undefined
+                ? {contextWindow: overrides.contextWindow}
+                : discovered?.contextWindow
+                  ? {contextWindow: discovered.contextWindow}
+                  : {}),
+              ...(overrides.maxOutput !== undefined
+                ? {maxOutput: overrides.maxOutput}
+                : discovered?.maxOutput
+                  ? {maxOutput: discovered.maxOutput}
+                  : {}),
+              ...(overrides.reasoning !== undefined
+                ? {reasoning: overrides.reasoning}
+                : discovered?.reasoning
+                  ? {reasoning: discovered.reasoning}
+                  : {}),
+            }
+          : undefined;
+
       try {
         settings = await client.invoke('addModels', [
           {
@@ -310,6 +331,9 @@ async function registerModel(
             providerId,
             modelId,
             ...(credentialId && {credentialId}),
+            ...(discoveredPayload && Object.keys(discoveredPayload).length > 0
+              ? {discovered: discoveredPayload}
+              : {}),
           },
         ]);
       } catch (err) {

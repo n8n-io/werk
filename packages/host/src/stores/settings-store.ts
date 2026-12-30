@@ -2308,6 +2308,40 @@ export class SettingsStore {
                 fallbackCred.baseURL,
               );
 
+              if (input.discovered) {
+                if (input.discovered.contextWindow !== undefined) {
+                  config.contextWindow = Math.floor(
+                    input.discovered.contextWindow,
+                  );
+                }
+
+                if (input.discovered.maxOutput !== undefined) {
+                  config.maxOutput = Math.floor(input.discovered.maxOutput);
+                }
+
+                if (input.discovered.reasoning !== undefined) {
+                  const r =
+                    input.discovered.reasoning === 'toggle'
+                      ? ({via: 'toggle', levels: ['off', 'on']} as const)
+                      : input.discovered.reasoning.length > 0
+                        ? ({
+                            via: 'effort',
+                            levels: [...input.discovered.reasoning],
+                          } as const)
+                        : null;
+
+                  config.reasoning = r
+                    ? {via: r.via, levels: [...r.levels]}
+                    : null;
+
+                  config.effort = r
+                    ? r.via === 'toggle'
+                      ? 'off'
+                      : (r.levels[0] ?? null)
+                    : null;
+                }
+              }
+
               config.credentialId = fallbackCred.id;
             }
 
