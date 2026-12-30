@@ -130,6 +130,7 @@ export function Onboarding({
               apiKey={ob.apiKey}
               baseURL={ob.baseURL}
               claudeConfigDir={ob.claudeConfigDir}
+              connectedConfigDir={ob.connectedConfigDir}
               onClaudeConfigDirChange={ob.handleClaudeConfigDirChange}
               showOthers={ob.showOthers}
               onShowOthersChange={ob.setShowOthers}

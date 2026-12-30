@@ -241,7 +241,37 @@ function smoothMonotonePath(pts: Array<{x: number; y: number}>): string {
   for (let i = 1; i < n - 1; i++) {
     const sPrev = slope[i - 1] ?? 0;
     const sCurr = slope[i] ?? 0;
-    m[i] = sPrev * sCurr <= 0 ? 0 : (sPrev + sCurr) / 2;
+
+    if (sPrev * sCurr <= 0) {
+      m[i] = 0;
+    } else {
+      const dxPrev = dx[i - 1] ?? 0;
+      const dxCurr = dx[i] ?? 0;
+      const w1 = 2 * dxCurr + dxPrev;
+      const w2 = dxCurr + 2 * dxPrev;
+      m[i] = (w1 + w2) / (w1 / sPrev + w2 / sCurr);
+    }
+  }
+
+  // Fritsch-Carlson monotonicity limiter so curves never overshoot adjacent data points.
+  for (let i = 0; i < n - 1; i++) {
+    const s = slope[i] ?? 0;
+
+    if (s === 0) {
+      m[i] = 0;
+      m[i + 1] = 0;
+      continue;
+    }
+
+    const alpha = (m[i] ?? 0) / s;
+    const beta = (m[i + 1] ?? 0) / s;
+    const mag = Math.hypot(alpha, beta);
+
+    if (mag > 3) {
+      const tau = 3 / mag;
+      m[i] = tau * alpha * s;
+      m[i + 1] = tau * beta * s;
+    }
   }
 
   const first = pts[0]!;
@@ -285,10 +315,10 @@ export function Chart({
         className="flex flex-col gap-1.5 pt-1"
         onMouseLeave={() => setHovered(null)}
       >
-        <div className="relative flex h-20 items-end gap-1.5">
+        <div className="relative flex h-20 items-end gap-1.5 pt-5">
           {/* Subtle horizontal reference lines */}
-          <div className="pointer-events-none absolute inset-x-0 top-1/3 border-t border-hairline-soft/60" />
-          <div className="pointer-events-none absolute inset-x-0 top-2/3 border-t border-hairline-soft/60" />
+          <div className="pointer-events-none absolute inset-x-0 top-[calc(1.25rem+(100%-1.25rem)/3)] border-t border-hairline-soft/60" />
+          <div className="pointer-events-none absolute inset-x-0 top-[calc(1.25rem+(100%-1.25rem)*2/3)] border-t border-hairline-soft/60" />
           {values.map((v, n) => {
             const isActive = hovered === n;
             const isDimmed = hovered !== null && !isActive;
@@ -297,10 +327,10 @@ export function Chart({
               <span
                 key={n}
                 onMouseEnter={() => setHovered(n)}
-                className="relative flex h-full flex-1 flex-col items-center justify-end"
+                className="relative flex h-full flex-1 items-end justify-center"
               >
                 {isActive && (
-                  <span className="mb-1 rounded bg-surface-strong px-1.5 py-0.5 font-mono text-[10px] leading-none text-ink">
+                  <span className="pointer-events-none absolute -top-5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-surface-strong px-1.5 py-0.5 font-mono text-[10px] leading-none text-ink">
                     {v}
                   </span>
                 )}
@@ -438,31 +468,57 @@ export function Chart({
           </>
         )}
 
-        {/* Invisible hover zones for snapping to any point */}
-        <div className="absolute inset-0 flex">
-          {values.map((_, n) => (
-            <div
-              key={n}
-              className="h-full flex-1 cursor-crosshair"
-              onMouseEnter={() => setHovered(n)}
-            />
-          ))}
-        </div>
+        {/* Pointer overlay snapping to the nearest observation */}
+        <div
+          className="absolute inset-0 cursor-crosshair"
+          onMouseMove={e => {
+            if (count <= 1) {
+              setHovered(0);
+
+              return;
+            }
+
+            const rect = e.currentTarget.getBoundingClientRect();
+            const rel =
+              rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0;
+
+            const idx = Math.max(
+              0,
+              Math.min(count - 1, Math.round(rel * (count - 1))),
+            );
+
+            setHovered(idx);
+          }}
+        />
       </div>
 
-      {labels && (
-        <div className="flex justify-between type-caption text-muted-soft">
-          {labels.map((lbl, n) => (
-            <span
-              key={n}
-              className={cn(
-                'transition-colors',
-                hovered === n && 'font-medium text-ink',
-              )}
-            >
-              {lbl}
-            </span>
-          ))}
+      {labels && labels.length > 0 && (
+        <div className="relative h-4 type-caption text-muted-soft">
+          {labels.slice(0, count).map((lbl, n) => {
+            const pct = count > 1 ? (n / (count - 1)) * 100 : 50;
+            const align =
+              count === 1
+                ? '-translate-x-1/2'
+                : n === 0
+                  ? 'translate-x-0'
+                  : n === count - 1
+                    ? '-translate-x-full'
+                    : '-translate-x-1/2';
+
+            return (
+              <span
+                key={n}
+                style={{left: `${pct}%`}}
+                className={cn(
+                  'absolute top-0 whitespace-nowrap transition-colors',
+                  align,
+                  hovered === n && 'font-medium text-ink',
+                )}
+              >
+                {lbl}
+              </span>
+            );
+          })}
         </div>
       )}
     </div>

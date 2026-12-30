@@ -96,6 +96,7 @@ export function InlineModelConnect({
               apiKey={mc.apiKey}
               baseURL={mc.baseURL}
               claudeConfigDir={mc.claudeConfigDir}
+              connectedConfigDir={mc.connectedConfigDir}
               onClaudeConfigDirChange={mc.handleClaudeConfigDirChange}
               showOthers={mc.showOthers}
               onShowOthersChange={mc.setShowOthers}

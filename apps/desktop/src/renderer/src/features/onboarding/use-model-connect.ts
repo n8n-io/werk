@@ -1,4 +1,5 @@
 import type {SubscriptionProvider} from '@n8n-werk/protocol';
+import {HostError} from '@n8n-werk/protocol/host-api/errors';
 import type {HostErrorInfo} from '@n8n-werk/protocol/host-api/errors';
 import type {
   AppSettings,
@@ -138,6 +139,10 @@ export function useModelConnect({
   const [localBaseURL, setLocalBaseURL] = useState('');
   const [bifrostBaseURL, setBifrostBaseURL] = useState('');
   const [claudeConfigDir, setClaudeConfigDir] = useState('');
+  const [connectedConfigDir, setConnectedConfigDir] = useState<string | null>(
+    null,
+  );
+
   const baseURL = provider === BIFROST ? bifrostBaseURL : localBaseURL;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -337,6 +342,7 @@ export function useModelConnect({
     setError(null);
     setErrorInfo(undefined);
     setConnectedModel(null);
+    setConnectedConfigDir(null);
     setConnectedAccount(null);
     setDefaultModelId(null);
     if (!credentialId) return;
@@ -600,10 +606,14 @@ export function useModelConnect({
 
         const credential = s.credentials.find(c => c.id === id);
         // Local servers may cold-load a model (host allows 60s per candidate, up to 3 candidates).
+        // Claude Code local-config runs model discovery (30s) and connection probe (30s) sequentially plus CLI startup.
         const timeoutMs =
           credential?.isLocal || isLocalProvider(provider) || provider === LOCAL
             ? 190_000
-            : 40_000;
+            : credential?.authKind === 'claude-cli-config' ||
+                authMode === 'claude-cli-config'
+              ? 90_000
+              : 40_000;
 
         if (
           credential?.status !== 'checking' ||
@@ -617,7 +627,7 @@ export function useModelConnect({
         await new Promise(r => setTimeout(r, 300));
       }
     },
-    [onSettings, provider],
+    [onSettings, provider, authMode],
   );
 
   const isSubscriptionProvider = subscriptionSignIn(provider) !== null;
@@ -753,6 +763,9 @@ export function useModelConnect({
         }
 
         setCredentialId(credential.id);
+        setConnectedConfigDir(
+          credential.resolvedConfigDir ?? credential.configDir ?? null,
+        );
 
         let models: CatalogModelSummary[] = [];
 
@@ -878,11 +891,21 @@ export function useModelConnect({
           }),
         );
 
-        throw new Error(
+        const message =
           credential.status === 'checking'
             ? 'The connection test timed out. Try again.'
-            : (credential.statusMessage ?? 'The connection test failed.'),
-        );
+            : (credential.statusMessage ?? 'The connection test failed.');
+
+        if (credential.status === 'error' && credential.statusCode) {
+          throw new HostError(message, {
+            code: credential.statusCode,
+            ...(credential.statusDetail
+              ? {detail: credential.statusDetail}
+              : {}),
+          });
+        }
+
+        throw new Error(message);
       }
 
       setCredentialId(credential.id);
@@ -1105,6 +1128,7 @@ export function useModelConnect({
         : 'api-key') as ConnectAuthMode,
     handleAuthModeChange,
     claudeConfigDir,
+    connectedConfigDir,
     handleClaudeConfigDirChange,
     cancelSignIn,
     manualChatGpt,

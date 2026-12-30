@@ -118,7 +118,7 @@ function copy(problem: ClaudeCliProblem): {
       return {
         title: 'Blocked Claude OAuth token on custom endpoint',
         description:
-          'Claude subscription tokens cannot be sent to a custom base URL. Configure an API key, ANTHROPIC_AUTH_TOKEN, or apiKeyHelper in ~/.claude/settings.json.',
+          'Claude subscription tokens cannot be sent to a custom base URL. Configure an API key, ANTHROPIC_AUTH_TOKEN, or apiKeyHelper in your Claude Code settings.json (CLAUDE_CONFIG_DIR or ~/.claude).',
         steps: [],
       };
   }

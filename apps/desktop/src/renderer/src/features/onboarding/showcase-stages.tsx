@@ -215,6 +215,11 @@ export function ShowcaseStage({id, subTab}: {id: FeatureId; subTab: string}) {
     'pending' | 'saved' | 'dismissed'
   >('pending');
 
+  const [memoryResetKey, setMemoryResetKey] = useState(0);
+  const [memoryText, setMemoryText] = useState(
+    'Keep weekly updates short and avoid meetings before 10:30 AM.',
+  );
+
   const [modEnabled, setModEnabled] = useState(true);
   const [deployChecks, setDeployChecks] = useState<Record<string, boolean>>({
     tests: true,
@@ -559,7 +564,7 @@ export function ShowcaseStage({id, subTab}: {id: FeatureId; subTab: string}) {
           kind: 'add' as const,
           fields: {
             topic: 'preferences',
-            text: 'Keep weekly updates short and avoid meetings before 10:30 AM.',
+            text: memoryText,
             confidence: 'observed' as const,
           },
         },
@@ -580,15 +585,26 @@ export function ShowcaseStage({id, subTab}: {id: FeatureId; subTab: string}) {
           </UserBubble>
 
           <MemoryProposalCard
+            key={memoryResetKey}
             proposal={memoryProposal}
             status={proposalStatus}
             live
             result={
               memoryState === 'saved'
-                ? {status: 'ok', summary: 'Remembered'}
+                ? {status: 'ok' as const, summary: 'Remembered'}
                 : undefined
             }
-            onAnswer={async approved => {
+            onAnswer={async (approved, revised) => {
+              if (
+                approved &&
+                revised &&
+                revised.domain === 'memory' &&
+                revised.change.kind === 'add' &&
+                revised.change.fields.text
+              ) {
+                setMemoryText(revised.change.fields.text);
+              }
+
               setMemoryState(approved ? 'saved' : 'dismissed');
             }}
           />
@@ -597,7 +613,14 @@ export function ShowcaseStage({id, subTab}: {id: FeatureId; subTab: string}) {
             <div className="flex justify-end">
               <button
                 type="button"
-                onClick={() => setMemoryState('pending')}
+                onClick={() => {
+                  setMemoryText(
+                    'Keep weekly updates short and avoid meetings before 10:30 AM.',
+                  );
+
+                  setMemoryState('pending');
+                  setMemoryResetKey(k => k + 1);
+                }}
                 className="text-[11.5px] text-muted-soft hover:text-ink hover:underline"
               >
                 Reset demo
@@ -1282,7 +1305,7 @@ export function ShowcaseStage({id, subTab}: {id: FeatureId; subTab: string}) {
                 value={teamSeats}
                 onChange={e => setTeamSeats(Number(e.target.value))}
                 aria-label="Team seats"
-                className="mt-2 h-1.5 w-full cursor-pointer accent-emerald-400"
+                className="mt-2 h-1.5 w-full cursor-pointer accent-success-ink"
               />
             )}
 

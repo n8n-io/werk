@@ -90,6 +90,7 @@ export function ConnectStep({
   apiKey,
   baseURL,
   claudeConfigDir,
+  connectedConfigDir,
   onClaudeConfigDirChange,
   showOthers,
   onShowOthersChange,
@@ -123,6 +124,7 @@ export function ConnectStep({
   apiKey: string;
   baseURL: string;
   claudeConfigDir?: string;
+  connectedConfigDir?: string | null;
   onClaudeConfigDirChange?: (value: string) => void;
   showOthers: boolean;
   onShowOthersChange: (open: boolean) => void;
@@ -553,7 +555,9 @@ export function ConnectStep({
                     <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                       <span className="text-muted-soft">Config</span>
                       <span className="truncate font-mono text-[12px] font-medium text-ink">
-                        {claudeConfigDir?.trim() || '~/.claude'}
+                        {connectedConfigDir ||
+                          claudeConfigDir?.trim() ||
+                          'Default (CLAUDE_CONFIG_DIR or ~/.claude)'}
                       </span>
                     </div>
                     {connectedModel && (
@@ -590,11 +594,19 @@ export function ConnectStep({
                     Use your Claude Code config
                   </div>
                   <p className="mt-1 max-w-[360px] text-[13px] leading-relaxed text-muted-soft">
-                    Reads your local{' '}
+                    Reads your local Claude Code{' '}
                     <code className="font-mono text-[12px] text-ink">
-                      ~/.claude/settings.json
+                      settings.json
                     </code>{' '}
-                    (custom gateway URL, API key, or{' '}
+                    (from{' '}
+                    <code className="font-mono text-[12px] text-ink">
+                      CLAUDE_CONFIG_DIR
+                    </code>{' '}
+                    or{' '}
+                    <code className="font-mono text-[12px] text-ink">
+                      ~/.claude
+                    </code>
+                    ) (custom gateway URL, API key, or{' '}
                     <code className="font-mono text-[12px] text-ink">
                       apiKeyHelper
                     </code>
@@ -621,7 +633,7 @@ export function ConnectStep({
                           disabled={locked}
                           spellCheck={false}
                           autoComplete="off"
-                          placeholder="~/.claude"
+                          placeholder="Default (CLAUDE_CONFIG_DIR or ~/.claude)"
                           onChange={e =>
                             onClaudeConfigDirChange(e.target.value)
                           }
@@ -634,9 +646,10 @@ export function ConnectStep({
                           className="mt-1.5 h-9 w-full rounded-lg border border-hairline bg-canvas px-3 font-mono text-[13px] text-ink placeholder:text-muted-soft focus:border-ink focus:outline-none disabled:opacity-50"
                         />
                         <p className="mt-1 text-[11.5px] text-muted-soft">
-                          Leave empty for the default{' '}
-                          <code className="font-mono">~/.claude</code>{' '}
-                          directory.
+                          Leave empty to use{' '}
+                          <code className="font-mono">CLAUDE_CONFIG_DIR</code>{' '}
+                          when set, or{' '}
+                          <code className="font-mono">~/.claude</code>.
                         </p>
                       </div>
                     </details>

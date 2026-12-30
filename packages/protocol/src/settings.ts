@@ -192,11 +192,17 @@ export const CredentialSummary = z.object({
   accountPlan: z.string().optional(),
   /** Optional Claude Code configuration directory (`CLAUDE_CONFIG_DIR`) for `claude-cli-config` credentials. */
   configDir: z.string().optional(),
+  /** Effective Claude Code configuration directory resolved on the host (explicit configDir, CLAUDE_CONFIG_DIR, or ~/.claude). */
+  resolvedConfigDir: z.string().optional(),
   hasKey: z.boolean(),
   /** The last connection check: "untested" until one has run against the current key and endpoint. */
   status: CredentialStatus,
   /** Why the last check failed, safe to show. */
   statusMessage: z.string().optional(),
+  /** Structured host error code from the last failed check, when present (e.g. Claude CLI problem codes). */
+  statusCode: z.string().optional(),
+  /** Optional diagnostic detail attached to the last failed check. */
+  statusDetail: z.string().optional(),
   /** True when this credential connects to a local inference server (Ollama, LM Studio, localhost/LAN). */
   isLocal: z.boolean().optional(),
   /** How many models use it. */
