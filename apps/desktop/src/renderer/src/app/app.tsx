@@ -4352,7 +4352,7 @@ export function App() {
         project &&
         !botProjectIds.has(project.id)
       )
-        newThread();
+        byKey('new-thread')(held);
       else byKey('close-tab')(held);
     },
     newThread: byKey('new-thread'),
