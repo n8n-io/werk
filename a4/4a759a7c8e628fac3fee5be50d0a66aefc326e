@@ -1,0 +1,22 @@
+apps/desktop/src/renderer/src/app/app-actions.ts
+  h_8a472ace01776f 144-163,203-204,219-224,227,232-250
+apps/desktop/src/renderer/src/app/app.tsx
+  h_8a472ace01776f 310,337,435-441,2143-2150,2152,2154-2158,2186,2188,2190,2193-2200,2202,2204,2206,2208,2210,2213,2215,2217,2238,2245,2247-2249,4196-4199,4202-4204,4214,4217-4221,4229,4231-4235,4237-4238,4241-4242,4254,4256-4261
+apps/desktop/src/renderer/src/app/use-app-shortcuts.ts
+  h_8a472ace01776f 21-23,31,33,37,39,41,43,45,47,49,51,53,55,59,61,142,206,219,249,272,291,315,325,343,354,373
+apps/desktop/src/renderer/src/features/vim/use-vim-navigation.ts
+  h_8a472ace01776f 41-44,48,50,52-54,391-393,395,398,404,409,438,497,510,617,641-644
+apps/desktop/test/app-actions.test.ts
+  h_8a472ace01776f 8-9,101-110,292-294,296-299,301-312,314-326,369-422
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a44a759a7c8e628fac3fee5be50d0a66aefc326e",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

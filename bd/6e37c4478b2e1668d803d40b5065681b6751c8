@@ -1,0 +1,28 @@
+apps/desktop/src/renderer/src/app/use-mod-ui-effects.ts
+  h_8a472ace01776f 21-65,105,182-190
+packages/core/test/policy/folder-access.test.ts
+  h_8a472ace01776f 21-27,110,126,138,148,169,171,189,203,205,223,229,238,251,282
+packages/host/src/handlers/mod-handlers.ts
+  h_8a472ace01776f 27-28,141-143
+packages/host/src/mods/mod-manager.ts
+  h_8a472ace01776f 275-276,344-345,620,1102-1104,1785-1814,4626-4636,5415-5416
+packages/host/test/mods.test.ts
+  h_8a472ace01776f 3283,3298,3305,3320-3389
+packages/protocol/src/host-api/ipc-channels.ts
+  h_8a472ace01776f 375-376
+packages/protocol/src/host-api/ipc.ts
+  h_8a472ace01776f 1846-1849
+packages/protocol/src/host-api/mods.ts
+  h_8a472ace01776f 609-613
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bd6e37c4478b2e1668d803d40b5065681b6751c8",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

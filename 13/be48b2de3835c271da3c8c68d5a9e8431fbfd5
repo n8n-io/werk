@@ -1,0 +1,34 @@
+apps/desktop/src/renderer/src/app/use-mod-ui-effects.ts
+  h_8a472ace01776f 71
+apps/desktop/src/renderer/src/features/mods/mod-right-sidebar.tsx
+  h_8a472ace01776f 55-56
+apps/desktop/src/renderer/src/features/mods/mod-share-dialogs.tsx
+  h_8a472ace01776f 133-134
+apps/desktop/src/renderer/src/lib/notify.tsx
+  h_8a472ace01776f 17-18,33-34,68-84,90,95,98-103,117,132
+apps/desktop/test/notice-focus.test.ts
+  h_8a472ace01776f 1-94
+packages/host/skills/mod-author/SKILL.md
+  h_8a472ace01776f 149
+packages/host/src/composition/mods.ts
+  h_8a472ace01776f 184-187
+packages/host/src/mods/mod-manager.ts
+  h_8a472ace01776f 241-244,301-302,337-338,3916-3945,4569-4570,5274
+packages/host/src/mods/types.ts
+  h_8a472ace01776f 127-131,528
+packages/host/test/mods.test.ts
+  h_8a472ace01776f 3234-3359
+packages/protocol/src/host-api/mods.ts
+  h_8a472ace01776f 609-610
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "13be48b2de3835c271da3c8c68d5a9e8431fbfd5",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}

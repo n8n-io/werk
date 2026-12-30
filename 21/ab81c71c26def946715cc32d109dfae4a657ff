@@ -1,0 +1,32 @@
+apps/desktop/src/renderer/src/features/command-palette/app-commands.tsx
+  h_8a472ace01776f 39,101-102,245-260,264-265,269-270,274-275,279-280,284-285,450-461,464-465
+apps/desktop/src/renderer/src/app/app.tsx
+  h_8a472ace01776f 330,3994-4056,4059-4064,4067-4068,4081,4098-4100,4136-4137,4140-4141,4590,4971-4976,5353-5356,5358,5363-5365,6624,6652,6654,6798,6800
+  h_8a472ace01776f 4057-4058,5357,5359-5362
+apps/desktop/test/app-actions.test.ts
+  h_8a472ace01776f 1-103,117-189,204-215
+  h_8a472ace01776f 104-116,190-203
+apps/desktop/src/renderer/src/app/app-actions.ts
+  h_8a472ace01776f 1-90,92-112,115-118,121-130,132-150
+  h_8a472ace01776f 91,113-114,119-120,131
+apps/desktop/src/renderer/src/features/command-palette/command-palette.tsx
+  h_8a472ace01776f 45-49,90-93,95,330,499-500,507,515,548-552,557-564,613
+  h_8a472ace01776f 28-29,289-292
+apps/desktop/src/renderer/src/app/use-view.ts
+  h_8a472ace01776f 379-383,401,405-406
+apps/desktop/src/renderer/src/features/command-palette/match-commands.ts
+  h_8a472ace01776f 1-84
+apps/desktop/test/match-commands.test.ts
+  h_8a472ace01776f 1-69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "21ab81c71c26def946715cc32d109dfae4a657ff",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
