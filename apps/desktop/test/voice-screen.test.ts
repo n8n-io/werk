@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
+import type {
+  MacControlInput,
+  MacControlReply,
+} from '@n8n-werk/protocol/host-api/ipc';
+
+import {createMacWork} from '../src/renderer/src/features/voice/mac-work.ts';
 import {
   createConfirmGate,
   isNamed,
@@ -153,6 +159,7 @@ function worker(opts: {
   let checks = 0;
 
   const run = createVoiceWork({
+    surface: 'werk',
     screen: {
       look: () => 'Controls:\n#1 switch "Vim-style navigation" (off)',
       act: async (s, {confirmed}) => {
@@ -290,4 +297,91 @@ test('ending the voice session stops the work between steps', async () => {
   const result = await w.run(w.request({active: () => active}));
   assert.deepEqual(result, {ok: false, summary: 'Stopped'});
   assert.equal(w.acted.length, 1);
+});
+
+/** Other apps on a Mac whose front window has a Send button that needs a yes. */
+function mac(
+  answer: (input: MacControlInput) => Partial<MacControlReply> = () => ({}),
+) {
+  const calls: MacControlInput[] = [];
+  const send = {...step('press', '#1'), name: 'Send'};
+
+  const run = createMacWork({
+    call: async input => {
+      calls.push(input);
+
+      return {
+        ok: true,
+        note: 'done',
+        changed: false,
+        stopped: false,
+        trusted: true,
+        ...(input.method === 'look' ? {text: '#1 button "Send"'} : {}),
+        ...(input.method === 'act' && !input.confirmed
+          ? {ok: false, needsYes: 'Send'}
+          : {}),
+        ...answer(input),
+      };
+    },
+    plan: async () => ({steps: [send], finished: true, say: 'Sent'}),
+    check: async () => ({status: 'done', say: 'Sent'}),
+  });
+
+  const ask = (turn: number, confirmed: boolean) =>
+    run({
+      outcome: 'send it',
+      confirmed,
+      turn,
+      threadId: null,
+      places: [],
+      go: async () => ({ok: true, summary: ''}),
+      active: () => true,
+      onStep: () => {},
+    });
+
+  const sent = () => calls.filter(c => c.method === 'act' && c.confirmed);
+
+  return {ask, calls, sent};
+}
+
+test('sending in another app waits for a yes in a later turn', async () => {
+  const {ask, sent} = mac();
+  assert.equal((await ask(1, true)).ok, false);
+  assert.equal(sent().length, 0);
+  assert.equal((await ask(2, true)).ok, true);
+  assert.equal(sent().length, 1);
+});
+
+test('opening an app needs neither a model nor the permission', async () => {
+  const {ask, calls} = mac(() => ({text: 'Terminal', trusted: false}));
+  assert.deepEqual(await ask(1, false), {
+    ok: true,
+    summary: 'Terminal is open.',
+  });
+
+  assert.deepEqual(
+    calls.map(c => c.method),
+    ['open'],
+  );
+});
+
+test('without the permission nothing is read, and the work still ends', async () => {
+  const {ask, calls} = mac(i =>
+    i.method === 'start' ? {ok: false, trusted: false} : {},
+  );
+
+  assert.equal((await ask(1, false)).ok, false);
+  assert.deepEqual(
+    calls.map(c => c.method),
+    ['open', 'start', 'trust', 'finish'],
+  );
+});
+
+test('Escape twice stops the work in other apps', async () => {
+  const {ask, calls} = mac(i =>
+    i.method === 'act' ? {ok: false, stopped: true, needsYes: undefined} : {},
+  );
+
+  assert.deepEqual(await ask(1, false), {ok: false, summary: 'Stopped'});
+  assert.equal(calls.at(-1)?.method, 'finish');
 });

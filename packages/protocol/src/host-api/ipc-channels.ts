@@ -362,6 +362,7 @@ export const invokeChannels = {
   voiceRealtimeSession: 'voice:realtime-session',
   voiceWorkPlan: 'voice:work-plan',
   voiceWorkCheck: 'voice:work-check',
+  macControl: 'mac:control',
   voiceMicStatus: 'voice:mic-status',
   voiceRequestMicPermission: 'voice:request-mic-permission',
   modsList: 'mods:list',

@@ -227,6 +227,7 @@ test('voiceHandlers aborts stalled upstream requests when timeout expires', asyn
 
 test('voice work needs the feature flag and a model', async () => {
   const work = {
+    surface: 'werk' as const,
     outcome: 'use vim keys',
     screen: '',
     history: [],

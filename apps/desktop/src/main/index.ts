@@ -470,7 +470,9 @@ function bootApp(): void {
       return reset;
     },
     ...keepAwake.handlers(),
-    ...voiceHandlers(),
+    ...voiceHandlers(
+      () => savedFeatureFlags(app.getPath('userData')).voiceControl === true,
+    ),
     contextMenuAction: action => {
       window.runContextMenuAction(action);
     },

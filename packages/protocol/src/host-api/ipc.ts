@@ -374,6 +374,8 @@ export interface VoiceRealtimeSessionResult {
 
 /** What voice asks a model while it works toward an outcome on screen. */
 export const VoiceWorkInput = z.object({
+  /** Where the work happens: n8n Werk's own window, or the Mac's other apps. */
+  surface: z.enum(['werk', 'mac']),
   outcome: z.string().trim().min(1).max(2000),
   /** The screen as text: its controls by id and what the page says. */
   screen: z.string().max(20_000),
@@ -410,6 +412,11 @@ export const VOICE_WORK_OPS = [
   'close',
   'scroll',
   'wait',
+  // Only in other apps.
+  'type',
+  'key',
+  'menubar',
+  'point',
 ] as const;
 
 export interface VoiceWorkStep {
@@ -431,6 +438,32 @@ export interface VoiceWorkPlan {
 export interface VoiceWorkVerdict {
   status: 'done' | 'not_done' | 'cannot';
   say: string;
+}
+
+/** A call to n8n Werk Control, the helper that reads and uses other apps on a Mac. */
+export const MacControlInput = z.object({
+  method: z.enum(['status', 'trust', 'open', 'start', 'look', 'act', 'finish']),
+  text: z.string().max(20_000).optional(),
+  op: z.enum(VOICE_WORK_OPS).optional(),
+  target: z.string().max(200).optional(),
+  risky: z.boolean().optional(),
+  confirmed: z.boolean().optional(),
+});
+
+export type MacControlInput = z.infer<typeof MacControlInput>;
+
+export interface MacControlReply {
+  ok: boolean;
+  note: string;
+  changed: boolean;
+  /** What needs the user's yes before it runs. */
+  needsYes?: string;
+  /** The user pressed Escape twice. */
+  stopped: boolean;
+  /** Whether macOS lets the helper use other apps. */
+  trusted?: boolean;
+  text?: string;
+  names?: string[];
 }
 
 export interface ContextMenuRequest {
@@ -1884,6 +1917,8 @@ export const invokes = {
   voiceWorkPlan: returns<VoiceWorkPlan>()(z.tuple([VoiceWorkPlanInput])),
   /** Whether the screen shows the outcome the user asked for. */
   voiceWorkCheck: returns<VoiceWorkVerdict>()(z.tuple([VoiceWorkCheckInput])),
+  /** Reads or uses another app on this Mac. */
+  macControl: returns<MacControlReply>()(z.tuple([MacControlInput])),
   /** Checks macOS microphone permission status without prompting. */
   voiceMicStatus: returns<VoiceMicStatus>()(none),
   /** Requests macOS microphone access (or opens Privacy settings when already denied). */

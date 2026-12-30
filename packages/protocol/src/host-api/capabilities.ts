@@ -107,6 +107,7 @@ const LOCAL_ONLY_INVOKES = [
   'accountStorageUsage',
   'accountOptimizeStorage',
   'syncGhToken',
+  'macControl',
   'voiceMicStatus',
   'voiceRequestMicPermission',
   'contextMenuAction',

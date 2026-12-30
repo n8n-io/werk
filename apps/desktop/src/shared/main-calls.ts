@@ -66,6 +66,7 @@ export const MAIN_CALLS = [
   'accountStorageUsage',
   'accountOptimizeStorage',
   'syncGhToken',
+  'macControl',
   'voiceMicStatus',
   'voiceRequestMicPermission',
   'contextMenuAction',

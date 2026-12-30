@@ -1,0 +1,169 @@
+import ApplicationServices
+import Foundation
+
+public struct Node {
+  public var id: String?
+  public var role: String
+  public var label: String
+  public var value: String?
+  public var states: [String]
+  public var frame: CGRect?
+  public var secure: Bool
+  public var depth: Int
+  public var element: AXUIElement?
+
+  public init(
+    id: String?, role: String, label: String, value: String? = nil, states: [String] = [],
+    frame: CGRect? = nil, secure: Bool = false, depth: Int = 0, element: AXUIElement? = nil
+  ) {
+    self.id = id
+    self.role = role
+    self.label = label
+    self.value = value
+    self.states = states
+    self.frame = frame
+    self.secure = secure
+    self.depth = depth
+    self.element = element
+  }
+
+  public var gridRow: Int? {
+    guard role == "cell", let first = label.first, first.isLetter else { return nil }
+    return Int(label.drop(while: \.isLetter))
+  }
+
+  var cell: String {
+    var text = id ?? label
+    if let value, !value.isEmpty { text += " \"\(Node.clean(value, 80))\"" }
+    if !states.isEmpty { text += " (\(states.joined(separator: ", ")))" }
+    return text
+  }
+
+  public var line: String {
+    var text = String(repeating: "  ", count: min(depth, 8))
+    if let id { text += id + " " }
+    text += role
+    if secure { return text + " [password, hidden]" }
+    if !label.isEmpty { text += " \"\(Node.clean(label, 140))\"" }
+    if let value, !value.isEmpty, value != label { text += " = \"\(Node.clean(value, 400))\"" }
+    if !states.isEmpty { text += " (\(states.joined(separator: ", ")))" }
+    return text
+  }
+
+  static func clean(_ text: String, _ limit: Int) -> String {
+    let flat = text.replacingOccurrences(of: "\n", with: "\\n").replacingOccurrences(of: "\"", with: "'")
+    return flat.count > limit ? String(flat.prefix(limit)) + "…" : flat
+  }
+}
+
+public struct Snapshot {
+  public var app: String
+  public var bundle: String
+  public var pid: pid_t
+  public var window: String
+  public var windowFrame: CGRect?
+  public var nodes: [Node]
+  public var menus: [String]
+  public var truncated: Bool
+  public var hidden = false
+  public var document = false
+  public var milliseconds: Double
+
+  public init(
+    app: String, bundle: String, pid: pid_t = 0, window: String, windowFrame: CGRect? = nil,
+    nodes: [Node], menus: [String] = [], truncated: Bool = false, milliseconds: Double = 0
+  ) {
+    self.app = app
+    self.bundle = bundle
+    self.pid = pid
+    self.window = window
+    self.windowFrame = windowFrame
+    self.nodes = nodes
+    self.menus = menus
+    self.truncated = truncated
+    self.milliseconds = milliseconds
+  }
+
+  public func node(_ id: String) -> Node? {
+    nodes.first { $0.id == id } ?? nodes.first { $0.gridRow != nil && $0.label == id }
+  }
+
+  public func render() -> String {
+    var lines = ["app: \(app)  window: \"\(Node.clean(window, 120))\""]
+    if !menus.isEmpty { lines.append("menus: " + menus.joined(separator: ", ")) }
+    var index = 0
+    var empty = 0
+    while index < nodes.count {
+      guard let row = nodes[index].gridRow else {
+        lines.append(nodes[index].line)
+        index += 1
+        continue
+      }
+      var cells: [Node] = []
+      while index < nodes.count, nodes[index].gridRow == row {
+        cells.append(nodes[index])
+        index += 1
+      }
+      if cells.allSatisfy({ ($0.value ?? "").isEmpty && $0.states.isEmpty }) {
+        empty += 1
+        if empty > 4 { continue }
+      }
+      lines.append("row \(row): " + cells.map(\.cell).joined(separator: "  "))
+    }
+    if empty > 4 { lines.append("[\(empty - 4) more empty rows]") }
+    if hidden { lines.append("[part of this window has content that can't be read as text]") }
+    if truncated { lines.append("[more controls not shown]") }
+    return lines.joined(separator: "\n")
+  }
+}
+
+public struct Step: Codable, Equatable {
+  public var op: String
+  public var target: String
+  public var text: String
+  public var commits: Bool
+
+  public init(op: String, target: String = "", text: String = "", commits: Bool = false) {
+    self.op = op
+    self.target = target
+    self.text = text
+    self.commits = commits
+  }
+
+  public static let ops = [
+    "open_app", "press", "select", "focus", "set_text", "type", "key", "menu", "scroll", "point",
+    "look", "click_at", "wait",
+  ]
+
+  public var repaired: Step {
+    if let id = target.range(of: #"^#\d+\b"#, options: .regularExpression) {
+      var step = self
+      step.target = String(target[id])
+      return step
+    }
+    guard ["open_app", "key", "menu", "type", "scroll"].contains(op), text.isEmpty, !target.isEmpty
+    else { return self }
+    return Step(op: op, text: target, commits: commits)
+  }
+
+  public func describe(_ snapshot: Snapshot) -> String {
+    let node = snapshot.node(target)
+    let name = node.map { $0.label.isEmpty ? $0.role : "“\(Node.clean($0.label, 50))”" } ?? ""
+    let words = Node.clean(text, 60)
+    switch op {
+    case "open_app": return "Open \(words)"
+    case "press": return "Press \(name)"
+    case "select": return "Select \(name)"
+    case "focus": return "Go to \(name)"
+    case "set_text": return "Fill \(name) with “\(words)”"
+    case "type": return text.contains("\t") ? "Fill in the table" : "Type “\(words)”"
+    case "key": return "Press \(words)"
+    case "menu": return "Choose \(words)"
+    case "scroll": return "Scroll \(words)"
+    case "point": return "Show \(name)"
+    case "look": return "Look at the window"
+    case "click_at": return "Click at \(words)"
+    default: return "Wait"
+    }
+  }
+}
