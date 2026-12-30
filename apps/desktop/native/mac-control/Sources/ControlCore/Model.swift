@@ -45,7 +45,9 @@ public struct Node {
     text += role
     if secure { return text + " [password, hidden]" }
     if !label.isEmpty { text += " \"\(Node.clean(label, 140))\"" }
-    if let value, !value.isEmpty, value != label { text += " = \"\(Node.clean(value, 400))\"" }
+    if let value, !value.isEmpty, value != label {
+      text += " = \"\(Node.clean(value, role == "textarea" ? 6000 : 400))\""
+    }
     if !states.isEmpty { text += " (\(states.joined(separator: ", ")))" }
     return text
   }
@@ -61,6 +63,7 @@ public struct Snapshot {
   public var bundle: String
   public var pid: pid_t
   public var window: String
+  public var windowElement: AXUIElement?
   public var windowFrame: CGRect?
   public var nodes: [Node]
   public var menus: [String]

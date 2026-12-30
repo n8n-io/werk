@@ -49,8 +49,9 @@ public final class Session {
   private lazy var executor = Executor(reader: reader)
   private var snapshot: Snapshot?
   private var asked = ""
-  private var ours: Set<String> = []
-  private var already: Set<String> = []
+  private var ours: Set<AXUIElement> = []
+  /// Windows that were open before the request. Not kept by title: macOS renames new documents and some have none.
+  private var already: Set<AXUIElement> = []
 
   public init() {}
 
@@ -121,10 +122,8 @@ public final class Session {
       $0.activationPolicy == .regular && Policy.blockedReason($0.bundleIdentifier ?? "") == nil
     }
     already = Set(
-      running.flatMap { app in
-        Reader.windows(app.processIdentifier).map { "\(app.processIdentifier) \($0)" }
-      })
-    if let front = try? current() { already.remove(key(front)) }
+      running.flatMap { Reader.windows($0.processIdentifier) })
+    if let front = (try? current())?.windowElement { already.remove(front) }
     already.subtract(ours)
     reply.names = Apps.all.map {
       Policy.blockedReason($0.bundle) == nil ? $0.name : $0.name + " (open only)"
@@ -133,10 +132,10 @@ public final class Session {
 
   private func finish() {
     highlight(nil)
-    if let last = try? current(), last.document, !already.contains(key(last)) { ours.insert(key(last)) }
+    if let last = try? current(), last.document, let window = last.windowElement, !already.contains(window) {
+      ours.insert(window)
+    }
   }
-
-  private func key(_ snapshot: Snapshot) -> String { "\(snapshot.pid) \(snapshot.window)" }
 
   private func current() throws -> Snapshot {
     guard let app = NSWorkspace.shared.frontmostApplication else { throw ControlError("No app is in front.") }
@@ -176,7 +175,8 @@ public final class Session {
       try await Task.sleep(nanoseconds: 120_000_000)
       try halt()
     }
-    if Policy.guardsDocument(step, in: snapshot, already: already, request: asked) {
+    let wasOpen = snapshot.windowElement.map { already.contains($0) } ?? false
+    if Policy.guardsDocument(step, in: snapshot, wasOpen: wasOpen, request: asked) {
       throw ControlError(
         "“\(snapshot.window)” was already open and they didn't mention it, so it stays as it is. Make a new document.")
     }

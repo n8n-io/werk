@@ -63,6 +63,8 @@ public enum Policy {
     return (order.filter { parts.dropLast().contains($0) } + [key]).joined(separator: "+")
   }
 
+  static let fields: Set<String> = ["textfield", "textarea", "searchfield", "combobox"]
+
   public static func decide(
     _ step: Step, in snapshot: Snapshot, focused: Node? = nil, picturesAllowed: Bool = false
   ) -> Decision {
@@ -82,10 +84,16 @@ public enum Policy {
     if node?.secure == true || (["type", "key"].contains(step.op) && focused?.secure == true) {
       return .refuse("That is a password field. Fill it in yourself.")
     }
+    let into = node ?? focused
+    let takesText = into.map { fields.contains($0.role) || $0.gridRow != nil } ?? false
+    let letter = step.op == "key" && normalise(step.text).count == 1
+    if step.op == "type" || letter, !takesText {
+      return .refuse("No text field is selected, and loose letters are commands in many apps. Give the field as target.")
+    }
     let action = step.describe(snapshot)
     if step.commits { return .ask(action) }
-    if step.op == "set_text", let value = node?.value, value.count > 400 {
-      return .ask("Replace all \(value.count) characters in this field")
+    if step.op == "set_text", let value = node?.value, value.count > 400, !keeps(value, in: step.text) {
+      return .ask("Replace the text that is there now")
     }
     if ["press", "select", "click_at"].contains(step.op), let node, node.role != "row",
       matches(node.label, committing)
@@ -104,12 +112,22 @@ public enum Policy {
     return .allow
   }
 
+  /// Whether new text still has what was there, give or take the odd line that was meant to change.
+  static func keeps(_ old: String, in new: String) -> Bool {
+    func lines(_ text: String) -> [String] {
+      text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+    let before = lines(old)
+    let after = Set(lines(new))
+    return before.filter { !after.contains($0) }.count * 10 <= before.count
+  }
+
   public static func guardsDocument(
-    _ step: Step, in snapshot: Snapshot, already: Set<String>, request: String
+    _ step: Step, in snapshot: Snapshot, wasOpen: Bool, request: String
   ) -> Bool {
     let deletes = step.op == "key" && ["delete", "cmd+x", "cmd+v"].contains(normalise(step.text))
     let edits = ["type", "set_text"].contains(step.op) || deletes || (step.op == "menu" && matches(step.text, #"^(edit|insert|format|table)"#))
-    guard edits, snapshot.document, already.contains("\(snapshot.pid) \(snapshot.window)") else { return false }
+    guard edits, snapshot.document, wasOpen else { return false }
     let title = snapshot.window.replacingOccurrences(of: #"\.\w{2,8}$"#, with: "", options: .regularExpression)
     return title.count < 3 || request.range(of: title, options: .caseInsensitive) == nil
   }

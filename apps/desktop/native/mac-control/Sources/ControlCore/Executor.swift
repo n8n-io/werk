@@ -55,7 +55,15 @@ public final class Executor {
       return try await setText(node!, step.text, snapshot)
     case "type":
       if let start = cell(node, snapshot) { return try await fill(step.text, start, snapshot) }
-      if let node { try focus(node, snapshot) }
+      if let node {
+        try focus(node, snapshot)
+        if node.role == "textarea", let element = node.element, let text = AX.string(element, kAXValueAttribute) {
+          var end = CFRange(location: text.utf16.count, length: 0)
+          if let range = AXValueCreate(.cfRange, &end) {
+            AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, range)
+          }
+        }
+      }
       return try await type(step.text, snapshot)
     case "key":
       try key(step.text, snapshot.pid)
@@ -118,6 +126,7 @@ public final class Executor {
     let why = Policy.blockedReason(wanted.bundle)
     let old = NSRunningApplication.runningApplications(withBundleIdentifier: wanted.bundle).first
       .flatMap { Reader.windows($0.processIdentifier).first }
+      .map { AX.string($0, kAXTitleAttribute) ?? "Untitled" }
     let options = NSWorkspace.OpenConfiguration()
     options.activates = true
     let app: NSRunningApplication

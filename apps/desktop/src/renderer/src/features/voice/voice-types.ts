@@ -211,6 +211,8 @@ export interface VoiceSessionTurn {
 }
 
 export interface VoiceAppSnapshot {
+  /** The user is in another app, so an app they name is that app and not a part of n8n Werk. */
+  away?: boolean;
   activeWorkspaceId: string | null;
   activeProjectName: string | null;
   /** Stable identifier for the active checkout/worktree folder when local. */

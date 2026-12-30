@@ -32,12 +32,30 @@ for bundle in ["com.apple.Terminal", "com.apple.systempreferences", "com.riqwan.
 check("return in Slack asks", asks(Policy.decide(Step(op: "key", text: "Enter"), in: window("com.tinyspeck.slackmacgap"))))
 check("system shortcuts are refused", refuses(Policy.decide(Step(op: "key", text: "Shift+Command+Q"), in: notes)))
 
+let field = Node(id: "#4", role: "textarea", label: "Comment")
+let web = window("org.mozilla.firefox", [bold, field])
+check("typing with nothing selected is refused", refuses(Policy.decide(Step(op: "type", text: "SHOULD"), in: web)))
+check("typing with a button selected is refused", refuses(Policy.decide(Step(op: "type", text: "SHOULD"), in: web, focused: bold)))
+check("a loose letter is refused", refuses(Policy.decide(Step(op: "key", text: "e"), in: web)))
+check("typing in a field runs", Policy.decide(Step(op: "type", target: "#4", text: "Hi"), in: web) == .allow)
+check("typing in the selected field runs", Policy.decide(Step(op: "type", text: "Hi"), in: web, focused: field) == .allow)
+check("a shortcut still runs", Policy.decide(Step(op: "key", text: "cmd+n"), in: web) == .allow)
+
+let packing = (1...30).map { "- Thing number \($0) to pack" }.joined(separator: "\n")
+let page = window("com.apple.TextEdit", [Node(id: "#1", role: "textarea", label: "", value: packing)])
+func rewrites(_ text: String) -> Decision { Policy.decide(Step(op: "set_text", target: "#1", text: text), in: page) }
+check("adding to a text runs", rewrites(packing + "\n- Sunscreen") == .allow)
+check("changing one line of a text runs", rewrites(packing.replacingOccurrences(of: "number 3 ", with: "three ")) == .allow)
+check("losing the text asks", asks(rewrites("- Sunscreen")))
+check("losing the end of a text asks", asks(rewrites(String(packing.prefix(400)))))
+check("a long text is read to its end", page.render().contains("number 30"))
+
 var mine = window("com.apple.iWork.Numbers")
 mine.window = "Family budget"
 mine.document = true
 let edit = Step(op: "type", target: "B3", text: "450")
-check("a document that was already open is left alone", Policy.guardsDocument(edit, in: mine, already: ["0 Family budget"], request: "track my costs"))
-check("naming it lets it be changed", !Policy.guardsDocument(edit, in: mine, already: ["0 Family budget"], request: "set food to 450 in my family budget"))
+check("a document that was already open is left alone", Policy.guardsDocument(edit, in: mine, wasOpen: true, request: "track my costs"))
+check("naming it lets it be changed", !Policy.guardsDocument(edit, in: mine, wasOpen: true, request: "set food to 450 in my family budget"))
 
 let mac = ["Google Chrome", "Terminal", "System Settings", "Zed", "Zen", "Notes", "Photos", "Photo Booth", "Bitwarden", "Mail"]
   .map { InstalledApp(name: $0, bundle: $0) }

@@ -147,6 +147,7 @@ const LOCAL_ONLY_PUSHES = [
   'mcpInstallRequested',
   'scratchpadLinkRequested',
   'voiceToggle',
+  'voiceAway',
   'contextMenu',
 ] as const satisfies readonly PushName[];
 

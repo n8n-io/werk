@@ -167,6 +167,7 @@ export function useVoiceControl(
   const syncWaitersRef = useRef<Array<() => void>>([]);
   const turnAnchorRef = useRef<VoiceAppSnapshot | null>(null);
   const spokenTurnRef = useRef(0);
+  const awayRef = useRef(!document.hasFocus());
   const turnActiveRef = useRef(false);
   type TrackedVoiceTurn = VoiceSessionTurn & {itemId?: string};
   const voiceTurnsRef = useRef<TrackedVoiceTurn[]>([]);
@@ -243,7 +244,8 @@ export function useVoiceControl(
   }, [prefs, mode, muted, spokenReplies, status, enabled]);
 
   const sync = useCallback(
-    (bridge: VoiceAppBridge, snapshot: VoiceAppSnapshot) => {
+    (bridge: VoiceAppBridge, app: VoiceAppSnapshot) => {
+      const snapshot = {...app, away: awayRef.current};
       bridgeRef.current = bridge;
       snapshotRef.current = snapshot;
 
@@ -1024,6 +1026,32 @@ export function useVoiceControl(
       toggle();
     });
   }, [enabled, toggle]);
+
+  // A press or click in the window means the user is here now, also after the shortcut brought it up over another app.
+  useEffect(() => {
+    if (!enabled) return;
+
+    const setAway = (away: boolean) => {
+      if (awayRef.current === away) return;
+      awayRef.current = away;
+      if (bridgeRef.current && snapshotRef.current)
+        sync(bridgeRef.current, snapshotRef.current);
+    };
+
+    const here = (e: Event) => {
+      if (e.isTrusted) setAway(false);
+    };
+
+    window.addEventListener('pointerdown', here, true);
+    window.addEventListener('keydown', here, true);
+    const off = local()?.onVoiceAway(setAway);
+
+    return () => {
+      window.removeEventListener('pointerdown', here, true);
+      window.removeEventListener('keydown', here, true);
+      off?.();
+    };
+  }, [enabled, sync]);
 
   // Says on the page's root when Space talks, so Vim mode leaves it alone rather than reading it as the Space menu.
   const pushToTalk = enabled && mode === 'ptt' && status !== 'idle';

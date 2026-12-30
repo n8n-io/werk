@@ -130,6 +130,7 @@ public final class Reader {
       windowFrame: window.flatMap { AX.frame($0) }, nodes: nodes,
       menus: menus.dropFirst().compactMap { AX.string($0, kAXTitleAttribute) }, truncated: truncated,
       milliseconds: (ProcessInfo.processInfo.systemUptime - started) * 1000)
+    snapshot.windowElement = window
     snapshot.hidden = hidden
     let types = app.bundleURL.flatMap { Bundle(url: $0)?.object(forInfoDictionaryKey: "CFBundleDocumentTypes") as? [[String: Any]] } ?? []
     snapshot.document = types.contains { $0["NSDocumentClass"] != nil } || !cellIds.isEmpty || window.map { AX.copy($0, kAXDocumentAttribute) != nil || AX.copy($0, kAXProxyAttribute) != nil } == true
@@ -295,8 +296,8 @@ public final class Reader {
     return String(words.joined(separator: " · ").prefix(120))
   }
 
-  public static func windows(_ pid: pid_t) -> [String] {
-    AX.elements(AX.copy(AXUIElementCreateApplication(pid), kAXWindowsAttribute)).compactMap { AX.string($0, kAXTitleAttribute) }
+  public static func windows(_ pid: pid_t) -> [AXUIElement] {
+    AX.elements(AX.copy(AXUIElementCreateApplication(pid), kAXWindowsAttribute))
   }
 
   public func focused(_ pid: pid_t) -> Node? {

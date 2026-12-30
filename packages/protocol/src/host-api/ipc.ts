@@ -2144,6 +2144,8 @@ export interface Pushes {
   scratchpadLinkRequested: null;
   /** The global voice-control shortcut was pressed; the page toggles or starts voice control. */
   voiceToggle: null;
+  /** Whether the user is in another app. The voice shortcut brings n8n Werk to the front without changing it. */
+  voiceAway: boolean;
   /** Electron's fallback context-menu event, rendered in the app's own menu style. */
   contextMenu: ContextMenuRequest;
 }

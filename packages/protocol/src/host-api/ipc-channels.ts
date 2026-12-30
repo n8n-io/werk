@@ -460,5 +460,6 @@ export const pushChannels = {
   mcpInstallRequested: 'mcp:install-requested',
   scratchpadLinkRequested: 'scratchpad:link-requested',
   voiceToggle: 'voice:toggle',
+  voiceAway: 'voice:away',
   contextMenu: 'window:context-menu',
 } as const;
