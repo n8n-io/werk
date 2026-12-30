@@ -166,6 +166,7 @@ export function useVoiceControl(
   const snapshotRef = useRef<VoiceAppSnapshot | null>(null);
   const syncWaitersRef = useRef<Array<() => void>>([]);
   const turnAnchorRef = useRef<VoiceAppSnapshot | null>(null);
+  const spokenTurnRef = useRef(0);
   const turnActiveRef = useRef(false);
   type TrackedVoiceTurn = VoiceSessionTurn & {itemId?: string};
   const voiceTurnsRef = useRef<TrackedVoiceTurn[]>([]);
@@ -599,6 +600,7 @@ export function useVoiceControl(
           if (!isCurrent()) return;
           commitCurrentVoiceTurn();
           turnActiveRef.current = true;
+          spokenTurnRef.current += 1;
           currentTurnRef.current = {
             userRequest: '',
             actions: [],
@@ -746,6 +748,18 @@ export function useVoiceControl(
             get(_target, prop, receiver) {
               if (prop === 'getTurnSnapshot') {
                 return () => turnAnchorRef.current;
+              }
+
+              if (prop === 'sessionActive') return isCurrent;
+
+              if (prop === 'showStep') {
+                return (text: string) => {
+                  if (isCurrent()) setActiveTool(text);
+                };
+              }
+
+              if (prop === 'spokenTurn') {
+                return () => spokenTurnRef.current;
               }
 
               if (prop === 'endVoiceSession') {
@@ -947,6 +961,7 @@ export function useVoiceControl(
     if (snapshotRef.current) {
       turnAnchorRef.current = snapshotRef.current;
       turnActiveRef.current = true;
+      spokenTurnRef.current += 1;
       currentTurnRef.current = {userRequest: '', actions: []};
       lastContextKeyRef.current = getVoiceActiveContextKey(snapshotRef.current);
       clientRef.current.updateSnapshot(withVoiceTurns(snapshotRef.current));

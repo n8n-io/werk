@@ -191,6 +191,28 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
   },
   {
     type: 'function',
+    name: 'do_on_screen',
+    description:
+      'Get an outcome anywhere in the n8n Werk window by using what is on screen: change any setting, add or edit tasks, bots and memories, use menus, forms and dialogs. Works by itself until the outcome is there and checked. Use it whenever no other tool or app action does exactly what the user wants.',
+    parameters: {
+      type: 'object',
+      properties: {
+        outcome: {
+          type: 'string',
+          description:
+            'What the user wants to be true, in their own words, with every detail they gave (names, times, values) and none they did not. Never which buttons to press.',
+        },
+        confirmed: {
+          type: 'boolean',
+          description:
+            'True only when this was refused for needing a yes and the user has since said yes.',
+        },
+      },
+      required: ['outcome'],
+    },
+  },
+  {
+    type: 'function',
     name: 'end_voice_session',
     description:
       'Stop and close the realtime voice control session when the user says to stop listening, close voice, or goodbye.',
@@ -204,6 +226,9 @@ export function describeVoiceToolCall(
   args: Record<string, unknown>,
 ): string {
   switch (name) {
+    case 'do_on_screen':
+      return 'Working on it...';
+
     case 'get_app_state':
       return 'Checking app state...';
     case 'read_thread':
@@ -649,10 +674,12 @@ export function buildVoiceInstructions(
     '- Stay aligned with the active context (Active view/page, Active tab, and Active thread below): resolve "this", "here", "this tab", "this file", "this page", "this thread", "close it", or "fix this" against what is currently active right now.',
     '- If the user dictates a task or prompt about what they are looking at (for example, "fix this file", "explain this diff", "check this page", "fix the file on the right"), include the active/visible file path, selected line range, tab, or view context in the send_message prompt so the thread agent knows what they mean.',
     '- Use the direct tools (switch_thread, send_message, run_terminal_command, stop_turn, respond_to_approval, answer_question, end_voice_session) for instant single-step actions. Use run_app_script for everything else: UI/view/tab navigation, reading what is on screen (app.view.read() / app.ui.readTab()), composer drafting without sending (app.composer.setDraft()), thread management (create/rename/archive/delete/fork/search), git status/stage/commit/push/pull, worktrees, bots, model/settings changes, or chaining multiple steps in one turn.',
+    '- Nothing happens unless a tool did it. Never answer "noted", "done", "added" or "I will remember" on your own: "remember that..." means saving a memory, "remind me" means adding a task, both with do_on_screen.',
+    '- Use do_on_screen for every other outcome inside n8n Werk: any setting, task, bot, memory, connection, menu, form or dialog that has no named action here. Pass what the user wants, not how. It finds the way, checks the result and tells you what is true: relay that in a few words, and never claim more. If it needs a yes, ask, stop, and call it again with confirmed: true only after the user says yes.',
     '- When pending review comments/quotes or a composer draft exist and the user says to send them ("send my comments", "send my draft"), pass include_pending_comments or include_draft to send_message.',
     '- If the user asks to open or switch to a view, tab, or thread that is already active, say so briefly instead of running a redundant switch.',
     '- Respect the exact action requested: use run_terminal_command whenever the user asks to type or run something in the terminal (never send_message). Use send_message only when the user wants to send a message or coding-agent task prompt to Chat.',
-    '- Be strictly honest about capabilities and outcomes: only claim you can do actions you have a tool for. If an action has no matching tool, say plainly that you cannot do it—never silently queue a Chat message as a workaround, and never claim a Chat send_message fulfilled a direct UI or terminal request.',
+    '- Be strictly honest about capabilities and outcomes: only claim you can do actions you have a tool for. Prefer the named actions; when none fits, use do_on_screen before saying you cannot. If that fails too, say so plainly—never silently queue a Chat message as a workaround, and never claim a Chat send_message fulfilled a direct UI or terminal request.',
     '- Distinguish this voice session from the Chat thread: when the user asks what they previously asked YOU to do or what you just did, answer from your voice conversation history and "Recent voice requests in this session" below—do NOT call read_thread and do NOT summarize unrelated Chat thread history. Only call read_thread when the user asks about the Chat thread itself.',
     '- If the user dictates a Chat task or prompt for the coding agent, call send_message immediately with a clean prompt. If only one waiting/failed thread exists and they say "open what failed" or "take me to what is waiting", jump straight there without asking.',
     '- Approve/reject pending approvals immediately with respond_to_approval; answer pending question cards with answer_question.',

@@ -1,0 +1,293 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+import {
+  createConfirmGate,
+  isNamed,
+  isSamePage,
+  isSecretField,
+  pickOption,
+  riskyWord,
+} from '../src/renderer/src/features/voice/screen-rules.ts';
+import type {
+  ScreenStep,
+  ScreenStepResult,
+  VoiceWorkRequest,
+} from '../src/renderer/src/features/voice/voice-types.ts';
+import {createVoiceWork} from '../src/renderer/src/features/voice/voice-work.ts';
+
+const press = {
+  word: 'delete',
+  key: 'billing/delete',
+  inDialog: false,
+  turn: 1,
+  confirmed: false,
+};
+
+test('a risky press waits for the user to speak again', () => {
+  const allowed = createConfirmGate();
+
+  assert.equal(allowed({...press, confirmed: true}), false);
+  assert.equal(allowed({...press, confirmed: true}), false);
+  assert.equal(allowed({...press, turn: 2}), false);
+  assert.equal(allowed({...press, turn: 2, confirmed: true}), true);
+  assert.equal(allowed({...press, turn: 2, confirmed: true}), false);
+});
+
+test('a yes covers the dialog it opens and nothing else', () => {
+  const allowed = createConfirmGate();
+  allowed(press);
+  assert.equal(allowed({...press, turn: 2, confirmed: true}), true);
+
+  const other = {...press, key: 'invoices/delete', turn: 2, confirmed: true};
+  assert.equal(allowed(other), false);
+  assert.equal(allowed({...other, word: 'reset', inDialog: true}), false);
+
+  const dialog = {
+    ...press,
+    key: 'delete thread/delete',
+    inDialog: true,
+    turn: 2,
+  };
+
+  assert.equal(allowed(dialog), true);
+  assert.equal(allowed(dialog), false);
+});
+
+test('an old question cannot be answered later', () => {
+  const allowed = createConfirmGate();
+  allowed(press);
+  assert.equal(allowed({...press, turn: 9, confirmed: true}), false);
+  assert.equal(allowed({...press, turn: 10, confirmed: true}), true);
+});
+
+test('a yes to one thing does not confirm another', () => {
+  const allowed = createConfirmGate();
+  allowed(press);
+
+  assert.equal(
+    allowed({...press, key: 'invoices/delete', turn: 2, confirmed: true}),
+    false,
+  );
+});
+
+test('risky words are found and everyday ones are not', () => {
+  for (const name of [
+    'Delete thread',
+    'Reset all settings',
+    'Merge pull request',
+    'Sign out',
+    'Full access Runs everything without asking.',
+  ]) {
+    assert.ok(riskyWord(name), name);
+  }
+
+  for (const name of [
+    'Clear search',
+    'Reset zoom',
+    'Undeleted items',
+    'New thread',
+    'Remove from favorites',
+  ]) {
+    assert.equal(riskyWord(name), null, name);
+  }
+});
+
+test('keys and passwords count as secret', () => {
+  assert.ok(isSecretField('password', 'Anything'));
+  assert.ok(isSecretField('text', 'OpenAI API key'));
+  assert.equal(isSecretField('text', 'Keyboard shortcut'), false);
+});
+
+test('a step is refused when its words are not the control it points at', () => {
+  assert.ok(
+    isNamed('Vim-style navigation', 'switch "Vim-style navigation" (off)'),
+  );
+
+  assert.ok(isNamed('Keep computer awake · Off', 'Keep computer awake'));
+  assert.equal(
+    isNamed('Terminal and code editor support', 'Vim-style navigation'),
+    false,
+  );
+
+  assert.equal(isNamed('Delete thread', ''), false);
+});
+
+test('another view is a new page, a small change is not', () => {
+  assert.ok(
+    isSamePage(
+      'Editor\nTheme\nMode\nSounds',
+      'Editor\nTheme\nMode\nSounds\nSaved',
+    ),
+  );
+
+  assert.equal(isSamePage('Editor\nTheme\nMode', 'New bot\nName\nMode'), false);
+});
+
+test('an option is picked only when it clearly fits', () => {
+  const pick = (wanted: string) =>
+    pickOption(['Dark', 'Light', 'Match system'], wanted, o => o);
+
+  assert.equal(pick('system'), 'Match system');
+  assert.equal(pick('sepia'), undefined);
+});
+
+const step = (op: ScreenStep['op'], target = '', text = ''): ScreenStep => ({
+  op,
+  target,
+  name: 'Vim-style navigation',
+  text,
+  risky: false,
+});
+
+/** A worker whose model answers from `plans` and `verdicts` in order, on a screen whose steps end as `acts` say. */
+function worker(opts: {
+  plans: Array<{steps: ScreenStep[]; finished?: boolean}>;
+  verdicts?: Array<'done' | 'not_done' | 'cannot'>;
+  act?: (step: ScreenStep, confirmed: boolean) => Partial<ScreenStepResult>;
+}) {
+  const acted: string[] = [];
+  const planned: Array<{careful: boolean; history: string[]; outcome: string}> =
+    [];
+
+  let checks = 0;
+
+  const run = createVoiceWork({
+    screen: {
+      look: () => 'Controls:\n#1 switch "Vim-style navigation" (off)',
+      act: async (s, {confirmed}) => {
+        acted.push(s.op);
+
+        return {
+          ok: true,
+          note: 'pressed',
+          changed: false,
+          ...opts.act?.(s, confirmed),
+        };
+      },
+    },
+    plan: async input => {
+      planned.push(input);
+      const next =
+        opts.plans[Math.min(planned.length - 1, opts.plans.length - 1)]!;
+
+      return {
+        steps: next.steps,
+        finished: next.finished ?? false,
+        say: 'Claimed',
+      };
+    },
+    check: async () => {
+      const status = opts.verdicts?.[checks++] ?? 'done';
+
+      return {status, say: `Checked: ${status}`};
+    },
+  });
+
+  const request = (
+    extra: Partial<VoiceWorkRequest> = {},
+  ): VoiceWorkRequest => ({
+    outcome: 'use vim keys',
+    confirmed: false,
+    turn: 1,
+    threadId: null,
+    places: ['settings:editor'],
+    go: async () => ({ok: true, summary: 'Opened'}),
+    active: () => true,
+    onStep: () => {},
+    ...extra,
+  });
+
+  return {run, request, acted, planned};
+}
+
+test('only the check says it is done, not the model that did the work', async () => {
+  const done = worker({
+    plans: [{steps: [step('toggle', '#1', 'on')], finished: true}],
+  });
+
+  assert.deepEqual(await done.run(done.request()), {
+    ok: true,
+    summary: 'Checked: done',
+  });
+
+  const wrong = worker({
+    plans: [{steps: [], finished: true}],
+    verdicts: ['not_done', 'not_done', 'not_done'],
+  });
+
+  assert.equal((await wrong.run(wrong.request())).ok, false);
+  assert.equal(wrong.planned[1]?.careful, true);
+});
+
+test('a failed step ends the plan and is told to the next one', async () => {
+  const w = worker({
+    plans: [
+      {steps: [step('press', '#9'), step('press', '#1')], finished: true},
+      {steps: [step('toggle', '#1', 'on')], finished: true},
+    ],
+    act: s =>
+      s.target === '#9' ? {ok: false, note: 'there is no control #9'} : {},
+  });
+
+  assert.equal((await w.run(w.request())).ok, true);
+  assert.deepEqual(w.acted, ['press', 'toggle']);
+  assert.match(
+    w.planned[1]?.history.join() ?? '',
+    /did not work, there is no control/,
+  );
+});
+
+test('a step that repeats with the same result goes to the careful model', async () => {
+  const same = {steps: [step('press', '#1')]};
+
+  const w = worker({
+    plans: [same, same, {steps: [], finished: true}],
+  });
+
+  await w.run(w.request());
+  assert.deepEqual(
+    w.planned.map(p => p.careful),
+    [false, false, true],
+  );
+
+  assert.match(w.planned[2]?.history.at(-1) ?? '', /Do something else/);
+});
+
+test('a risky step pauses the work, and a yes picks it up where it stopped', async () => {
+  const w = worker({
+    plans: [{steps: [step('press', '#1')], finished: true}],
+    act: (_s, confirmed) =>
+      confirmed ? {} : {ok: false, needsYes: 'Reset…', note: 'needs a yes'},
+  });
+
+  const asked = await w.run(w.request({outcome: 'reset everything'}));
+  assert.equal(asked.ok, false);
+  assert.deepEqual(asked.data, {needsConfirmation: true});
+
+  const after = await w.run(
+    w.request({outcome: 'yes', confirmed: true, turn: 2}),
+  );
+
+  assert.equal(after.ok, true);
+  assert.equal(w.planned.at(-1)?.outcome, 'reset everything');
+});
+
+test('ending the voice session stops the work between steps', async () => {
+  let active = true;
+
+  const w = worker({
+    plans: [
+      {steps: [step('press', '#1'), step('press', '#1')], finished: true},
+    ],
+    act: () => {
+      active = false;
+
+      return {};
+    },
+  });
+
+  const result = await w.run(w.request({active: () => active}));
+  assert.deepEqual(result, {ok: false, summary: 'Stopped'});
+  assert.equal(w.acted.length, 1);
+});

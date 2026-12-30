@@ -372,6 +372,67 @@ export interface VoiceRealtimeSessionResult {
   protocols?: string[];
 }
 
+/** What voice asks a model while it works toward an outcome on screen. */
+export const VoiceWorkInput = z.object({
+  outcome: z.string().trim().min(1).max(2000),
+  /** The screen as text: its controls by id and what the page says. */
+  screen: z.string().max(20_000),
+  /** What was done so far, oldest first. */
+  history: z.array(z.string().max(600)).max(60),
+  /** Pages it can open directly. */
+  places: z.array(z.string().max(120)).max(200),
+  threadId: z.string().min(1).max(200).nullable(),
+});
+
+export type VoiceWorkInput = z.infer<typeof VoiceWorkInput>;
+
+export const VoiceWorkPlanInput = VoiceWorkInput.extend({
+  /** Use the thread's own model, once the quick one got something wrong. */
+  careful: z.boolean(),
+});
+
+export type VoiceWorkPlanInput = z.infer<typeof VoiceWorkPlanInput>;
+
+export const VoiceWorkCheckInput = VoiceWorkInput.extend({
+  /** What the planner says it did. */
+  claim: z.string().max(600),
+});
+
+export type VoiceWorkCheckInput = z.infer<typeof VoiceWorkCheckInput>;
+
+export const VOICE_WORK_OPS = [
+  'go',
+  'press',
+  'menu',
+  'fill',
+  'choose',
+  'toggle',
+  'close',
+  'scroll',
+  'wait',
+] as const;
+
+export interface VoiceWorkStep {
+  op: (typeof VOICE_WORK_OPS)[number];
+  /** The control's id on the screen the plan was made from. */
+  target: string;
+  /** The control's own words, which must belong to `target`. */
+  name: string;
+  text: string;
+  risky: boolean;
+}
+
+export interface VoiceWorkPlan {
+  steps: VoiceWorkStep[];
+  finished: boolean;
+  say: string;
+}
+
+export interface VoiceWorkVerdict {
+  status: 'done' | 'not_done' | 'cannot';
+  say: string;
+}
+
 export interface ContextMenuRequest {
   x: number;
   y: number;
@@ -1819,6 +1880,10 @@ export const invokes = {
   voiceRealtimeSession: returns<VoiceRealtimeSessionResult>()(
     z.tuple([VoiceRealtimeSessionInput]),
   ),
+  /** The next steps toward a spoken outcome, from what is on screen. */
+  voiceWorkPlan: returns<VoiceWorkPlan>()(z.tuple([VoiceWorkPlanInput])),
+  /** Whether the screen shows the outcome the user asked for. */
+  voiceWorkCheck: returns<VoiceWorkVerdict>()(z.tuple([VoiceWorkCheckInput])),
   /** Checks macOS microphone permission status without prompting. */
   voiceMicStatus: returns<VoiceMicStatus>()(none),
   /** Requests macOS microphone access (or opens Privacy settings when already denied). */

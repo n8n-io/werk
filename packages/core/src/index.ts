@@ -218,6 +218,10 @@ export {
   type AutoApprovalDecision,
   classifyAutoAction,
 } from './intelligence/models/auto-approval.ts';
+export {
+  checkVoiceWork,
+  planVoiceWork,
+} from './intelligence/models/voice-work.ts';
 export {generateThreadOutcome} from './intelligence/models/thread-outcome.ts';
 export {summarizeWork} from './intelligence/models/work-status.ts';
 export {buildBtwMessages, streamBtwAnswer} from './intelligence/models/btw.ts';

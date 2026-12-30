@@ -224,3 +224,32 @@ test('voiceHandlers aborts stalled upstream requests when timeout expires', asyn
     (err: unknown) => err instanceof Error && err.name === 'TimeoutError',
   );
 });
+
+test('voice work needs the feature flag and a model', async () => {
+  const work = {
+    outcome: 'use vim keys',
+    screen: '',
+    history: [],
+    places: [],
+    threadId: null,
+    careful: false,
+  };
+
+  await assert.rejects(
+    () => voiceHandlers(fakeCtx(null, false)).voiceWorkPlan(work),
+    /Voice control is disabled/,
+  );
+
+  const ctx = fakeCtx(null);
+  Object.assign(ctx.settings, {
+    smallModel: undefined,
+    modelFor: () => undefined,
+  });
+
+  Object.assign(ctx, {store: {thread: () => undefined}});
+
+  await assert.rejects(
+    () => voiceHandlers(ctx).voiceWorkPlan(work),
+    /There is no model to use/,
+  );
+});

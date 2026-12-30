@@ -261,6 +261,7 @@ import {TRANSCRIPT_TARGET} from '@/features/vim/nav-targets';
 import {useVimNavigation} from '@/features/vim/use-vim-navigation';
 import {VimIndicator, VimModeSlot} from '@/features/vim/vim-indicator';
 import {useActiveEditorSelection} from '@/features/voice/active-selection';
+import {createVoiceScreen} from '@/features/voice/screen-control';
 import {useVoiceControl} from '@/features/voice/use-voice-control';
 import {findBestByName} from '@/features/voice/voice-actions';
 import {VoiceHud} from '@/features/voice/voice-hud';
@@ -269,6 +270,7 @@ import type {
   VoiceAppSnapshot,
   VoicePendingApproval,
 } from '@/features/voice/voice-types';
+import {createVoiceWork} from '@/features/voice/voice-work';
 import {newGroupThread} from '@/features/workspace-groups/new-thread';
 import {SHOW_PROJECT_PRS} from '@/features/workspace-groups/project-prs';
 import {
@@ -435,6 +437,12 @@ const MobileShell = deferred(() =>
 );
 
 const EMPTY_WORKTREES: {id: string; name: string}[] = [];
+
+const workOnScreen = createVoiceWork({
+  screen: createVoiceScreen(),
+  plan: input => host.voiceWorkPlan(input),
+  check: input => host.voiceWorkCheck(input),
+});
 
 /** How often the frame with the keyboard is looked for, while one has it: a press from one to the next isn't heard. */
 const FRAME_WATCH_MS = 150;
@@ -7474,6 +7482,7 @@ export function App() {
         },
       };
     },
+    workOnScreen,
     endVoiceSession: () => {
       // Handled inside useVoiceControl wrapper.
     },

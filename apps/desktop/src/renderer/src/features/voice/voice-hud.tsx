@@ -249,6 +249,7 @@ export function VoiceHud({
         className="pointer-events-none fixed right-5 bottom-5 z-50 flex flex-col items-end"
         role="region"
         aria-label="Voice control"
+        data-voice-hud=""
       >
         <div className="pointer-events-auto animate-in fade-in-0 slide-in-from-bottom-1 duration-150">
           <Notice
@@ -370,6 +371,7 @@ export function VoiceHud({
       className="pointer-events-none fixed right-5 bottom-5 z-50 flex flex-col items-end"
       role="region"
       aria-label="Voice control"
+      data-voice-hud=""
     >
       <style>{VOICE_KEYFRAMES}</style>
       <div

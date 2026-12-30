@@ -1,0 +1,114 @@
+import {norm, scoreMatch} from './voice-match';
+
+export interface NamedControl {
+  role: string;
+  name: string;
+  /** The row, card, dialog or section it sits in. */
+  place: string;
+  /** In an open menu, list or dialog, which the user is looking at. */
+  onTop: boolean;
+}
+
+/** The option a word means, or undefined when none is clearly it. */
+export function pickOption<T>(
+  options: readonly T[],
+  wanted: string,
+  label: (option: T) => string,
+): T | undefined {
+  const best = options
+    .map(option => ({option, score: scoreMatch(label(option), wanted)}))
+    .sort((x, y) => y.score - x.score)[0];
+
+  return best && best.score >= 60 ? best.option : undefined;
+}
+
+/** Whether most lines are still there: a saved switch or a new message is the same page, another view is not. */
+export function isSamePage(before: string, after: string): boolean {
+  const lines = before.split('\n').filter(Boolean);
+  if (lines.length === 0) return after.trim() === '';
+  const kept = new Set(after.split('\n'));
+
+  return lines.filter(line => kept.has(line)).length / lines.length > 0.6;
+}
+
+/** Whether the words a step gives for a control are that control's, so a wrong id never presses something else. */
+export function isNamed(control: string, words: string): boolean {
+  return Math.max(scoreMatch(control, words), scoreMatch(words, control)) >= 60;
+}
+
+const RISKY =
+  /\b(delete|remove|discard|erase|reset|revoke|uninstall|disconnect|overwrite|force|merge|publish|deploy|revert|sign out|log out|clear|quit|full access|always allow)\b/;
+
+const HARMLESS =
+  /\b((clear|reset) (the )?(search|filters?|selection|zoom|size|width)|remove (from )?(pin|pinned|favou?rites?|filter))\b/;
+
+/** The word that makes a control risky to press, or null. */
+export function riskyWord(name: string): string | null {
+  const words = norm(name);
+  if (HARMLESS.test(words)) return null;
+
+  return RISKY.exec(words)?.[1] ?? null;
+}
+
+/** A field whose contents voice neither reads out nor types: the user fills it in. */
+export function isSecretField(type: string, name: string): boolean {
+  return (
+    type === 'password' ||
+    /\b(api key|secret|token|password|passphrase|private key)\b/.test(
+      norm(name),
+    )
+  );
+}
+
+export interface RiskyPress {
+  word: string;
+  key: string;
+  inDialog: boolean;
+  turn: number;
+  confirmed: boolean;
+}
+
+/** Turns a question stays open for, so an old one can't be answered by accident. */
+const ANSWER_WITHIN_TURNS = 2;
+
+/**
+ * Lets a risky press through only when it was asked about in an earlier spoken turn and the user has spoken since, so
+ * the model can't answer for them. The dialog such a press opens belongs to the same yes.
+ */
+export function createConfirmGate(): (press: RiskyPress) => boolean {
+  let asked: {key: string; turn: number} | null = null;
+  let granted: {word: string; turn: number} | null = null;
+
+  return press => {
+    if (
+      press.inDialog &&
+      granted?.turn === press.turn &&
+      granted.word === press.word
+    ) {
+      granted = null;
+
+      return true;
+    }
+
+    if (
+      press.confirmed &&
+      asked?.key === press.key &&
+      press.turn > asked.turn &&
+      press.turn - asked.turn <= ANSWER_WITHIN_TURNS
+    ) {
+      asked = null;
+      granted = {word: press.word, turn: press.turn};
+
+      return true;
+    }
+
+    if (
+      asked?.key !== press.key ||
+      press.turn - asked.turn > ANSWER_WITHIN_TURNS
+    ) {
+      asked = {key: press.key, turn: press.turn};
+    }
+
+    return false;
+  };
+}

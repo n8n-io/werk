@@ -1,3 +1,6 @@
+import {SETTINGS_INDEX} from '../settings/settings-search-index';
+import {pickOption} from './screen-rules';
+import {norm, scoreMatch} from './voice-match';
 import {runVoiceAppScript} from './voice-script-runner';
 import type {
   VoiceAppBridge,
@@ -17,33 +20,6 @@ import type {
   VoiceUiAction,
   VoiceView,
 } from './voice-types';
-
-function norm(s: string): string {
-  return s
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
-}
-
-function scoreMatch(candidate: string, query: string): number {
-  const c = norm(candidate);
-  const q = norm(query);
-  if (!q || !c) return 0;
-  if (c === q) return 100;
-  if (c.startsWith(q)) return 85;
-  if (c.includes(q)) return 70;
-  const qTokens = q.split(' ').filter(Boolean);
-  if (qTokens.length === 0) return 0;
-  let hits = 0;
-
-  for (const tok of qTokens) {
-    if (c.includes(tok)) hits++;
-  }
-
-  if (hits === 0) return 0;
-
-  return Math.round((hits / qTokens.length) * 60);
-}
 
 export function findBestByName<T>(
   items: readonly T[],
@@ -1708,6 +1684,68 @@ export async function executeVoiceTool(
         code,
         bridge,
         executeTool: executeVoiceTool,
+      });
+    }
+
+    case 'do_on_screen': {
+      const outcome =
+        typeof rawArgs.outcome === 'string' ? rawArgs.outcome.trim() : '';
+
+      if (!outcome) return {ok: false, summary: 'Nothing to do was given'};
+
+      if (!bridge.workOnScreen) {
+        return {ok: false, summary: 'The screen is not available here'};
+      }
+
+      return bridge.workOnScreen({
+        outcome,
+        confirmed: parseBoolArg(rawArgs.confirmed),
+        turn: bridge.spokenTurn?.() ?? 0,
+        threadId: snap.activeThreadId,
+        places: [
+          ...Object.keys(VIEW_LABELS).filter(
+            view => view !== 'settings' && view !== 'new_artifact',
+          ),
+          ...(snap.availableSettingsTabs ?? []).map(tab => `settings:${tab}`),
+          ...SETTINGS_INDEX.filter(entry =>
+            snap.availableSettingsTabs?.includes(entry.tab),
+          ).map(entry => `setting:${entry.title}`),
+        ],
+        go: async place => {
+          const setting = place.startsWith('setting:')
+            ? pickOption(
+                SETTINGS_INDEX,
+                place.slice('setting:'.length),
+                entry => entry.title,
+              )
+            : undefined;
+
+          if (setting) {
+            return executeVoiceTool(
+              'navigate_view',
+              {
+                view: 'settings',
+                settings_tab: setting.tab,
+                section: setting.section,
+              },
+              bridge,
+            );
+          }
+
+          const [view, tab] = place.split(':');
+
+          if (!view || !(view in VIEW_LABELS)) {
+            return {ok: false, summary: `There is no page "${place}"`};
+          }
+
+          return executeVoiceTool(
+            'navigate_view',
+            {view, ...(tab ? {settings_tab: tab} : {})},
+            bridge,
+          );
+        },
+        active: () => bridge.sessionActive?.() ?? true,
+        onStep: text => bridge.showStep?.(text),
       });
     }
 

@@ -607,7 +607,11 @@ export async function runVoiceAppScript(
     return {
       ok: !allFailed,
       summary: summarizeSubActions(title, subActions),
-      ...(allFailed && failedSub[0] ? {detail: failedSub[0].summary} : {}),
+      ...(failedSub.length > 0
+        ? {
+            detail: `Did not work: ${failedSub.map(a => a.summary).join('; ')}`,
+          }
+        : {}),
       data: {
         result: sanitized,
         steps: subActions,

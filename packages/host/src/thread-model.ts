@@ -153,6 +153,40 @@ export function smallThreadModel(
   );
 }
 
+/** Thinks a little: enough to plan from a screen, without the wait of the model's usual effort. */
+function lightReasoning(config: ModelConfig): ModelConfig {
+  return config.reasoning?.via === 'effort' &&
+    config.reasoning.levels.includes('low')
+    ? {...config, effort: 'low'}
+    : minimalReasoning(config);
+}
+
+/** The model for work someone is waiting on: the small model without thinking, or with `careful` the thread's own, thinking a little. */
+export function quickThreadModel(
+  ctx: AppContext,
+  threadId: string | undefined,
+  careful: boolean,
+): ResolvedModel | null {
+  const {store, settings} = ctx;
+  const thread = threadId ? store.thread(threadId) : undefined;
+  const chosen = careful ? undefined : settings.smallModel;
+  const config = chosen ?? settings.modelFor(thread?.modelId);
+  const connection = config && settings.connection(config.id);
+  if (!connection) return null;
+
+  return resolveModel(
+    careful
+      ? lightReasoning(connection.config)
+      : chosen
+        ? minimalReasoning(connection.config)
+        : autoSmallModelConfig(ctx, connection),
+    connection.keys,
+    connection.env,
+    {},
+    {threadId, workspaceId: thread?.workspaceId},
+  );
+}
+
 /** The model that evaluates risky actions in Auto mode: the user's decision model (always at its lowest effort), else the small model. */
 export function decisionThreadModel(
   ctx: AppContext,

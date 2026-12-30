@@ -197,6 +197,7 @@ export const UsageFeature = z.enum([
   'bot-draft',
   'action-summary',
   'auto-approval',
+  'voice',
   'bot-status',
   'bot-reply',
   'btw',

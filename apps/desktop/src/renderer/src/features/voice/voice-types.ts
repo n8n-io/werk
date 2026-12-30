@@ -1,3 +1,5 @@
+import type {VoiceWorkStep} from '@n8n-werk/protocol/host-api/ipc';
+
 export type VoicePanelTab =
   | 'pulls'
   | 'changes'
@@ -256,6 +258,48 @@ export interface VoiceToolResult {
   data?: Record<string, unknown>;
 }
 
+export type ScreenStep = VoiceWorkStep;
+
+export interface ScreenStepResult {
+  ok: boolean;
+  /** What happened, for the model that plans the next step. */
+  note: string;
+  /** The screen is no longer the one the steps were planned from. */
+  changed: boolean;
+  /** The control that needs the user's yes first. */
+  needsYes?: string;
+}
+
+/** Reads and uses whatever n8n Werk shows, so voice reaches features nobody wired up for it. */
+export interface VoiceScreen {
+  /** The screen as text. Its ids work in `act` until the next look. */
+  look: () => string;
+  act: (
+    step: ScreenStep,
+    opts: {
+      /** Counts the user's spoken turns: a risky step runs only after they spoke again. */
+      turn: number;
+      confirmed: boolean;
+    },
+  ) => Promise<ScreenStepResult>;
+}
+
+export interface VoiceWorkRequest {
+  /** What the user wants to be true. */
+  outcome: string;
+  /** They said yes to the risky step it stopped at. */
+  confirmed: boolean;
+  /** Counts the user's spoken turns. */
+  turn: number;
+  threadId: string | null;
+  places: string[];
+  /** Opens one of `places`, or says why it can't. */
+  go: (place: string) => Promise<VoiceToolResult>;
+  /** False once the voice session ended, which stops the work. */
+  active: () => boolean;
+  onStep: (text: string) => void;
+}
+
 export interface VoiceAppBridge {
   getSnapshot: () => VoiceAppSnapshot;
   /** Snapshot captured when the user started speaking for the current voice turn, if active. */
@@ -371,6 +415,12 @@ export interface VoiceAppBridge {
     voiceSpokenReplies?: boolean;
     featureFlag?: {id: string; enabled: boolean};
   }) => Promise<VoiceToolResult | void> | VoiceToolResult | void;
+  /** Works on n8n Werk's own window until the outcome is there and checked. */
+  workOnScreen?: (request: VoiceWorkRequest) => Promise<VoiceToolResult>;
+  /** How many times the user has started speaking in this session. */
+  spokenTurn?: () => number;
+  sessionActive?: () => boolean;
+  showStep?: (text: string) => void;
   endVoiceSession: () => void;
   /** Wait for React to commit and sync the updated bridge after a navigation action. */
   waitForSync?: () => Promise<void>;

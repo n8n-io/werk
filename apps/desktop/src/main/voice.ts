@@ -1,6 +1,6 @@
 import type {Handlers} from '@n8n-werk/host';
 import type {VoiceMicStatus} from '@n8n-werk/protocol/host-api/ipc';
-import {globalShortcut, shell, systemPreferences} from 'electron';
+import {app, globalShortcut, shell, systemPreferences} from 'electron';
 
 import {type ShortcutModifier, shortcutChords} from '../shared/shortcuts';
 
@@ -36,6 +36,9 @@ type VoiceMainHandlers = Pick<
 
 function getMicStatus(): VoiceMicStatus {
   if (process.platform !== 'darwin') return 'granted';
+  // Tests play recorded speech through Chromium's fake device, which never opens the real microphone.
+  if (app.commandLine.hasSwitch('use-fake-device-for-media-stream'))
+    return 'granted';
   const status = systemPreferences.getMediaAccessStatus('microphone');
   if (
     status === 'granted' ||

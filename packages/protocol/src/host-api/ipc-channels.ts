@@ -360,6 +360,8 @@ export const invokeChannels = {
   linkPreview: 'links:preview',
   voiceRealtimeConnect: 'voice:realtime-connect',
   voiceRealtimeSession: 'voice:realtime-session',
+  voiceWorkPlan: 'voice:work-plan',
+  voiceWorkCheck: 'voice:work-check',
   voiceMicStatus: 'voice:mic-status',
   voiceRequestMicPermission: 'voice:request-mic-permission',
   modsList: 'mods:list',

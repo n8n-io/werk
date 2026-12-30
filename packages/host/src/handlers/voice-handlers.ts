@@ -1,11 +1,17 @@
+import {checkVoiceWork, planVoiceWork} from '@n8n-werk/core';
 import type {
   VoiceRealtimeConnectInput,
   VoiceRealtimeConnectResult,
   VoiceRealtimeSessionInput,
   VoiceRealtimeSessionResult,
+  VoiceWorkCheckInput,
+  VoiceWorkPlan,
+  VoiceWorkPlanInput,
+  VoiceWorkVerdict,
 } from '@n8n-werk/protocol/host-api/ipc';
 
 import type {AppContext} from '../app-context';
+import {quickThreadModel} from '../thread-model';
 
 const DEFAULT_REALTIME_MODELS = [
   'gpt-realtime-2.1',
@@ -67,7 +73,41 @@ export function voiceHandlers(
 ) {
   const fetchTimeoutMs = opts?.fetchTimeoutMs ?? UPSTREAM_FETCH_TIMEOUT_MS;
 
+  const workModel = (threadId: string | null, careful: boolean) => {
+    if (!ctx.settings.featureFlag('voiceControl')) {
+      throw new Error(
+        'Voice control is disabled. Turn on the Voice control feature flag in Settings → Feature flags.',
+      );
+    }
+
+    const resolved = quickThreadModel(ctx, threadId ?? undefined, careful);
+
+    if (!resolved)
+      throw new Error('There is no model to use. Add one in Settings.');
+
+    return resolved;
+  };
+
   return {
+    voiceWorkPlan: async ({
+      careful,
+      threadId,
+      ...input
+    }: VoiceWorkPlanInput): Promise<VoiceWorkPlan> => {
+      const {model, providerOptions} = workModel(threadId, careful);
+
+      return planVoiceWork({model, providerOptions, ...input});
+    },
+
+    voiceWorkCheck: async ({
+      threadId,
+      ...input
+    }: VoiceWorkCheckInput): Promise<VoiceWorkVerdict> => {
+      const {model, providerOptions} = workModel(threadId, true);
+
+      return checkVoiceWork({model, providerOptions, ...input});
+    },
+
     voiceRealtimeConnect: async (
       input: VoiceRealtimeConnectInput,
     ): Promise<VoiceRealtimeConnectResult> => {
