@@ -114,8 +114,6 @@ export function showJobRow(
     return;
   }
 
-  holdTranscriptScroll(row);
-
   for (
     let d = row.parentElement?.closest('details');
     d;
@@ -123,5 +121,6 @@ export function showJobRow(
   )
     d.open = true;
 
+  holdTranscriptScroll(row);
   flash(row);
 }

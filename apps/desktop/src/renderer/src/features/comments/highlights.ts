@@ -173,7 +173,6 @@ export function reveal(q: SavedQuote): void {
       : undefined;
 
   if (!el) return;
-  holdTranscriptScroll(el);
 
   // A tool row's output lives in a <details>: open it (and any enclosing fold) if closed.
   for (
@@ -184,6 +183,7 @@ export function reveal(q: SavedQuote): void {
     if (!d.open) d.open = true;
   }
 
+  holdTranscriptScroll(el);
   el.scrollIntoView({block: 'center', behavior: scrollBehavior()});
   if (reducedMotion() || !range || !supported()) return;
   CSS.highlights.set('quote-flash', new Highlight(range));

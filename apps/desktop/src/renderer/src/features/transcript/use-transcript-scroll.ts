@@ -20,9 +20,34 @@ export const FOLD_EXPAND_TIMEOUT_MS = 250;
 /** Dispatched on a transcript element (bubbling to its scroller) before programmatic navigation opens folds and scrolls to it. */
 export const TRANSCRIPT_HOLD_EVENT = 'werk:transcript-hold';
 
-/** Pauses auto-following on the enclosing transcript before opening folds and scrolling to `target`. */
+/** Whether centering `target` inside `scroller` would land more than `FOLLOW_SLACK` above the bottom. */
+export function willCenterAwayFromBottom(
+  scroller: Element,
+  target: Element,
+): boolean {
+  const box = target.getBoundingClientRect();
+  const sBox = scroller.getBoundingClientRect();
+  const desiredTop =
+    scroller.scrollTop + (box.top - sBox.top) - (sBox.height - box.height) / 2;
+
+  const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+  const clampedTop = Math.max(0, Math.min(maxTop, desiredTop));
+
+  return maxTop - clampedTop > FOLLOW_SLACK;
+}
+
+/**
+ * Pauses auto-following on the enclosing transcript if centering `target` will land away from the bottom.
+ * Call after opening any enclosing `<details>` folds (synchronously, before ResizeObserver runs) and before
+ * calling `scrollIntoView` / `flash`.
+ */
 export function holdTranscriptScroll(target: Element): void {
-  target.dispatchEvent(new CustomEvent(TRANSCRIPT_HOLD_EVENT, {bubbles: true}));
+  target.dispatchEvent(
+    new CustomEvent<Element>(TRANSCRIPT_HOLD_EVENT, {
+      bubbles: true,
+      detail: target,
+    }),
+  );
 }
 
 /** Where the reader was in a thread they scrolled up in: a turn by its index (and segment key), and how far its top was below the view's. */
@@ -1026,21 +1051,32 @@ export function useFollowEnd(
       }
     };
 
-    const onHold = () => {
+    const onHold = (e: Event) => {
       if (
-        machine.current.mode === 'following' ||
-        machine.current.mode === 'jumping'
+        machine.current.mode !== 'following' &&
+        machine.current.mode !== 'jumping'
       ) {
-        clearFoldExpandTimer();
-        machine.current.mode = 'reading';
-        machine.current.pendingFoldExpand = false;
-        machine.current.userScrolledUp = false;
-        setAwayIfChanged(
-          syncScrollMachine(machine.current, readMetrics(scroller)),
-        );
-
-        unfollowCb.current?.(scroller);
+        return;
       }
+
+      const detail = (e as CustomEvent<Element | undefined>).detail;
+
+      if (
+        detail instanceof Element &&
+        !willCenterAwayFromBottom(scroller, detail)
+      ) {
+        return;
+      }
+
+      clearFoldExpandTimer();
+      machine.current.mode = 'reading';
+      machine.current.pendingFoldExpand = false;
+      machine.current.userScrolledUp = false;
+      setAwayIfChanged(
+        syncScrollMachine(machine.current, readMetrics(scroller)),
+      );
+
+      unfollowCb.current?.(scroller);
     };
 
     const content = end.current?.parentElement ?? null;

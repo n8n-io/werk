@@ -20,6 +20,7 @@ import {
   holdTranscriptScroll,
   isExpandControl,
   TRANSCRIPT_HOLD_EVENT,
+  willCenterAwayFromBottom,
   type PrependSnapshot,
   resetScrollMachine,
   syncScrollMachine,
@@ -574,4 +575,28 @@ test('holdTranscriptScroll dispatches a bubbling transcript-hold event', () => {
   assert.ok(received);
   assert.equal((received as CustomEvent).type, TRANSCRIPT_HOLD_EVENT);
   assert.equal((received as CustomEvent).bubbles, true);
+  assert.equal((received as CustomEvent).detail, fakeTarget);
+});
+
+test('willCenterAwayFromBottom distinguishes rows near the bottom from rows further up', () => {
+  const scroller = {
+    scrollTop: 4200,
+    scrollHeight: 5000,
+    clientHeight: 800,
+    getBoundingClientRect: () => ({top: 0, height: 800}),
+  } as unknown as Element;
+
+  // Row in the lower half of the viewport: centering clamps to maxTop (4200), so stays at bottom.
+  const nearBottom = {
+    getBoundingClientRect: () => ({top: 600, height: 40}),
+  } as unknown as Element;
+
+  assert.equal(willCenterAwayFromBottom(scroller, nearBottom), false);
+
+  // Row near the top of the viewport (or above): centering lands well above maxTop - FOLLOW_SLACK.
+  const furtherUp = {
+    getBoundingClientRect: () => ({top: 50, height: 40}),
+  } as unknown as Element;
+
+  assert.equal(willCenterAwayFromBottom(scroller, furtherUp), true);
 });
