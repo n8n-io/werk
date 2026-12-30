@@ -13,6 +13,7 @@ import {
   repoNameFromUrl,
   resolveChildDir,
   sanitizeFolderName,
+  searchGitHubRepos,
 } from '../src/git/github-repos';
 
 const dirs: string[] = [];
@@ -153,6 +154,108 @@ describe('listGitHubRepos', () => {
     const result = await listGitHubRepos(dataDir, exec);
     assert.equal(result.status, 'unauthenticated');
     assert.deepEqual(result.repos, []);
+  });
+});
+
+describe('searchGitHubRepos', () => {
+  const raw = (fullName: string) => ({
+    full_name: fullName,
+    name: fullName.split('/')[1],
+    clone_url: `https://github.com/${fullName}.git`,
+    private: true,
+    pushed_at: '2026-06-18T21:46:45Z',
+  });
+
+  const fakeGh = (search: () => unknown) => {
+    const queries: string[] = [];
+    let scopeCalls = 0;
+
+    const exec: ExecRunner = async (_cmd, args) => {
+      let out: unknown;
+
+      if (args.includes('search/repositories')) {
+        queries.push(args.find(a => a.startsWith('q=')) ?? '');
+        out = search();
+      } else {
+        scopeCalls++;
+        out = args[1]?.startsWith('user/orgs')
+          ? [{login: 'n8n-io'}]
+          : [raw('friend/letape-shared'), raw('friend/other')];
+      }
+
+      return {stdout: JSON.stringify(out), stderr: ''};
+    };
+
+    return {exec, queries, scopeCalls: () => scopeCalls};
+  };
+
+  it('searches own and organization repos, and adds shared ones', async () => {
+    const gh = fakeGh(() => ({items: [raw('me/letape-training')]}));
+    const result = await searchGitHubRepos('Letape', gh.exec);
+
+    assert.equal(result.status, 'connected');
+    assert.deepEqual(
+      result.repos.map(r => r.fullName),
+      ['me/letape-training', 'friend/letape-shared'],
+    );
+
+    assert.deepEqual(gh.queries, [
+      'q=letape in:name fork:true user:@me org:n8n-io',
+    ]);
+  });
+
+  it('looks up whose repos to search once', async () => {
+    const gh = fakeGh(() => ({items: []}));
+    await searchGitHubRepos('one', gh.exec);
+    await searchGitHubRepos('two', gh.exec);
+    assert.equal(gh.queries.length, 2);
+    assert.equal(gh.scopeCalls(), 2);
+  });
+
+  it('searches the owner in owner/name', async () => {
+    const gh = fakeGh(() => ({items: []}));
+    await searchGitHubRepos('n8n-io/werk', gh.exec);
+    assert.deepEqual(gh.queries, ['q=werk in:name fork:true user:n8n-io']);
+  });
+
+  it('does not let typed text add qualifiers or exclusions', async () => {
+    const gh = fakeGh(() => ({items: []}));
+    await searchGitHubRepos('-foo user:evil "x"', gh.exec);
+    assert.deepEqual(gh.queries, [
+      'q=foo user evil x in:name fork:true user:@me org:n8n-io',
+    ]);
+  });
+
+  it('does not call GitHub without a name to search', async () => {
+    const gh = fakeGh(() => ({items: []}));
+    assert.deepEqual(await searchGitHubRepos('n8n-io/', gh.exec), {
+      status: 'connected',
+      repos: [],
+    });
+
+    assert.equal(gh.queries.length + gh.scopeCalls(), 0);
+  });
+
+  it('treats an unknown owner as no match and a rate limit as an error', async () => {
+    const failing = (stderr: string) =>
+      fakeGh(() => {
+        throw Object.assign(new Error('exit 1'), {code: 1, stderr});
+      }).exec;
+
+    const unknown = await searchGitHubRepos(
+      'nobody/app',
+      failing('gh: Validation Failed (HTTP 422)'),
+    );
+
+    assert.equal(unknown.status, 'connected');
+
+    const limited = await searchGitHubRepos(
+      'app',
+      failing('gh: API rate limit exceeded (HTTP 403)'),
+    );
+
+    assert.equal(limited.status, 'error');
+    assert.match(limited.error ?? '', /rate limit/);
   });
 });
 

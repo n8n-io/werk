@@ -4,6 +4,7 @@ import path from 'node:path';
 import {promisify} from 'node:util';
 
 import type {
+  GitHubRepoSearchResult,
   GitHubReposResult,
   GitHubRepoSummary,
 } from '@n8n-werk/protocol/host-api/types';
@@ -73,9 +74,10 @@ interface RawGhRepo {
   updated_at?: unknown;
 }
 
-/** Parses the JSON output of `gh api user/repos?...` into typed repository summaries. */
+/** Parses the JSON output of `gh api user/repos?...` or `gh api search/repositories` into typed repository summaries. */
 export function parseGitHubReposJson(raw: string): GitHubRepoSummary[] {
-  const parsed: unknown = JSON.parse(raw);
+  const json = JSON.parse(raw) as {items?: unknown} | null;
+  const parsed: unknown = Array.isArray(json) ? json : json?.items;
   if (!Array.isArray(parsed)) return [];
 
   const out: GitHubRepoSummary[] = [];
@@ -124,6 +126,46 @@ const defaultExec: ExecRunner = (cmd, args, opts) =>
     ...opts,
   });
 
+const ghApi = async (exec: ExecRunner, args: readonly string[]) => {
+  const {stdout} = await exec('gh', ['api', ...args], {
+    timeout: GH_LIST_TIMEOUT_MS,
+    maxBuffer: 4 * 1024 * 1024,
+    env: {...process.env, GH_PROMPT_DISABLED: '1'},
+  });
+
+  return stdout;
+};
+
+function ghFailure(err: unknown): {
+  status: 'missing' | 'unauthenticated' | 'error';
+  error?: string;
+} {
+  const e = err as {code?: unknown; stderr?: unknown; message?: unknown};
+  const stderr = typeof e.stderr === 'string' ? e.stderr : '';
+  const message = typeof e.message === 'string' ? e.message : '';
+  const combined = `${stderr} ${message}`.toLowerCase();
+
+  if (e.code === 'ENOENT') return {status: 'missing'};
+
+  if (
+    e.code === 4 ||
+    combined.includes('not logged into') ||
+    combined.includes('gh auth login') ||
+    combined.includes('authentication') ||
+    combined.includes('http 401') ||
+    combined.includes('no oauth token')
+  ) {
+    return {status: 'unauthenticated'};
+  }
+
+  return {
+    status: 'error',
+    error: (stderr || message || 'Could not reach GitHub.')
+      .trim()
+      .slice(0, 240),
+  };
+}
+
 /**
  * Lists recent GitHub repositories accessible to the authenticated `gh` user (personal + orgs),
  * along with the host's default App data paths for cloned repos and new blank folders.
@@ -138,18 +180,9 @@ export async function listGitHubRepos(
   };
 
   try {
-    const {stdout} = await exec(
-      'gh',
-      [
-        'api',
-        'user/repos?sort=pushed&per_page=40&affiliation=owner,collaborator,organization_member',
-      ],
-      {
-        timeout: GH_LIST_TIMEOUT_MS,
-        maxBuffer: 4 * 1024 * 1024,
-        env: {...process.env, GH_PROMPT_DISABLED: '1'},
-      },
-    );
+    const stdout = await ghApi(exec, [
+      'user/repos?sort=pushed&per_page=40&affiliation=owner,collaborator,organization_member',
+    ]);
 
     return {
       ...baseResult,
@@ -157,35 +190,119 @@ export async function listGitHubRepos(
       repos: parseGitHubReposJson(stdout),
     };
   } catch (err) {
-    const e = err as {code?: unknown; stderr?: unknown; message?: unknown};
-    const code = e.code;
-    const stderr = typeof e.stderr === 'string' ? e.stderr : '';
-    const message = typeof e.message === 'string' ? e.message : '';
-    const combined = `${stderr} ${message}`.toLowerCase();
+    return {...baseResult, ...ghFailure(err), repos: []};
+  }
+}
 
-    if (code === 'ENOENT') {
-      return {...baseResult, status: 'missing', repos: []};
-    }
+interface SearchScope {
+  orgs: string[];
+  /** Repos other people shared with the user. A search by owner can't reach them. */
+  shared: GitHubRepoSummary[];
+}
 
-    if (
-      code === 4 ||
-      combined.includes('not logged into') ||
-      combined.includes('gh auth login') ||
-      combined.includes('authentication') ||
-      combined.includes('http 401') ||
-      combined.includes('no oauth token')
-    ) {
-      return {...baseResult, status: 'unauthenticated', repos: []};
-    }
+const SCOPE_TTL_MS = 5 * 60_000;
+
+const scopes = new WeakMap<
+  ExecRunner,
+  {at: number; scope: Promise<SearchScope>}
+>();
+
+/** Whose repos a search covers, kept for a few minutes so typing costs one request per search. */
+function searchScope(exec: ExecRunner): Promise<SearchScope> {
+  const cached = scopes.get(exec);
+  if (cached && Date.now() - cached.at < SCOPE_TTL_MS) return cached.scope;
+
+  const scope = Promise.all([
+    ghApi(exec, ['user/orgs?per_page=100']),
+    ghApi(exec, [
+      'user/repos?sort=pushed&per_page=100&affiliation=collaborator',
+    ]),
+  ]).then(([orgs, shared]) => ({
+    orgs: (JSON.parse(orgs) as {login: string}[]).map(o => o.login),
+    shared: parseGitHubReposJson(shared),
+  }));
+
+  const entry = {at: Date.now(), scope};
+  scopes.set(exec, entry);
+
+  scope.catch(() => {
+    if (scopes.get(exec) === entry) scopes.delete(exec);
+  });
+
+  return scope;
+}
+
+/** Loads what the first search needs ahead of time. A failure is left for the search itself to report. */
+export function warmGitHubSearch(exec: ExecRunner = defaultExec): void {
+  searchScope(exec).catch(() => {});
+}
+
+/** Keeps only words a repo name can hold, so typed text can't add search qualifiers or exclusions. */
+const searchWords = (text: string) =>
+  text
+    .toLowerCase()
+    .split(/[^\w.-]+/)
+    .map(word => word.replace(/^[-.]+/, ''))
+    .filter(Boolean)
+    .join(' ');
+
+/**
+ * Searches GitHub by name across the user's own repos, their organizations' and those shared with them.
+ * `owner/name` searches that owner instead.
+ */
+export async function searchGitHubRepos(
+  query: string,
+  exec: ExecRunner = defaultExec,
+): Promise<GitHubRepoSearchResult> {
+  const text = query.trim();
+  const slash = text.indexOf('/');
+  const owner = slash === -1 ? '' : searchWords(text.slice(0, slash));
+  const words = searchWords(text.slice(slash + 1));
+
+  if (!words || (slash !== -1 && !/^[\w-]+$/.test(owner))) {
+    return {status: 'connected', repos: []};
+  }
+
+  try {
+    const {orgs, shared} = await searchScope(exec);
+
+    const owners = owner
+      ? [`user:${owner}`]
+      : ['user:@me', ...orgs.map(org => `org:${org}`)];
+
+    const stdout = await ghApi(exec, [
+      '-X',
+      'GET',
+      'search/repositories',
+      '-f',
+      `q=${words} in:name fork:true ${owners.join(' ')}`,
+      '-f',
+      'per_page=30',
+    ]);
+
+    const found = parseGitHubReposJson(stdout);
+    const names = new Set(found.map(r => r.fullName));
+    const needle = owner ? `${owner}/${words}` : words;
 
     return {
-      ...baseResult,
-      status: 'error',
-      repos: [],
-      error: (stderr || message || 'Could not reach GitHub.')
-        .trim()
-        .slice(0, 240),
+      status: 'connected',
+      repos: [
+        ...found,
+        ...shared.filter(
+          r =>
+            !names.has(r.fullName) && r.fullName.toLowerCase().includes(needle),
+        ),
+      ],
     };
+  } catch (err) {
+    // GitHub answers 422 when the owner doesn't exist, as while one is still being typed.
+    const stderr = (err as {stderr?: unknown}).stderr;
+
+    if (owner && typeof stderr === 'string' && stderr.includes('HTTP 422')) {
+      return {status: 'connected', repos: []};
+    }
+
+    return {...ghFailure(err), repos: []};
   }
 }
 
