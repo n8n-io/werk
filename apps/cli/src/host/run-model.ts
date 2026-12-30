@@ -119,14 +119,19 @@ export async function modelForRun(
             ).catch(() => null)
         : null;
 
+    // Only forward fields the endpoint actually reported (skip the 128K fallback default and unset fields).
     const discoveredList = (probe ?? []).map(m => ({
       id: m.id,
-      contextWindow: m.contextWindow,
-      maxOutput: m.maxOutput,
-      reasoning:
-        m.reasoning?.via === 'toggle'
-          ? ('toggle' as const)
-          : (m.reasoning?.levels ?? []),
+      ...(m.contextWindow !== 128_000 ? {contextWindow: m.contextWindow} : {}),
+      ...(m.maxOutput > 0 ? {maxOutput: m.maxOutput} : {}),
+      ...(m.reasoning
+        ? {
+            reasoning:
+              m.reasoning.via === 'toggle'
+                ? ('toggle' as const)
+                : m.reasoning.levels,
+          }
+        : {}),
     }));
 
     // Only the parent establishes a proxy connection. Extra models reuse it, never another key.
