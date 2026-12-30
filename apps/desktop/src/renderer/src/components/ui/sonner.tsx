@@ -7,6 +7,7 @@ import {
   dismissNotice,
   setNoticesPaused,
   useNotices,
+  useNoticesCovered,
 } from '@/lib/notify';
 import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {isShortcutsCaptureActive} from '@/lib/shortcuts-capture';
@@ -36,7 +37,9 @@ export function Toaster() {
   const items = useNotices();
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  const paused = hovered || focused;
+  // Hidden behind a dialog they would sit on: they wait, and show again with the time they had left.
+  const covered = useNoticesCovered();
+  const paused = hovered || focused || covered;
   const leaveTimer = useRef<number | null>(null);
   const [sizes, setSizes] = useState<
     Record<string, {height: number; width: number}>
@@ -141,7 +144,7 @@ export function Toaster() {
     return () => ro.disconnect();
   }, [items, measureAll]);
 
-  if (items.length === 0) return null;
+  if (items.length === 0 || covered) return null;
 
   const front = items[0]!;
   const frontKey = String(front.id);
@@ -164,7 +167,8 @@ export function Toaster() {
       data-sonner-toaster
       role="region"
       aria-label="Notifications"
-      className="pointer-events-none fixed top-12 right-4 z-[9999] flex flex-col items-end"
+      // In a narrow window they sit top left, clear of the buttons at the right of a page's rows.
+      className="pointer-events-none fixed top-12 right-4 z-[9999] flex flex-col items-end max-[900px]:right-auto max-[900px]:left-16"
     >
       <div
         onFocus={() => setFocused(true)}

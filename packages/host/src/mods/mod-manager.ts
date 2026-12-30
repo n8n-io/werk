@@ -116,6 +116,7 @@ import {
   cleanPanel,
   cleanRailHeaderActions,
   cleanRailNav,
+  cleanRailBadge,
   cleanRailPage,
   cleanStatusPill,
   cleanThreadBadge,
@@ -309,6 +310,7 @@ interface ActiveMod {
   railPages: Map<string, ModRailPageDef>;
   artifacts: Map<string, ModArtifactDef>;
   railSidebars: Map<string, ModRailNav>;
+  railBadges: Map<string, string | number>;
   railHeaderActions: Map<string, ModRailHeaderAction[]>;
   railThreads: Map<string, {threadId: string}>;
   commands: Map<string, ModCommandDef>;
@@ -2848,7 +2850,7 @@ export class ModManager {
           modId,
           modName,
           ...label('rail', page),
-          badge: page.badge,
+          badge: active.railBadges.get(page.id) ?? page.badge,
           order: page.order,
           mode: page.render ? 'view' : 'html',
           ...(leftSidebar ? {leftSidebar} : {}),
@@ -4515,6 +4517,21 @@ export class ModManager {
           active.railSidebars.set(cleanId, cleanRailNav(nav));
           notifyUi();
         },
+        setRailBadge: (pageId, badge) => {
+          requirePerm('ui.slots');
+          const cleanId = modUiId(pageId, 'pageId');
+          const clean = cleanRailBadge(badge);
+
+          if (clean === undefined) {
+            if (active.railBadges.delete(cleanId)) notifyUi();
+
+            return;
+          }
+
+          if (active.railBadges.get(cleanId) === clean) return;
+          active.railBadges.set(cleanId, clean);
+          notifyUi();
+        },
         setRailHeaderActions: (pageId, actions) => {
           requirePerm('ui.slots');
           const cleanId = modUiId(pageId, 'pageId');
@@ -4989,7 +5006,7 @@ export class ModManager {
           const message = cleanPlainText(
             raw.message,
             'ui.pick: message',
-            600,
+            2000,
             false,
           );
 
@@ -5034,7 +5051,17 @@ export class ModManager {
               false,
             );
 
-            return {value, label, ...(description ? {description} : {})};
+            const tone =
+              opt.tone === 'primary' || opt.tone === 'plain'
+                ? opt.tone
+                : undefined;
+
+            return {
+              value,
+              label,
+              ...(description ? {description} : {}),
+              ...(tone ? {tone} : {}),
+            };
           });
 
           const res = await this.requestPrompt(modId, active, 'pick', id => ({
@@ -5087,9 +5114,12 @@ export class ModManager {
             false,
           );
 
+          const multiline = raw.multiline === true;
+          const required = raw.required === true;
+
           const defaultValue =
             typeof raw.defaultValue === 'string'
-              ? raw.defaultValue.slice(0, 2000)
+              ? raw.defaultValue.slice(0, multiline ? 8000 : 2000)
               : undefined;
 
           const confirmLabel = cleanPlainText(
@@ -5109,6 +5139,8 @@ export class ModManager {
             ...(placeholder ? {placeholder} : {}),
             ...(defaultValue !== undefined ? {defaultValue} : {}),
             ...(confirmLabel ? {confirmLabel} : {}),
+            ...(multiline ? {multiline} : {}),
+            ...(required ? {required} : {}),
           }));
 
           if (res.cancelled || typeof res.value !== 'string') return null;
@@ -5407,6 +5439,7 @@ export class ModManager {
         railPages: new Map(),
         artifacts: new Map(),
         railSidebars: new Map(),
+        railBadges: new Map(),
         railHeaderActions: new Map(),
         railThreads: new Map(),
         commands: new Map(),
