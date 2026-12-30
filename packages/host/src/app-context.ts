@@ -380,8 +380,8 @@ export class AppContext {
   readonly appStateFeed: AppStateFeed;
   /** Monotonic sequence for `broadcastSession` so a slower earlier read never overwrites a newer switch. */
   private sessionPushSeq = 0;
-  /** The open thread's events were changed, and no push has said so yet. */
-  private eventsChanged = false;
+  /** The thread whose events were changed and no push has said so yet. */
+  private eventsChangedThread: string | null = null;
   /** Files the user saved in a file tab, which each thread's agent is told about. */
   readonly userEdits = new UserEdits();
   /** Agent reviews of threads' changes, each run in a hidden thread of its own. */
@@ -2151,19 +2151,28 @@ export class AppContext {
    */
   broadcastSession(withEvents = false, eventsChanged = false): Promise<void> {
     const seq = ++this.sessionPushSeq;
-    this.eventsChanged ||= eventsChanged;
+    const activeId = this.store.activeThreadId;
+    if (eventsChanged && activeId) this.eventsChangedThread = activeId;
+    else if (this.eventsChangedThread !== activeId)
+      this.eventsChangedThread = null;
+    const needEvents = withEvents || this.eventsChangedThread === activeId;
 
-    return this.sessionInfo(withEvents || this.eventsChanged).then(
+    return this.sessionInfo(needEvents).then(
       info => {
         if (seq !== this.sessionPushSeq) return;
-        const changed = this.eventsChanged;
-        this.eventsChanged = false;
+        const changed =
+          info.threadId !== null && info.threadId === this.eventsChangedThread;
+
+        this.eventsChangedThread = null;
         this.events.push(
           'sessionChanged',
           changed ? {...info, eventsChanged: true} : info,
         );
       },
-      err => console.error("Couldn't build session view:", err),
+      err => {
+        if (seq === this.sessionPushSeq) this.eventsChangedThread = null;
+        console.error("Couldn't build session view:", err);
+      },
     );
   }
 

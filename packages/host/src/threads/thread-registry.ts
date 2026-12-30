@@ -1006,6 +1006,8 @@ export class ThreadRegistry {
 
   /** Loads the whole thread, which ends and saves its lost commands. `shown` are the endings shown meanwhile. */
   private keepLostJobs(id: string, shown: readonly CoreEvent[]): void {
+    if (shown.length === 0) return;
+
     const same = (a: CoreEvent, b: CoreEvent | undefined) =>
       a.seq === b?.seq &&
       a.type === 'job.updated' &&
@@ -1015,9 +1017,9 @@ export class ThreadRegistry {
     setImmediate(() => {
       void this.get(id).then(
         ({events}) => {
-          // Something from before the tail ended too, or the turn itself was cut off, so what was shown isn't what's kept.
-          const kept = events.slice(-shown.length);
-          if (!shown.every((e, i) => same(e, kept[i])))
+          // Match at the shown seqs rather than the very end so a follow-up turn started immediately doesn't trigger a spurious reload.
+          const at = events.findIndex(e => e.seq === shown[0]!.seq);
+          if (at < 0 || !shown.every((e, i) => same(e, events[at + i])))
             this.deps.onThreadChanged(id);
         },
         err => console.error(`Couldn't load thread ${id}:`, err),

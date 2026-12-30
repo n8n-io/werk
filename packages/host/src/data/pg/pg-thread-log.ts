@@ -87,6 +87,8 @@ function spliceCachedJson(
 
 /** Max threads whose incremental write-prefix state is retained in memory (LRU). */
 const MAX_WRITTEN_STATE = 6;
+/** Total JSON size cap for retained written states; the most recently written thread is always kept. */
+const WRITTEN_STATE_BUDGET = 64 * 1024 * 1024;
 const MAX_KEPT_HASHES = 64;
 
 /** The hashes of a thread's rows. */
@@ -98,6 +100,8 @@ interface RowHashes {
 interface WrittenState {
   /** The saved version this describes: it says nothing about any other. */
   version: number;
+  /** Approximate JSON byte size of the thread, for bounding retained heap. */
+  size: number;
   historyRefs: readonly unknown[];
   msgLengths: number[];
   userCounts: number[];
@@ -150,6 +154,12 @@ function compactsAlone(tail: readonly CoreEvent[], calls: SavedCalls): boolean {
   const started = new Set<string>();
 
   return tail.every(e => {
+    if (
+      e.type === 'agent.tool' &&
+      normalizeCallId(e.toolCallId) !== e.toolCallId &&
+      !started.has(e.toolCallId)
+    )
+      return false;
     if (!('callId' in e) || e.callId === undefined) return true;
     const id = normalizeCallId(e.callId);
     if (e.type === 'tool.started') started.add(e.callId);
@@ -833,6 +843,8 @@ export class PgThreadLog implements ThreadLog {
   }
 
   private keepText(id: string, text: CachedText): void {
+    const now = this.texts.get(id);
+    if (now && now.version > text.version) return;
     this.dropText(id);
     const chars = textCharsOf(text);
     // Nothing saved yet, or bigger than the whole budget: not worth holding.
@@ -876,6 +888,8 @@ export class PgThreadLog implements ThreadLog {
   }
 
   private rememberKept(id: string, entry: RowHashes & {version: number}): void {
+    const now = this.kept.get(id);
+    if (now && now.version > entry.version) return;
     this.kept.delete(id);
     this.kept.set(id, entry);
 
@@ -887,13 +901,23 @@ export class PgThreadLog implements ThreadLog {
   }
 
   private rememberWritten(id: string, state: WrittenState): void {
+    const now = this.written.get(id);
+    if (now && now.version > state.version) return;
     this.written.delete(id);
     this.written.set(id, state);
 
-    while (this.written.size > MAX_WRITTEN_STATE) {
-      const oldest = this.written.keys().next().value;
-      if (oldest === undefined) break;
+    let bytes = 0;
+    for (const s of this.written.values()) bytes += s.size;
+
+    for (const [oldest, s] of this.written) {
+      if (
+        oldest === id ||
+        (this.written.size <= MAX_WRITTEN_STATE &&
+          bytes <= WRITTEN_STATE_BUDGET)
+      )
+        break;
       this.written.delete(oldest);
+      bytes -= s.size;
     }
   }
 
@@ -1114,6 +1138,7 @@ export class PgThreadLog implements ThreadLog {
       if (!this.sharedWriter) {
         this.rememberWritten(id, {
           version: newVersion,
+          size,
           historyRefs: [...data.history],
           msgLengths,
           userCounts,
@@ -1727,6 +1752,7 @@ export class PgThreadLog implements ThreadLog {
   async appendJournal(id: string, entry: JournalEntry): Promise<void> {
     const journal = await this.runs.change([id], async tx => {
       await this.runs.check(tx, id, undefined);
+      await this.lockSaved(tx, [id]);
 
       return this.insertJournal(tx, id, entry);
     });

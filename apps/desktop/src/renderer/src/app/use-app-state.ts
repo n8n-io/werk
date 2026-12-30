@@ -304,7 +304,10 @@ export function useAppState(callbacks: Callbacks) {
     let lastSeq = -1;
     let catchingUp: CoreEvent[] | null = null;
     // For each session being fetched after a push, the events that came meanwhile: it may have been read before them.
-    const cameMeanwhile = new Set<CoreEvent[]>();
+    const cameMeanwhile = new Set<{
+      threadId: string | null;
+      events: CoreEvent[];
+    }>();
 
     const sessionCache = new SessionCache();
     sessionCacheRef.current = sessionCache;
@@ -333,9 +336,12 @@ export function useAppState(callbacks: Callbacks) {
       info: SessionInfo,
       navigated: boolean,
       replaced = false,
+      forceReload = false,
     ): boolean => {
       const incomingLastSeq = info.events.at(-1)?.seq ?? -1;
       const cachedHit =
+        !forceReload &&
+        !info.eventsChanged &&
         opening.current !== null &&
         opening.current.thread === info.threadId &&
         opening.current.cachedCount === info.events.length &&
@@ -630,7 +636,11 @@ export function useAppState(callbacks: Callbacks) {
     };
 
     const offEvent = host.onEvent(event => {
-      for (const events of cameMeanwhile) events.push(event);
+      for (const buf of cameMeanwhile) {
+        if (buf.threadId === null || buf.threadId === event.sessionId)
+          buf.events.push(event);
+      }
+
       receive(event);
     });
 
@@ -753,32 +763,40 @@ export function useAppState(callbacks: Callbacks) {
           }
         } else {
           // Not the thread shown here, just switched to it, or retrying after a thread load error: fetch full events.
-          const meanwhile: CoreEvent[] = [];
+          const meanwhile = {
+            threadId: expectedThread,
+            events: [] as CoreEvent[],
+          };
+
           cameMeanwhile.add(meanwhile);
+          const forceReload = Boolean(info.eventsChanged);
 
           void host
             .getSession()
             .finally(() => cameMeanwhile.delete(meanwhile))
-            .then(full => {
-              if (disposed) return;
-              if (opening.current && full.threadId !== opening.current.thread)
-                return;
-              if (
-                !opening.current &&
-                (full.threadId !== expectedThread ||
-                  (!navigated && openThread.current !== expectedThread))
-              )
-                return;
-              // As if they came now, so one that was missed among them is asked for too.
-              if (showSession(full, navigated, replaced))
-                meanwhile.forEach(receive);
-            });
+            .then(
+              full => {
+                if (disposed) return;
+                if (opening.current && full.threadId !== opening.current.thread)
+                  return;
+                if (
+                  !opening.current &&
+                  (full.threadId !== expectedThread ||
+                    (!navigated && openThread.current !== expectedThread))
+                )
+                  return;
+                // As if they came now, so one that was missed among them is asked for too.
+                if (showSession(full, navigated, replaced, forceReload))
+                  meanwhile.events.forEach(receive);
+              },
+              err => console.error("Couldn't refresh session:", err),
+            );
         }
 
         return;
       }
 
-      showSession(info, navigated, replaced);
+      showSession(info, navigated, replaced, Boolean(info.eventsChanged));
     });
 
     // Opening a thread switches everything to it in one step: the sidebar, rail, header and tabs show it straight away
