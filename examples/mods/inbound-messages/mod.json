@@ -1,0 +1,101 @@
+{
+  "id": "inbound-messages",
+  "name": "Inbox",
+  "description": "Lets an outside system post a message or an approval request to you, and sends your answer back.",
+  "icon": "inbox",
+  "group": "Workspace",
+  "host": "host.ts",
+  "permissions": [
+    "ui.slots",
+    "network",
+    "bots.read",
+    "threads.deliver",
+    "agent.tools"
+  ],
+  "secrets": [
+    {
+      "key": "INBOUND_TOKEN",
+      "label": "Inbound token",
+      "placeholder": "Senders put this in the Authorization header",
+      "required": true
+    }
+  ],
+  "settings": [
+    {
+      "key": "port",
+      "type": "number",
+      "label": "Port",
+      "description": "Port the listener uses.",
+      "default": 4319,
+      "min": 1024,
+      "max": 65535
+    },
+    {
+      "key": "bind",
+      "type": "string",
+      "label": "Listen address",
+      "description": "127.0.0.1 keeps it on this computer. Use this computer's LAN address only if a sender on the network must reach it.",
+      "default": "127.0.0.1"
+    },
+    {
+      "key": "channels",
+      "type": "string",
+      "label": "Channels",
+      "description": "Comma-separated channel names a sender may post to. No channel means review. Write group/name, e.g. orders-desk/approvals, to list channels under a group heading; the group name alone covers all of them elsewhere.",
+      "default": "urgent,review"
+    },
+    {
+      "key": "popupChannels",
+      "type": "string",
+      "label": "Pop-up channels",
+      "description": "Channels that raise a pop-up. The others wait quietly in the inbox.",
+      "default": "urgent"
+    },
+    {
+      "key": "urgentChannels",
+      "type": "string",
+      "label": "Urgent channels",
+      "description": "Channels shown as urgent: a red tag and a red count. Keep this short; a pop-up channel does not have to be urgent.",
+      "default": "urgent"
+    },
+    {
+      "key": "audiences",
+      "type": "string",
+      "label": "Bot audiences",
+      "description": "Which bot sees which channels, e.g. Order desk=orders; IT ops=urgent,review. A listed bot receives its channels' messages and its tools see only those. A bot not listed sees nothing. Your own chats see everything.",
+      "default": ""
+    },
+    {
+      "key": "bot",
+      "type": "string",
+      "label": "Bot",
+      "description": "Name of a bot that also receives each message. Leave empty for notices only.",
+      "default": ""
+    },
+    {
+      "key": "callbackPrefixes",
+      "type": "string",
+      "label": "Allowed callback addresses",
+      "description": "Comma-separated URL prefixes an answer may be sent to. Empty means answers are never sent, only read back.",
+      "default": ""
+    },
+    {
+      "key": "expiryMinutes",
+      "type": "number",
+      "label": "Unanswered after (minutes)",
+      "description": "An approval nobody answers is closed as expired after this long.",
+      "default": 240,
+      "min": 1,
+      "max": 10080
+    },
+    {
+      "key": "retentionDays",
+      "type": "number",
+      "label": "Keep messages for (days)",
+      "description": "Closed messages older than this are deleted automatically. 0 keeps them until deleted by hand. Requests still waiting are never deleted.",
+      "default": 240,
+      "min": 0,
+      "max": 3650
+    }
+  ]
+}
