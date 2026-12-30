@@ -36,6 +36,8 @@ interface InternalEntry extends NoticeRecord {
 }
 
 const DURATION = 4000;
+/** How many can wait for the user at once: a mod can go on sending while they're away for hours. */
+const MAX_HELD = 20;
 
 let nextId = 1;
 let paused = false;
@@ -82,6 +84,13 @@ function startHeld(): void {
   if (changed) emit();
 }
 
+/** Lets go of the notices that have waited longest, past the most that can. */
+function dropOldestHeld(): void {
+  // Newest first, as they show.
+  const held = entries.filter(e => e.heldFor !== null);
+  for (const entry of held.slice(MAX_HELD)) dismissNotice(entry.id);
+}
+
 /** Shows a notice top right, or updates the one with the same id. Returns its id. */
 export function showNotice({
   id,
@@ -118,6 +127,7 @@ export function showNotice({
     entries = [existing, ...entries.filter(e => e !== existing)];
     scheduleTimer(existing);
     emit();
+    dropOldestHeld();
 
     return noticeId;
   }
@@ -136,6 +146,7 @@ export function showNotice({
   entries = [entry, ...entries];
   scheduleTimer(entry);
   emit();
+  dropOldestHeld();
 
   return noticeId;
 }

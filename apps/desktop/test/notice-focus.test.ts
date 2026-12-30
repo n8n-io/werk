@@ -92,3 +92,21 @@ test('an update that does not wait takes the place of one that did', t => {
   t.mock.timers.tick(500);
   assert.deepEqual(gone, ['second'], 'coming back does not start it over');
 });
+
+test('only the 20 latest wait, and a notice that is not waiting is not dropped for them', t => {
+  const {gone, show, comeBack} = setup(t, false);
+  notices.showNotice({
+    tone: 'info',
+    title: 'stays',
+    duration: Infinity,
+    onDismiss: () => gone.push('stays'),
+  });
+
+  for (let i = 1; i <= 22; i++) show(`n${i}`, {waitForFocus: true});
+  assert.deepEqual(gone, ['n1', 'n2']);
+
+  comeBack();
+  t.mock.timers.tick(1000);
+  assert.equal(gone.length, 22);
+  assert.ok(!gone.includes('stays'));
+});
