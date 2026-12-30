@@ -11,6 +11,7 @@ import {
   ArrowLeftIcon,
   BotIcon,
   CheckCircle2Icon,
+  Columns3Icon,
   CheckIcon,
   ChevronDownIcon,
   ExternalLinkIcon,
@@ -168,6 +169,24 @@ const PERMISSION_META: Record<
     title: 'Create and update tasks',
     detail: 'Create, update, and link tasks to threads',
     shortLabel: 'create and update tasks',
+  },
+  'flows.read': {
+    icon: Columns3Icon,
+    title: 'See flows',
+    detail: 'See flows and where their tasks are',
+    shortLabel: 'see flows and their tasks',
+  },
+  'flows.send': {
+    icon: SendIcon,
+    title: 'Send tasks to flows',
+    detail: 'Put tasks into flows. An agent works on each',
+    shortLabel: 'send tasks to flows',
+  },
+  'flows.setup': {
+    icon: Columns3Icon,
+    title: 'Set up flows',
+    detail: 'Set up and change flows with your approval',
+    shortLabel: 'set up flows with your approval',
   },
   network: {
     icon: GlobeIcon,

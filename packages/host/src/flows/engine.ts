@@ -176,7 +176,13 @@ const action = (
 export function startItem(
   input: Pick<
     FlowItem,
-    'workspaceId' | 'threadId' | 'hostId' | 'title' | 'objective' | 'flow'
+    | 'workspaceId'
+    | 'threadId'
+    | 'hostId'
+    | 'title'
+    | 'objective'
+    | 'origin'
+    | 'flow'
   > & {stageId: string},
   clock: EngineClock,
 ): FlowChange {

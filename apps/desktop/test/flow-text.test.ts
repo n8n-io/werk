@@ -201,6 +201,20 @@ test('the history says what each reviewer found, who was left out, and what was 
   );
 });
 
+test('the history says which mod sent a task the user did not', () => {
+  const v = view();
+  const first = attempt({cause: 'created', endedAt: 9});
+  const text = (item: FlowItemView['item']) =>
+    timelineOf(view({item, attempts: [first]}))[0]!.text;
+
+  assert.equal(
+    text({...v.item, origin: {modId: 'intake', name: 'Issue intake'}}),
+    'The mod Issue intake sent it to Build',
+  );
+
+  assert.equal(text(v.item), 'Started in Build');
+});
+
 test('a finished attempt that is also the current one is told once', () => {
   const v = view();
   v.item.attempt = attempt({endedAt: 50});

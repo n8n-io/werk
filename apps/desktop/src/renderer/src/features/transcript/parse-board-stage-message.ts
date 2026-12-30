@@ -29,6 +29,8 @@ export interface BoardStageMessageInfo {
   boardState?: BoardStageStateSnapshot;
   /** The user's task prompt when a new card is created on the board, separate from stage boilerplate. */
   userPrompt?: string;
+  /** The mod that sent the task, when the user didn't. */
+  sentBy?: string;
   /** The stage instructions appended after the board header or user prompt, if any. */
   prompt: string;
 }
@@ -269,6 +271,7 @@ export function parseBoardStageMessage(
         sentBack: false,
         ...(boardState && {boardState}),
         userPrompt,
+        ...(intent.sentBy && {sentBy: intent.sentBy}),
         prompt: rest.trim(),
       };
     }
@@ -375,6 +378,7 @@ export function parseBoardStageMessage(
       ...(boardState && {boardState}),
       reason: intent.reason ?? parsedReason,
       ...(userPrompt && {userPrompt}),
+      ...(userPrompt && intent.sentBy && {sentBy: intent.sentBy}),
       prompt: withoutState.trim(),
     };
   }

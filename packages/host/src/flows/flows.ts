@@ -18,6 +18,7 @@ import type {
   FlowEvidence,
   FlowItem,
   FlowItemView,
+  FlowOrigin,
   FlowReview,
   FlowReviewer,
   FlowRoute,
@@ -311,6 +312,11 @@ export class Flows {
     return this.store.get(itemId);
   }
 
+  /** Every piece of work there is or was. */
+  items(): FlowItem[] {
+    return this.store.all().map(r => r.item);
+  }
+
   /** The item behind a thread's card. */
   itemOf(threadId: string): FlowItem | undefined {
     const id = this.ctx.store.thread(threadId)?.board?.flow?.itemId;
@@ -325,6 +331,8 @@ export class Flows {
     stageId: string;
     /** The user's task, for a card made on the board. */
     objective?: string;
+    /** The mod it came from, when the user didn't send it. */
+    origin?: FlowOrigin;
   }): Promise<FlowItem> {
     // One at a time per thread: two sends at once would both find it off the board.
     return this.store.exclusive(`thread:${input.thread.id}`, async () => {
@@ -340,6 +348,7 @@ export class Flows {
     project,
     stageId,
     objective,
+    origin,
   }: Parameters<Flows['begin']>[0]): Promise<FlowItem> {
     const change = startItem(
       {
@@ -348,6 +357,7 @@ export class Flows {
         hostId: this.hostId,
         title: thread.title,
         ...(objective !== undefined && {objective}),
+        ...(origin && {origin}),
         flow: flowFromStages(
           workspaceBoardStages(project.board),
           project.board?.flow?.version ?? 1,
@@ -435,6 +445,7 @@ export class Flows {
         threadId: item.threadId,
         title: item.title,
         ...(item.objective !== undefined && {objective: item.objective}),
+        ...(item.origin && {origin: item.origin}),
         stageId: item.stageId,
         status: item.status,
         revision: item.revision,
@@ -1878,6 +1889,7 @@ export class Flows {
 
       return stageTurnMessage(stage, {
         userPrompt,
+        sentBy: item.origin?.name,
         ...(sentBack && {sentBackFrom: from}),
         moreEvidence: attempt.cause === 'more-evidence',
         approved: attempt.approved,
@@ -1905,7 +1917,10 @@ export class Flows {
         (sentBack || attempt.cause === 'handed-back') &&
         attempt.reason && {reason: attempt.reason}),
       ...(starts && attempt.note && {note: attempt.note}),
-      ...(userPrompt !== undefined && {userPrompt}),
+      ...(userPrompt !== undefined && {
+        userPrompt,
+        ...(item.origin && {sentBy: item.origin.name}),
+      }),
       boardState,
       flow: {itemId: item.id, attemptId: attempt.id, actionId: action.id},
     });

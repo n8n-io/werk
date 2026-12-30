@@ -23,6 +23,7 @@ import {
   type UpdateBoardConfigInput,
 } from '@n8n-werk/protocol/host-api/board';
 import type {Bot, BotInput} from '@n8n-werk/protocol/host-api/bots';
+import type {FlowOrigin} from '@n8n-werk/protocol/host-api/flows';
 import {
   type TriggerEvent,
   triggerMatches,
@@ -400,8 +401,11 @@ export function boardService(ctx: AppContext) {
 
   async function sendToBoard(
     input: SendToBoardInput,
-    /** `enforceBotReview`: an agent asks, so nothing a stage still needs can be skipped. */
-    opts?: {enforceBotReview?: boolean},
+    /**
+     * `enforceBotReview`: an agent asks, so nothing a stage still needs can be skipped. `origin`: a mod does, and its work
+     * only goes to a flow.
+     */
+    opts?: {enforceBotReview?: boolean; origin?: FlowOrigin},
   ): Promise<SendToBoardResult> {
     requireBoardEnabled();
 
@@ -571,6 +575,13 @@ export function boardService(ctx: AppContext) {
     if (tracked && opts?.enforceBotReview)
       refuseHeadStart(project, stages, stage);
 
+    if (opts?.origin && !tracked)
+      throw new Error(
+        project.board?.flow?.enabled
+          ? `Threads in "${project.name}" run in the cloud, where flows don't work yet.`
+          : `"${project.name}" has no flow to send tasks to. Set one up first.`,
+      );
+
     const worktree = await createBoardWorktree(
       ctx,
       project,
@@ -624,6 +635,7 @@ export function boardService(ctx: AppContext) {
         project,
         stageId: stage.id,
         objective: userPrompt,
+        ...(opts?.origin && {origin: opts.origin}),
       });
 
       return {

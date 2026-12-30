@@ -12,6 +12,7 @@ import type {
 } from '../mods/types';
 import {saveAttachment} from '../threads/attachments';
 import {botFolder} from './bots';
+import {modFlowsBridge} from './mod-flows';
 
 function resolveDefaultModProjectId(ctx: AppContext): string | undefined {
   const botProjectIds = new Set(
@@ -406,6 +407,7 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
         return ctx.todos.unlinkThread(taskId);
       },
     },
+    flows: modFlowsBridge(ctx),
     workspaceDirs: threadId => {
       const bot = ctx.bots.ofThread(threadId);
 

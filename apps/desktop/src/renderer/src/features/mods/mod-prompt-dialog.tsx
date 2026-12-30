@@ -16,7 +16,9 @@ import {
 import {Input} from '@/components/ui/input';
 import {cn} from '@/lib/utils';
 
-/** Native dialog for interactive mod prompts (`ctx.ui.confirm`, `ctx.ui.pick`, `ctx.ui.prompt`). */
+import {ModFlowDialog} from './mod-flow-dialog';
+
+/** Native dialog for what a mod asks the user: `ctx.ui.confirm`, `pick` and `prompt`, and `ctx.flows.setUp`. */
 export function ModPromptDialog({
   request,
   onRespond,
@@ -63,6 +65,22 @@ export function ModPromptDialog({
 
   const cancel = () =>
     onRespond({requestId: request.requestId, cancelled: true});
+
+  if (request.kind === 'flow')
+    return (
+      <ModFlowDialog
+        key={request.requestId}
+        request={request}
+        onCancel={cancel}
+        onAgree={() =>
+          onRespond({
+            requestId: request.requestId,
+            cancelled: false,
+            value: true,
+          })
+        }
+      />
+    );
 
   return (
     <Dialog
