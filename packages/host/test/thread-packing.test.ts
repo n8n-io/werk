@@ -45,3 +45,26 @@ test('packed history leaves repeats out', () => {
 test('unpacked files read as they are', () => {
   assert.deepEqual(unpackHistory(history), history);
 });
+
+test('packing an unpacked history again gives the same text', () => {
+  // The environment comes first and has the date in it, so it changes while what follows it stays.
+  const day = (text: string, date: string, more = {}) =>
+    user(text, {Environment: date, Skills: 'S', Catalog: 'C', ...more});
+
+  const days = [
+    day('a', 'Monday'),
+    day('b', 'Monday'),
+    day('c', 'Tuesday'),
+    tool('- first line\n'),
+    day('d', 'Tuesday'),
+    day('e', 'Tuesday', {Jobs: 'one'}),
+    day('f', 'Wednesday', {Jobs: 'one'}),
+    day('g', 'Wednesday'),
+  ];
+
+  for (const h of [history, days]) {
+    const saved = JSON.stringify(packHistory(h));
+    const again = packHistory(unpackHistory(JSON.parse(saved)));
+    assert.equal(JSON.stringify(again), saved);
+  }
+});
