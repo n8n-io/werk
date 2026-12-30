@@ -144,6 +144,26 @@ export function whyNot(id: AppActionId, f: AppActionFacts): string | null {
   }
 }
 
+/**
+ * Whether a shortcut or Vim key that can't do this now keeps quiet, where it would otherwise say `whyNot`: keys pressed
+ * out of habit, with plainly nothing for them to do. The palette and voice, which are asked by name, always say why.
+ */
+export function quietForKeys(id: AppActionId, f: AppActionFacts): boolean {
+  switch (id) {
+    // On a thread's page with only one tab. From a page such as Settings, which hides the tabs, it's worth saying.
+    case 'next-tab':
+    case 'prev-tab':
+      return whyNoThreadPage(f) === null;
+
+    // Nothing but the chat, or no tabs at all. With others open beside the chat, or on a pinned tab, it's worth saying.
+    case 'close-tab':
+      return f.frontTab === 'chat' && !(f.showsTabs && f.tabCount > 1);
+
+    default:
+      return false;
+  }
+}
+
 /** Why no thread's page (or a new thread's) is in front; null when one is. */
 function whyNoThreadPage(f: AppActionFacts): string | null {
   if (!f.hasProject) return 'Open a workspace first.';
@@ -183,6 +203,8 @@ function whyNoWorktrees(f: AppActionFacts): string {
 interface AppAction {
   /** Why it can't run now, for the user; null when it can. Worked out when asked, as what it depends on moves on. */
   unavailable(): string | null;
+  /** What a key that can't run it says; null when it can, or when the key keeps quiet (`quietForKeys`). */
+  whyForKey(): string | null;
   /** Does it, or nothing while it's unavailable. False when it didn't go ahead. */
   run(): boolean;
 }
@@ -197,10 +219,35 @@ export function appActions(
   const entries = (Object.keys(runs) as AppActionId[]).map(id => {
     const unavailable = () => whyNot(id, facts());
 
+    const whyForKey = () => {
+      const f = facts();
+
+      return quietForKeys(id, f) ? null : whyNot(id, f);
+    };
+
     const run = () => unavailable() === null && runs[id]() !== false;
 
-    return [id, {unavailable, run}] as const;
+    return [id, {unavailable, whyForKey, run}] as const;
   });
 
   return Object.fromEntries(entries) as Record<AppActionId, AppAction>;
+}
+
+/**
+ * Runs an action for a shortcut or a Vim key, or shows why it can't. `held` is a repeat of a key held down, which shows
+ * nothing: the first press already did, or it ran and what it left behind can't run it again (an archived thread).
+ * False when it didn't go ahead.
+ */
+export function runByKey(
+  action: AppAction,
+  reason: {show(why: string): void; clear(): void},
+  held = false,
+): boolean {
+  const why = action.whyForKey();
+  if (why !== null && !held) reason.show(why);
+  if (!action.run()) return false;
+  // What an earlier press couldn't do no longer holds.
+  reason.clear();
+
+  return true;
 }

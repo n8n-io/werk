@@ -321,7 +321,7 @@ import {
   setNewTabPlacement,
   useNewTabPlacements,
 } from '@/lib/new-tab-placement';
-import {showNotice} from '@/lib/notify';
+import {dismissNotice, showNotice} from '@/lib/notify';
 import {
   newThreadKey,
   openPlace,
@@ -348,7 +348,7 @@ import {cn} from '@/lib/utils';
 import {useVimMode} from '@/lib/vim-mode';
 import {WebLinkContext} from '@/lib/web-link-context';
 
-import {type AppActionId, appActions} from './app-actions';
+import {type AppActionId, appActions, runByKey} from './app-actions';
 import {AppLoading} from './app-loading';
 import {AppRail, type RailView} from './app-rail';
 import {buildStripItems} from './build-strip-items';
@@ -446,6 +446,13 @@ const EMPTY_WORKTREES: {id: string; name: string}[] = [];
 
 /** How often the frame with the keyboard is looked for, while one has it: a press from one to the next isn't heard. */
 const FRAME_WATCH_MS = 150;
+
+/** One notice for every key, so pressing again, or another one, updates it instead of adding to a stack. */
+const KEY_REASON = {
+  show: (why: string) =>
+    showNotice({id: 'key-reason', tone: 'info', title: why}),
+  clear: () => dismissNotice('key-reason'),
+};
 
 export function App() {
   // Terminals and tabs need a host on this machine; without one their buttons are hidden.
@@ -2164,22 +2171,22 @@ export function App() {
 
   // Read by the shortcuts once they're set up below; assigned each render with what's on screen then.
   const keys = useRef<{
-    toggleTerminal(): void;
-    close(): void;
-    newThread(): void;
-    newSubThread(): void;
-    archiveThread(): void;
-    newTab(): void;
-    newBrowser(): void;
-    split(edge: 'right' | 'bottom'): void;
+    toggleTerminal(held?: boolean): void;
+    close(held?: boolean): void;
+    newThread(held?: boolean): void;
+    newSubThread(held?: boolean): void;
+    archiveThread(held?: boolean): void;
+    newTab(held?: boolean): void;
+    newBrowser(held?: boolean): void;
+    split(edge: 'right' | 'bottom', held?: boolean): void;
     settings(): void;
-    cycleTab(step: 1 | -1): void;
+    cycleTab(step: 1 | -1, held?: boolean): void;
     pickWorkspace(n: number): void;
-    nextNeedy(): void;
-    panel(action: PanelShortcut): boolean;
-    newWorktree(): void;
-    manageWorktrees(): void;
-    workspaceSettings(): void;
+    nextNeedy(held?: boolean): void;
+    panel(action: PanelShortcut, held?: boolean): boolean;
+    newWorktree(held?: boolean): void;
+    manageWorktrees(held?: boolean): void;
+    workspaceSettings(held?: boolean): void;
     escape(): boolean;
     modContext(): ModRenderContext;
   }>({
@@ -2207,38 +2214,38 @@ export function App() {
     local,
     canQuickOpen,
     canToggleSidebar: !isMobile,
-    onToggleTerminal: () => keys.current.toggleTerminal(),
+    onToggleTerminal: held => keys.current.toggleTerminal(held),
     // For the pane with the focus: the one whose frame the key came from, seen before the key is acted on.
-    onCloseKey: () => {
+    onCloseKey: held => {
       flushSync(followFrame);
-      keys.current.close();
+      keys.current.close(held);
     },
     onToggleSidebar: () => toggleSidebarIn('main'),
-    onPanelKey: action => keys.current.panel(action),
-    onNewKey: () => keys.current.newThread(),
-    onNewSubThreadKey: () => keys.current.newSubThread(),
-    onArchiveThreadKey: () => keys.current.archiveThread(),
-    onNewWorktreeKey: () => keys.current.newWorktree(),
-    onManageWorktreesKey: () => keys.current.manageWorktrees(),
-    onWorkspaceSettingsKey: () => keys.current.workspaceSettings(),
-    onNewTabKey: () => {
+    onPanelKey: (action, held) => keys.current.panel(action, held),
+    onNewKey: held => keys.current.newThread(held),
+    onNewSubThreadKey: held => keys.current.newSubThread(held),
+    onArchiveThreadKey: held => keys.current.archiveThread(held),
+    onNewWorktreeKey: held => keys.current.newWorktree(held),
+    onManageWorktreesKey: held => keys.current.manageWorktrees(held),
+    onWorkspaceSettingsKey: held => keys.current.workspaceSettings(held),
+    onNewTabKey: held => {
       flushSync(followFrame);
-      keys.current.newTab();
+      keys.current.newTab(held);
     },
-    onNewBrowserKey: () => {
+    onNewBrowserKey: held => {
       flushSync(followFrame);
-      keys.current.newBrowser();
+      keys.current.newBrowser(held);
     },
-    onSplitKey: edge => {
+    onSplitKey: (edge, held) => {
       flushSync(followFrame);
-      keys.current.split(edge);
+      keys.current.split(edge, held);
     },
     onSettingsKey: () => keys.current.settings(),
-    onCycleTab: step => {
+    onCycleTab: (step, held) => {
       flushSync(followFrame);
-      keys.current.cycleTab(step);
+      keys.current.cycleTab(step, held);
     },
-    onNextNeedy: () => keys.current.nextNeedy(),
+    onNextNeedy: held => keys.current.nextNeedy(held),
     onPickWorkspace: n => keys.current.pickWorkspace(n),
     onHistory: direction => navHistoryRef.current?.[direction](),
     onEscapeKey: () => keys.current.escape(),
@@ -2259,18 +2266,18 @@ export function App() {
         palette.current?.close();
         palette.current?.toggle(THREADS_PAGE);
       },
-      newThread: () => keys.current.newThread(),
+      newThread: held => keys.current.newThread(held),
       findFile: () => {
         // As Cmd+P: with no project open there are no files to find, and a finder asked for now would open later.
         if (!canQuickOpen) return;
         palette.current?.close();
         setQuickOpen(true);
       },
-      toggleTerminal: () => keys.current.toggleTerminal(),
+      toggleTerminal: held => keys.current.toggleTerminal(held),
       toggleSidebar: () => toggleSidebarIn('main'),
-      nextTab: () => keys.current.cycleTab(1),
-      previousTab: () => keys.current.cycleTab(-1),
-      newWorktree: () => keys.current.newWorktree(),
+      nextTab: held => keys.current.cycleTab(1, held),
+      previousTab: held => keys.current.cycleTab(-1, held),
+      newWorktree: held => keys.current.newWorktree(held),
     },
     {
       title: (modId, commandId) =>
@@ -4313,11 +4320,15 @@ export function App() {
     },
   );
 
+  /** What a shortcut or Vim key runs: the action, or a notice with why it can't run now. */
+  const byKey = (id: AppActionId) => (held?: boolean) =>
+    runByKey(actions[id], KEY_REASON, held);
+
   keys.current = {
     modContext: () => modContext,
-    newWorktree: actions['new-worktree'].run,
-    manageWorktrees: actions['manage-worktrees'].run,
-    workspaceSettings: actions['workspace-settings'].run,
+    newWorktree: byKey('new-worktree'),
+    manageWorktrees: byKey('manage-worktrees'),
+    workspaceSettings: byKey('workspace-settings'),
     escape: () => {
       if (onboarding || voice.status !== 'idle' || !sidebarBackAction) {
         return false;
@@ -4327,13 +4338,14 @@ export function App() {
 
       return true;
     },
-    toggleTerminal: actions['toggle-terminal'].run,
+    toggleTerminal: byKey('toggle-terminal'),
     // As in a browser, Cmd+W closes the tab in front (except pinned tabs, which are unpinned first or closed from
     // their menu). With a thread's chat in front in a single pane it goes to a new thread in the project; in a split
-    // workspace or on a new thread's page it does nothing so it can't wipe out open panes or quit the window.
-    close: () => {
-      if ((showingTab && activeTabId) || shownPage) actions['close-tab'].run();
-      else if (
+    // workspace or on a new thread's page it doesn't, so it can't wipe out open panes or quit the window.
+    close: held => {
+      if (
+        !(showingTab && activeTabId) &&
+        !shownPage &&
         !split &&
         showingStrip &&
         session.threadId &&
@@ -4341,19 +4353,20 @@ export function App() {
         !botProjectIds.has(project.id)
       )
         newThread();
+      else byKey('close-tab')(held);
     },
-    newThread: actions['new-thread'].run,
-    newSubThread: actions['new-sub-thread'].run,
-    archiveThread: actions['archive-thread'].run,
-    newTab: actions['new-tab'].run,
-    newBrowser: actions['new-browser'].run,
+    newThread: byKey('new-thread'),
+    newSubThread: byKey('new-sub-thread'),
+    archiveThread: byKey('archive-thread'),
+    newTab: byKey('new-tab'),
+    newBrowser: byKey('new-browser'),
     // Cmd+D (right) and Cmd+Shift+D (down) split the focused pane and open the new-artefact page in it.
-    split: edge =>
-      actions[edge === 'right' ? 'split-right' : 'split-down'].run(),
+    split: (edge, held) =>
+      byKey(edge === 'right' ? 'split-right' : 'split-down')(held),
     // Cmd+, opens Settings on the tab it was last left on, from wherever the user is.
     settings: () => openSettings(),
-    cycleTab: step => actions[step === 1 ? 'next-tab' : 'prev-tab'].run(),
-    nextNeedy: actions['next-needy'].run,
+    cycleTab: (step, held) => byKey(step === 1 ? 'next-tab' : 'prev-tab')(held),
+    nextNeedy: byKey('next-needy'),
     pickWorkspace: n => {
       const ordered = orderProjectsWithPins(
         listedWorkspace.workspaces,
@@ -4365,8 +4378,8 @@ export function App() {
       column.openProject(target.id);
       dispatch({type: 'leave'});
     },
-    panel: action => {
-      if (action === 'toggle') return actions['toggle-panel'].run();
+    panel: (action, held) => {
+      if (action === 'toggle') return byKey('toggle-panel')(held);
       // Not in a bot's conversation, which has no files panel.
       if (!panelAllowed) return false;
       if (action !== 'search' && !shownPanelTabs.includes(action)) return false;
