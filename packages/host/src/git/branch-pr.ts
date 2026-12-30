@@ -1179,12 +1179,30 @@ async function discardDraft(
   }
 }
 
+/** Whether the review `id` is still an unsubmitted draft; undefined when GitHub couldn't be asked. */
+async function isStillDraft(
+  root: string,
+  id: string,
+): Promise<boolean | undefined> {
+  const {data} = await graphql(
+    root,
+    'query($id: ID!) { node(id: $id) { ... on PullRequestReview { state } } }',
+    {id},
+  );
+
+  const state = (data?.node as {state?: unknown} | null | undefined)?.state;
+
+  return typeof state === 'string' ? state === 'PENDING' : undefined;
+}
+
 /**
  * Takes back the comments just added to the user's draft when the rest couldn't be done, so it's as it was; `why`
- * with what became of them. `added` is undefined when GitHub didn't say which were added.
+ * with what became of them. `added` is undefined when GitHub didn't say which were added. Only while the review is
+ * still a draft: the user may have submitted it on GitHub meanwhile, and deleting would take down posted comments.
  */
 async function undoAdded(
   root: string,
+  draft: GitHubReviewDraft,
   added: string[] | undefined,
   why: string,
 ): Promise<string> {
@@ -1193,6 +1211,16 @@ async function undoAdded(
   }
 
   if (added.length === 0) return `${why} Nothing was posted.`;
+  const stillDraft = await isStillDraft(root, draft.id);
+
+  if (stillDraft === false) {
+    return `${why} Your draft review was submitted on GitHub meanwhile, and comments from this review went out with it, so check it on GitHub before posting again.`;
+  }
+
+  if (stillDraft === undefined) {
+    return `${why} Comments from this review were added to your draft review and left there, as GitHub didn't say whether it's still a draft. Check it on GitHub before posting again.`;
+  }
+
   const vars = Object.fromEntries(added.map((id, i) => [`d${i}`, id]));
   const {data} = await graphql(
     root,
@@ -1280,6 +1308,7 @@ async function postWithDraft(
       throw new Error(
         await undoAdded(
           root,
+          draft,
           answered ? added : undefined,
           `Could not add the comments to your draft review on GitHub: ${sentence(gitHubError(res))}`,
         ),
@@ -1305,7 +1334,7 @@ async function postWithDraft(
     // Without an answer it may have gone through, and the comments taken back would be posted ones.
     throw new Error(
       answered
-        ? await undoAdded(root, added, why)
+        ? await undoAdded(root, draft, added, why)
         : `${why} GitHub didn't answer, so check PR #${input.prNumber} on GitHub before posting again.`,
     );
   }
@@ -1316,7 +1345,7 @@ async function postWithDraft(
       | undefined
   )?.pullRequestReview?.url;
 
-  return typeof url === 'string' ? {url} : {};
+  return {withDraft: true, ...(typeof url === 'string' && {url})};
 }
 
 /** The lines of a file's PR patch on each side: the only lines GitHub takes a review comment on. */

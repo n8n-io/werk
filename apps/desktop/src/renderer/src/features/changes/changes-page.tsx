@@ -84,6 +84,7 @@ import {
   commentGithubIssue,
   githubBlocked,
   githubDraftNotice,
+  githubPostedNotice,
   lineLabel,
   type ReviewComment,
   unrecordedAsks,
@@ -1632,7 +1633,6 @@ export function ReviewMenu({
     setPostError(null);
     const posted = comments.map(c => c.id);
     const forDraft = withDraft && draft;
-    const together = forDraft && withDraft === 'merge';
     void onPostPrReview({
       prNumber: pr.number,
       headSha: reviewedHead,
@@ -1661,15 +1661,7 @@ export function ReviewMenu({
         updateSummary('');
         setEvent('COMMENT');
         setOpen(false);
-        let told = res.url
-          ? `Posted review to PR #${pr.number}`
-          : `Submitted review on PR #${pr.number}`;
-
-        if (together) {
-          told = `Posted review with your draft to PR #${pr.number}`;
-        }
-
-        notify(told);
+        notify(githubPostedNotice(pr.number, res));
       })
       .catch(err => {
         // Posting again looks for a draft afresh, so one discarded or finished meanwhile isn't offered.

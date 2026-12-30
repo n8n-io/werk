@@ -3,6 +3,7 @@ import type {
   ChangeStage,
   DiffScope,
   GitHubReviewDraft,
+  PostPrReviewResult,
 } from '@n8n-werk/protocol/host-api/types';
 
 import {formatReviewMessage} from '../../lib/review-message';
@@ -191,6 +192,18 @@ export function githubDraftNotice(
       : "It was started on an earlier commit, so these comments can't be added to it.",
     canMerge,
   };
+}
+
+/** What to tell the user once their review is on the PR: from what the host did, as a draft may be gone by then. */
+export function githubPostedNotice(
+  prNumber: number,
+  res: PostPrReviewResult,
+): string {
+  if (res.withDraft) return `Posted review with your draft to PR #${prNumber}`;
+
+  return res.url
+    ? `Posted review to PR #${prNumber}`
+    : `Submitted review on PR #${prNumber}`;
 }
 
 /** Why the review can't be posted to the PR from here, or null when it can. */

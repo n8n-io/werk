@@ -396,7 +396,8 @@ const ghLog = join(ghDir, 'gh-calls.jsonl');
  * `acme/app`, with the pull request's head at FAKE_GH_HEAD (none when it's empty, as if GitHub couldn't be asked) and
  * its changed files at FAKE_GH_FILES. GraphQL: the signed-in user is `me`, the PR's pending reviews are FAKE_GH_DRAFTS
  * (a JSON array), adding the thread numbered FAKE_GH_FAIL_THREAD or submitting with FAKE_GH_FAIL_SUBMIT set is refused,
- * and FAKE_GH_SILENT makes a mutation of that name go unanswered. FAKE_GH_POST_ERROR is the body of a 422 to a POST.
+ * and FAKE_GH_SILENT makes a mutation of that name go unanswered. The draft's state when asked again is FAKE_GH_STATE
+ * (PENDING unless set; `unknown` fails the lookup). FAKE_GH_POST_ERROR is the body of a 422 to a POST.
  */
 writeFileSync(
   join(ghDir, 'gh.mjs'),
@@ -410,7 +411,8 @@ if (args[1] === 'graphql') {
   const {query, variables} = JSON.parse(stdin);
   const name = (/^mutation[^{]*{\\s*\\w+: (\\w+)/.exec(query) ?? /^mutation[^{]*{\\s*(\\w+)/.exec(query))?.[1];
   if (name && env.FAKE_GH_SILENT === name) { process.stderr.write('context deadline exceeded\\n'); process.exit(1); }
-  if (!name) process.stdout.write(JSON.stringify({data: {viewer: {login: 'me'}, repository: {pullRequest: {url: 'https://github.com/acme/app/pull/7', reviews: {nodes: JSON.parse(env.FAKE_GH_DRAFTS || '[]')}}}}}));
+  if (query.includes('node(id:')) { if (env.FAKE_GH_STATE === 'unknown') { process.stderr.write('HTTP 502\\n'); process.exit(1); } process.stdout.write(JSON.stringify({data: {node: {state: env.FAKE_GH_STATE || 'PENDING'}}})); }
+  else if (!name) process.stdout.write(JSON.stringify({data: {viewer: {login: 'me'}, repository: {pullRequest: {url: 'https://github.com/acme/app/pull/7', reviews: {nodes: JSON.parse(env.FAKE_GH_DRAFTS || '[]')}}}}}));
   else if (name === 'addPullRequestReviewThread') {
     const data = {}; const errors = [];
     for (const key of Object.keys(variables)) {
@@ -894,6 +896,7 @@ test("posting together adds the comments to the user's draft and submits it with
     'https://github.com/acme/app/pull/7#pullrequestreview-2',
   );
 
+  assert.equal(res.withDraft, true);
   const calls = ghCalls();
   assert.equal(posts(calls).length, 0);
   assert.deepEqual(mutations(calls), [
@@ -1039,6 +1042,51 @@ test('when the draft is refused on submit, the comments added are taken back and
   );
 });
 
+for (const [state, message] of [
+  ['COMMENTED', /was submitted on GitHub meanwhile, and comments from this/],
+  ['unknown', /left there, as GitHub didn't say whether it's still a draft/],
+] as const) {
+  test(`comments added to a draft whose state is then ${state} are never deleted`, async () => {
+    const comments = [
+      {path: 'src/a.ts', line: 3, side: 'RIGHT' as const, body: 'a'},
+      {path: 'src/a.ts', line: 4, side: 'RIGHT' as const, body: 'b'},
+    ];
+
+    // Refused on submit, and refused part-way through adding the comments.
+    const refusals: Record<string, string>[] = [
+      {FAKE_GH_FAIL_SUBMIT: '1'},
+      {FAKE_GH_FAIL_THREAD: '1'},
+    ];
+
+    for (const refusal of refusals) {
+      await withGh(
+        {
+          FAKE_GH_DRAFTS: JSON.stringify([draftAt(reviewed)]),
+          FAKE_GH_STATE: state,
+          ...refusal,
+        },
+        () =>
+          assert.rejects(
+            postPullRequestReview(
+              ghDir,
+              review({
+                comments,
+                pendingReview: {id: 'PRR_draft', action: 'merge'},
+              }),
+            ),
+            {message},
+          ),
+      );
+
+      assert.ok(
+        !mutations(ghCalls()).some(
+          m => m.name === 'deletePullRequestReviewComment',
+        ),
+      );
+    }
+  });
+}
+
 test("a submit GitHub never answered isn't undone, since it may have gone through", async () => {
   await withGh(
     {
@@ -1108,6 +1156,7 @@ test('a choice made for a draft that has since gone posts the review as usual', 
     'https://github.com/acme/app/pull/7#pullrequestreview-1',
   );
 
+  assert.equal(res.withDraft, undefined);
   const calls = ghCalls();
   assert.equal(posts(calls).length, 1);
   assert.deepEqual(mutations(calls), []);

@@ -979,6 +979,8 @@ export interface PostPrReviewResult {
   /** Set when nothing was posted because the user has a draft review on the PR: they pick what to do with it, then
    * post again with `pendingReview`. */
   draft?: GitHubReviewDraft;
+  /** Set when the review went out as part of the user's draft, with the draft's own comments. */
+  withDraft?: true;
 }
 
 /** Optional scope for diffs and review: compares the branch's commits against `base`. */

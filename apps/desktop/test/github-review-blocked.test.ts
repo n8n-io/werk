@@ -10,6 +10,7 @@ import {
   commentGithubIssue,
   githubBlocked,
   githubDraftNotice,
+  githubPostedNotice,
   newComment,
   type ReviewComment,
   unrecordedAsks,
@@ -205,4 +206,16 @@ test("the user's draft review on GitHub is named with its comments, and joined o
   );
 
   assert.equal(githubDraftNotice(draft, null).canMerge, false);
+});
+
+test('a posted review is said to include the draft only when the host sent them together', () => {
+  const url = 'https://github.com/o/r/pull/7#pullrequestreview-9';
+
+  assert.equal(
+    githubPostedNotice(7, {url, withDraft: true}),
+    'Posted review with your draft to PR #7',
+  );
+
+  assert.equal(githubPostedNotice(7, {url}), 'Posted review to PR #7');
+  assert.equal(githubPostedNotice(7, {}), 'Submitted review on PR #7');
 });
