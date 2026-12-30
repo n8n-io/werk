@@ -22,6 +22,7 @@ interface WorkerHeapSnapshot {
 
 type WorkerToHostMessage =
   | {type: 'started'}
+  | {type: 'state-sync-ack'; version: number}
   | {
       type: 'rpc';
       id: number;
@@ -473,7 +474,12 @@ function mergeExternalStateSync(encodedSync, version) {
   const incoming = Object.assign(Object.create(null), decodeBuffers(encodedSync || {}));
   mergeIncomingObject(rawState, baselineState, incoming);
   baselineState = Object.assign(Object.create(null), decodeBuffers(structuredClone(encodedSync || {})));
-  if (typeof version === 'number') appliedSyncVersion = version;
+  if (typeof version === 'number') {
+    appliedSyncVersion = version;
+    try {
+      parentPort.postMessage({ type: 'state-sync-ack', version });
+    } catch {}
+  }
 }
 
 function readHeapSnapshot() {
@@ -1371,7 +1377,10 @@ export function runInIsolatedWorker(
     unknown
   >;
 
+  const MAX_UNACKED_SYNCS = 2;
   let syncVersion = 0;
+  let lastAckedVersion = 0;
+  let latestBaseline = initialBaseline;
   const baselinesByVersion = new Map<number, Record<string, unknown>>([
     [0, initialBaseline],
   ]);
@@ -1570,13 +1579,16 @@ export function runInIsolatedWorker(
     };
 
     const syncStateToWorker = () => {
+      // Skip if too many refreshes are already awaiting worker acknowledgement, or if state is unchanged.
+      if (syncVersion - lastAckedVersion >= MAX_UNACKED_SYNCS) return;
+      if (hostValuesEqual(latestBaseline, opts.state)) return;
+
       try {
         const synced = cloneInitialState(opts.state, maxMessageBytes);
+        const decoded = decodeHostBuffers(synced) as Record<string, unknown>;
         const version = ++syncVersion;
-        baselinesByVersion.set(
-          version,
-          decodeHostBuffers(synced) as Record<string, unknown>,
-        );
+        latestBaseline = decoded;
+        baselinesByVersion.set(version, decoded);
 
         postToWorker({type: 'state-sync', version, state: synced});
       } catch {
@@ -1626,6 +1638,20 @@ export function runInIsolatedWorker(
 
     worker.on('message', (msg: WorkerToHostMessage) => {
       if (settled || terminated) return;
+
+      if (msg.type === 'state-sync-ack') {
+        if (msg.version > lastAckedVersion) {
+          lastAckedVersion = msg.version;
+
+          for (const ver of baselinesByVersion.keys()) {
+            if (ver < lastAckedVersion) {
+              baselinesByVersion.delete(ver);
+            }
+          }
+        }
+
+        return;
+      }
 
       if (msg.type === 'started') {
         if (startMs === undefined) {
