@@ -251,10 +251,7 @@ export const WorkspaceIconInput = z.strictObject({
 export const WorkspaceInput = z.strictObject({
   name: text(200),
   sources: z.array(SourceInput).max(100),
-  /**
-   * Omitted keeps the current icon, or finds one for a new project: its repository's logo, its GitHub owner's picture,
-   * or a random one. Null goes back to the default.
-   */
+  /** Omitted keeps the current icon, or gives a new project its repository's logo or a random one; null is the default. */
   icon: WorkspaceIconInput.nullable().optional(),
   /** Omitted keeps the current setting. */
   warnSharedCommits: z.boolean().optional(),

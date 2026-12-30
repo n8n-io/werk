@@ -29,7 +29,7 @@ import type {AppContext} from '../app-context';
 import {assertInsideFoldersRoot} from '../folders-root';
 import {refreshRepoIdentities, repoIdentity} from '../git/repo-identity';
 import {sandboxMounts, type StoredWorktree} from '../sources';
-import {identifyNewWorkspaces} from '../workspace-icon/find-icon';
+import {findWorkspaceIcons} from '../workspace-icon/find-icon';
 import {iconImageFromFile} from '../workspace-icon/icon-image';
 import {nameOf, placementOf} from './worktree-service';
 
@@ -1226,7 +1226,11 @@ export function threadWorkspaceHost(
             {findsIcon: true},
           );
 
-          void identifyNewWorkspaces(ctx, [project.id]);
+          void refreshRepoIdentities(store, project.id).catch(err =>
+            console.error('Repo identity refresh failed:', err),
+          );
+
+          void findWorkspaceIcons(ctx, [project.id]);
         }
 
         const shouldMove =

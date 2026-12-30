@@ -92,14 +92,13 @@ type WorkspaceItem =
       autoSynced: boolean;
     };
 
-/** Where a new workspace's icon comes from: its first item, or nowhere (null) when that's an empty folder to be made. */
-function iconSource(
+/** Where a new workspace's logo is: in a folder, nowhere (null) when that's yet to be made, or not known until cloned. */
+function iconFolder(
   item: WorkspaceItem | undefined,
-): SourceInput | null | undefined {
-  if (item?.kind === 'folder') return {kind: 'folder', path: item.path};
-  if (item?.kind === 'github') return {kind: 'repo', url: item.url};
+): string | null | undefined {
+  if (item?.kind === 'folder') return item.path;
 
-  return item && null;
+  return item?.kind === 'blank' ? null : undefined;
 }
 
 const tildify = (p: string) =>
@@ -375,7 +374,7 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
   }, [items, pendingGh, pendingBlank]);
 
   const {icon, setIcon, iconFor} = useNewWorkspaceIcon(
-    iconSource(effectiveItems[0]),
+    iconFolder(effectiveItems[0]),
   );
 
   const willClone = effectiveItems.some(i => i.kind === 'github');
@@ -455,8 +454,7 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
       await host.createWorkspace({
         name: name.trim(),
         sources: resolvedSources,
-        // A repository just cloned may have a logo of its own, which its address alone couldn't show.
-        icon: await iconFor(resolvedSources[0]),
+        icon: await iconFor(iconFolder(working[0])),
         warnSharedCommits: false,
         memoryOff: false,
       });

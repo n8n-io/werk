@@ -60,8 +60,47 @@ const MAX_TRIES = 12;
 const MAX_LOGO_BYTES = 2 * 1024 * 1024;
 const MAX_PAGE_BYTES = 256 * 1024;
 const MIN_LOGO_PIXELS = 16;
+/** A tiny file can hold an image of gigabytes, which reading it would take in memory. */
+const MAX_LOGO_PIXELS = 4096;
 /** Icons fill a square tile, so a wide wordmark would be cut to a few letters. */
 const MAX_LOGO_RATIO = 4 / 3;
+
+/**
+ * What a plain drawing is made of. A workspace's icon is drawn whenever the app is open, and other elements let a small
+ * file freeze it each time, by repeating one another (`use`, `mask`) or holding an image of their own.
+ */
+const PLAIN_SVG = new Set([
+  'svg',
+  'g',
+  'defs',
+  'title',
+  'desc',
+  'path',
+  'rect',
+  'circle',
+  'ellipse',
+  'line',
+  'polyline',
+  'polygon',
+  'linearGradient',
+  'radialGradient',
+  'stop',
+]);
+
+/** Whether an SVG is safe to draw without anyone having looked at it. */
+function isPlain(svg: string): boolean {
+  // Endless dashes, an image inside a style, and the escapes that could hide either.
+  if (/dasharray|data:|&#|\\/i.test(svg)) return false;
+
+  return svg
+    .split('<')
+    .slice(1)
+    .every(
+      rest =>
+        /^(\?xml\s|!DOCTYPE\s|!--)/.test(rest) ||
+        PLAIN_SVG.has(/^\/?([^\s/>]*)/.exec(rest)![1]!),
+    );
+}
 
 /** How well a project of the repository stands for all of it, lowest first, and the folder inside that project. */
 function projectOf(dir: string): {rank: number; folder: string} | null {
@@ -150,7 +189,7 @@ export function linkedIcons(html: string, page: string): string[] {
   });
 }
 
-/** Throws unless the image can stand as an icon: readable, about square, and not one that's only a color of its page. */
+/** Throws unless the image can stand as an icon: safe to draw, about square, and not only a color of its page. */
 function checkLogo(bytes: Buffer, mime: string): void {
   let width: number;
   let height: number;
@@ -163,6 +202,7 @@ function checkLogo(bytes: Buffer, mime: string): void {
       throw new Error('The SVG has no namespace.');
     if (/currentcolor/i.test(svg))
       throw new Error('The SVG takes its color from the page.');
+    if (!isPlain(svg)) throw new Error('The SVG is not a plain drawing.');
 
     const box = /\sviewBox\s*=\s*["']([^"']+)["']/i
       .exec(root)?.[1]
@@ -185,6 +225,8 @@ function checkLogo(bytes: Buffer, mime: string): void {
     ({width, height} = image);
     if (Math.min(width, height) < MIN_LOGO_PIXELS)
       throw new Error('The image is too small.');
+    if (Math.max(width, height) > MAX_LOGO_PIXELS)
+      throw new Error('The image is too large.');
   }
 
   // Written so that sides that couldn't be read (NaN) are turned down too.

@@ -48,7 +48,7 @@ async function setup() {
 
   const ctx = {
     store,
-    settings: {network: 'off'},
+    env: {},
     threads: {
       retarget: (id: string, mounts: {path: string}[], opts: unknown) => {
         calls.push(

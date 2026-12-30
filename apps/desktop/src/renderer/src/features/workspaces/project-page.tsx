@@ -308,7 +308,11 @@ function ProjectEditor({
     sources.push(pending);
 
   // A new project's is found from what it starts with, and shown here so it can be changed before creating.
-  const newIcon = useNewWorkspaceIcon(project ? undefined : sources[0]);
+  const first = sources[0];
+  const newIcon = useNewWorkspaceIcon(
+    first?.kind === 'folder' ? first.path : first && null,
+  );
+
   const icon = project ? ownIcon : newIcon.icon;
   const setIcon = project ? setOwnIcon : newIcon.setIcon;
   const input = {
@@ -375,7 +379,7 @@ function ProjectEditor({
       else
         await host.createWorkspace({
           ...input,
-          icon: await newIcon.iconFor(sources[0]),
+          icon: await newIcon.iconFor(),
         });
       setInitial(input);
       leave();
