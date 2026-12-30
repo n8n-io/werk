@@ -266,10 +266,7 @@ export function ConnectStep({
   return (
     <div
       key={showOthers ? 'connect-all' : 'connect'}
-      className={cn(
-        'flex w-full flex-col animate-in fade-in slide-in-from-bottom-2 duration-200',
-        showOthers ? 'max-w-[460px]' : 'max-w-[496px]',
-      )}
+      className="flex w-full max-w-[496px] flex-col animate-in fade-in slide-in-from-bottom-2 duration-200"
     >
       <div className="text-center">
         <h1 className="text-[22px] font-semibold tracking-[-0.025em] text-ink">

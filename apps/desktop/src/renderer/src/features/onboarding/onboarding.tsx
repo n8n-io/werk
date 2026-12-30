@@ -96,9 +96,15 @@ export function Onboarding({
       {/* Clean drag region: kept clear of macOS traffic lights, compact on mobile */}
       <header className="relative z-10 h-6 shrink-0 pt-[env(safe-area-inset-top)] [-webkit-app-region:drag] sm:h-12" />
 
-      {/* Main centered stage */}
+      {/* Main stage: top-anchor the provider picker so switching tabs never shifts the heading or bar */}
       <main className="relative z-10 flex min-h-0 flex-1 flex-col items-center overflow-x-hidden overflow-y-auto px-4 pb-8 sm:px-6">
-        <div className="my-auto flex w-full flex-col items-center">
+        <div
+          className={
+            ob.current === 'connect'
+              ? 'flex w-full flex-col items-center pt-[clamp(24px,12vh,108px)]'
+              : 'my-auto flex w-full flex-col items-center'
+          }
+        >
           {ob.current === 'welcome' && (
             <WelcomeStep onStart={() => void ob.advanceFrom('welcome')} />
           )}
