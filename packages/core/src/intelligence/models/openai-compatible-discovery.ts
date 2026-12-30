@@ -333,6 +333,9 @@ export async function discoverOpenAICompatibleModels(
         contextFromApi ??
         match?.contextWindow ??
         DEFAULT_OPENAI_COMPATIBLE_CONTEXT,
+      ...(contextFromApi !== undefined
+        ? {reportedContextWindow: contextFromApi}
+        : {}),
       maxOutput: maxOutputFromApi ?? match?.maxOutput ?? 0,
       reasoning: reasoningControl,
       // The proxy's own rates over models.dev's: it bills by them, custom pricing included.
