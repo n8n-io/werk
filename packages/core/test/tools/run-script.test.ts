@@ -4638,6 +4638,84 @@ test('run_script worker preserves Buffers, shared references, concurrent nested 
     );
 
     assert.equal('huge' in customState, false);
+
+    // 5. Small TypedArray view over a large backing ArrayBuffer is counted by full backing size
+    await assert.rejects(
+      runInIsolatedWorker({
+        code: 'const buf = new ArrayBuffer(10 * 1024 * 1024); state.tinyView = new Uint8Array(buf, 0, 1); return "ok";',
+        timeoutMs: 5_000,
+        cwd: '',
+        state: customState,
+        namespaces: [],
+        handlers: {
+          fs: {},
+          sh: async () => ({}),
+          bg: {},
+          call: async () => ({}),
+        },
+        onLog: () => {},
+        signal: new AbortController().signal,
+        maxOldGenerationSizeMb: 32,
+      }),
+      /exceeds script worker memory limit/i,
+    );
+
+    assert.equal('tinyView' in customState, false);
+
+    // 6. Cyclic state object updates cleanly without stack overflow
+    const cycSeed = await tool.run(
+      {
+        title: 'seed cyclic state',
+        code: 'state.cyc = {n: 0}; state.cyc.self = state.cyc; return "ok";',
+      },
+      ctx,
+    );
+
+    assert.equal(cycSeed.ok, true, cycSeed.output);
+
+    const cycUpdate = await tool.run(
+      {
+        title: 'update cyclic state',
+        code: 'state.cyc.n++; return {n: state.cyc.n, isSelf: state.cyc.self === state.cyc};',
+      },
+      ctx,
+    );
+
+    assert.equal(cycUpdate.ok, true, cycUpdate.output);
+    assert.deepEqual(JSON.parse(cycUpdate.output).result, {n: 1, isSelf: true});
+
+    // 7. bg.wait() syncs completed background script state into the waiting foreground worker immediately
+    const bgSyncStart = await tool.run(
+      {
+        title: 'bg sync writer',
+        background: true,
+        code: 'await new Promise(r => setTimeout(r, 80)); state.fromBg = "visible-now"; return "done";',
+      },
+      ctx,
+    );
+
+    assert.equal(bgSyncStart.ok, true, bgSyncStart.output);
+    const {scriptId: syncId} = JSON.parse(bgSyncStart.output) as {
+      scriptId: string;
+    };
+
+    const fgWaitSee = await tool.run(
+      {
+        title: 'fg wait sees bg state immediately',
+        code: `
+          state.localFg = 'kept';
+          await bg.wait(${JSON.stringify(syncId)}, 5000);
+          return {fromBg: state.fromBg, localFg: state.localFg};
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(fgWaitSee.ok, true, fgWaitSee.output);
+    assert.deepEqual(JSON.parse(fgWaitSee.output).result, {
+      fromBg: 'visible-now',
+      localFg: 'kept',
+    });
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

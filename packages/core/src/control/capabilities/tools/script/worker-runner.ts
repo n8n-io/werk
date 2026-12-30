@@ -61,6 +61,7 @@ interface WorkerStartPayload {
 
 type HostToWorkerMessage =
   | {type: 'start'; payload: WorkerStartPayload}
+  | {type: 'state-sync'; state: Record<string, unknown>}
   | {type: 'rpc-ok'; id: number; value: unknown}
   | {type: 'rpc-err'; id: number; error: SerializedError};
 
@@ -84,6 +85,9 @@ interface WorkerScriptHandlers {
  */
 const DEFAULT_MAX_OLD_GENERATION_MB = 512;
 const DEFAULT_MAX_YOUNG_GENERATION_MB = 64;
+const DEFAULT_MAX_MESSAGE_BYTES =
+  Math.max(8, Math.floor(DEFAULT_MAX_OLD_GENERATION_MB * 0.25)) * 1024 * 1024;
+
 const BUFFER_TAG = '__n8nWerkBufferV1';
 
 interface RunInIsolatedWorkerOptions {
@@ -134,8 +138,8 @@ let settled = false;
 let VmErrorCtor = Error;
 let VmObjectProto = null;
 let initialStateKeys = new Set();
-const initialKeyBytes = new Map();
 const accessedStateKeys = new Set();
+const mutatedStateKeys = new Set();
 const deletedStateKeys = new Set();
 let rawState = Object.create(null);
 let stateProxy = null;
@@ -156,6 +160,43 @@ function isPlainObject(val) {
   if (!val || typeof val !== 'object') return false;
   const proto = Object.getPrototypeOf(val);
   return proto === null || proto === Object.prototype || (VmObjectProto !== null && proto === VmObjectProto);
+}
+
+/** Accounts for both V8 serialized bytes and full ArrayBuffer backing stores copied by postMessage. */
+function measureMessageBytes(value) {
+  const serializedBytes = v8.serialize(value).byteLength;
+  const seenObjs = new WeakSet();
+  const seenBuffers = new Set();
+  let extraBackingBytes = 0;
+  const stack = [value];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (!cur || typeof cur !== 'object') continue;
+    if (seenObjs.has(cur)) continue;
+    seenObjs.add(cur);
+    if (ArrayBuffer.isView(cur)) {
+      if (!seenBuffers.has(cur.buffer)) {
+        seenBuffers.add(cur.buffer);
+        // Only count backing bytes beyond the view's own byteLength (already counted in serializedBytes).
+        extraBackingBytes += Math.max(0, cur.buffer.byteLength - cur.byteLength);
+      }
+      continue;
+    }
+    if (cur instanceof ArrayBuffer || (typeof SharedArrayBuffer !== 'undefined' && cur instanceof SharedArrayBuffer)) {
+      seenBuffers.add(cur);
+      continue;
+    }
+    if (Array.isArray(cur)) {
+      for (let i = 0; i < cur.length; i++) stack.push(cur[i]);
+    } else if (cur instanceof Map) {
+      for (const [k, v] of cur) { stack.push(k); stack.push(v); }
+    } else if (cur instanceof Set) {
+      for (const v of cur) stack.push(v);
+    } else if (isPlainObject(cur)) {
+      for (const key of Object.keys(cur)) stack.push(cur[key]);
+    }
+  }
+  return serializedBytes + extraBackingBytes;
 }
 
 function encodeBuffers(value, seen) {
@@ -287,20 +328,8 @@ function cloneRecordOnce(record) {
 function snapshotState(stateObj) {
   const selected = {};
   for (const key of Object.keys(stateObj)) {
-    const isInitial = initialStateKeys.has(key);
-    if (isInitial && !accessedStateKeys.has(key)) continue;
-    const val = stateObj[key];
-    if (isInitial) {
-      const prev = initialKeyBytes.get(key);
-      if (prev) {
-        try {
-          if (prev.equals(v8.serialize(encodeBuffers(val)))) continue;
-        } catch {
-          // Value is no longer serializable; fall through to clone check.
-        }
-      }
-    }
-    selected[key] = val;
+    if (initialStateKeys.has(key) && !accessedStateKeys.has(key)) continue;
+    selected[key] = stateObj[key];
   }
   const cloned = cloneRecordOnce(selected);
   const deletedKeys = [];
@@ -344,24 +373,37 @@ function createStateProxy(targetObj) {
     set(target, prop, value, receiver) {
       if (typeof prop === 'string') {
         accessedStateKeys.add(prop);
+        mutatedStateKeys.add(prop);
         deletedStateKeys.delete(prop);
       }
       return Reflect.set(target, prop, value, receiver);
     },
     deleteProperty(target, prop) {
-      if (typeof prop === 'string' && initialStateKeys.has(prop)) {
-        deletedStateKeys.add(prop);
+      if (typeof prop === 'string') {
+        mutatedStateKeys.add(prop);
+        if (initialStateKeys.has(prop)) deletedStateKeys.add(prop);
       }
       return Reflect.deleteProperty(target, prop);
     },
     defineProperty(target, prop, descriptor) {
       if (typeof prop === 'string') {
         accessedStateKeys.add(prop);
+        mutatedStateKeys.add(prop);
         deletedStateKeys.delete(prop);
       }
       return Reflect.defineProperty(target, prop, descriptor);
     },
   });
+}
+
+function mergeExternalStateSync(encodedSync) {
+  const synced = decodeBuffers(encodedSync || {});
+  for (const key of Object.keys(synced)) {
+    if (!mutatedStateKeys.has(key) && !deletedStateKeys.has(key)) {
+      rawState[key] = synced[key];
+      initialStateKeys.add(key);
+    }
+  }
 }
 
 function readHeapSnapshot() {
@@ -377,7 +419,7 @@ function readHeapSnapshot() {
 }
 
 function checkMessageBudget(msg, label) {
-  const bytes = v8.serialize(msg).byteLength;
+  const bytes = measureMessageBytes(msg);
   if (bytes > maxMessageBytes) {
     throw new RangeError(
       label + ' (' + Math.round(bytes / (1024 * 1024)) + ' MB) exceeds script worker memory limit',
@@ -431,7 +473,7 @@ function sendError(err, uncaughtAsync) {
   let snap;
   try {
     snap = snapshotState(rawState);
-    if (v8.serialize(snap.state).byteLength > maxMessageBytes) {
+    if (measureMessageBytes(snap.state) > maxMessageBytes) {
       snap = undefined;
     }
   } catch {
@@ -477,11 +519,11 @@ function rpc(target, method, args) {
     let wireArgs = args;
     let bytes;
     try {
-      bytes = v8.serialize(wireArgs).byteLength;
+      bytes = measureMessageBytes(wireArgs);
     } catch {
       try {
         wireArgs = unwrapStateProxy(args);
-        bytes = v8.serialize(wireArgs).byteLength;
+        bytes = measureMessageBytes(wireArgs);
       } catch (err) {
         reject(deserializeError(serializeError(err)));
         return;
@@ -582,14 +624,6 @@ function runScript(payload) {
   const decodedInitial = decodeBuffers(payload.initialState || {});
   rawState = Object.assign(Object.create(null), decodedInitial);
   initialStateKeys = new Set(Object.keys(rawState));
-  initialKeyBytes.clear();
-  for (const key of initialStateKeys) {
-    try {
-      initialKeyBytes.set(key, v8.serialize(encodeBuffers(rawState[key])));
-    } catch {
-      // Ignore if baseline cannot be serialized.
-    }
-  }
   stateProxy = createStateProxy(rawState);
 
   const clockView = payload.clockSab ? new Int32Array(payload.clockSab) : null;
@@ -681,6 +715,10 @@ parentPort.on('message', msg => {
     runScript(msg.payload);
     return;
   }
+  if (msg.type === 'state-sync') {
+    mergeExternalStateSync(msg.state);
+    return;
+  }
   const entry = pending.get(msg.id);
   if (!entry) return;
   pending.delete(msg.id);
@@ -706,6 +744,58 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   const proto = Object.getPrototypeOf(value) as unknown;
 
   return proto === null || proto === Object.prototype;
+}
+
+/** Accounts for both V8 serialized bytes and full ArrayBuffer backing stores copied by postMessage. */
+function measureHostMessageBytes(value: unknown): number {
+  const serializedBytes = v8Serialize(value).byteLength;
+  const seenObjs = new WeakSet<object>();
+  const seenBuffers = new Set<ArrayBufferLike>();
+  let extraBackingBytes = 0;
+  const stack: unknown[] = [value];
+
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (!cur || typeof cur !== 'object') continue;
+    if (seenObjs.has(cur)) continue;
+    seenObjs.add(cur);
+
+    if (ArrayBuffer.isView(cur)) {
+      if (!seenBuffers.has(cur.buffer)) {
+        seenBuffers.add(cur.buffer);
+        extraBackingBytes += Math.max(
+          0,
+          cur.buffer.byteLength - cur.byteLength,
+        );
+      }
+
+      continue;
+    }
+
+    if (
+      cur instanceof ArrayBuffer ||
+      (typeof SharedArrayBuffer !== 'undefined' &&
+        cur instanceof SharedArrayBuffer)
+    ) {
+      seenBuffers.add(cur);
+      continue;
+    }
+
+    if (Array.isArray(cur)) {
+      for (const item of cur) stack.push(item);
+    } else if (cur instanceof Map) {
+      for (const [k, v] of cur) {
+        stack.push(k);
+        stack.push(v);
+      }
+    } else if (cur instanceof Set) {
+      for (const v of cur) stack.push(v);
+    } else if (isPlainRecord(cur)) {
+      for (const key of Object.keys(cur)) stack.push(cur[key]);
+    }
+  }
+
+  return serializedBytes + extraBackingBytes;
 }
 
 function encodeHostBuffers(
@@ -811,6 +901,17 @@ function decodeHostBuffers(
   return value;
 }
 
+/** Returns true if `state` can be serialized within the default script worker state budget. */
+export function fitsScriptStateBudget(state: Record<string, unknown>): boolean {
+  try {
+    const encoded = encodeHostBuffers(state);
+
+    return measureHostMessageBytes(encoded) <= DEFAULT_MAX_MESSAGE_BYTES;
+  } catch {
+    return false;
+  }
+}
+
 function serializeHostError(err: unknown): SerializedError {
   if (err && typeof err === 'object') {
     const e = err as {
@@ -902,7 +1003,7 @@ function cloneInitialState(
     cloned = structuredClone(filtered);
   }
 
-  const bytes = v8Serialize(cloned).byteLength;
+  const bytes = measureHostMessageBytes(cloned);
 
   if (bytes > maxBytes) {
     throw new RangeError(
@@ -925,12 +1026,33 @@ function hostValuesEqual(a: unknown, b: unknown): boolean {
   }
 }
 
-/** Three-way recursive merge for plain objects so concurrent scripts editing different nested keys never erase each other. */
+/**
+ * Cycle-safe three-way recursive merge for plain objects so concurrent scripts editing
+ * different nested keys never erase each other.
+ */
 function mergePlainObjectDiff(
   target: Record<string, unknown>,
   baseline: Record<string, unknown>,
   next: Record<string, unknown>,
+  visited = new WeakMap<object, WeakMap<object, WeakSet<object>>>(),
 ): void {
+  let byBase = visited.get(target);
+
+  if (!byBase) {
+    byBase = new WeakMap();
+    visited.set(target, byBase);
+  }
+
+  let byNext = byBase.get(baseline);
+
+  if (!byNext) {
+    byNext = new WeakSet();
+    byBase.set(baseline, byNext);
+  }
+
+  if (byNext.has(next)) return;
+  byNext.add(next);
+
   for (const key of Object.keys(baseline)) {
     if (!(key in next)) {
       delete target[key];
@@ -950,7 +1072,7 @@ function mergePlainObjectDiff(
         isPlainRecord(baseVal) &&
         isPlainRecord(nextVal)
       ) {
-        mergePlainObjectDiff(targetVal, baseVal, nextVal);
+        mergePlainObjectDiff(targetVal, baseVal, nextVal, visited);
       } else {
         target[key] = nextVal;
       }
@@ -958,7 +1080,10 @@ function mergePlainObjectDiff(
   }
 }
 
-/** Applies the worker's changed/added/deleted state keys back onto `sessionState` in place, enforcing `maxBytes`. */
+/**
+ * Applies the worker's changed/added/deleted state keys onto a temporary copy first,
+ * validates total byte size, and only then commits onto `sessionState` in place.
+ */
 function applyStateSnapshot(
   target: Record<string, unknown>,
   encodedSnapshot: Record<string, unknown>,
@@ -971,21 +1096,37 @@ function applyStateSnapshot(
     unknown
   >;
 
+  const candidate = decodeHostBuffers(
+    structuredClone(encodeHostBuffers(target)),
+  ) as Record<string, unknown>;
+
+  for (const key of deletedKeys) {
+    delete candidate[key];
+  }
+
+  for (const key of Object.keys(snapshot)) {
+    const candidateVal = candidate[key];
+    const baseVal = baseline[key];
+    const nextVal = snapshot[key];
+
+    if (key in baseline && hostValuesEqual(baseVal, nextVal)) {
+      continue;
+    }
+
+    if (
+      key in baseline &&
+      isPlainRecord(candidateVal) &&
+      isPlainRecord(baseVal) &&
+      isPlainRecord(nextVal)
+    ) {
+      mergePlainObjectDiff(candidateVal, baseVal, nextVal);
+    } else {
+      candidate[key] = nextVal;
+    }
+  }
+
   if (maxBytes !== undefined) {
-    const projected: Record<string, unknown> = Object.assign(
-      Object.create(null) as Record<string, unknown>,
-      target,
-    );
-
-    for (const key of deletedKeys) {
-      delete projected[key];
-    }
-
-    for (const key of Object.keys(snapshot)) {
-      projected[key] = snapshot[key];
-    }
-
-    const totalBytes = v8Serialize(encodeHostBuffers(projected)).byteLength;
+    const totalBytes = measureHostMessageBytes(encodeHostBuffers(candidate));
 
     if (totalBytes > maxBytes) {
       throw new RangeError(
@@ -994,25 +1135,14 @@ function applyStateSnapshot(
     }
   }
 
-  for (const key of deletedKeys) {
-    delete target[key];
+  for (const key of Object.keys(target)) {
+    if (!(key in candidate)) {
+      delete target[key];
+    }
   }
 
-  for (const key of Object.keys(snapshot)) {
-    const targetVal = target[key];
-    const baseVal = baseline[key];
-    const nextVal = snapshot[key];
-
-    if (
-      key in baseline &&
-      isPlainRecord(targetVal) &&
-      isPlainRecord(baseVal) &&
-      isPlainRecord(nextVal)
-    ) {
-      mergePlainObjectDiff(targetVal, baseVal, nextVal);
-    } else {
-      target[key] = nextVal;
-    }
+  for (const key of Object.keys(candidate)) {
+    target[key] = candidate[key];
   }
 }
 
@@ -1309,7 +1439,7 @@ export function runInIsolatedWorker(
 
       if (msg.type === 'rpc-ok') {
         try {
-          const bytes = v8Serialize(msg.value).byteLength;
+          const bytes = measureHostMessageBytes(msg.value);
 
           if (bytes > maxMessageBytes) {
             worker.postMessage({
@@ -1337,7 +1467,7 @@ export function runInIsolatedWorker(
           try {
             const sanitized = sanitizeHostValue(msg.value);
 
-            if (v8Serialize(sanitized).byteLength > maxMessageBytes) {
+            if (measureHostMessageBytes(sanitized) > maxMessageBytes) {
               worker.postMessage({
                 type: 'rpc-err',
                 id: msg.id,
@@ -1367,6 +1497,26 @@ export function runInIsolatedWorker(
             }
           }
         }
+      }
+    };
+
+    const syncStateToWorker = () => {
+      try {
+        const synced = cloneInitialState(opts.state, maxMessageBytes);
+        const decodedSynced = decodeHostBuffers(synced) as Record<
+          string,
+          unknown
+        >;
+
+        for (const key of Object.keys(decodedSynced)) {
+          if (!(key in initialBaseline)) {
+            initialBaseline[key] = decodedSynced[key];
+          }
+        }
+
+        postToWorker({type: 'state-sync', state: synced});
+      } catch {
+        // Ignore if state cannot be synced.
       }
     };
 
@@ -1488,7 +1638,13 @@ export function runInIsolatedWorker(
 
       if (msg.type === 'rpc') {
         void dispatchRpc(msg.target, msg.method, msg.args).then(
-          value => postToWorker({type: 'rpc-ok', id: msg.id, value}),
+          value => {
+            if (msg.target === 'bg' && msg.method === 'wait') {
+              syncStateToWorker();
+            }
+
+            postToWorker({type: 'rpc-ok', id: msg.id, value});
+          },
           err =>
             postToWorker({
               type: 'rpc-err',
