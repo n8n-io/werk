@@ -1,5 +1,7 @@
-import {host} from '../../lib/host';
+import {host, local} from '../../lib/host';
+import {getVoiceRecordings} from '../../lib/voice-recordings';
 import {isEcho} from './voice-match';
+import {createVoiceRecorder, type VoiceRecorder} from './voice-recorder';
 import {voiceVocabulary} from './voice-turn-prompt';
 import {createVoiceTurns, type VoiceTurns} from './voice-turns';
 import type {VoiceAppSnapshot, VoiceMode} from './voice-types';
@@ -77,6 +79,7 @@ export class TurnVoiceClient extends BaseWsRealtimeClient {
   private speech = 0;
   /** A reply is on its way from text to sound. */
   private voicing = false;
+  private recorder: VoiceRecorder | null = null;
 
   async connect(opts: VoiceRealtimeConnectOpts): Promise<void> {
     this.closed = false;
@@ -198,12 +201,46 @@ export class TurnVoiceClient extends BaseWsRealtimeClient {
     this.releaseTimer = window.setTimeout(() => {
       this.releaseTimer = null;
       this.syncCaptureEnabled();
+      this.recording()?.speechEnded();
       this.sendJson({type: 'input_audio_buffer.commit'});
     }, RELEASE_MS);
   }
 
+  /** The user says the last request went wrong. Only kept requests can be marked. */
+  markWrong(): void {
+    this.recording()?.wrong();
+  }
+
+  /** Read each time, so turning recordings off stops them at once. */
+  private recording(): VoiceRecorder | null {
+    const api = local();
+
+    if (!api || !getVoiceRecordings()) {
+      this.recorder = null;
+
+      return null;
+    }
+
+    this.recorder ??= createVoiceRecorder({
+      save: input => api.voiceRecordingSave(input),
+      mark: (id, why) => api.voiceRecordings({action: 'wrong', id, why}),
+      snapshot: () => this.now(),
+      about: () => ({
+        model: this.model,
+        mode: this.mode,
+        spokenReplies: this.spokenReplies,
+        vocabulary: this.vocabulary.split('\n'),
+        languages: spokenLanguages(),
+      }),
+    });
+
+    return this.recorder;
+  }
+
   private createTurns(): VoiceTurns {
     return createVoiceTurns({
+      onRequest: (said, before) =>
+        this.recording()?.taken(said, before) ?? (() => {}),
       think: input =>
         host.voiceThink({
           ...input,
@@ -288,6 +325,7 @@ export class TurnVoiceClient extends BaseWsRealtimeClient {
 
   private speechStarted(itemId?: string): void {
     this.hearing = true;
+    this.recording()?.speechStarted();
     this.turns?.speechStarted();
     // More of the same request belongs to the turn that is open.
     if (!this.composing) this.cb.onSpeechStart?.(itemId);
@@ -296,6 +334,7 @@ export class TurnVoiceClient extends BaseWsRealtimeClient {
 
   private sendAudio(pcm: Uint8Array): void {
     if (this.closed) return;
+    this.recording()?.audio(pcm);
     this.unheard.push(pcm);
     let size = this.unheard.reduce((n, c) => n + c.length, 0);
     const keep =
@@ -427,6 +466,7 @@ export class TurnVoiceClient extends BaseWsRealtimeClient {
         break;
 
       case 'input_audio_buffer.speech_stopped':
+        this.recording()?.speechEnded();
         this.turns?.speechEnded(PIECE_SILENCE_MS);
         break;
 

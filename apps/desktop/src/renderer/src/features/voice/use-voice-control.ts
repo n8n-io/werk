@@ -6,6 +6,7 @@ import {local} from '@/lib/host';
 import {isShortcut} from '@/lib/shortcuts';
 import {isShortcutsCaptureActive} from '@/lib/shortcuts-capture';
 import {telemetry} from '@/lib/telemetry';
+import {useVoiceRecordings} from '@/lib/voice-recordings';
 
 import {
   OpenAIRealtimeClient,
@@ -77,6 +78,10 @@ export interface VoiceControlState {
   toggleMute: () => void;
   toggleSpokenReplies: () => void;
   requestMicPermission: () => Promise<void>;
+  /** Requests are kept on this computer now. */
+  recording: boolean;
+  /** The user says the last request went wrong. */
+  markWrong: () => void;
   pttStart: () => void;
   pttEnd: () => void;
 }
@@ -127,6 +132,8 @@ export function useVoiceControl(
   const [sessionVoiceKey, setSessionVoiceKey] = useState<string | null>(null);
 
   const clientRef = useRef<VoiceRealtimeClient | null>(null);
+  const recordings = useVoiceRecordings();
+  const markWrong = useCallback(() => clientRef.current?.markWrong?.(), []);
   const pttEngagedRef = useRef(false);
   const startingRef = useRef(false);
   const sessionGenRef = useRef(0);
@@ -1207,6 +1214,8 @@ export function useVoiceControl(
     toggleMute,
     toggleSpokenReplies,
     requestMicPermission,
+    recording: recordings && resolvedModel.kind === 'turns' && Boolean(local()),
+    markWrong,
     pttStart,
     pttEnd,
   };

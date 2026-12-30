@@ -4,6 +4,7 @@ import type {
   VoiceThinkTool,
 } from '@n8n-werk/protocol/host-api/ipc';
 
+import type {VoiceRecorder, VoiceRequestTrace} from './voice-recorder';
 import {
   buildTurnInstructions,
   buildTurnMessage,
@@ -69,6 +70,10 @@ export interface VoiceTurnDeps {
   onReply: (text: string) => void;
   /** It took the words as meant for someone else. Said on screen only, so a wrong guess doesn't look like a dead app. */
   onIgnored: () => void;
+  /** What was said earlier, when a recorded request is played again. */
+  before?: readonly VoiceThinkMessage[];
+  /** A request is complete, with the conversation before it. What it returns gets how the request went. */
+  onRequest?: VoiceRecorder['taken'];
   /** Ready for more. `done` is false while it waits for the rest of a request. */
   onListening: (done: boolean) => void;
 }
@@ -106,7 +111,10 @@ const delay = (ms: number): Promise<void> =>
  * and says whether the sentence is finished, so a pause to think neither cuts a request in half nor slows a short one.
  */
 export function createVoiceTurns(deps: VoiceTurnDeps): VoiceTurns {
-  const past: VoiceThinkMessage[][] = [];
+  const past: VoiceThinkMessage[][] = deps.before?.length
+    ? [[...deps.before]]
+    : [];
+
   const jobs = new Set<Job>();
   const lanes = new Map<string, Promise<unknown>>();
   let pending = '';
@@ -126,6 +134,10 @@ export function createVoiceTurns(deps: VoiceTurnDeps): VoiceTurns {
     if (unwritten) return;
     for (const done of settled.splice(0)) done();
   };
+
+  /** Starts keeping a request, and returns what ends it. */
+  const kept = (said: string) =>
+    deps.onRequest?.(said, past.flat()) ?? (() => {});
 
   /** Keeps what was said in the conversation, for when the next words lean on it. */
   const note = (said: string, answer: string) => {
@@ -215,9 +227,12 @@ export function createVoiceTurns(deps: VoiceTurnDeps): VoiceTurns {
 
   /** Carries out a request that is certain now. What is said from here on is a new one. */
   const carryOut = async (said: string, first: VoiceThinkResult) => {
+    const finished = kept(said);
+    const ran: VoiceRequestTrace['calls'] = [];
     const turn: VoiceThinkMessage[] = [{role: 'user', text: said}];
     const job: Job = {label: said, stopped: false};
     let result = first;
+    let outcome: VoiceRequestTrace['outcome'] = 'failed';
 
     try {
       for (let step = 1; ; step++) {
@@ -232,12 +247,16 @@ export function createVoiceTurns(deps: VoiceTurnDeps): VoiceTurns {
         for (const call of calls) {
           // Stopping covers earlier requests, so this one joins them only for its own work.
           if (call.name !== STOP_WORK) jobs.add(job);
+          const began = Date.now();
           const out = await runCall(call.name, call.args, job);
+          const output = JSON.stringify(out).slice(0, MAX_OUTPUT);
+          results.push({id: call.id, name: call.name, output});
 
-          results.push({
-            id: call.id,
+          ran.push({
             name: call.name,
-            output: JSON.stringify(out).slice(0, MAX_OUTPUT),
+            args: call.args,
+            result: output,
+            ms: Date.now() - began,
           });
         }
 
@@ -248,9 +267,17 @@ export function createVoiceTurns(deps: VoiceTurnDeps): VoiceTurns {
       }
 
       turn.push({role: 'assistant', text: result.text || 'Done.', calls: []});
+      outcome = 'done';
       deps.onReply(result.text.trim());
     } finally {
       jobs.delete(job);
+
+      finished({
+        said,
+        outcome: ended || job.stopped ? 'stopped' : outcome,
+        reply: outcome === 'done' ? result.text.trim() : '',
+        calls: ran,
+      });
 
       // Calls without their results would be refused by the provider.
       const last = turn.at(-1);
@@ -323,6 +350,7 @@ export function createVoiceTurns(deps: VoiceTurnDeps): VoiceTurns {
       if (names.includes(WAIT_FOR_MORE)) {
         if (complete) {
           pending = '';
+          kept(said)({said, outcome: 'failed', reply: LOST_REST, calls: []});
           note(said, LOST_REST);
           deps.onReply(LOST_REST);
         } else {
@@ -337,6 +365,7 @@ export function createVoiceTurns(deps: VoiceTurnDeps): VoiceTurns {
       pending = '';
 
       if (names.includes(NOT_FOR_ME)) {
+        kept(said)({said, outcome: 'ignored', reply: '', calls: []});
         note(said, '(Said to someone else. I did nothing.)');
         deps.onIgnored();
         deps.onListening(true);

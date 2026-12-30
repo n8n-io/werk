@@ -35,7 +35,7 @@ const NO_SANDBOX = new Proxy(
  * Speech is easily misheard, so a change that is hard to undo, runs something new or lets more happen without asking
  * waits for a yes. The user asked for the rest in so many words.
  */
-export function needsYes(p: AppProposal): boolean {
+function needsYes(p: AppProposal): boolean {
   switch (p.domain) {
     case 'mcp':
       return (
@@ -75,7 +75,7 @@ export function needsYes(p: AppProposal): boolean {
 }
 
 /** The tools a thread's agent changes the app with, for the user to use by voice from that thread. */
-export function voiceAppTools(
+function voiceAppTools(
   ctx: AppContext,
   threadId: string | null,
 ): Record<string, Tool> {

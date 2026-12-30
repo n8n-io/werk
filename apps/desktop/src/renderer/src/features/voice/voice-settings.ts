@@ -43,6 +43,10 @@ import {
   setThemePreference,
 } from '../../lib/theme';
 import {getVimMode, setVimMode} from '../../lib/vim-mode';
+import {
+  getVoiceRecordings,
+  setVoiceRecordings,
+} from '../../lib/voice-recordings';
 import {linkTarget, setLinkTarget} from '../../lib/web-links';
 import {getWords, setWorkingWords} from '../../lib/working-words';
 import type {VoiceAsk, VoiceConsent} from './voice-consent';
@@ -532,6 +536,14 @@ function settingsFor(save: VoiceSettingsDeps['save']): readonly VoiceSetting[] {
       },
       {read: s => s.voiceInputMode ?? 'live'},
     ),
+    {
+      title: 'Record voice requests',
+      note: 'kept on this computer to find out what went wrong',
+      shown: onDesktop,
+      kind: SWITCH,
+      read: getVoiceRecordings,
+      write: setVoiceRecordings,
+    },
     kept('voiceModelId', 'Voice model', {
       type: 'choice',
       options: VOICE_MODELS.map(({id, name}) => ({value: id, label: name})),

@@ -1,9 +1,12 @@
+import {join} from 'node:path';
+
 import type {Handlers} from '@n8n-werk/host';
 import type {VoiceMicStatus} from '@n8n-werk/protocol/host-api/ipc';
 import {app, globalShortcut, shell, systemPreferences} from 'electron';
 
 import {type ShortcutModifier, shortcutChords} from '../shared/shortcuts';
 import {macControl} from './mac-control';
+import {createVoiceRecordings} from './voice-recordings';
 
 export const MICROPHONE_SETTINGS_URL =
   'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone';
@@ -32,7 +35,11 @@ export function voiceAccelerator(platform: string = process.platform): string {
 
 type VoiceMainHandlers = Pick<
   Handlers,
-  'macControl' | 'voiceMicStatus' | 'voiceRequestMicPermission'
+  | 'macControl'
+  | 'voiceMicStatus'
+  | 'voiceRequestMicPermission'
+  | 'voiceRecordingSave'
+  | 'voiceRecordings'
 >;
 
 function getMicStatus(): VoiceMicStatus {
@@ -53,7 +60,14 @@ function getMicStatus(): VoiceMicStatus {
 }
 
 export function voiceHandlers(voiceOn: () => boolean): VoiceMainHandlers {
+  const recordings = createVoiceRecordings({
+    dir: join(app.getPath('userData'), 'voice-recordings'),
+    reveal: dir => shell.openPath(dir),
+  });
+
   return {
+    voiceRecordingSave: input => recordings.save(input),
+    voiceRecordings: input => recordings.manage(input),
     macControl: input => {
       if (!voiceOn()) {
         throw new Error(

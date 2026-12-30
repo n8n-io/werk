@@ -532,6 +532,32 @@ export interface VoiceWorkVerdict {
   say: string;
 }
 
+/** One spoken request to keep on this computer. Longer than any request's sound, which stops at 90 seconds. */
+export const VoiceRecordingInput = z.object({
+  /** 24 kHz mono PCM16, base64. */
+  audio: z.string().max(8_000_000),
+  /** What was heard and done and the app's state, as JSON. */
+  record: z.string().max(2_000_000),
+});
+
+export type VoiceRecordingInput = z.infer<typeof VoiceRecordingInput>;
+
+export const VoiceRecordingsInput = z.discriminatedUnion('action', [
+  z.object({action: z.enum(['status', 'show', 'delete'])}),
+  z.object({
+    action: z.literal('wrong'),
+    id: z.string().max(80),
+    why: z.enum(['marked', 'said again']),
+  }),
+]);
+
+export type VoiceRecordingsInput = z.infer<typeof VoiceRecordingsInput>;
+
+export interface VoiceRecordingsState {
+  count: number;
+  bytes: number;
+}
+
 /** A call to n8n Werk Control, the helper that reads and uses other apps on a Mac. */
 export const MacControlInput = z.object({
   method: z.enum(['status', 'trust', 'open', 'start', 'look', 'act', 'finish']),
@@ -2017,6 +2043,12 @@ export const invokes = {
   voiceWorkCheck: returns<VoiceWorkVerdict>()(z.tuple([VoiceWorkCheckInput])),
   /** Reads or uses another app on this Mac. */
   macControl: returns<MacControlReply>()(z.tuple([MacControlInput])),
+  /** Keeps a spoken request on this computer, when the user turned that on. */
+  voiceRecordingSave: returns<{id: string}>()(z.tuple([VoiceRecordingInput])),
+  /** The kept requests: how many, show the folder, delete them all, or mark one as gone wrong. */
+  voiceRecordings: returns<VoiceRecordingsState>()(
+    z.tuple([VoiceRecordingsInput]),
+  ),
   /** Checks macOS microphone permission status without prompting. */
   voiceMicStatus: returns<VoiceMicStatus>()(none),
   /** Requests macOS microphone access (or opens Privacy settings when already denied). */

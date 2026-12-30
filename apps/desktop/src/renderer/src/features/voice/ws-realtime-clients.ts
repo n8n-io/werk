@@ -28,6 +28,8 @@ export interface VoiceRealtimeClient {
   setSpokenReplies: (enabled: boolean, snapshot: VoiceAppSnapshot) => void;
   pttStart: () => void;
   pttEnd: () => void;
+  /** Marks the last recorded request as gone wrong, for clients that record. */
+  markWrong?: () => void;
   disconnectAfterResponse: (fallbackMs?: number) => void;
   disconnect: (keepError?: boolean) => void;
 }

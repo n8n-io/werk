@@ -1,0 +1,157 @@
+import {randomUUID} from 'node:crypto';
+import {mkdir, readdir, readFile, rm, stat, writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+
+import type {
+  VoiceRecordingInput,
+  VoiceRecordingsInput,
+  VoiceRecordingsState,
+} from '@n8n-werk/protocol/host-api/ipc';
+
+const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_BYTES = 1024 ** 3;
+const RATE = 24_000;
+/** Names this module gives, so a call can never point at another file. */
+const ID = /^\d{4}-\d{2}-\d{2}T[\d-]+Z-[0-9a-f]{8}$/;
+
+/** 24 kHz mono PCM16 as a file any player opens. */
+function wav(pcm: Buffer): Buffer {
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0);
+  head.writeUInt32LE(36 + pcm.length, 4);
+  head.write('WAVEfmt ', 8);
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20);
+  head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(RATE, 24);
+  head.writeUInt32LE(RATE * 2, 28);
+  head.writeUInt16LE(2, 32);
+  head.writeUInt16LE(16, 34);
+  head.write('data', 36);
+  head.writeUInt32LE(pcm.length, 40);
+
+  return Buffer.concat([head, pcm]);
+}
+
+export interface VoiceRecordings {
+  save: (input: VoiceRecordingInput) => Promise<{id: string}>;
+  manage: (input: VoiceRecordingsInput) => Promise<VoiceRecordingsState>;
+}
+
+/**
+ * What voice heard and did, in a folder of this computer only the user can read. Nothing sends it anywhere. Recordings
+ * go after 30 days, and the oldest go first past 1 GB.
+ */
+export function createVoiceRecordings({
+  dir,
+  reveal,
+  now = Date.now,
+}: {
+  dir: string;
+  reveal: (dir: string) => unknown;
+  now?: () => number;
+}): VoiceRecordings {
+  const list = async () => {
+    const names = await readdir(dir).catch(() => [] as string[]);
+
+    const files = await Promise.all(
+      names
+        .filter(name => ID.test(name.replace(/\.(?:wav|json)$/, '')))
+        .map(async name => {
+          const info = await stat(join(dir, name)).catch(() => null);
+
+          return {
+            id: name.replace(/\.\w+$/, ''),
+            bytes: info?.size ?? 0,
+            at: info?.mtimeMs ?? 0,
+          };
+        }),
+    );
+
+    const byId = new Map<string, {id: string; bytes: number; at: number}>();
+
+    for (const f of files) {
+      const had = byId.get(f.id);
+
+      byId.set(f.id, {
+        id: f.id,
+        bytes: f.bytes + (had?.bytes ?? 0),
+        at: Math.max(f.at, had?.at ?? 0),
+      });
+    }
+
+    // The names start with the time, so this is oldest first.
+    return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id, 'en'));
+  };
+
+  const remove = async (id: string) => {
+    await Promise.all(
+      ['wav', 'json'].map(ext => rm(join(dir, `${id}.${ext}`), {force: true})),
+    );
+  };
+
+  const tidy = async () => {
+    const all = await list();
+    let total = all.reduce((n, r) => n + r.bytes, 0);
+
+    for (const r of all) {
+      if (now() - r.at <= KEEP_MS && total <= MAX_BYTES) continue;
+      await remove(r.id);
+      total -= r.bytes;
+    }
+  };
+
+  const state = async (): Promise<VoiceRecordingsState> => {
+    const all = await list();
+
+    return {count: all.length, bytes: all.reduce((n, r) => n + r.bytes, 0)};
+  };
+
+  return {
+    save: async ({audio, record}) => {
+      await mkdir(dir, {recursive: true, mode: 0o700});
+      const stamp = new Date(now()).toISOString().replace(/[:.]/g, '-');
+      const id = `${stamp}-${randomUUID().slice(0, 8)}`;
+      const kept = {mode: 0o600} as const;
+
+      await writeFile(
+        join(dir, `${id}.wav`),
+        wav(Buffer.from(audio, 'base64')),
+        kept,
+      );
+
+      await writeFile(
+        join(dir, `${id}.json`),
+        JSON.stringify(JSON.parse(record), null, 2),
+        kept,
+      );
+
+      await tidy();
+
+      return {id};
+    },
+    manage: async input => {
+      if (input.action === 'show') {
+        await mkdir(dir, {recursive: true, mode: 0o700});
+        await reveal(dir);
+      }
+
+      if (input.action === 'delete') {
+        for (const r of await list()) await remove(r.id);
+      }
+
+      if (input.action === 'wrong' && ID.test(input.id)) {
+        const file = join(dir, `${input.id}.json`);
+        const record = JSON.parse(await readFile(file, 'utf8')) as object;
+
+        await writeFile(
+          file,
+          JSON.stringify({...record, wrong: input.why}, null, 2),
+          {mode: 0o600},
+        );
+      }
+
+      return state();
+    },
+  };
+}

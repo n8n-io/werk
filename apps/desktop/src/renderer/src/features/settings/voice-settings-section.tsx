@@ -25,6 +25,7 @@ import {local} from '@/lib/host';
 
 import type {Save} from './agent-tab';
 import {ProviderAvatar} from './provider-avatar';
+import {VoiceRecordingsRow} from './voice-recordings-row';
 
 const INPUT_MODES = [
   {
@@ -256,6 +257,10 @@ export function VoiceSettingsSection({
             options={INPUT_MODES.map(m => ({...m}))}
           />
         </SettingsRow>
+
+        {isDesktop && activeModel.kind === 'turns' ? (
+          <VoiceRecordingsRow />
+        ) : null}
       </SettingsCard>
     </SettingsSection>
   );
