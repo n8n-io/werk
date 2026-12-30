@@ -91,6 +91,7 @@ import {
   readModBundle,
   sanitizeBundleFilename,
 } from './mod-bundle';
+import {createModFlowsApi, type ModFlowsBridge} from './mod-flows';
 import {
   resolveModHeaderActionIcons,
   resolveModIcon,
@@ -253,6 +254,7 @@ export interface ModManagerDeps {
     linkThread(taskId: string, threadId: string): Promise<TodoItem>;
     unlinkThread(taskId: string): Promise<TodoItem>;
   };
+  flows?: ModFlowsBridge;
   /** Shorter waits for tests. */
   timeouts?: {renderMs?: number; actionMs?: number};
 }
@@ -279,6 +281,8 @@ interface ActiveMod {
   botEventHandlers: Set<(event: BotModEvent) => void | Promise<void>>;
   mcpChangeHandlers: Set<() => void | Promise<void>>;
   taskChangeHandlers: Set<() => void | Promise<void>>;
+  /** Tells the mod's `flows.onChange` handlers what is new since they were told last. */
+  flowsChanged?: () => void;
   settingChangeHandlers: Set<
     (
       changed: Record<string, ModSettingValue | undefined>,
@@ -1079,6 +1083,7 @@ export class ModManager {
   // From the clock, so a window that outlives the host doesn't see an old number again.
   private uiVersion = Date.now();
   private uiPushTimer: ReturnType<typeof setTimeout> | null = null;
+  private flowsTimer: ReturnType<typeof setTimeout> | null = null;
   private uiPushWaiting = false;
   private started = false;
   private readonly toolChangeListeners = new Set<() => void>();
@@ -1092,7 +1097,7 @@ export class ModManager {
     {
       modId: string;
       modName: string;
-      kind: 'confirm' | 'pick' | 'prompt';
+      kind: ModPromptRequest['kind'];
       resolve: (res: ModPromptResponseInput) => void;
       reject: (err: Error) => void;
       timer: ReturnType<typeof setTimeout>;
@@ -1131,6 +1136,8 @@ export class ModManager {
     if (this.uiPushTimer) clearTimeout(this.uiPushTimer);
     this.uiPushTimer = null;
     this.uiPushWaiting = false;
+    if (this.flowsTimer) clearTimeout(this.flowsTimer);
+    this.flowsTimer = null;
     this.deps.uiChanged?.();
   }
 
@@ -3371,6 +3378,21 @@ export class ModManager {
   }
 
   /**
+   * Tells mods subscribed via `ctx.flows.onChange`, once things have settled: a stage that ends sets off several changes
+   * in a row, and a mod wants to know where the task came to rest.
+   */
+  notifyFlowsChanged(): void {
+    if (this.flowsTimer || this.active.size === 0) return;
+
+    this.flowsTimer = setTimeout(() => {
+      this.flowsTimer = null;
+      for (const active of this.active.values()) active.flowsChanged?.();
+    }, UI_PUSH_MS);
+
+    this.flowsTimer.unref?.();
+  }
+
+  /**
    * Collects prompt additions from active mods for a bot's system context, plus whether any mod
    * gives this bot an external messaging channel (so Loop drops the "only in this app" limit).
    */
@@ -3959,6 +3981,38 @@ export class ModManager {
 
     const atMost = (map: Map<string, unknown>, max: number) => () =>
       map.size >= max ? `a mod can have ${max} at most` : null;
+
+    const flows = createModFlowsApi({
+      modId,
+      modName: item.manifest.name,
+      bridge: this.deps.flows,
+      hasPerm: perm => perms.has(perm),
+      requirePerm,
+      // A mod that was stopped or reloaded may still have a timer going, which mustn't start work.
+      isEnabled: workspaceId =>
+        this.active.get(modId) === active &&
+        this.isEnabledForWorkspace(modId, workspaceId),
+      isHandling: () => active.handling > 0,
+      confirm: async change => {
+        const answer = await this.requestPrompt(
+          modId,
+          active,
+          'flow',
+          requestId => ({
+            requestId,
+            modId,
+            modName: item.manifest.name,
+            kind: 'flow',
+            ...change,
+          }),
+        );
+
+        return !answer.cancelled && answer.value === true;
+      },
+      run: (handler, fn) => this.runSafe(modId, active, handler, fn),
+    });
+
+    active.flowsChanged = flows.changed;
 
     return {
       modId,
@@ -5207,6 +5261,7 @@ export class ModManager {
           },
         };
       })(),
+      flows: flows.api,
       log: {
         info: (...args) => {
           console.info(`[mod:${modId}]`, ...args);
@@ -5391,7 +5446,7 @@ export class ModManager {
   private requestPrompt(
     modId: string,
     active: ActiveMod,
-    kind: 'confirm' | 'pick' | 'prompt',
+    kind: ModPromptRequest['kind'],
     build: (requestId: string) => ModPromptRequest,
   ): Promise<ModPromptResponseInput> {
     if (!this.deps.promptRequest) {

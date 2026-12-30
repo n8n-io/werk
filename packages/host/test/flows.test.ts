@@ -2064,3 +2064,54 @@ test('a reviewer with an old question left in its queue still gets to the next c
   await rig.review(bot, next);
   assert.equal(rig.item(next).attempt.review!.phase, 'checked');
 });
+
+test("an agent can't put work past a stage where something has to happen first", async t => {
+  const stage = (id: string, extra = {}) => ({
+    id,
+    name: id,
+    prompt: `Do ${id}.`,
+    gate: 'auto' as const,
+    ...extra,
+  });
+
+  for (const [what, first] of [
+    ['an OK', {gate: 'you' as const}],
+    ['checks', {checks: ['pnpm test']}],
+    ['a review', {}],
+  ] as const) {
+    const rig = await open(t, {
+      board: {stages: [stage('draft', first), stage('send'), stage('tidy')]},
+    });
+
+    if (what === 'a review') rig.addReviewer('Editor', 'draft');
+
+    for (const id of ['a', 'b', 'c'])
+      rig.threads.set(id, {id, workspaceId: 'p1', title: id, board: undefined});
+
+    const tries = [
+      await rig.tool('a', {action: 'send', title: 'New', stage: 'send'}),
+      await rig.tool('b', {action: 'send', stage: 'send'}),
+      await rig.tool('c', {action: 'move', stage: 'tidy'}),
+    ];
+
+    for (const res of tries) {
+      assert.equal(res.ok, false, `${what} was skipped`);
+      assert.match(res.output, /"draft" comes before .* can't be skipped/);
+    }
+
+    assert.equal(rig.turns.length, 0);
+    assert.equal(rig.threads.size, what === 'a review' ? 4 : 3);
+
+    // From the start it's fine, and the user can still put it where they like.
+    const sent = await rig.tool('a', {action: 'send', title: 'New'});
+    assert.ok(sent.ok, sent.output);
+    await boardService(rig.ctx).sendToBoard({threadId: 'b', stageId: 'send'});
+    assert.equal(rig.board('b').stageId, 'send');
+  }
+
+  // Nothing is owed in the first stage here, so the second is as good a start.
+  const rig = await open(t, {board: {stages: [stage('note'), stage('do')]}});
+  rig.threads.set('a', {id: 'a', workspaceId: 'p1', title: 'a'});
+  const sent = await rig.tool('a', {action: 'send', title: 'New', stage: 'do'});
+  assert.ok(sent.ok, sent.output);
+});

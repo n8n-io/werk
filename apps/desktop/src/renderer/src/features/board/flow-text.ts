@@ -116,13 +116,25 @@ function checksEntry(
       };
 }
 
-function attemptEntries(a: FlowAttempt, stages: Stages): TimelineEntry[] {
+function attemptEntries(
+  a: FlowAttempt,
+  stages: Stages,
+  sentBy?: string,
+): TimelineEntry[] {
   const stage = nameOf(stages, a.stageId);
 
   return [
     // Every other attempt starts with a decision, which is told as one.
     ...(a.fromStageId === undefined
-      ? [{key: a.id, at: a.startedAt, text: `Started in ${stage}`}]
+      ? [
+          {
+            key: a.id,
+            at: a.startedAt,
+            text: sentBy
+              ? `The mod ${sentBy} sent it to ${stage}`
+              : `Started in ${stage}`,
+          },
+        ]
       : []),
     ...(a.checks ? [checksEntry(a.id, a.checks)] : []),
     ...(a.review?.reviewers ?? []).flatMap((r): TimelineEntry[] => {
@@ -190,7 +202,7 @@ export function timelineOf(view: FlowItemView): TimelineEntry[] {
   };
 
   return [
-    ...all.flatMap(a => attemptEntries(a, stages)),
+    ...all.flatMap(a => attemptEntries(a, stages, item.origin?.name)),
     ...decisions.map(d => {
       const approved =
         d.requestId && d.outcome === 'continue'

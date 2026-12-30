@@ -402,6 +402,8 @@ export const MessageIntent = z.discriminatedUnion('kind', [
       .optional(),
     /** The user's task prompt when a new card is created on the board, separate from stage boilerplate. */
     userPrompt: z.string().max(50_000).optional(),
+    /** The name of the mod that wrote `userPrompt`, for a task the user didn't send themselves. */
+    sentBy: z.string().max(80).optional(),
     /** For a card a flow tracks: which attempt the message belongs to, and the saved action it carries out. */
     flow: z
       .object({

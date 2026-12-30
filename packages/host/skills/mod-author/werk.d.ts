@@ -232,6 +232,36 @@ export interface HostModContext {
     >;
     onChange(fn: () => void | Promise<void>): () => void;
   };
+  /**
+   * Flows: the stages a workspace's tasks go through, on the Board. A mod can set one up, send tasks to it and watch them.
+   * Approving, moving and skipping stay with the user, whatever permissions the mod has.
+   */
+  readonly flows: {
+    /** The workspace's flow, or undefined when it has none. Needs `flows.read`. */
+    get(workspaceId: string): ModFlow | undefined;
+    /**
+     * Gives a workspace these stages. The user sees every stage and what it changes, and has to agree: resolves to false
+     * when they don't. Resolves to true without asking when the workspace has them already. Only works while handling a
+     * command, menu item or RPC call. Needs `flows.setup`.
+     */
+    setUp(
+      workspaceId: string,
+      flow: {stages: ModFlowStage[]},
+    ): Promise<boolean>;
+    /**
+     * Sends a task to the workspace's flow: it gets a thread and worktree of its own, and an agent starts on the first
+     * stage. At most 30 new tasks an hour. Needs `flows.send`.
+     */
+    send(input: ModSendToFlowInput): Promise<ModFlowTask>;
+    /** Where tasks are, newest first. Needs `flows.read`; with only `flows.send`, the mod sees the tasks it sent. */
+    tasks(filter?: ModFlowTaskFilter): ModFlowTask[];
+    /**
+     * Fires with each task that is new, moved, or changed what it's doing. It tells where a task is now, not every stop on
+     * the way, and nothing about the time the mod wasn't running: call `tasks()` on start to catch up. Needs what
+     * `tasks` needs.
+     */
+    onChange(fn: (task: ModFlowTask) => void | Promise<void>): () => void;
+  };
   readonly log: {
     info(...args: unknown[]): void;
     warn(...args: unknown[]): void;
@@ -255,6 +285,9 @@ export interface ModManifest {
     | 'bots.read'
     | 'bots.triggers'
     | 'browser.open'
+    | 'flows.read'
+    | 'flows.send'
+    | 'flows.setup'
     | 'mcp.read'
     | 'mcp.write'
     | 'network'
@@ -717,6 +750,8 @@ export type CoreEvent =
             };
             /** The user's task prompt when a new card is created on the board, separate from stage boilerplate. */
             userPrompt?: string;
+            /** The name of the mod that wrote `userPrompt`, for a task the user didn't send themselves. */
+            sentBy?: string;
             /** For a card a flow tracks: which attempt the message belongs to, and the saved action it carries out. */
             flow?: {
               itemId: string;
@@ -834,6 +869,8 @@ export type CoreEvent =
             };
             /** The user's task prompt when a new card is created on the board, separate from stage boilerplate. */
             userPrompt?: string;
+            /** The name of the mod that wrote `userPrompt`, for a task the user didn't send themselves. */
+            sentBy?: string;
             /** For a card a flow tracks: which attempt the message belongs to, and the saved action it carries out. */
             flow?: {
               itemId: string;
@@ -1056,6 +1093,8 @@ export type ClientMsg =
             };
             /** The user's task prompt when a new card is created on the board, separate from stage boilerplate. */
             userPrompt?: string;
+            /** The name of the mod that wrote `userPrompt`, for a task the user didn't send themselves. */
+            sentBy?: string;
             /** For a card a flow tracks: which attempt the message belongs to, and the saved action it carries out. */
             flow?: {
               itemId: string;
@@ -1487,6 +1526,63 @@ export interface TodoUpdateInput {
   checklist?: Array<TodoChecklistItem>;
 }
 
+/** The stages every new task in a workspace goes through. */
+export interface ModFlow {
+  workspaceId: string;
+  stages: ModFlowStage[];
+  /** The user paused it: tasks sent now wait, and start once they let it go on. */
+  paused: boolean;
+}
+
+/** One stage of a flow: what its agent does there, what it may use, what has to pass, and whether the user has to agree. */
+export type ModFlowStage = Omit<BoardStage, 'rules'>;
+
+/** Passed to `ctx.flows.send(input)`. */
+export interface ModSendToFlowInput {
+  workspaceId: string;
+  title: string;
+  /** What has to be done, in full: the agent knows nothing else about it. */
+  prompt?: string;
+  /**
+   * What the mod knows the task by, e.g. an issue's number. A key is one task for good: sending it again gives back the
+   * first, also once that is done or the user removed it, so a poll or a restart never starts the same work twice.
+   */
+  key?: string;
+}
+
+/** A task in a flow, and where it is now. */
+export interface ModFlowTask {
+  id: string;
+  /** The conversation of the agent that works on it. */
+  threadId: string;
+  workspaceId: string;
+  title: string;
+  /** What this mod sent it under; missing on tasks it didn't send. */
+  key?: string;
+  /** This mod sent it. */
+  mine: boolean;
+  /** The stage it's in, or ended in. */
+  stage: {id: string; name: string};
+  /**
+   * `needs-you`: the user has something to decide or answer. `stopped`: nothing happens until the user steps in.
+   * `removed`: the user took it off the board or deleted its thread. The rest go on by themselves.
+   */
+  state: FlowStanding['state'] | 'done' | 'removed';
+  /** What's going on, in a sentence, when `state` doesn't say it all. */
+  text?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Filter passed to `ctx.flows.tasks(filter?)`. */
+export interface ModFlowTaskFilter {
+  workspaceId?: string;
+  /** Only the task this mod sent under this key. */
+  key?: string;
+  /** Leaves out tasks that are done or were removed. */
+  open?: boolean;
+}
+
 export type ModSettingSpec =
   | {
       key: string;
@@ -1896,6 +1992,50 @@ export interface TodoCapabilities {
   statusOptions?: TodoStatusOption[];
 }
 
+export interface BoardStage {
+  id: string;
+  name: string;
+  prompt: string;
+  gate: 'auto' | 'you';
+  /** What happens here, in a line, for the people who read the board. The agent gets `prompt`. */
+  summary?: string;
+  tools?: StageTools;
+  /** Commands n8n Werk runs itself, in the task's folder, before work may move on from here. All of them have to exit
+   * with 0. The agent gets what a failing one printed, and never gets to say for itself that they passed. */
+  checks?: Array<string>;
+  /** What the user said "Always allow" to while a task was in this stage. It holds here and nowhere else. */
+  rules?: Array<PermissionRule>;
+}
+
+/**
+ * What a tracked card is doing right now. Worked out from the threads, bots and queues each time it's shown, never
+ * saved, so it can't say that something is going on when nothing is.
+ */
+export interface FlowStanding {
+  /**
+   * `checking`: the stage's own commands are running. `reviewing`: a stage bot is looking at it. `waiting`: something else goes first, and it goes on by itself.
+   * `needs-you`: a question is open. `yours`: the user took it over. `stopped`: nothing happens until someone does
+   * something.
+   */
+  state:
+    | 'working'
+    | 'checking'
+    | 'reviewing'
+    | 'waiting'
+    | 'needs-you'
+    | 'yours'
+    | 'paused'
+    | 'stopped';
+  /** What's going on, in a sentence. Left out when the state says it all. */
+  text?: string;
+  /** The conversation it's about, when that isn't the card's own. */
+  threadId?: string;
+  /** When it goes on by itself, if it's waiting for a time. */
+  at?: number;
+  /** Its reviewers can be left out: they're why it stopped. */
+  canSkipReview?: true;
+}
+
 export interface ModSettingOption {
   value: string;
   label: string;
@@ -1994,9 +2134,22 @@ export type TodoArchetype = 'personal' | 'tracker' | 'triage';
 
 export type TodoCompletionMode = 'checkbox' | 'dismiss' | 'workflow';
 
+export interface StageTools {
+  /** The apps it may use, by name, the browser included. One that isn't here is off limits, also one connected later. */
+  apps: Record<string, StageAppAccess>;
+  /** `read`: it may look at files and run commands that only read, and nothing else. Left out: as the thread may. */
+  files?: 'read';
+}
+
 export type WorkflowStatusType =
   | 'backlog'
   | 'canceled'
   | 'completed'
   | 'started'
   | 'unstarted';
+
+export interface StageAppAccess {
+  access: 'ask' | 'auto' | 'read';
+  /** The only changes it may make there, by tool name. Left out, it may make any. Reading is never limited by this. */
+  only?: Array<string>;
+}

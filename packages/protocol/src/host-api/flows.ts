@@ -278,6 +278,15 @@ export interface FlowAction {
 
 export type FlowItemStatus = 'working' | 'waiting' | 'done' | 'cancelled';
 
+/** The mod that sent a piece of work, for work the user didn't put on the board themselves. */
+export interface FlowOrigin {
+  modId: string;
+  /** The mod's name at the time. */
+  name: string;
+  /** What the mod knows the work by, an issue's number say. It can send each one once. */
+  key?: string;
+}
+
 /** A piece of work going through a flow. It's the record of where the work stands; the board card only shows it. */
 export interface FlowItem {
   id: string;
@@ -288,6 +297,7 @@ export interface FlowItem {
   title: string;
   /** What the user asked for, when the card was made on the board. */
   objective?: string;
+  origin?: FlowOrigin;
   flow: FlowDefinition;
   stageId: string;
   status: FlowItemStatus;
@@ -470,6 +480,7 @@ export interface FlowItemView {
     | 'threadId'
     | 'title'
     | 'objective'
+    | 'origin'
     | 'stageId'
     | 'status'
     | 'revision'

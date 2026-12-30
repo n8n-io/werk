@@ -49,6 +49,12 @@ Give one that fails until the script's second turn fixes a file: the card reads 
 "Checks failed", and the card moves on by itself once they pass. A step whose turn ends without a `move` gets one
 "Asked to go on" message, so a script needs a turn for it.
 
+Mods: turn on `mods` next to `board`, put a mod's folder in the instance's `data/mods/`, then `call modsRefresh`. One that
+declares `flows.setup`, `flows.send` and `flows.read` can be driven through its commands (`press Meta+K`, `insert`, `press
+Enter`). `setUp` opens a dialog with every step and, over an existing flow, "What changes". A card it sent says "Sent by the
+mod …" in its thread, "Asked for by the mod …" in its question, and is told so in `requests`. Send, `force-quit` halfway, and
+send again: every key has one card. `logs` shows what the mod was told through `flows.onChange` if it logs it.
+
 ## Gotchas
 
 - The "Help us improve" toast covers the Board's buttons at first: `click button "No thanks"`.

@@ -746,6 +746,14 @@ function HostRuntimeCanvas(keyProps: KeyProps) {
           rightTag="bots.*"
           {...keyProps}
         />
+        <InteractiveMockRow
+          slotId="flows"
+          icon={<KanbanIcon className="size-3" />}
+          title="Flows on the Board"
+          subtitle="Set up steps, send tasks & follow them"
+          rightTag="flows.*"
+          {...keyProps}
+        />
       </div>
 
       {/* Right column: MCP, bridge & state */}

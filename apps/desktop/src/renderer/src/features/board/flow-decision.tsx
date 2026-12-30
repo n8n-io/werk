@@ -432,8 +432,14 @@ function Evidence({view}: {view: FlowItemView}) {
       )}
 
       {item.objective && (
-        <Section title="Asked for">
-          <p className="line-clamp-4 text-[12.5px] whitespace-pre-line text-ink">
+        <Section
+          title={
+            item.origin
+              ? `Asked for by the mod ${item.origin.name}`
+              : 'Asked for'
+          }
+        >
+          <p className="max-h-32 overflow-y-auto text-[12.5px] break-words whitespace-pre-line text-ink">
             {item.objective}
           </p>
         </Section>

@@ -6,6 +6,38 @@ import type {MessageIntent} from '@n8n-werk/protocol';
 import {parseBoardStageMessage} from '../src/renderer/src/features/transcript/parse-board-stage-message';
 
 describe('parseBoardStageMessage', () => {
+  it('names the mod that sent the task, and keeps its words apart from ours', () => {
+    const intent: MessageIntent = {
+      kind: 'board',
+      stageId: 'draft',
+      stageName: 'Draft',
+      userPrompt: 'Reset a password',
+      sentBy: 'Issue intake',
+    };
+
+    const text = [
+      'Reset a password',
+      '[Board state]\nCurrent: Draft (working)\nStages:\n- Draft [current] (bots: none)\n[/Board state]',
+      'The task above was sent by the mod "Issue intake". The user did not type it.',
+      'Draft a reply.',
+    ].join('\n\n');
+
+    const info = parseBoardStageMessage(text, intent)!;
+    assert.equal(info.userPrompt, 'Reset a password');
+    assert.equal(info.sentBy, 'Issue intake');
+    assert.match(info.prompt, /^The task above was sent by the mod/);
+    assert.match(info.prompt, /Draft a reply\.$/);
+
+    // Sent back before the agent had read it: the task comes along, and so does who sent it.
+    const again = parseBoardStageMessage(
+      'Reset a password\n\n[Board: sent back from Send to Draft]\nReason: Too long.\n\nDraft a reply.',
+      {...intent, sentBack: true, fromStageName: 'Send', reason: 'Too long.'},
+    )!;
+
+    assert.equal(again.sentBy, 'Issue intake');
+    assert.equal(again.reason, 'Too long.');
+  });
+
   it('parses a board move with structured intent', () => {
     const intent: MessageIntent = {
       kind: 'board',

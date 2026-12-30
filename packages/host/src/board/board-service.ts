@@ -23,6 +23,7 @@ import {
   type UpdateBoardConfigInput,
 } from '@n8n-werk/protocol/host-api/board';
 import type {Bot, BotInput} from '@n8n-werk/protocol/host-api/bots';
+import type {FlowOrigin} from '@n8n-werk/protocol/host-api/flows';
 import {
   type TriggerEvent,
   triggerMatches,
@@ -376,9 +377,35 @@ export function boardService(ctx: AppContext) {
     }
   }
 
+  /** On a tracked board an agent can't start work past a stage where something has to happen: checks, a review, an OK. */
+  function refuseHeadStart(
+    project: StoredWorkspace,
+    stages: readonly BoardStage[],
+    stage: BoardStage,
+  ): void {
+    const skipped = stages
+      .slice(0, stages.indexOf(stage))
+      .find(
+        s =>
+          s.gate === 'you' ||
+          s.checks?.length ||
+          stageBotsFor(ctx, project.id, s.id).length > 0,
+      );
+
+    if (!skipped) return;
+
+    throw new Error(
+      `"${skipped.name}" comes before "${stage.name}" and can't be skipped. Send it without a stage, so it starts at "${stages[0]!.name}". Only the user can start work further on, from the Board.`,
+    );
+  }
+
   async function sendToBoard(
     input: SendToBoardInput,
-    opts?: {enforceBotReview?: boolean},
+    /**
+     * `enforceBotReview`: an agent asks, so nothing a stage still needs can be skipped. `origin`: a mod does, and its work
+     * only goes to a flow.
+     */
+    opts?: {enforceBotReview?: boolean; origin?: FlowOrigin},
   ): Promise<SendToBoardResult> {
     requireBoardEnabled();
 
@@ -445,6 +472,9 @@ export function boardService(ctx: AppContext) {
       }
 
       const placement = ctx.effectivePlacement(thread.placement);
+      const tracked = ctx.flows?.tracks(project, placement);
+      if (tracked && opts?.enforceBotReview)
+        refuseHeadStart(project, stages, stage);
 
       let worktreeId = thread.worktreeId;
       let worktree: StoredWorktree | undefined = worktreeId
@@ -477,7 +507,7 @@ export function boardService(ctx: AppContext) {
 
       const branch = branchOfWorktree(worktree);
 
-      if (ctx.flows?.tracks(project, placement)) {
+      if (tracked) {
         await ctx.flows.begin({thread, project, stageId: stage.id});
 
         return {threadId: thread.id, worktreeId, stageId: stage.id, branch};
@@ -541,6 +571,16 @@ export function boardService(ctx: AppContext) {
           : 'cloud');
 
     const placement = ctx.effectivePlacement(preferred);
+    const tracked = ctx.flows?.tracks(project, placement);
+    if (tracked && opts?.enforceBotReview)
+      refuseHeadStart(project, stages, stage);
+
+    if (opts?.origin && !tracked)
+      throw new Error(
+        project.board?.flow?.enabled
+          ? `Threads in "${project.name}" run in the cloud, where flows don't work yet.`
+          : `"${project.name}" has no flow to send tasks to. Set one up first.`,
+      );
 
     const worktree = await createBoardWorktree(
       ctx,
@@ -568,7 +608,6 @@ export function boardService(ctx: AppContext) {
       updatedAt: Date.now(),
     };
 
-    const tracked = ctx.flows?.tracks(project, placement);
     const thread = store.createThread(
       project.id,
       input.title,
@@ -596,6 +635,7 @@ export function boardService(ctx: AppContext) {
         project,
         stageId: stage.id,
         objective: userPrompt,
+        ...(opts?.origin && {origin: opts.origin}),
       });
 
       return {
@@ -667,10 +707,10 @@ export function boardService(ctx: AppContext) {
     const target = resolveStage(stages, input.toStageId);
 
     if (!thread.board) {
-      const sent = await sendToBoard({
-        threadId: thread.id,
-        stageId: target.id,
-      });
+      const sent = await sendToBoard(
+        {threadId: thread.id, stageId: target.id},
+        opts,
+      );
 
       return {
         threadId: sent.threadId,

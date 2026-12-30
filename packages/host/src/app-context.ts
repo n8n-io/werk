@@ -2200,6 +2200,7 @@ export class AppContext {
 
   broadcastWorkspace(): void {
     this.appStateFeed.changed();
+    this.mods?.notifyFlowsChanged();
     void this.commitWatch.refresh();
   }
 
