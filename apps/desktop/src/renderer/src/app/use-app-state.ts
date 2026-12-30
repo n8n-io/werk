@@ -378,11 +378,13 @@ export function useAppState(callbacks: Callbacks) {
 
       if (!metaUnchanged) {
         // Don't retain 10k-100k raw CoreEvents in React state once reduced into Transcript.
-        setSession(
+        const nextSession =
           effectiveInfo.events.length > 0
             ? {...effectiveInfo, events: [], eventsOmitted: true}
-            : effectiveInfo,
-        );
+            : effectiveInfo;
+
+        shownSession.current = nextSession;
+        setSession(nextSession);
 
         setHasEarlierEvents(Boolean(effectiveInfo.hasEarlierEvents));
         setQueued(effectiveInfo.queued);
@@ -704,12 +706,10 @@ export function useAppState(callbacks: Callbacks) {
             prev && prev.threadId === info.threadId
               ? {
                   ...info,
-                  hasEarlierEvents:
-                    info.hasEarlierEvents ?? prev.hasEarlierEvents,
-                  earliestSeq: info.earliestSeq ?? prev.earliestSeq,
-                  totalEventCount: info.totalEventCount ?? prev.totalEventCount,
-                  omittedFinishedTurns:
-                    info.omittedFinishedTurns ?? prev.omittedFinishedTurns,
+                  hasEarlierEvents: prev.hasEarlierEvents,
+                  earliestSeq: prev.earliestSeq,
+                  totalEventCount: prev.totalEventCount ?? info.totalEventCount,
+                  omittedFinishedTurns: prev.omittedFinishedTurns,
                 }
               : info;
 
@@ -717,11 +717,21 @@ export function useAppState(callbacks: Callbacks) {
             const cached = sessionCache.get(merged.threadId);
 
             if (cached) {
-              cached.info = {...merged, events: [], eventsOmitted: true};
+              cached.info = {
+                ...merged,
+                events: [],
+                eventsOmitted: true,
+                hasEarlierEvents: cached.info.hasEarlierEvents,
+                earliestSeq: cached.info.earliestSeq,
+                totalEventCount:
+                  cached.info.totalEventCount ?? merged.totalEventCount,
+                omittedFinishedTurns: cached.info.omittedFinishedTurns,
+              };
             }
           }
 
           if (!sameSessionMeta(prev, merged)) {
+            shownSession.current = merged;
             setSession(merged);
             setQueued(merged.queued);
             setBotQueueState({

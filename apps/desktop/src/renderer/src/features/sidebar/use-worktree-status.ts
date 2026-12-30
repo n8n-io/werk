@@ -4,7 +4,14 @@ import type {
   ThreadSummary,
   WorktreeStatus,
 } from '@n8n-werk/protocol/host-api/types';
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import {shareStructure} from '@/app/share-structure';
 import {host} from '@/lib/host';
@@ -316,7 +323,12 @@ export function useWorktreeStatus(
 
   const latest = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastManualLoadAt = useRef(0);
+  const signatureRef = useRef(signature);
+  useLayoutEffect(() => {
+    signatureRef.current = signature;
+  }, [signature]);
+
+  const coveredSignatureRef = useRef<string | null>(null);
 
   const fetchStatus = useCallback(async () => {
     // Several loads can be in flight at once; only the newest may land, or an old answer overwrites a new one.
@@ -344,7 +356,7 @@ export function useWorktreeStatus(
       timerRef.current = null;
     }
 
-    lastManualLoadAt.current = Date.now();
+    coveredSignatureRef.current = signatureRef.current;
 
     return fetchStatus();
   }, [fetchStatus]);
@@ -357,16 +369,18 @@ export function useWorktreeStatus(
 
     if (!loadedOnce.current) {
       loadedOnce.current = true;
+      coveredSignatureRef.current = signature;
       void fetchStatus();
 
       return;
     }
 
-    // An explicit reload just ran (e.g. after deleting a worktree); skip the redundant debounced follow-up.
-    if (Date.now() - lastManualLoadAt.current < 150) return;
+    // Skip scheduling a debounced reload when an explicit reload already covered this signature.
+    if (coveredSignatureRef.current === signature) return;
 
     const timer = setTimeout(() => {
       timerRef.current = null;
+      coveredSignatureRef.current = signature;
       void fetchStatus();
     }, REFRESH_DELAY_MS);
 
