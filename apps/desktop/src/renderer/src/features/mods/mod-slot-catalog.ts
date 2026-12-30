@@ -352,6 +352,21 @@ export const MOD_SLOT_ENTRIES: readonly ModSlotEntry[] = [
     promptHint: 'Connect my mod to Linear or Slack via portable MCP slots to…',
   },
   {
+    id: 'flows',
+    label: 'Flows on the Board',
+    shortLabel: 'Flows',
+    category: 'runtime',
+    kind: 'runtime',
+    primaryView: 'runtime',
+    views: ['runtime'],
+    description:
+      'Set up the steps a workspace’s tasks go through, send tasks to them, and follow where each one is. Approvals stay with you.',
+    locationHint: 'host.ts',
+    apiBadge: 'flows.setUp · send · tasks · onChange',
+    meta: 'Permissions: flows.read · flows.send · flows.setup',
+    promptHint: 'Bring in my open issues and send them through a flow that…',
+  },
+  {
     id: 'rpc-events',
     label: 'RPC & live push events',
     shortLabel: 'RPC & emit',
@@ -413,7 +428,7 @@ export interface ModSlotOccupancy {
 }
 
 /**
- * Maps currently active mods and live UI contributions onto the 23 mod slots
+ * Maps currently active mods and live UI contributions onto the 24 mod slots
  * and host runtime capabilities.
  */
 const PILL_SLOT_IDS: Record<string, string> = {
@@ -495,6 +510,14 @@ function addModPermissionSlots(
     (mod.mcpSlots && mod.mcpSlots.length > 0)
   ) {
     add('mcp-access', mod.id);
+  }
+
+  if (
+    perms.has('flows.read') ||
+    perms.has('flows.send') ||
+    perms.has('flows.setup')
+  ) {
+    add('flows', mod.id);
   }
 
   if (perms.has('workspace.read')) add('workspace-read', mod.id);

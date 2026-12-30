@@ -475,10 +475,15 @@ export async function createHost({
     void context
       .restoreThreads()
       .catch(err => console.error("Couldn't restore threads:", err))
+      // Once queued messages are back, and before cut-off turns go on: it sends only what didn't get there.
+      .then(() => context.flows.start())
+      .catch(err => console.error("Couldn't pick up flows:", err))
       .then(pickUp)
       .then(() => continueAfterOlderApp(context))
       .then(() => context.sendRestored())
-      .catch(err => console.error("Couldn't send queued messages:", err));
+      .catch(err => console.error("Couldn't send queued messages:", err))
+      .then(() => context.flows.pickUpReviews())
+      .catch(err => console.error("Couldn't go on with reviews:", err));
 
     pickupTimer = setInterval(() => void pickUp(), PICKUP_EVERY_MS);
     pickupTimer.unref?.();
@@ -560,6 +565,7 @@ export async function createHost({
 
         context.terminals.shutdown();
         context.scripts.shutdown();
+        context.flows?.stop();
         // Snapshots, cloud machines, MCP servers and memory watch run in parallel under the same deadline so a hung
         // MCP server or slow cloud stop can never starve storage close.
         await bounded(

@@ -755,6 +755,40 @@ test('a message taken back before the agent said anything is gone after a restar
   assert.doesNotMatch(JSON.stringify(history), /never mind/);
 });
 
+test('a flow hears of a turn that ended and of one the user stopped', async () => {
+  const {first, id} = await computer();
+  const heard: (string | undefined)[] = [];
+
+  first.context.flows.onTurnFinished = async threadId => {
+    if (threadId === id) heard.push(first.context.threads.lastTurnStatus(id));
+  };
+
+  await say(first, id, 'hello');
+  await idle(first, id);
+  await say(first, id, 'run touch here!');
+  await waiting(first, id);
+  await first.host.handlers.sendToThread(id, {type: 'session.cancel'});
+  await idle(first, id);
+  assert.deepEqual(heard, ['completed', 'cancelled']);
+});
+
+test('a message taken back before the agent answered is no turn a flow hears of', async () => {
+  let asks = 0;
+  const {first, id} = await computer('yolo', () =>
+    asks++ === 0 ? Promise.resolve() : new Promise(() => {}),
+  );
+
+  await say(first, id, 'hello');
+  await idle(first, id);
+  let heard = 0;
+  first.context.flows.onTurnFinished = async () => void heard++;
+  await say(first, id, 'never mind');
+  await until(() => asks === 2, 'the model is asked');
+  await first.host.handlers.sendToThread(id, {type: 'session.cancel'});
+  await idle(first, id);
+  assert.equal(heard, 0);
+});
+
 test('allowing everything while a question waits leaves the question, and it can still be answered', async () => {
   const {first, id, dir} = await computer();
   await say(first, id, 'run touch here!');
@@ -1433,3 +1467,47 @@ for (const age of [0, 60 * 60_000])
       'the turn went on',
     );
   });
+
+test('instructions the user no longer wants are dropped while the thread gets ready, and what waits behind them goes out', async () => {
+  const working = latch();
+  const {first, id} = await computer('yolo', working.wait);
+  const {threads, flows, queue} = first.context;
+  await say(first, id, 'hello');
+  await until(() => threads.running(id), 'a turn runs');
+
+  const ready = latch();
+  const session = threads.session.bind(threads);
+  let preparing = false;
+
+  threads.session = async threadId => {
+    preparing = true;
+    await ready.wait();
+
+    return session(threadId);
+  };
+
+  let yours = false;
+  flows.stillWanted = (_id, intent) => !(yours && intent?.kind === 'board');
+  queue.add(id, {
+    text: 'next step',
+    attachments: [],
+    intent: {kind: 'board', stageId: 'build', stageName: 'Build'} as never,
+  });
+
+  queue.add(id, {text: 'mine', attachments: []});
+  working.open();
+  await until(() => preparing, 'the thread gets ready');
+  assert.equal(queue.list(id).length, 1);
+  // The user takes the card over now.
+  yours = true;
+  ready.open();
+  await until(
+    () => texts([...threads.cachedEvents(id)]).includes('mine'),
+    'their own message goes out',
+  );
+
+  await idle(first, id);
+  assert.deepEqual(texts([...threads.cachedEvents(id)]), ['hello', 'mine']);
+  assert.equal(queue.list(id).length, 0);
+  assert.deepEqual(await first.store.runs.inbox(id), []);
+});

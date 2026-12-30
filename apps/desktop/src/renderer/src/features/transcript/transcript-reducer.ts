@@ -7,6 +7,7 @@ import type {
   MessageIntent,
   PendingAction,
   PermissionRule,
+  RuleScope,
   RecalledEntry,
   StepUsage,
   ScriptStep,
@@ -150,6 +151,8 @@ export type Item =
       expired?: boolean;
       /** Rules the user can save with the approval so the agent doesn't ask again. */
       suggest?: PermissionRule[];
+      /** Where those rules would hold, when that isn't everywhere. */
+      scope?: RuleScope;
     }
   | {
       kind: 'notice';
@@ -1255,6 +1258,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
             status: 'pending',
             ...(e.nested ? {nested: true} : {}),
             ...(e.suggest?.length ? {suggest: e.suggest} : {}),
+            ...(e.scope && {scope: e.scope}),
           }),
         },
         ['approvals'],

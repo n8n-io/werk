@@ -112,7 +112,7 @@ function Banner({
                 <LoaderIcon
                   size={12}
                   aria-hidden="true"
-                  className="motion-safe:animate-spin"
+                  className="animate-spin"
                 />
               )}
               {action.label}

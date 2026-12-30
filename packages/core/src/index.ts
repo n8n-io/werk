@@ -205,6 +205,11 @@ export {
   generateReviewGuideSteps,
 } from './intelligence/models/review-guide.ts';
 export {
+  evaluateFlowQuestion,
+  FLOW_EVALUATOR_VERSION,
+  type FlowQuestion,
+} from './intelligence/models/flow-evaluator.ts';
+export {
   ModelUnavailableError,
   testModelConnection,
 } from './intelligence/models/test-connection.ts';

@@ -51,6 +51,7 @@ import {
 import {AppStateFeed} from './app-state-feed';
 import {autoGate} from './auto-gate';
 import {boardService} from './board/board-service';
+import {stageGate, stageRules} from './board/stage-gate';
 import type {BotEvents} from './bots/bot-events';
 import {botGate} from './bots/bot-gate';
 import {isOpenRequest} from './bots/bot-handoff';
@@ -87,11 +88,13 @@ import {WorktreeNotFoundError} from './dispatcher';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
 import {CheckoutWatch, FileWatch} from './file-watch';
+import {Flows} from './flows/flows';
 import {fullAccessGate} from './full-access-gate';
 import {GitLocks} from './git/git-locks';
 import {GitQueue, type GitPlace} from './git/git-queue';
 import {localThreadRepos} from './git/thread-repos';
 import {readThemes, themesDir} from './handlers/theme-handlers';
+import {hostId} from './host-id';
 import {refreshLinearAfterProgress} from './issues/linear-cache';
 import {createLinearTriggers} from './issues/linear-triggers';
 import {projectsEnabled} from './issues/projects-flag';
@@ -269,6 +272,8 @@ export class AppContext {
   readonly threadRoutines!: ThreadRoutines;
   /** Unified Tasks across Loop Local and connected apps. */
   readonly todos!: TodoService;
+  /** Board cards tracked by a durable work item. */
+  readonly flows!: Flows;
   /** User and workspace host mods. */
   readonly mods!: ModManager;
   /** Where the events bots' triggers wait for come from; they go to the bots. */
@@ -528,6 +533,7 @@ export class AppContext {
     store.onDeleted = id => {
       this.threadRoutines?.removeThread(id);
       this.follows?.removeThread(id);
+      this.flows?.threadDeleted(id);
       this.commitTrackers.delete(id);
     };
 
@@ -801,7 +807,7 @@ export class AppContext {
       extraTools: sessionTools(this),
       ownRules: (workspaceId, threadId) => {
         const bot = botForThread(this, workspaceId, threadId);
-        if (!bot) return null;
+        if (!bot) return stageRules(this, threadId);
 
         return {
           rules: () => bot.rules ?? [],
@@ -818,7 +824,11 @@ export class AppContext {
         if (owner()) {
           list.push(botGate(this, owner));
           if (this.botEvents) list.push(this.botEvents.guard(threadId));
-        } else if (this.follows) list.push(this.follows.replyGate(threadId));
+        } else {
+          if (this.follows) list.push(this.follows.replyGate(threadId));
+          // Last, so nothing before it can allow what the card's stage doesn't.
+          list.push(stageGate(this, threadId));
+        }
 
         return list;
       },
@@ -1283,6 +1293,8 @@ export class AppContext {
           .onTurnFinished(threadId)
           .catch(err => console.error('Board turnFinished error:', err));
 
+        this.flowTurnEnded(threadId);
+
         this.todos?.onThreadChanged(threadId);
         this.promptSuggestions.turnFinished(
           threadId,
@@ -1325,6 +1337,7 @@ export class AppContext {
       onThreadChanged: threadId => {
         if (store.activeThreadId === threadId) this.broadcastSession();
       },
+      onTurnStopped: threadId => this.flowTurnEnded(threadId),
       onTurnWithdrawn: (threadId, empty) => {
         if (!empty) return;
         // A thread whose only message was taken back was never really started: go back to a blank one. After the
@@ -1397,7 +1410,16 @@ export class AppContext {
         return !meta || Boolean(meta.archivedAt);
       },
       start: async (threadId, message, opts) => {
-        await this.startTurn(threadId, message);
+        try {
+          await this.startTurn(threadId, message);
+        } catch (err) {
+          void this.flows
+            ?.undelivered(threadId, message.intent, (err as Error).message)
+            .catch(e => console.error('Flow error:', e));
+
+          throw err;
+        }
+
         // One that waited was counted when it was queued.
         if (opts?.fromQueue !== false) return;
         this.trackMessageSent(threadId, {
@@ -1523,6 +1545,7 @@ export class AppContext {
     (ctx as {bots: Bots}).bots = bots;
     (ctx as {mods: ModManager}).mods = mods;
     (ctx as {todos: TodoService}).todos = todos;
+    (ctx as {flows: Flows}).flows = await Flows.open(ctx, hostId(env.dataDir));
     todos.onChanged(() => mods.notifyTasksChanged());
     moveOldAutomations(ctx);
     ctx.bots.start();
@@ -1627,6 +1650,12 @@ export class AppContext {
         hasAttachments: Boolean(opts.hasAttachments),
       }),
     );
+  }
+
+  private flowTurnEnded(threadId: string): void {
+    void this.flows
+      ?.onTurnFinished(threadId)
+      .catch(err => console.error('Flow turnFinished error:', err));
   }
 
   /**
@@ -1771,6 +1800,7 @@ export class AppContext {
       throw new Error('The agent is still working.');
 
     let started!: () => void;
+    let dropped = false;
     this.startingTurns.set(
       threadId,
       new Promise(resolve => {
@@ -1784,9 +1814,9 @@ export class AppContext {
 
       try {
         const open = this.threads.openTurn(threadId);
-        const next = waiting.find(i => !i.held && messageOf(i));
+        const first = () => waiting.find(i => !i.held && messageOf(i));
 
-        if (!open && !next) {
+        if (!open && !first()) {
           // Answers and stops for a turn that is over have nothing left to do.
           this.threads.takeIn(threadId, waiting);
 
@@ -1797,6 +1827,31 @@ export class AppContext {
         const session = await this.threads.session(threadId);
         if (canStart && !canStart())
           throw new Error('This delivery is no longer ready.');
+
+        // Getting ready takes a while, and the user may have taken the card over or moved it since.
+        let next = first();
+
+        while (
+          next &&
+          this.flows &&
+          !this.flows.stillWanted(threadId, messageOf(next)!.intent)
+        ) {
+          await this.store.runs.withdraw(
+            threadId,
+            next.messageId,
+            this.threads.runs.owner(threadId),
+          );
+
+          waiting.splice(waiting.indexOf(next), 1);
+          dropped = true;
+          next = first();
+        }
+
+        if (!open && !next) {
+          this.threads.takeIn(threadId, waiting);
+
+          return await this.threads.settle(threadId);
+        }
 
         // Picking an archived thread back up brings it back.
         const archived = next && this.store.thread(threadId)?.archivedAt;
@@ -1827,6 +1882,8 @@ export class AppContext {
       this.startingTurns.delete(threadId);
       started();
       if (this.againAfter.delete(threadId)) this.goOn(threadId);
+      // Nothing started, so nothing will end and send what waits behind it.
+      if (dropped) this.queue.resume(threadId);
     }
   }
 
@@ -1965,6 +2022,12 @@ export class AppContext {
       readOnly,
       placementOverride,
     );
+
+    // A bot asked to review a card can look at it without asking, wherever its folder is.
+    if (bot && threadId)
+      runtime.sandbox.allowReading?.(
+        () => this.flows?.foldersInReview(threadId) ?? [],
+      );
 
     return {
       ...runtime,
@@ -2137,6 +2200,7 @@ export class AppContext {
 
   broadcastWorkspace(): void {
     this.appStateFeed.changed();
+    this.mods?.notifyFlowsChanged();
     void this.commitWatch.refresh();
   }
 

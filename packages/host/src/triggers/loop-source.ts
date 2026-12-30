@@ -111,14 +111,20 @@ export class LoopTriggerSource implements TriggerSource {
     });
   }
 
-  /** Fires `board.stage.finished` once when a board thread completes its stage work and is ready for bot check-in. */
-  boardStageFinished(threadId: string): void {
+  /**
+   * Fires `board.stage.finished` once when a board thread completes its stage work and is ready for bot check-in. For a
+   * card a flow tracks, `review` says which attempt it's about, whose review is still missing and how to give it.
+   */
+  boardStageFinished(
+    threadId: string,
+    review?: {attemptId: string; botIds: readonly string[]; ask: string},
+  ): void {
     if (!this.emit || this.deps.boardEnabled?.() === false) return;
     const p = this.place(threadId);
     if (!p?.board || p.board.status === 'done') return;
 
     const digest = runDigest(this.deps.events(threadId));
-    if (digest.status !== 'completed') return;
+    if (!review && digest.status !== 'completed') return;
 
     const answer = answerSummary(digest.answer, 300);
     const stageName =
@@ -128,7 +134,12 @@ export class LoopTriggerSource implements TriggerSource {
       source: 'loop',
       type: 'board.stage.finished',
       at: this.now(),
-      fields: {stage: p.board.stageId, workspace: p.workspaceId},
+      fields: {
+        stage: p.board.stageId,
+        workspace: p.workspaceId,
+        ...(review && {attempt: review.attemptId}),
+      },
+      ...(review && {botIds: review.botIds, ask: review.ask}),
       summary: `"${p.title}" finished a turn in ${stageName}`,
       details: [
         ...p.lines,

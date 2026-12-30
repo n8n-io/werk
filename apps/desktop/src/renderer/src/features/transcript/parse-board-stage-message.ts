@@ -16,11 +16,21 @@ export interface BoardStageMessageInfo {
   fromStageName?: string;
   sentBack: boolean;
   checkIn?: boolean;
+  /** The agent stopped halfway, and was asked to go on with the stage. */
+  goOn?: boolean;
+  /** The user worked on it themselves, and handed it back for the agent to finish. */
+  handedBack?: boolean;
+  /** The stage's own commands didn't pass on what the agent made. */
+  checksFailed?: boolean;
   reason?: string;
+  /** What the user said when they let the card go on to this stage. */
+  note?: string;
   /** Snapshot of the board pipeline, bots per stage, and current position when this message was sent. */
   boardState?: BoardStageStateSnapshot;
   /** The user's task prompt when a new card is created on the board, separate from stage boilerplate. */
   userPrompt?: string;
+  /** The mod that sent the task, when the user didn't. */
+  sentBy?: string;
   /** The stage instructions appended after the board header or user prompt, if any. */
   prompt: string;
 }
@@ -250,7 +260,7 @@ export function parseBoardStageMessage(
   if (intent?.kind === 'board') {
     const userPrompt = intent.userPrompt?.trim() || undefined;
 
-    if (userPrompt) {
+    if (userPrompt && !intent.sentBack) {
       const stripped = stripExactHeader(trimmed, userPrompt);
       const {rest, parsedState} = stripBoardStateBlock((stripped ?? '').trim());
       const boardState = intent.boardState ?? parsedState;
@@ -261,11 +271,15 @@ export function parseBoardStageMessage(
         sentBack: false,
         ...(boardState && {boardState}),
         userPrompt,
+        ...(intent.sentBy && {sentBy: intent.sentBy}),
         prompt: rest.trim(),
       };
     }
 
-    let rest = trimmed;
+    let rest = userPrompt
+      ? (stripExactHeader(trimmed, userPrompt) ?? trimmed)
+      : trimmed;
+
     let parsedFromStageName: string | undefined;
     let parsedSentBack = false;
     let parsedCheckIn = false;
@@ -284,9 +298,20 @@ export function parseBoardStageMessage(
       );
     }
 
-    exactHeaders.push(`[Board: moved to ${intent.stageName}]`);
+    const goOnHeader = `[Board: still in ${intent.stageName}]`;
+    const handedBackHeader = `[Board: handed back in ${intent.stageName}]`;
+    const checksFailedHeader = `[Board: checks failed in ${intent.stageName}]`;
+    exactHeaders.push(
+      `[Board: moved to ${intent.stageName}]`,
+      goOnHeader,
+      handedBackHeader,
+      checksFailedHeader,
+    );
 
     let strippedHeader = false;
+    let goOn = false;
+    let handedBack = false;
+    let checksFailed = false;
 
     for (const header of exactHeaders) {
       const stripped = stripExactHeader(rest, header);
@@ -296,6 +321,9 @@ export function parseBoardStageMessage(
           parsedCheckIn = true;
         }
 
+        goOn = header === goOnHeader;
+        handedBack = header === handedBackHeader;
+        checksFailed = header === checksFailedHeader;
         rest = stripped;
         strippedHeader = true;
         break;
@@ -343,8 +371,14 @@ export function parseBoardStageMessage(
       fromStageName: intent.fromStageName ?? parsedFromStageName,
       sentBack,
       ...(checkIn && {checkIn: true}),
+      ...(goOn && {goOn: true}),
+      ...(handedBack && {handedBack: true}),
+      ...(checksFailed && {checksFailed: true}),
+      ...(intent.note && {note: intent.note}),
       ...(boardState && {boardState}),
       reason: intent.reason ?? parsedReason,
+      ...(userPrompt && {userPrompt}),
+      ...(userPrompt && intent.sentBy && {sentBy: intent.sentBy}),
       prompt: withoutState.trim(),
     };
   }

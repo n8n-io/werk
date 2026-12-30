@@ -93,6 +93,19 @@ import {
   InterviewRequestInput,
 } from './feedback.ts';
 import {
+  ConfigureFlowInput,
+  DecideFlowInput,
+  type FlowComparisons,
+  type FlowDecisionResult,
+  type FlowItemView,
+  HandBackFlowItemInput,
+  MoveFlowItemInput,
+  PauseFlowItemInput,
+  RetryFlowItemInput,
+  SkipFlowReviewInput,
+  TakeOverFlowItemInput,
+} from './flows.ts';
+import {
   type ImportResult,
   type ImportScan,
   ImportSelection,
@@ -1755,6 +1768,28 @@ export const invokes = {
   enableBoard: returns<EnableBoardResult>()(z.tuple([EnableBoardInput])),
   /** Deletes a project's board, removes its threads from the board, and deletes its board-only stage bots. */
   deleteBoard: returns<DeleteBoardResult>()(z.tuple([DeleteBoardInput])),
+  /** Turns flows on or off for a project's new board cards, or pauses the ones it tracks. */
+  configureFlow: returns()(z.tuple([ConfigureFlowInput])),
+  /** Answers a tracked card's open question, naming the question and the revision the user looked at. */
+  decideFlow: returns<FlowDecisionResult>()(z.tuple([DecideFlowInput])),
+  /** Moves a tracked card by hand; kept on record as an override. */
+  moveFlowItem: returns<FlowDecisionResult>()(z.tuple([MoveFlowItemInput])),
+  /** Holds back anything new for a tracked card, or lets it go on. */
+  pauseFlowItem: returns()(z.tuple([PauseFlowItemInput])),
+  /** The user works on a tracked card themselves: its agent stops, and the flow leaves its thread alone. */
+  takeOverFlowItem: returns()(z.tuple([TakeOverFlowItemInput])),
+  /** The user is done with a card they took over, and says where it goes on. */
+  handBackFlowItem: returns<FlowDecisionResult>()(
+    z.tuple([HandBackFlowItemInput]),
+  ),
+  /** Gets a tracked card going again: sends what didn't arrive, asks its reviewers again, or tells its agent to go on. */
+  retryFlowItem: returns()(z.tuple([RetryFlowItemInput])),
+  /** A tracked card's question, evidence and history. */
+  getFlowItem: returns<FlowItemView>()(z.tuple([Id])),
+  /** How a project's evaluator compares with the people who decided. */
+  getFlowComparisons: returns<FlowComparisons>()(z.tuple([Id])),
+  /** Goes on without the reviewers of a tracked card that have no answer. */
+  skipFlowReview: returns()(z.tuple([SkipFlowReviewInput])),
   listScratchpadPads: returns<ScratchpadPad[]>()(none),
   getScratchpadPad: returns<ScratchpadPad | null>()(z.tuple([ScratchpadPadId])),
   upsertScratchpadPad: returns<ScratchpadPad>()(
@@ -2036,6 +2071,8 @@ export interface Pushes {
   scriptsChanged: {workspaceId: string};
   /** Tasks or source sync state changed; Tasks views should fetch the snapshot again. */
   todosChanged: null;
+  /** An evaluator answered a question that was decided already: a view of the item should fetch it again. */
+  flowChanged: {itemId: string};
   /** Main has an Open in Loop link waiting. The signed URL never reaches the page. */
   threadImportRequested: null;
   /** Main has a `werk://mcp/install` deep link waiting for the MCP settings dialog. */

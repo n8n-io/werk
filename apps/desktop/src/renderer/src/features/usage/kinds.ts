@@ -28,6 +28,7 @@ const KIND_OF: Record<UsageFeature, UsageKind> = {
   agent: 'agent',
   subagent: 'subagent',
   'review-guide': 'review',
+  'flow-evaluator': 'review',
   title: 'title',
   'bot-draft': 'bots',
   'action-summary': 'bots',

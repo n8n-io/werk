@@ -113,6 +113,12 @@ export class ThreadFollows {
     );
   }
 
+  /** What the thread waits to hear from, by name; undefined when it follows nothing. */
+  following(threadId: string): string | undefined {
+    return this.inbox.saved.find(f => f.threadId === threadId && !f.paused)
+      ?.name;
+  }
+
   private allowed(threadId: string, name?: string) {
     const t = this.ctx.store.thread(threadId);
 

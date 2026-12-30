@@ -60,6 +60,9 @@ const PERMISSION_LABELS: Record<ModPermission, string> = {
   'mcp.write': 'Run write actions on connected MCP apps (with your approval)',
   'tasks.read': 'Read your tasks across connected sources',
   'tasks.write': 'Create, update, and link tasks to threads',
+  'flows.read': 'See flows and where their tasks are',
+  'flows.send': 'Send tasks to flows, each worked on by an agent',
+  'flows.setup': 'Set up and change flows (with your approval)',
   network: 'Connect to the internet',
 };
 

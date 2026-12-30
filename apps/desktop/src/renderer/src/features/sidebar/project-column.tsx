@@ -44,6 +44,7 @@ import {
   TooltipShortcut,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
+import {wantsAttention} from '@/features/board/card-status';
 import {
   clearFreshWorktree,
   pickFreshWorktree,
@@ -557,10 +558,7 @@ export const ProjectColumn = memo(function ProjectColumn({
 
   const allIds = useMemo(() => threads.map(t => t.id), [threads]);
   const boardAttention = useMemo(
-    () =>
-      threads.filter(
-        t => t.board?.status === 'waiting' || t.board?.status === 'sent-back',
-      ).length,
+    () => threads.filter(t => t.board && wantsAttention(t)).length,
     [threads],
   );
 

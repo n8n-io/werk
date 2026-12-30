@@ -1,8 +1,14 @@
+import {describeRule, type PermissionRule} from '@n8n-werk/protocol';
 import {
   type BoardStage,
+  stageSummary,
   workspaceBoardStages,
 } from '@n8n-werk/protocol/host-api/board';
 import type {Bot} from '@n8n-werk/protocol/host-api/bots';
+import type {
+  ConfigureFlowInput,
+  FlowCardState,
+} from '@n8n-werk/protocol/host-api/flows';
 import type {
   Workspace,
   ThreadSummary,
@@ -16,8 +22,12 @@ import {
   CornerUpLeftIcon,
   EllipsisIcon,
   GitBranchIcon,
+  HandIcon,
+  HistoryIcon,
   MessageSquareIcon,
+  PauseIcon,
   PlusIcon,
+  ScaleIcon,
   SlidersHorizontalIcon,
   Trash2Icon,
   XIcon,
@@ -35,8 +45,10 @@ import {
 } from '@/components/ui/dialog';
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {BotFace} from '@/features/bots/bot-face';
@@ -48,41 +60,27 @@ import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
 
 import {BoardOnboarding} from './board-onboarding';
+import {
+  type CardStatus,
+  cardStatus,
+  isStuck,
+  needsUser,
+  routeOf,
+  wantsAttention,
+} from './card-status';
 import {ExistingThreadPicker} from './existing-thread-picker';
+import {FlowCardNotes} from './flow-card';
+import {FlowDecision} from './flow-decision';
+import {FlowSettings} from './flow-settings';
+import {FlowView} from './flow-view';
+import {HandBackDialog} from './hand-back';
 import {NewTaskPopover} from './new-task-popover';
-
-const BOARD_EVENTS = new Set([
-  'board.stage.entered',
-  'board.stage.finished',
-  'board.stage.left',
-  'board.sent_back',
-]);
-
-/** Bots that have at least one enabled trigger listening to this project + stage. */
-function botsForStage(
-  bots: readonly Bot[],
-  workspaceId: string,
-  stageId: string,
-): Bot[] {
-  return bots.filter(bot =>
-    (bot.triggers ?? []).some(t => {
-      if (
-        !t.enabled ||
-        t.when.source !== 'loop' ||
-        !BOARD_EVENTS.has(t.when.event)
-      )
-        return false;
-      const projects = t.when.match?.project;
-      if (projects?.length && !projects.includes(workspaceId)) return false;
-      const stages = t.when.match?.stage;
-      if (stages?.length && !stages.includes(stageId)) return false;
-
-      return true;
-    }),
-  );
-}
+import {botsForStage, reviewersOf} from './stage-bots';
+import {StageToolsEditor} from './stage-tools';
 
 const MAX_TASK_TITLE_LENGTH = 100;
+
+const ruleKey = (rule: PermissionRule) => JSON.stringify(rule);
 
 function splitTaskInput(raw: string): {title: string; prompt?: string} {
   const trimmed = raw.trim();
@@ -141,9 +139,15 @@ export function BoardPage({
   const [sendBackCard, setSendBackCard] = useState<{
     threadId: string;
     toStageId: string;
+    /** The card as it was when the form opened: it may move while the user writes. */
+    flow?: FlowCardState;
   } | null>(null);
 
   const [sendBackReason, setSendBackReason] = useState('');
+  const [openItemId, setOpenItemId] = useState<string | null>(null);
+  const [flowSettingsOpen, setFlowSettingsOpen] = useState(false);
+  const [handingBack, setHandingBack] = useState<string | null>(null);
+  const [shownAs, setShownAs] = useState<'board' | 'flow'>('board');
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deletingBoard, setDeletingBoard] = useState(false);
 
@@ -186,12 +190,13 @@ export function BoardPage({
   }, [stages, boardThreads]);
 
   const attentionCount = useMemo(
-    () =>
-      boardThreads.filter(
-        t => t.board?.status === 'waiting' || t.board?.status === 'sent-back',
-      ).length,
+    () => boardThreads.filter(wantsAttention).length,
     [boardThreads],
   );
+
+  const handedBack = boardThreads.find(t => t.id === handingBack);
+  const flow = project.board?.flow;
+  const trackedCount = boardThreads.filter(t => t.board?.flow).length;
 
   const editingStage = editingStageId
     ? (stages.find(s => s.id === editingStageId) ?? null)
@@ -267,22 +272,60 @@ export function BoardPage({
     }
   }
 
+  async function handleFlow(threadId: string, run: () => Promise<void>) {
+    if (busyIds.has(threadId)) return;
+    markBusy(threadId, true);
+    setError(null);
+
+    try {
+      await run();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      markBusy(threadId, false);
+    }
+  }
+
+  async function handleConfigureFlow(
+    change: Omit<ConfigureFlowInput, 'workspaceId'>,
+  ) {
+    setError(null);
+
+    try {
+      await host.configureFlow({workspaceId: project.id, ...change});
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
   async function handleMove(
     threadId: string,
     toStageId: string,
-    opts?: {reason?: string; force?: boolean},
+    opts?: {reason?: string; force?: boolean; flow?: FlowCardState},
   ) {
     if (busyIds.has(threadId)) return;
     markBusy(threadId, true);
     setError(null);
 
     try {
-      await host.moveBoardCard({
-        threadId,
-        toStageId,
-        ...(opts?.reason && {reason: opts.reason}),
-        force: opts?.force ?? true,
-      });
+      if (opts?.flow) {
+        const {itemId, revision} = opts.flow;
+        await host.moveFlowItem({
+          itemId,
+          expectedRevision: revision,
+          toStageId,
+          ...(opts.reason && {reason: opts.reason}),
+          // Named after what they saw and chose, so trying again after a lost answer gets that answer.
+          commandId: `${itemId}:${revision}:move:${toStageId}`,
+        });
+      } else {
+        await host.moveBoardCard({
+          threadId,
+          toStageId,
+          ...(opts?.reason && {reason: opts.reason}),
+          force: opts?.force ?? true,
+        });
+      }
 
       setSendBackCard(null);
       setSendBackReason('');
@@ -423,12 +466,40 @@ export function BoardPage({
           <span className="rounded-full bg-surface-card px-2 py-0.5 text-[11px] text-muted-ink">
             {boardThreads.length} {boardThreads.length === 1 ? 'task' : 'tasks'}
           </span>
+          {flow?.paused && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-surface-card px-2 py-0.5 text-[11px] text-muted-ink">
+              <PauseIcon size={10} />
+              Paused
+            </span>
+          )}
           {attentionCount > 0 && (
             <span className="rounded-full bg-warning-ink/15 px-2 py-0.5 text-[11px] font-medium text-warning-ink">
-              {attentionCount} needs you
+              {attentionCount} {attentionCount === 1 ? 'needs' : 'need'} you
             </span>
           )}
         </div>
+
+        <fieldset
+          aria-label="Show as"
+          className="m-0 inline-flex shrink-0 items-center gap-0.5 rounded-(--radius-control) border border-hairline-soft bg-surface-card p-0.5"
+        >
+          {(['board', 'flow'] as const).map(v => (
+            <button
+              key={v}
+              type="button"
+              aria-pressed={shownAs === v}
+              onClick={() => setShownAs(v)}
+              className={cn(
+                'inline-flex h-6 items-center rounded-(--radius-xs) px-2.5 type-caption transition-colors',
+                shownAs === v
+                  ? 'bg-surface text-ink'
+                  : 'text-muted-ink hover:text-ink',
+              )}
+            >
+              {v === 'board' ? 'Board' : 'Flow'}
+            </button>
+          ))}
+        </fieldset>
 
         <div className="ml-auto flex items-center gap-2">
           {offBoardThreads.length > 0 && (
@@ -460,6 +531,27 @@ export function BoardPage({
               <EllipsisIcon size={15} />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-40">
+              <DropdownMenuCheckboxItem
+                checked={Boolean(flow?.enabled)}
+                onCheckedChange={enabled => void handleConfigureFlow({enabled})}
+              >
+                Track new tasks with a flow
+              </DropdownMenuCheckboxItem>
+              {(flow?.paused || trackedCount > 0) && (
+                <DropdownMenuCheckboxItem
+                  checked={Boolean(flow?.paused)}
+                  onCheckedChange={paused => void handleConfigureFlow({paused})}
+                >
+                  Pause tracked tasks
+                </DropdownMenuCheckboxItem>
+              )}
+              {flow && (
+                <DropdownMenuItem onClick={() => setFlowSettingsOpen(true)}>
+                  <ScaleIcon size={13} />
+                  Evaluator…
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
               <DropdownMenuItem
                 variant="destructive"
                 onClick={() => setConfirmDeleteOpen(true)}
@@ -485,14 +577,37 @@ export function BoardPage({
         </div>
       )}
 
+      {shownAs === 'flow' && (
+        <FlowView
+          steps={stages.map(stage => ({
+            stage,
+            reviewers: reviewersOf(bots, project.id, stage.id),
+            cards: byStage.get(stage.id) ?? [],
+          }))}
+          evaluatorName={
+            flow?.evaluator?.enabled
+              ? (settings?.models.find(m => m.id === flow.evaluator?.modelId)
+                  ?.name ?? 'The card’s model')
+              : undefined
+          }
+          openStepId={editingStageId}
+          onOpenStep={setEditingStageId}
+          onOpenThread={onOpenThread}
+          onReview={setOpenItemId}
+        />
+      )}
+
       {/* Conveyor belt */}
-      <div className="flex min-h-0 flex-1 overflow-x-auto px-6 pt-2 pb-5">
+      <div
+        className={cn(
+          'flex min-h-0 flex-1 overflow-x-auto px-6 pt-2 pb-5',
+          shownAs === 'flow' && 'hidden',
+        )}
+      >
         <div className="flex min-w-full items-stretch gap-3">
           {stages.map((stage, idx) => {
             const cards = byStage.get(stage.id) ?? [];
             const stageBots = botsForStage(bots, project.id, stage.id);
-            const nextStage = stages[idx + 1];
-            const prevStage = stages[idx - 1];
 
             return (
               <div
@@ -575,17 +690,27 @@ export function BoardPage({
                         card.worktreeId,
                       );
 
+                      const {next: nextStage, back: prevStage} = routeOf(
+                        b.flow,
+                        stage.id,
+                        stages,
+                      );
+
                       const isBusy = busyIds.has(card.id);
-                      const isSendingBack = sendBackCard?.threadId === card.id;
+                      // A question that came up while the form was open is answered in its own panel.
+                      const isSendingBack =
+                        sendBackCard?.threadId === card.id &&
+                        !(b.flow && b.status === 'waiting');
 
                       return (
                         <div
                           key={card.id}
                           className={cn(
                             'group flex flex-col gap-2 rounded-[11px] border bg-surface-card p-3 transition-colors',
-                            b.status === 'waiting'
+                            needsUser(card)
                               ? 'border-warning-ink/40'
-                              : b.status === 'sent-back'
+                              : isStuck(card) ||
+                                  (b.status === 'sent-back' && !b.flow?.now)
                                 ? 'border-danger/40'
                                 : 'border-hairline-soft hover:border-hairline',
                           )}
@@ -598,6 +723,59 @@ export function BoardPage({
                             >
                               {card.title}
                             </button>
+                            {b.flow && (
+                              <button
+                                type="button"
+                                onClick={() => setOpenItemId(b.flow!.itemId)}
+                                title="What happened to this task"
+                                aria-label="Task history"
+                                className="shrink-0 rounded p-0.5 text-muted-soft opacity-0 transition-opacity hover:bg-floor-hover hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"
+                              >
+                                <HistoryIcon size={12} />
+                              </button>
+                            )}
+                            {b.flow && !b.flow.yours && b.status !== 'done' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleFlow(card.id, async () => {
+                                    await host.takeOverFlowItem({
+                                      itemId: b.flow!.itemId,
+                                    });
+
+                                    onOpenThread(card.id);
+                                  })
+                                }
+                                disabled={isBusy}
+                                title="Work on it myself: the agent stops, and the thread is yours"
+                                aria-label="Work on it myself"
+                                className="shrink-0 rounded p-0.5 text-muted-soft opacity-0 transition-opacity hover:bg-floor-hover hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"
+                              >
+                                <HandIcon size={12} />
+                              </button>
+                            )}
+                            {b.flow &&
+                              !b.flow.paused &&
+                              !b.flow.yours &&
+                              b.status !== 'done' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleFlow(card.id, () =>
+                                      host.pauseFlowItem({
+                                        itemId: b.flow!.itemId,
+                                        paused: true,
+                                      }),
+                                    )
+                                  }
+                                  disabled={isBusy}
+                                  title="Pause: nothing new starts until you resume"
+                                  aria-label="Pause task"
+                                  className="shrink-0 rounded p-0.5 text-muted-soft opacity-0 transition-opacity hover:bg-floor-hover hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"
+                                >
+                                  <PauseIcon size={12} />
+                                </button>
+                              )}
                             <button
                               type="button"
                               onClick={() => void handleRemove(card.id)}
@@ -610,10 +788,15 @@ export function BoardPage({
                           </div>
 
                           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-ink">
-                            <StatusPill
-                              status={b.status}
-                              running={card.status === 'running'}
-                            />
+                            <StatusPill status={cardStatus(card)} />
+                            {b.flow && b.flow.attempt > 1 && (
+                              <span
+                                title="How many times this stage was started"
+                                className="rounded bg-surface px-1.5 py-0.5 text-[10.5px]"
+                              >
+                                Attempt {b.flow.attempt}
+                              </span>
+                            )}
                             {branch && (
                               <span className="inline-flex max-w-[165px] items-center gap-1 truncate rounded bg-surface px-1.5 py-0.5 font-mono text-[10.5px] text-muted-ink">
                                 <GitBranchIcon size={10} className="shrink-0" />
@@ -637,12 +820,43 @@ export function BoardPage({
                             </p>
                           )}
 
-                          {(b.botReview?.phase === 'waiting' ||
+                          {b.flow && (
+                            <FlowCardNotes
+                              flow={b.flow}
+                              projectPaused={Boolean(flow?.paused)}
+                              busy={isBusy}
+                              onRetry={() =>
+                                void handleFlow(card.id, () =>
+                                  host.retryFlowItem({itemId: b.flow!.itemId}),
+                                )
+                              }
+                              onSkipReview={() =>
+                                void handleFlow(card.id, () =>
+                                  host.skipFlowReview({
+                                    itemId: b.flow!.itemId,
+                                    expectedRevision: b.flow!.revision,
+                                  }),
+                                )
+                              }
+                              onOpenThread={onOpenThread}
+                              onResume={() =>
+                                void handleFlow(card.id, () =>
+                                  host.pauseFlowItem({
+                                    itemId: b.flow!.itemId,
+                                    paused: false,
+                                  }),
+                                )
+                              }
+                            />
+                          )}
+
+                          {((b.botReview?.phase === 'waiting' &&
+                            !b.flow?.now) ||
                             card.queuedBots?.length ||
                             b.lastBotFeedback) && (
                             <BotActivityRow
                               waitingBotIds={
-                                b.botReview?.phase === 'waiting'
+                                b.botReview?.phase === 'waiting' && !b.flow?.now
                                   ? b.botReview.pendingBotIds
                                   : undefined
                               }
@@ -672,6 +886,7 @@ export function BoardPage({
                                         reason:
                                           sendBackReason.trim() || undefined,
                                         force: true,
+                                        flow: sendBackCard.flow,
                                       },
                                     );
                                   } else if (e.key === 'Escape') {
@@ -705,6 +920,7 @@ export function BoardPage({
                                         reason:
                                           sendBackReason.trim() || undefined,
                                         force: true,
+                                        flow: sendBackCard.flow,
                                       },
                                     )
                                   }
@@ -715,7 +931,25 @@ export function BoardPage({
                             </div>
                           ) : (
                             <div className="flex items-center gap-1.5 pt-0.5">
-                              {b.status === 'waiting' ? (
+                              {b.flow?.yours ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  className="h-6 px-2 text-[11px]"
+                                  onClick={() => setHandingBack(card.id)}
+                                >
+                                  Hand back…
+                                </Button>
+                              ) : b.flow && b.status === 'waiting' ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  className="h-6 px-2 text-[11px]"
+                                  onClick={() => setOpenItemId(b.flow!.itemId)}
+                                >
+                                  Review
+                                </Button>
+                              ) : b.status === 'waiting' ? (
                                 <Button
                                   type="button"
                                   size="sm"
@@ -737,6 +971,7 @@ export function BoardPage({
                                     onClick={() =>
                                       void handleMove(card.id, nextStage.id, {
                                         force: true,
+                                        flow: b.flow,
                                       })
                                     }
                                   >
@@ -746,26 +981,29 @@ export function BoardPage({
                                 )
                               )}
 
-                              {prevStage && (
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="ghost"
-                                  className="h-6 gap-1 px-2 text-[11px] text-muted-ink hover:text-ink"
-                                  disabled={isBusy}
-                                  onClick={() => {
-                                    setSendBackCard({
-                                      threadId: card.id,
-                                      toStageId: prevStage.id,
-                                    });
+                              {prevStage &&
+                                !b.flow?.yours &&
+                                !(b.flow && b.status === 'waiting') && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-6 gap-1 px-2 text-[11px] text-muted-ink hover:text-ink"
+                                    disabled={isBusy}
+                                    onClick={() => {
+                                      setSendBackCard({
+                                        threadId: card.id,
+                                        toStageId: prevStage.id,
+                                        flow: b.flow,
+                                      });
 
-                                    setSendBackReason('');
-                                  }}
-                                >
-                                  <CornerUpLeftIcon size={11} />
-                                  Back
-                                </Button>
-                              )}
+                                      setSendBackReason('');
+                                    }}
+                                  >
+                                    <CornerUpLeftIcon size={11} />
+                                    Back
+                                  </Button>
+                                )}
                             </div>
                           )}
                         </div>
@@ -783,12 +1021,51 @@ export function BoardPage({
       {editingStage && (
         <StageDrawer
           key={editingStage.id}
+          workspaceId={project.id}
+          tracked={
+            Boolean(project.board?.flow?.enabled) ||
+            trackedCount > 0 ||
+            Boolean(editingStage.checks?.length)
+          }
           stage={editingStage}
           bots={botsForStage(bots, project.id, editingStage.id)}
           onClose={() => setEditingStageId(null)}
           onSave={handleSaveStage}
           onAddBot={(name, job) => handleAddStageBot(editingStage, name, job)}
           onOpenBotThread={onOpenThread}
+        />
+      )}
+
+      {handedBack?.board?.flow?.yours && (
+        <HandBackDialog
+          flow={handedBack.board.flow}
+          stageId={handedBack.board.stageId}
+          stages={stages}
+          onClose={() => setHandingBack(null)}
+        />
+      )}
+
+      {flowSettingsOpen && (
+        <FlowSettings
+          project={project}
+          onClose={() => setFlowSettingsOpen(false)}
+          onOpenItem={itemId => {
+            setFlowSettingsOpen(false);
+            setOpenItemId(itemId);
+          }}
+        />
+      )}
+
+      {openItemId && (
+        <FlowDecision
+          key={openItemId}
+          itemId={openItemId}
+          revision={
+            boardThreads.find(t => t.board?.flow?.itemId === openItemId)?.board
+              ?.flow?.revision ?? 0
+          }
+          onClose={() => setOpenItemId(null)}
+          onOpenThread={onOpenThread}
         />
       )}
 
@@ -836,49 +1113,31 @@ export function BoardPage({
   );
 }
 
-function StatusPill({
-  status,
-  running,
-}: {
-  status: 'working' | 'waiting' | 'sent-back' | 'done';
-  running: boolean;
-}) {
-  if (status === 'waiting') {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-warning-ink/15 px-1.5 py-0.5 text-[10.5px] font-medium text-warning-ink">
-        <span className="size-1.5 rounded-full bg-warning-ink" />
-        Waiting for you
-      </span>
-    );
-  }
+const PILL_TONE = {
+  good: ['bg-success-ink/12 text-success-ink', 'bg-success-ink'],
+  warn: ['bg-warning-ink/15 text-warning-ink', 'bg-warning-ink'],
+  bad: ['bg-danger/15 text-danger', 'bg-danger'],
+  quiet: ['bg-surface text-muted-ink', 'bg-muted-soft'],
+} as const;
 
-  if (status === 'sent-back') {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-danger/15 px-1.5 py-0.5 text-[10.5px] font-medium text-danger">
-        <span className="size-1.5 rounded-full bg-danger" />
-        Sent back
-      </span>
-    );
-  }
-
-  if (status === 'done') {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-success-ink/15 px-1.5 py-0.5 text-[10.5px] font-medium text-success-ink">
-        <span className="size-1.5 rounded-full bg-success-ink" />
-        Done
-      </span>
-    );
-  }
+function StatusPill({status}: {status: CardStatus}) {
+  const [pill, dot] = PILL_TONE[status.tone];
 
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-success-ink/12 px-1.5 py-0.5 text-[10.5px] font-medium text-success-ink">
+    <span
+      className={cn(
+        'inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10.5px] font-medium',
+        pill,
+      )}
+    >
       <span
         className={cn(
-          'size-1.5 rounded-full bg-success-ink',
-          running && 'animate-pulse',
+          'size-1.5 rounded-full',
+          dot,
+          status.live && 'animate-pulse',
         )}
       />
-      {running ? 'Working' : 'In stage'}
+      {status.label}
     </span>
   );
 }
@@ -988,6 +1247,8 @@ function BotActivityRow({
 }
 
 function StageDrawer({
+  workspaceId,
+  tracked,
   stage,
   bots,
   onClose,
@@ -995,6 +1256,9 @@ function StageDrawer({
   onAddBot,
   onOpenBotThread,
 }: {
+  workspaceId: string;
+  /** Some task here follows the flow, or new ones will: that's what runs the checks. */
+  tracked: boolean;
   stage: BoardStage;
   bots: Bot[];
   onClose: () => void;
@@ -1002,7 +1266,13 @@ function StageDrawer({
   onAddBot: (name: string, job: string) => Promise<void>;
   onOpenBotThread: (threadId: string) => void;
 }) {
+  const [summary, setSummary] = useState(stage.summary ?? '');
   const [prompt, setPrompt] = useState(stage.prompt);
+  const [tools, setTools] = useState(stage.tools);
+  const [checks, setChecks] = useState((stage.checks ?? []).join('\n'));
+  /** Taken off the list here; one that was allowed meanwhile stays. */
+  const [dropped, setDropped] = useState<ReadonlySet<string>>(new Set());
+  const rules = (stage.rules ?? []).filter(x => !dropped.has(ruleKey(x)));
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [addingBot, setAddingBot] = useState(false);
@@ -1015,10 +1285,23 @@ function StageDrawer({
     setSaving(true);
     setSaveError(null);
 
+    const commands = [
+      ...new Set(
+        checks
+          .split('\n')
+          .map(c => c.trim())
+          .filter(Boolean),
+      ),
+    ];
+
     try {
       await onSave({
         ...stage,
+        summary: summary.trim() || undefined,
         prompt,
+        tools,
+        checks: commands.length ? commands : undefined,
+        rules: rules.length ? rules : undefined,
       });
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : String(err));
@@ -1069,6 +1352,7 @@ function StageDrawer({
         </div>
         <button
           type="button"
+          aria-label="Close stage settings"
           onClick={onClose}
           className="rounded p-1 text-muted-ink hover:bg-floor-hover hover:text-ink"
         >
@@ -1077,6 +1361,25 @@ function StageDrawer({
       </div>
 
       <div className="flex flex-1 flex-col gap-5 overflow-y-auto p-4">
+        <div className="flex flex-col gap-1.5">
+          <label
+            htmlFor="board-stage-summary"
+            className="text-[11.5px] font-medium text-muted-ink"
+          >
+            What happens here
+          </label>
+          <input
+            dir="auto"
+            id="board-stage-summary"
+            type="text"
+            maxLength={140}
+            value={summary}
+            placeholder={stageSummary({...stage, summary: undefined})}
+            onChange={e => setSummary(e.target.value)}
+            className="rounded-[8px] border border-hairline bg-surface-card px-2.5 py-1.5 text-[12.5px] text-ink placeholder:text-muted-soft focus:border-cta focus:outline-none"
+          />
+        </div>
+
         <div className="flex flex-col gap-1.5">
           <label
             htmlFor="board-stage-prompt"
@@ -1098,6 +1401,70 @@ function StageDrawer({
             className="rounded-[8px] border border-hairline bg-surface-card p-2.5 text-[12.5px] leading-relaxed text-ink focus:border-cta focus:outline-none"
           />
         </div>
+
+        {tracked && (
+          <div className="flex flex-col gap-1.5">
+            <label
+              htmlFor="board-stage-checks"
+              className="text-[11.5px] font-medium text-muted-ink"
+            >
+              Checks before moving on
+            </label>
+            <p
+              id="board-stage-checks-help"
+              className="text-[11px] text-muted-soft"
+            >
+              Commands n8n Werk runs itself in the task&apos;s folder, one per
+              line. All must pass before a task leaves {stage.name}. The agent
+              gets the output of any that fail.
+            </p>
+            <textarea
+              dir="auto"
+              id="board-stage-checks"
+              aria-describedby="board-stage-checks-help"
+              rows={3}
+              spellCheck={false}
+              value={checks}
+              placeholder={'pnpm typecheck\npnpm test'}
+              onChange={e => setChecks(e.target.value)}
+              className="rounded-[8px] border border-hairline bg-surface-card p-2.5 font-mono text-[12px] leading-relaxed text-ink placeholder:text-muted-soft focus:border-cta focus:outline-none"
+            />
+          </div>
+        )}
+
+        <StageToolsEditor
+          workspaceId={workspaceId}
+          value={tools}
+          onChange={setTools}
+        />
+
+        {rules.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[11.5px] font-medium text-muted-ink">
+              Always allowed in {stage.name}
+            </span>
+            {rules.map(rule => (
+              <div
+                key={ruleKey(rule)}
+                className="flex items-center gap-2 text-[12px] text-ink"
+              >
+                <span className="min-w-0 flex-1 truncate">
+                  {describeRule(rule)}
+                </span>
+                <button
+                  type="button"
+                  aria-label={`Ask again: ${describeRule(rule)}`}
+                  onClick={() =>
+                    setDropped(was => new Set(was).add(ruleKey(rule)))
+                  }
+                  className="shrink-0 rounded p-0.5 text-muted-soft hover:bg-floor-hover hover:text-ink"
+                >
+                  <XIcon size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
 
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between">
@@ -1224,7 +1591,7 @@ function StageDrawer({
           disabled={saving}
           onClick={() => void submit()}
         >
-          {saving ? 'Saving…' : 'Save instructions'}
+          {saving ? 'Saving…' : 'Save'}
         </Button>
       </div>
     </div>

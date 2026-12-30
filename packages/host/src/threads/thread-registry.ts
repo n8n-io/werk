@@ -24,7 +24,9 @@ import {
   type CoreEvent,
   type McpUpdateCard,
   memoryMarks,
+  type PendingAction,
   type PermissionRule,
+  type RuleScope,
   rulesForWorkspace,
   type TurnStatus,
 } from '@n8n-werk/protocol';
@@ -224,14 +226,17 @@ export interface ThreadRegistryDeps {
     ): void;
   };
   /**
-   * The owning bot's rules are read alongside app-wide rules. Its "always allow" answers stay with the bot.
+   * The rules of the owning bot, or of the board stage the thread is in, read alongside app-wide rules. "Always allow"
+   * answers stay with it, unless `remember` says they aren't its to keep. `scope` names the place they stay when the
+   * card has to say so; it was named when the question was asked, and that's where the answer goes.
    */
   ownRules?(
     workspaceId: string,
     threadId: string,
   ): {
     rules(): PermissionRule[];
-    remember(rules: PermissionRule[]): void;
+    scope?(action: PendingAction): RuleScope | undefined;
+    remember(rules: PermissionRule[], scope?: RuleScope): void | boolean;
   } | null;
   /** Extra checks on the thread's tool calls, e.g. a bot's limits on its apps. */
   middleware?(workspaceId: string, threadId: string): Middleware[];
@@ -244,6 +249,8 @@ export interface ThreadRegistryDeps {
   onThreadEvent?(threadId: string, event: CoreEvent): void;
   /** A thread's turn finished, just before the status change is reported. */
   onTurnFinished(threadId: string): void;
+  /** The user stopped a turn: nothing to tell them, but work that waited for it to end can go on. */
+  onTurnStopped?(threadId: string): void;
   /** Something happened in a thread the user should look at outside a turn, e.g. a background command failed. */
   onAttention?(threadId: string): void;
   /** A thread's status changed, or it started a turn. */
@@ -1559,10 +1566,13 @@ export class ThreadRegistry {
           ...(ownRules()?.rules() ?? []),
           ...rulesForWorkspace(this.deps.settings.rules, meta.workspaceId),
         ],
+        scope: action => ownRules()?.scope?.(action),
         // A folder outside the workspace is allowed for this workspace, not every workspace.
-        remember: rules => {
+        remember: (rules, scope) => {
           const own = ownRules();
-          if (own) return own.remember(rules);
+          if (own && own.remember(rules, scope) !== false) return;
+          // What was allowed in one place never holds everywhere, also when that place is gone.
+          if (scope) return;
           this.deps.settings.addRules(
             rules.map(r =>
               r.match.kind === 'external'
@@ -2262,6 +2272,8 @@ export class ThreadRegistry {
       if (t.stale) this.retire(t);
       // A cancelled turn was stopped by the user, so there's nothing new to tell them about.
       if (event.status !== 'cancelled') this.deps.onTurnFinished(threadId);
+      else if (!event.withdrawn) this.deps.onTurnStopped?.(threadId);
+
       if (event.withdrawn)
         this.deps.onTurnWithdrawn(threadId, t.events.length === 0);
     }

@@ -1,6 +1,5 @@
 import {randomUUID} from 'node:crypto';
 
-import type {MessageIntent} from '@n8n-werk/protocol';
 import {
   type ApproveBoardCardInput,
   type BoardPresetBot,
@@ -24,6 +23,7 @@ import {
   type UpdateBoardConfigInput,
 } from '@n8n-werk/protocol/host-api/board';
 import type {Bot, BotInput} from '@n8n-werk/protocol/host-api/bots';
+import type {FlowOrigin} from '@n8n-werk/protocol/host-api/flows';
 import {
   type TriggerEvent,
   triggerMatches,
@@ -35,6 +35,14 @@ import type {StoredWorkspace, ThreadMeta} from '../stores/workspace-store';
 import {threadOwnSettings} from '../threads/thread-defaults';
 import {worktreePlaces} from '../worktrees/worktree-service';
 import * as wt from '../worktrees/worktrees';
+import {
+  buildBoardStateSnapshot,
+  checkInMessage,
+  queueStagePrompt,
+  resolveStage,
+  stageBotsFor,
+  stageTurnMessage,
+} from './stages';
 
 const STOP_WORDS = new Set([
   'add',
@@ -103,108 +111,8 @@ async function makeBranchName(
   return branch;
 }
 
-/** Finds a stage by id or case-insensitive name. */
-export function resolveStage(
-  stages: readonly BoardStage[],
-  query?: string,
-): BoardStage {
-  if (!query) return stages[0]!;
-  const q = query.trim().toLowerCase();
-  const exact = stages.find(
-    s => s.id.toLowerCase() === q || s.name.toLowerCase() === q,
-  );
-
-  if (exact) return exact;
-  throw new Error(
-    `Unknown board stage "${query}". Stages are: ${stages.map(s => s.name).join(', ')}.`,
-  );
-}
-
 function branchOfWorktree(w: StoredWorktree | undefined): string | null {
   return w?.repos[0]?.branch ?? w?.name ?? null;
-}
-
-type BoardMessageIntent = Extract<MessageIntent, {kind: 'board'}>;
-type BoardStateSnapshot = NonNullable<BoardMessageIntent['boardState']>;
-
-function buildBoardStateSnapshot(
-  ctx: AppContext,
-  workspaceId: string,
-  stages: readonly BoardStage[],
-  currentStageId: string,
-  status: string,
-): BoardStateSnapshot {
-  return {
-    currentStageId,
-    status,
-    stages: stages.map(s => ({
-      id: s.id,
-      name: s.name,
-      bots: stageBotsFor(ctx, workspaceId, s.id).map(b => b.name),
-    })),
-  };
-}
-
-function formatBoardStateBlock(snapshot: BoardStateSnapshot): string {
-  const currentStage = snapshot.stages.find(
-    s => s.id === snapshot.currentStageId,
-  );
-
-  return [
-    '[Board state]',
-    `Current: ${currentStage?.name ?? snapshot.currentStageId} (${snapshot.status})`,
-    'Stages:',
-    ...snapshot.stages.map(s => {
-      const marker = s.id === snapshot.currentStageId ? ' [current]' : '';
-      const bots = s.bots.length > 0 ? s.bots.join(', ') : 'none';
-
-      return `- ${s.name}${marker} (bots: ${bots})`;
-    }),
-    '[/Board state]',
-  ].join('\n');
-}
-
-function stageTurnMessage(
-  stage: BoardStage,
-  opts: {
-    userPrompt?: string;
-    sentBackFrom?: string;
-    reason?: string;
-    hasStageBots?: boolean;
-    boardState?: BoardStateSnapshot;
-  } = {},
-): string | null {
-  const parts: string[] = [];
-
-  if (opts.userPrompt?.trim()) {
-    parts.push(opts.userPrompt.trim());
-  }
-
-  if (opts.sentBackFrom) {
-    parts.push(
-      `[Board: sent back from ${opts.sentBackFrom} to ${stage.name}]${opts.reason ? `\nReason: ${opts.reason}` : ''}`,
-    );
-  } else if (!opts.userPrompt) {
-    parts.push(`[Board: moved to ${stage.name}]`);
-  }
-
-  if (opts.boardState) {
-    parts.push(formatBoardStateBlock(opts.boardState));
-  }
-
-  if (stage.prompt.trim()) {
-    parts.push(stage.prompt.trim());
-  }
-
-  if (opts.hasStageBots) {
-    parts.push(
-      `When you finish your work for ${stage.name}, end your turn without calling werk_board move yet so the stage bots can review it. After all stage bots check in, you will receive their feedback (if any) and can move to the next stage.`,
-    );
-  }
-
-  const text = parts.join('\n\n').trim();
-
-  return text || null;
 }
 
 /** Extracts thread ids referenced via `loop://thread/<id>` in a bot's most recent turn prompt(s). */
@@ -240,33 +148,6 @@ function reviewedCardIdsFromLastTurn(
   }
 
   return ids;
-}
-
-/** Enabled bots configured to review completed work in a project's stage. */
-function stageBotsFor(
-  ctx: AppContext,
-  workspaceId: string,
-  stageId: string,
-): {id: string; name: string}[] {
-  if (!ctx.bots) return [];
-
-  const probe: TriggerEvent = {
-    source: 'loop',
-    type: 'board.stage.finished',
-    at: 0,
-    fields: {stage: stageId, workspace: workspaceId},
-    summary: '',
-    details: [],
-  };
-
-  return ctx.bots
-    .all()
-    .filter(bot =>
-      (bot.triggers ?? []).some(
-        t => t.enabled && triggerMatches(t.when, probe),
-      ),
-    )
-    .map(b => ({id: b.id, name: b.name}));
 }
 
 /** Creates a board-managed worktree when the project has git repositories; returns null for non-git projects. */
@@ -345,37 +226,6 @@ async function createBoardWorktree(
   );
 
   return created.stored;
-}
-
-function queueStagePrompt(
-  ctx: AppContext,
-  threadId: string,
-  text: string | null,
-  intent?: MessageIntent,
-  isNewThread = false,
-): void {
-  if (!text) return;
-  const explicitSource = intent ? undefined : ('board' as const);
-  const queuedId = ctx.queue.add(
-    threadId,
-    {
-      text,
-      attachments: [],
-      ...(intent && {intent}),
-      ...(explicitSource && {telemetrySource: explicitSource}),
-      ...(isNewThread && {telemetryIsNewThread: true}),
-    },
-    {hold: ctx.threads.lastTurnStatus(threadId) === 'context-full'},
-  );
-
-  if (queuedId) {
-    ctx.trackMessageSent?.(threadId, {
-      delivery: 'queue',
-      intent,
-      explicitSource,
-      isNewThread,
-    });
-  }
 }
 
 const MAX_BOT_NAME_LENGTH = 60;
@@ -498,6 +348,10 @@ function uniqueBoardBotName(
   return candidate;
 }
 
+/** A card a flow tracks has one record of where it stands, and only `ctx.flows` changes it. */
+const TRACKED =
+  'This card is tracked by a flow: decide on it, or move it, from its card on the Board.';
+
 export function boardService(ctx: AppContext) {
   const {store} = ctx;
 
@@ -523,9 +377,35 @@ export function boardService(ctx: AppContext) {
     }
   }
 
+  /** On a tracked board an agent can't start work past a stage where something has to happen: checks, a review, an OK. */
+  function refuseHeadStart(
+    project: StoredWorkspace,
+    stages: readonly BoardStage[],
+    stage: BoardStage,
+  ): void {
+    const skipped = stages
+      .slice(0, stages.indexOf(stage))
+      .find(
+        s =>
+          s.gate === 'you' ||
+          s.checks?.length ||
+          stageBotsFor(ctx, project.id, s.id).length > 0,
+      );
+
+    if (!skipped) return;
+
+    throw new Error(
+      `"${skipped.name}" comes before "${stage.name}" and can't be skipped. Send it without a stage, so it starts at "${stages[0]!.name}". Only the user can start work further on, from the Board.`,
+    );
+  }
+
   async function sendToBoard(
     input: SendToBoardInput,
-    opts?: {enforceBotReview?: boolean},
+    /**
+     * `enforceBotReview`: an agent asks, so nothing a stage still needs can be skipped. `origin`: a mod does, and its work
+     * only goes to a flow.
+     */
+    opts?: {enforceBotReview?: boolean; origin?: FlowOrigin},
   ): Promise<SendToBoardResult> {
     requireBoardEnabled();
 
@@ -592,6 +472,9 @@ export function boardService(ctx: AppContext) {
       }
 
       const placement = ctx.effectivePlacement(thread.placement);
+      const tracked = ctx.flows?.tracks(project, placement);
+      if (tracked && opts?.enforceBotReview)
+        refuseHeadStart(project, stages, stage);
 
       let worktreeId = thread.worktreeId;
       let worktree: StoredWorktree | undefined = worktreeId
@@ -622,6 +505,14 @@ export function boardService(ctx: AppContext) {
         }
       }
 
+      const branch = branchOfWorktree(worktree);
+
+      if (tracked) {
+        await ctx.flows.begin({thread, project, stageId: stage.id});
+
+        return {threadId: thread.id, worktreeId, stageId: stage.id, branch};
+      }
+
       const nextState: ThreadBoardState = {
         stageId: stage.id,
         status: 'working',
@@ -631,7 +522,6 @@ export function boardService(ctx: AppContext) {
       store.setThreadBoard(thread.id, nextState);
       ctx.broadcastWorkspace();
 
-      const branch = branchOfWorktree(worktree);
       ctx.loopEvents.boardStageEntered({
         threadId: thread.id,
         stageId: stage.id,
@@ -681,6 +571,16 @@ export function boardService(ctx: AppContext) {
           : 'cloud');
 
     const placement = ctx.effectivePlacement(preferred);
+    const tracked = ctx.flows?.tracks(project, placement);
+    if (tracked && opts?.enforceBotReview)
+      refuseHeadStart(project, stages, stage);
+
+    if (opts?.origin && !tracked)
+      throw new Error(
+        project.board?.flow?.enabled
+          ? `Threads in "${project.name}" run in the cloud, where flows don't work yet.`
+          : `"${project.name}" has no flow to send tasks to. Set one up first.`,
+      );
 
     const worktree = await createBoardWorktree(
       ctx,
@@ -717,7 +617,7 @@ export function boardService(ctx: AppContext) {
       {
         ...own,
         ...(boardEffort && {effort: boardEffort}),
-        board: boardState,
+        ...(!tracked && {board: boardState}),
         source: 'board',
       },
     );
@@ -725,16 +625,33 @@ export function boardService(ctx: AppContext) {
     ctx.broadcastWorkspace();
 
     const branch = branchOfWorktree(worktree ?? undefined);
+    const userPrompt = input.prompt?.trim()
+      ? `${input.title}\n\n${input.prompt.trim()}`
+      : input.title;
+
+    if (tracked) {
+      await ctx.flows.begin({
+        thread,
+        project,
+        stageId: stage.id,
+        objective: userPrompt,
+        ...(opts?.origin && {origin: opts.origin}),
+      });
+
+      return {
+        threadId: thread.id,
+        worktreeId: worktree?.id ?? null,
+        stageId: stage.id,
+        branch,
+      };
+    }
+
     ctx.loopEvents.boardStageEntered({
       threadId: thread.id,
       stageId: stage.id,
       stageName: stage.name,
       branch,
     });
-
-    const userPrompt = input.prompt?.trim()
-      ? `${input.title}\n\n${input.prompt.trim()}`
-      : input.title;
 
     const boardStateSnapshot = buildBoardStateSnapshot(
       ctx,
@@ -783,15 +700,17 @@ export function boardService(ctx: AppContext) {
       throw new Error('Archived threads cannot be moved on the board.');
     }
 
+    if (thread.board?.flow) throw new Error(TRACKED);
+
     const project = requireProject(thread.workspaceId);
     const stages = workspaceBoardStages(project.board);
     const target = resolveStage(stages, input.toStageId);
 
     if (!thread.board) {
-      const sent = await sendToBoard({
-        threadId: thread.id,
-        stageId: target.id,
-      });
+      const sent = await sendToBoard(
+        {threadId: thread.id, stageId: target.id},
+        opts,
+      );
 
       return {
         threadId: sent.threadId,
@@ -966,6 +885,7 @@ export function boardService(ctx: AppContext) {
     requireBoardEnabled();
     const thread = requireThread(input.threadId);
     if (!thread.board) throw new Error('Thread is not on the board.');
+    if (thread.board.flow) throw new Error(TRACKED);
 
     if (thread.board.status !== 'waiting') {
       throw new Error('Thread is not waiting for approval.');
@@ -1008,10 +928,11 @@ export function boardService(ctx: AppContext) {
     });
   }
 
-  function removeFromBoard(input: RemoveFromBoardInput): void {
+  function removeFromBoard(input: RemoveFromBoardInput): void | Promise<void> {
     requireBoardEnabled();
     const thread = requireThread(input.threadId);
     if (!thread.board) return;
+    if (thread.board.flow) return ctx.flows.cancel(thread.board.flow.itemId);
     store.setThreadBoard(thread.id, undefined);
     ctx.broadcastWorkspace();
   }
@@ -1031,8 +952,29 @@ export function boardService(ctx: AppContext) {
       seen.add(key);
     }
 
+    const flow = project.board?.flow;
+    // How a stage reads to people changes nothing about how the work goes. What it may use and what has to pass hold
+    // from now on for work in progress too.
+    const work = (stages: readonly BoardStage[]) =>
+      JSON.stringify(
+        stages.map(s => ({
+          ...s,
+          summary: undefined,
+          tools: undefined,
+          checks: undefined,
+          rules: undefined,
+        })),
+      );
+
+    const stagesChanged =
+      work(input.board.stages) !== work(workspaceBoardStages(project.board));
+
     const nextBoard: WorkspaceBoard = {
       ...input.board,
+      // Only `configureFlow` turns flows on or off; work in progress keeps the version it started with.
+      ...(flow
+        ? {flow: {...flow, version: flow.version + (stagesChanged ? 1 : 0)}}
+        : {flow: undefined}),
       ...(input.board.model === undefined &&
         project.board?.model && {model: project.board.model}),
       ...(input.board.effort === undefined &&
@@ -1076,7 +1018,8 @@ export function boardService(ctx: AppContext) {
     const fallbackStageId = input.board.stages[0]!.id;
 
     for (const t of store.threads ?? []) {
-      if (t.workspaceId !== input.workspaceId || !t.board) continue;
+      if (t.workspaceId !== input.workspaceId || !t.board || t.board.flow)
+        continue;
       const stageMissing = !validIds.has(t.board.stageId);
       const pendingMissing = Boolean(
         t.board.pendingStageId && !validIds.has(t.board.pendingStageId),
@@ -1135,6 +1078,7 @@ export function boardService(ctx: AppContext) {
       })),
       ...(usedRecommendedModel && chosenModel && {model: chosenModel.id}),
       ...(usedRecommendedModel && chosenEffort && {effort: chosenEffort}),
+      ...(project.board?.flow && {flow: project.board.flow}),
     };
 
     store.updateBoard(project.id, board);
@@ -1439,6 +1383,7 @@ export function boardService(ctx: AppContext) {
       const waitingCards = store.threads.filter(
         t =>
           !t.archivedAt &&
+          !t.board?.flow &&
           reviewedIds.has(t.id) &&
           t.board?.botReview?.phase === 'waiting' &&
           t.board.botReview.pendingBotIds.includes(bot.id),
@@ -1502,12 +1447,6 @@ export function boardService(ctx: AppContext) {
         const currentStage = stages[curIdx]!;
         const nextStage = stages[curIdx + 1];
 
-        const nextStep = nextStage
-          ? currentStage.gate === 'you'
-            ? `call werk_board (action: "move") to request approval to advance to ${nextStage.name} and end your turn immediately`
-            : `call werk_board (action: "move") to advance to ${nextStage.name} and end your turn immediately so the ${nextStage.name} turn can start`
-          : `call werk_board (action: "move") to mark ${currentStage.name} done`;
-
         const heldFeedback =
           ctx.queue.takeBotMessages?.(card.id, activeBotIds) ?? [];
 
@@ -1519,33 +1458,19 @@ export function boardService(ctx: AppContext) {
           'bots checked in',
         );
 
-        const parts: string[] = [
-          `[Board: all stage bots have checked in for ${currentStage.name}]`,
-          formatBoardStateBlock(boardStateSnapshot),
-        ];
+        const text = checkInMessage(currentStage, {
+          next: nextStage,
+          gated: currentStage.gate === 'you',
+          boardState: boardStateSnapshot,
+          feedback: heldFeedback.map(msg => ({
+            from:
+              msg.intent?.kind === 'task' ? msg.intent.fromName : 'Stage bot',
+            text: msg.text,
+          })),
+          feedbackAbove: feedbackBotIds.length > 0,
+        });
 
-        if (heldFeedback.length > 0) {
-          for (const msg of heldFeedback) {
-            const fromName =
-              msg.intent?.kind === 'task' ? msg.intent.fromName : 'Stage bot';
-
-            parts.push(`[Feedback from ${fromName}]\n${msg.text.trim()}`);
-          }
-
-          parts.push(
-            `Stay within the scope of ${currentStage.name} while addressing relevant feedback (or skipping what is not), then ${nextStep}.`,
-          );
-        } else if (feedbackBotIds.length > 0) {
-          parts.push(
-            `Review the bot feedback above, stay within the scope of ${currentStage.name} while addressing what is relevant (or skipping what is not), and then ${nextStep}.`,
-          );
-        } else {
-          parts.push(
-            `No stage bots raised any gaps for ${currentStage.name}. ${nextStep.charAt(0).toUpperCase() + nextStep.slice(1)}.`,
-          );
-        }
-
-        queueStagePrompt(ctx, card.id, parts.join('\n\n'), {
+        queueStagePrompt(ctx, card.id, text, {
           kind: 'board',
           stageId: currentStage.id,
           stageName: currentStage.name,
@@ -1563,7 +1488,7 @@ export function boardService(ctx: AppContext) {
       return;
     }
 
-    if (thread.board.botReview) return;
+    if (thread.board.flow || thread.board.botReview) return;
 
     // Do not start stage bot review while a non-bot message (such as a "[Board: moved to ...]" entry prompt queued
     // during this turn) is still waiting. The thread itself still counts as running here: the session reports the end

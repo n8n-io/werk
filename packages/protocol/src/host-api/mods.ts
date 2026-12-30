@@ -1,6 +1,7 @@
 import {z} from 'zod';
 
 import {McpServerName} from '../mcp.ts';
+import type {BoardStage} from './board.ts';
 import type {ShowViewInput} from './views.ts';
 
 /** Where a mod lives: user-wide in the Loop data folder, or shared inside a workspace's `.n8n-loop/mods/`. */
@@ -101,6 +102,9 @@ export const ModPermission = z.enum([
   'mcp.write',
   'tasks.read',
   'tasks.write',
+  'flows.read',
+  'flows.send',
+  'flows.setup',
   'network',
 ]);
 export type ModPermission = z.infer<typeof ModPermission>;
@@ -140,7 +144,7 @@ export const ModManifest = z.object({
   host: z.string().min(1).max(120).optional(),
   settings: z.array(ModSettingSpec).max(30).optional(),
   secrets: z.array(ModSecretSpec).max(20).optional(),
-  permissions: z.array(ModPermission).max(20).optional(),
+  permissions: z.array(ModPermission).max(40).optional(),
   mcp: ModMcpPermissions.optional(),
   mcpSlots: z.array(ModMcpSlotSpec).max(10).optional(),
 });
@@ -707,7 +711,23 @@ export type ModPromptRequest =
       placeholder?: string;
       defaultValue?: string;
       confirmLabel?: string;
-    };
+    }
+  | ({
+      requestId: string;
+      modId: string;
+      modName: string;
+      kind: 'flow';
+    } & ModFlowChange);
+
+/** What a mod wants a workspace's flow to be, for the user to read before they agree. n8n Werk writes all of it. */
+export interface ModFlowChange {
+  workspaceName: string;
+  stages: Omit<BoardStage, 'rules'>[];
+  /** The workspace has steps already, and these take their place. */
+  replaces: boolean;
+  /** What is different from the steps it has now, in plain words: an approval, a check or a reviewer that goes, say. */
+  changes: string[];
+}
 
 export const ModPromptResponseInput = z.object({
   requestId: z.string().min(1).max(120),

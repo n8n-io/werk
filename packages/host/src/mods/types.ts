@@ -5,6 +5,8 @@ import type {
   ExternalOrigin,
   McpServerState,
 } from '@n8n-werk/protocol';
+import type {BoardStage} from '@n8n-werk/protocol/host-api/board';
+import type {FlowStanding} from '@n8n-werk/protocol/host-api/flows';
 import type {
   ModManifest,
   ModNotifyTone,
@@ -38,6 +40,63 @@ export interface ModTaskFilter {
   completed?: boolean;
   plannedFor?: string | null;
   query?: string;
+}
+
+/** One stage of a flow: what its agent does there, what it may use, what has to pass, and whether the user has to agree. */
+export type ModFlowStage = Omit<BoardStage, 'rules'>;
+
+/** The stages every new task in a workspace goes through. */
+export interface ModFlow {
+  workspaceId: string;
+  stages: ModFlowStage[];
+  /** The user paused it: tasks sent now wait, and start once they let it go on. */
+  paused: boolean;
+}
+
+/** Passed to `ctx.flows.send(input)`. */
+interface ModSendToFlowInput {
+  workspaceId: string;
+  title: string;
+  /** What has to be done, in full: the agent knows nothing else about it. */
+  prompt?: string;
+  /**
+   * What the mod knows the task by, e.g. an issue's number. A key is one task for good: sending it again gives back the
+   * first, also once that is done or the user removed it, so a poll or a restart never starts the same work twice.
+   */
+  key?: string;
+}
+
+/** Filter passed to `ctx.flows.tasks(filter?)`. */
+export interface ModFlowTaskFilter {
+  workspaceId?: string;
+  /** Only the task this mod sent under this key. */
+  key?: string;
+  /** Leaves out tasks that are done or were removed. */
+  open?: boolean;
+}
+
+/** A task in a flow, and where it is now. */
+export interface ModFlowTask {
+  id: string;
+  /** The conversation of the agent that works on it. */
+  threadId: string;
+  workspaceId: string;
+  title: string;
+  /** What this mod sent it under; missing on tasks it didn't send. */
+  key?: string;
+  /** This mod sent it. */
+  mine: boolean;
+  /** The stage it's in, or ended in. */
+  stage: {id: string; name: string};
+  /**
+   * `needs-you`: the user has something to decide or answer. `stopped`: nothing happens until the user steps in.
+   * `removed`: the user took it off the board or deleted its thread. The rest go on by themselves.
+   */
+  state: FlowStanding['state'] | 'done' | 'removed';
+  /** What's going on, in a sentence, when `state` doesn't say it all. */
+  text?: string;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface ModBotInfo {
@@ -635,6 +694,36 @@ export interface HostModContext {
       TodoItem & {/** @deprecated Use workspaceId */ projectId?: string | null}
     >;
     onChange(fn: () => void | Promise<void>): () => void;
+  };
+  /**
+   * Flows: the stages a workspace's tasks go through, on the Board. A mod can set one up, send tasks to it and watch them.
+   * Approving, moving and skipping stay with the user, whatever permissions the mod has.
+   */
+  readonly flows: {
+    /** The workspace's flow, or undefined when it has none. Needs `flows.read`. */
+    get(workspaceId: string): ModFlow | undefined;
+    /**
+     * Gives a workspace these stages. The user sees every stage and what it changes, and has to agree: resolves to false
+     * when they don't. Resolves to true without asking when the workspace has them already. Only works while handling a
+     * command, menu item or RPC call. Needs `flows.setup`.
+     */
+    setUp(
+      workspaceId: string,
+      flow: {stages: ModFlowStage[]},
+    ): Promise<boolean>;
+    /**
+     * Sends a task to the workspace's flow: it gets a thread and worktree of its own, and an agent starts on the first
+     * stage. At most 30 new tasks an hour. Needs `flows.send`.
+     */
+    send(input: ModSendToFlowInput): Promise<ModFlowTask>;
+    /** Where tasks are, newest first. Needs `flows.read`; with only `flows.send`, the mod sees the tasks it sent. */
+    tasks(filter?: ModFlowTaskFilter): ModFlowTask[];
+    /**
+     * Fires with each task that is new, moved, or changed what it's doing. It tells where a task is now, not every stop on
+     * the way, and nothing about the time the mod wasn't running: call `tasks()` on start to catch up. Needs what
+     * `tasks` needs.
+     */
+    onChange(fn: (task: ModFlowTask) => void | Promise<void>): () => void;
   };
   readonly log: {
     info(...args: unknown[]): void;

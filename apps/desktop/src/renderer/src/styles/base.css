@@ -374,14 +374,23 @@ h3 {
   }
 }
 
-/* A short duration still makes an infinite animation repeat. Stop it completely. */
 :root[data-reduced-motion],
 :root[data-reduced-motion] *,
 :root[data-reduced-motion] *::before,
 :root[data-reduced-motion] *::after {
-  animation: none !important;
   transition: none !important;
   scroll-behavior: auto !important;
+}
+
+/*
+ * A short duration still makes an infinite animation repeat, so stop animations completely. Only loading spinners keep
+ * turning: a still one looks like the app froze.
+ */
+:root[data-reduced-motion],
+:root[data-reduced-motion] *:not(.animate-spinner, .animate-spin),
+:root[data-reduced-motion] *::before,
+:root[data-reduced-motion] *::after {
+  animation: none !important;
 }
 
 :root[data-increased-contrast] [aria-current='page'],

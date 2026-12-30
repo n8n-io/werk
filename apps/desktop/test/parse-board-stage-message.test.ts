@@ -6,6 +6,38 @@ import type {MessageIntent} from '@n8n-werk/protocol';
 import {parseBoardStageMessage} from '../src/renderer/src/features/transcript/parse-board-stage-message';
 
 describe('parseBoardStageMessage', () => {
+  it('names the mod that sent the task, and keeps its words apart from ours', () => {
+    const intent: MessageIntent = {
+      kind: 'board',
+      stageId: 'draft',
+      stageName: 'Draft',
+      userPrompt: 'Reset a password',
+      sentBy: 'Issue intake',
+    };
+
+    const text = [
+      'Reset a password',
+      '[Board state]\nCurrent: Draft (working)\nStages:\n- Draft [current] (bots: none)\n[/Board state]',
+      'The task above was sent by the mod "Issue intake". The user did not type it.',
+      'Draft a reply.',
+    ].join('\n\n');
+
+    const info = parseBoardStageMessage(text, intent)!;
+    assert.equal(info.userPrompt, 'Reset a password');
+    assert.equal(info.sentBy, 'Issue intake');
+    assert.match(info.prompt, /^The task above was sent by the mod/);
+    assert.match(info.prompt, /Draft a reply\.$/);
+
+    // Sent back before the agent had read it: the task comes along, and so does who sent it.
+    const again = parseBoardStageMessage(
+      'Reset a password\n\n[Board: sent back from Send to Draft]\nReason: Too long.\n\nDraft a reply.',
+      {...intent, sentBack: true, fromStageName: 'Send', reason: 'Too long.'},
+    )!;
+
+    assert.equal(again.sentBy, 'Issue intake');
+    assert.equal(again.reason, 'Too long.');
+  });
+
   it('parses a board move with structured intent', () => {
     const intent: MessageIntent = {
       kind: 'board',
@@ -376,5 +408,85 @@ describe('parseBoardStageMessage', () => {
       },
       prompt: 'Implement the fix.',
     });
+  });
+
+  it('a first message that also says the card was sent back shows the task, the move and the reason', () => {
+    const info = parseBoardStageMessage(
+      [
+        'Fix the export',
+        '[Board: sent back from Build to Prepare]\nReason: Find the cause first.',
+        'Reproduce it.',
+      ].join('\n\n'),
+      {
+        kind: 'board',
+        stageId: 'prepare',
+        stageName: 'Prepare',
+        fromStageName: 'Build',
+        sentBack: true,
+        reason: 'Find the cause first.',
+        userPrompt: 'Fix the export',
+      },
+    );
+
+    assert.equal(info?.userPrompt, 'Fix the export');
+    assert.equal(info?.sentBack, true);
+    assert.equal(info?.reason, 'Find the cause first.');
+    assert.equal(info?.prompt, 'Reproduce it.');
+  });
+
+  it('a card the user handed back says so, with what they said', () => {
+    const info = parseBoardStageMessage(
+      '[Board: handed back in Build]\nReason: Add the tests.\nKeep what they did.',
+      {
+        kind: 'board',
+        stageId: 'build',
+        stageName: 'Build',
+        reason: 'Add the tests.',
+      },
+    );
+
+    assert.equal(info?.handedBack, true);
+    assert.equal(info?.reason, 'Add the tests.');
+    assert.equal(info?.prompt, 'Keep what they did.');
+  });
+
+  it('a step shows what the user said when they let the card go on to it', () => {
+    const info = parseBoardStageMessage(
+      '[Board: moved to Build]\n\n[Note from the user]\nNo new packages.\n[/Note]\n\nBuild it.',
+      {
+        kind: 'board',
+        stageId: 'build',
+        stageName: 'Build',
+        fromStageName: 'Plan',
+        note: 'No new packages.',
+      },
+    );
+
+    assert.equal(info?.note, 'No new packages.');
+    assert.equal(info?.sentBack, false);
+    assert.match(info!.prompt, /Build it\.$/);
+  });
+
+  it('failed checks say so, with the output behind the toggle', () => {
+    const info = parseBoardStageMessage(
+      '[Board: checks failed in Build]\n\n1 of 2 failed.',
+      {kind: 'board', stageId: 'build', stageName: 'Build'},
+    );
+
+    assert.equal(info?.checksFailed, true);
+    assert.equal(info?.prompt, '1 of 2 failed.');
+  });
+
+  it('a card that was asked to go on says so, without the plumbing', () => {
+    const info = parseBoardStageMessage(
+      '[Board: still in Build]\n\nYour last turn ended before Build was finished.',
+      {kind: 'board', stageId: 'build', stageName: 'Build'},
+    );
+
+    assert.equal(info?.goOn, true);
+    assert.equal(
+      info?.prompt,
+      'Your last turn ended before Build was finished.',
+    );
   });
 });

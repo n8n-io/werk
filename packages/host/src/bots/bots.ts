@@ -1068,6 +1068,7 @@ export class Bots {
     const gathered: {botId: string; triggerId: string}[] = [];
 
     for (const bot of bots) {
+      if (event.botIds && !event.botIds.includes(bot.id)) continue;
       const matched = (bot.triggers ?? []).filter(
         t => t.enabled && triggerMatches(t.when, event),
       );
@@ -1259,6 +1260,7 @@ function triggerMessage(
   queueNote?: string,
 ): OutgoingMessage {
   const base = triggerText(trigger.prompt, events, dropped);
+  const attemptIds = events.flatMap(e => e.fields.attempt ?? []);
 
   return {
     text: queueNote ? `${base}\n\n${queueNote}` : base,
@@ -1268,6 +1270,7 @@ function triggerMessage(
       triggerId: trigger.id,
       event: events[0]!.type,
       summary: triggerSummary(events, dropped).slice(0, 500),
+      ...(attemptIds.length > 0 && {attemptIds}),
     },
   };
 }

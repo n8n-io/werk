@@ -219,9 +219,9 @@ describe('computeModSlotOccupancy', () => {
     assert.equal(occ.counts.get('storage-secrets'), 1);
   });
 
-  it('keeps all 23 slot ids unique', () => {
+  it('keeps all 24 slot ids unique', () => {
     const ids = new Set(MOD_SLOT_ENTRIES.map(s => s.id));
     assert.equal(ids.size, MOD_SLOT_ENTRIES.length);
-    assert.equal(MOD_SLOT_ENTRIES.length, 23);
+    assert.equal(MOD_SLOT_ENTRIES.length, 24);
   });
 });

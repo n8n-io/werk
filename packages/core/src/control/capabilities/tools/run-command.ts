@@ -139,12 +139,11 @@ export function runCommandTool({
       {sandbox, signal, onOutput, callId, jobs, steered, approved},
     ) {
       const {command, cwd, timeout_ms, background, outside_sandbox} = input;
-      const promoted =
-        approved?.kind === 'exec' && Boolean(approved.outsideSandbox);
+      // Where it was allowed to run, which can be further out than the agent asked for, or not as far.
+      const outside =
+        approved?.kind === 'exec' ? approved.outsideSandbox : outside_sandbox;
 
-      const unsandboxed = Boolean(
-        (outside_sandbox || promoted) && sandbox.canEscalate,
-      );
+      const unsandboxed = Boolean(outside && sandbox.canEscalate);
 
       const hint = DETACHES.test(command) && jobs ? `\n${DETACH_HINT}` : '';
 

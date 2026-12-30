@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   symlinkSync,
   writeFileSync,
@@ -175,3 +178,110 @@ test('a bad retarget changes nothing', () => {
 
   assert.equal(sandbox.mounts[0]?.path, main);
 });
+
+test('a folder that may be read is open to file tools, and only for reading', async () => {
+  const task = tempDir('loop-task-');
+  const file = path.join(task, 'notes.txt');
+  writeFileSync(file, 'hi');
+  const sandbox = new LocalSandbox({
+    root: tempDir('loop-in-'),
+    isolation: 'none',
+  });
+
+  let open = [task];
+  sandbox.allowReading(() => open);
+  assert.equal(sandbox.outsideFolder(file), undefined);
+  assert.equal(await sandbox.readFile(file), 'hi');
+  assert.equal(sandbox.locate(task)[0]!.mount.path, task);
+
+  assert.equal(sandbox.outsideFolder(file, {write: true}), task);
+  await assert.rejects(sandbox.writeFile(file, 'bye'), /can only be read/);
+  assert.equal(readFileSync(file, 'utf8'), 'hi');
+
+  // A link in it leads nowhere else.
+  symlinkSync(tempDir('loop-secret-'), path.join(task, 'link'));
+  assert.ok(sandbox.outsideFolder(path.join(task, 'link', 'x.txt')));
+
+  // Closed again as soon as the host says so.
+  open = [];
+  assert.equal(sandbox.outsideFolder(file), task);
+  assert.throws(() => sandbox.resolve(file), /outside the workspace/);
+});
+
+test('a folder that may be read and changed stays open to changes', async () => {
+  const both = tempDir('loop-both-');
+  const sandbox = new LocalSandbox({
+    root: tempDir('loop-in-'),
+    isolation: 'none',
+  });
+
+  sandbox.allowReading(() => [both]);
+  sandbox.allowFolder(both);
+  await sandbox.writeFile(path.join(both, 'a.txt'), 'a');
+  assert.equal(readFileSync(path.join(both, 'a.txt'), 'utf8'), 'a');
+});
+
+for (const where of ['a worktree', 'the main checkout'])
+  test(
+    `from ${where} of the same repository, commands can look at a task's worktree and change nothing in it`,
+    {skip: process.platform !== 'darwin' && process.platform !== 'linux'},
+    async () => {
+      const repo = tempDir('loop-main-');
+      const git = (...args: string[]) =>
+        execFileSync(
+          'git',
+          ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args],
+          {cwd: repo, stdio: 'ignore'},
+        );
+
+      git('init', '-q');
+      writeFileSync(path.join(repo, 'old.txt'), 'old');
+      git('add', '.');
+      git('commit', '-q', '-m', 'the start');
+      const task = path.join(tempDir('loop-wt-'), 'task');
+      git('worktree', 'add', '-q', task);
+      writeFileSync(path.join(task, 'a.txt'), 'a');
+      // The one looking works in a checkout of the same repository.
+      const own =
+        where === 'a worktree' ? path.join(tempDir('loop-wt-'), 'own') : repo;
+
+      if (own !== repo) git('worktree', 'add', '-q', own);
+
+      const sandbox = new LocalSandbox({
+        root: own,
+        isolation: process.platform === 'darwin' ? 'seatbelt' : 'bubblewrap',
+      });
+
+      sandbox.allowReading(() => [task]);
+      const log = await sandbox.exec('git log --format=%s && cat a.txt', {
+        cwd: task,
+      });
+
+      assert.equal(log.exitCode, 0, log.output);
+      assert.equal(log.output, 'the start\na');
+
+      for (const command of [
+        'echo b > a.txt',
+        'touch new.txt',
+        'rm a.txt',
+        // Leaves the files alone and changes what git thinks of them.
+        'git rm -q --cached old.txt',
+      ]) {
+        const res = await sandbox.exec(command, {cwd: task});
+        assert.notEqual(res.exitCode, 0, command);
+      }
+
+      assert.equal(readFileSync(path.join(task, 'a.txt'), 'utf8'), 'a');
+      assert.equal(existsSync(path.join(task, 'new.txt')), false);
+      const status = await sandbox.exec('git status --short', {cwd: task});
+      assert.equal(status.output.trim(), '?? a.txt');
+
+      // Bubblewrap keeps git's own folder read-only for a worktree.
+      if (process.platform === 'linux' && own !== repo) return;
+      const commit = await sandbox.exec(
+        'echo mine > mine.txt && git add . && git -c user.name=t -c user.email=t@t commit -qm mine',
+      );
+
+      assert.equal(commit.exitCode, 0, commit.output);
+    },
+  );

@@ -113,11 +113,20 @@ export interface Sandbox {
   /**
    * For a path outside every mount and every folder allowed so far: the folder that would have to be allowed to reach
    * it (its git repository, else its own folder). Undefined when the path is already reachable. Sandboxes without it
-   * never reach outside their mounts.
+   * never reach outside their mounts. With `write`, a folder that may only be read (see `allowReading`) counts as
+   * outside.
    */
-  outsideFolder?(workspacePath: string): string | undefined;
+  outsideFolder?(
+    workspacePath: string,
+    opts?: {write?: boolean},
+  ): string | undefined;
   /** Lets file tools reach, and shell commands write, an absolute folder outside the mounts. */
   allowFolder?(dir: string): void;
+  /**
+   * Lets file tools and shell commands read these absolute folders outside the mounts, and change nothing in them.
+   * Asked for on every call, so what may be read can come and go.
+   */
+  allowReading?(folders: () => readonly string[]): void;
   /**
    * `exec` can run without a time limit (`timeoutMs: 0`) and streams output as it prints, so a command can be left
    * running in the background.

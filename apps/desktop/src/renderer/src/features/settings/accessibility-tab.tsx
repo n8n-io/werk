@@ -320,7 +320,7 @@ export function AccessibilityTab({blurb}: {blurb: string}): ReactElement {
         <SettingsCard>
           <DeviceSetting
             title="Reduce motion"
-            description="Stop animations, smooth scrolling and rotating phrases."
+            description="Stop animations, smooth scrolling and rotating phrases. Loading spinners keep turning."
             always={prefs.reduceMotion}
             active={reduced}
             onChange={reduceMotion => setAccessibility({reduceMotion})}

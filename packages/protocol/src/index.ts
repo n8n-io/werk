@@ -3,7 +3,11 @@ import {z} from 'zod';
 import {AppProposal} from './app.ts';
 import {MemoryProposalRef, RecalledEntry} from './long-term-memory.ts';
 import {McpSignInClient, McpUpdateCard} from './mcp.ts';
-import {MAX_REMEMBERED_RULES, PermissionRule} from './permissions.ts';
+import {
+  MAX_REMEMBERED_RULES,
+  PermissionRule,
+  RuleScope,
+} from './permissions.ts';
 import {MAX_QUESTIONS, Question, QuestionAnswer} from './question.ts';
 import {
   ApprovalPolicy,
@@ -194,6 +198,7 @@ export const UsageFeature = z.enum([
   'skills',
   'title',
   'review-guide',
+  'flow-evaluator',
   'bot-draft',
   'action-summary',
   'auto-approval',
@@ -307,6 +312,8 @@ export const MessageIntent = z.discriminatedUnion('kind', [
     deliveryId: z.string().max(200).optional(),
     event: z.string().max(200),
     summary: z.string().max(500),
+    /** The attempts at a board stage it asks the bot to review, for cards a flow tracks. */
+    attemptIds: z.array(z.string().max(100)).max(100).optional(),
   }),
   /**
    * Another bot handed it work. `chain` is every bot the request passed through, the sender last, so a bot can't be
@@ -338,6 +345,8 @@ export const MessageIntent = z.discriminatedUnion('kind', [
     kind: z.literal('task'),
     fromId: z.string().max(200),
     fromName: z.string().max(200),
+    /** The attempt at a board stage it's a review of, for a card a flow tracks. */
+    attemptId: z.string().max(100).optional(),
   }),
   /**
    * Another of the user's threads sent it with werk_threads, once the user approved; nobody typed it here. When
@@ -371,6 +380,8 @@ export const MessageIntent = z.discriminatedUnion('kind', [
     fromStageName: z.string().max(60).optional(),
     sentBack: z.boolean().optional(),
     reason: z.string().max(2000).optional(),
+    /** What the user said when they let the card go on to this stage. */
+    note: z.string().max(2000).optional(),
     /** True when this message hands control back to the card after all stage bots checked in. */
     checkIn: z.boolean().optional(),
     /** Snapshot of the board pipeline, bots per stage, and current position when this message was sent. */
@@ -391,6 +402,16 @@ export const MessageIntent = z.discriminatedUnion('kind', [
       .optional(),
     /** The user's task prompt when a new card is created on the board, separate from stage boilerplate. */
     userPrompt: z.string().max(50_000).optional(),
+    /** The name of the mod that wrote `userPrompt`, for a task the user didn't send themselves. */
+    sentBy: z.string().max(80).optional(),
+    /** For a card a flow tracks: which attempt the message belongs to, and the saved action it carries out. */
+    flow: z
+      .object({
+        itemId: z.string().max(100),
+        attemptId: z.string().max(100),
+        actionId: z.string().max(100),
+      })
+      .optional(),
   }),
 ]);
 export type MessageIntent = z.infer<typeof MessageIntent>;
@@ -750,6 +771,8 @@ export const CoreEvent = z.discriminatedUnion('type', [
     nested: z.literal(true).optional(),
     /** Rules the client can offer to save with an approval ("don't ask again"); absent when the action can't be remembered. */
     suggest: z.array(PermissionRule).max(MAX_REMEMBERED_RULES).optional(),
+    /** Where those rules would hold when that isn't everywhere. They are saved there, whatever happens until the answer. */
+    scope: RuleScope.optional(),
   }),
   z.object({
     ...base,

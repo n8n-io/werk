@@ -65,7 +65,7 @@ function SlotProblem({
           <RefreshCwIcon
             size={12}
             aria-hidden="true"
-            className={cn(busy && 'motion-safe:animate-spin')}
+            className={cn(busy && 'animate-spin')}
           />
           Retry
         </Button>
@@ -490,7 +490,7 @@ export function ModSlotRenderer({
             <Loader2Icon
               size={14}
               aria-hidden="true"
-              className="motion-safe:animate-spin"
+              className="animate-spin"
             />
             <span>Loading {title}…</span>
           </div>

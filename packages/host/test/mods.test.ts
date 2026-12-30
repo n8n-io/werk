@@ -3241,6 +3241,7 @@ test('ctx.ui navigation, notifications, and interactive prompts (confirm, pick, 
       effects.push(effect);
     },
     promptRequest: req => {
+      assert.ok('title' in req);
       prompts.push({
         requestId: req.requestId,
         kind: req.kind,

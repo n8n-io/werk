@@ -69,7 +69,7 @@ export function ThreadRecoveryBar({threadId}: {threadId: string}) {
               <LoaderIcon
                 size={12}
                 aria-hidden="true"
-                className="motion-safe:animate-spin"
+                className="animate-spin"
               />
             )}
             {busy ? 'Restoring…' : 'Restore valid history'}

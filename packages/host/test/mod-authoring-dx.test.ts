@@ -845,6 +845,7 @@ test('Phase 3: portable mcpSlots, wildcard discovery, approval-gated mcp.write, 
     workspaceDirs: () => [],
     draftThread: () => {},
     promptRequest: req => {
+      assert.ok('title' in req);
       prompts.push({requestId: req.requestId, title: req.title});
       queueMicrotask(() => {
         manager.respondPrompt({
