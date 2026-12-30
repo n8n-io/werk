@@ -1221,10 +1221,10 @@ export function threadWorkspaceHost(
         }
 
         if (!project) {
-          project = store.createWorkspace({
-            name: proposal.to,
-            sources,
-          });
+          project = store.createWorkspace(
+            {name: proposal.to, sources},
+            {findsIcon: true},
+          );
 
           void identifyNewWorkspaces(ctx, [project.id]);
         }

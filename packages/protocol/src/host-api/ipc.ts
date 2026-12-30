@@ -120,6 +120,7 @@ import {
   Place,
   Placement,
   PostPrReviewInput,
+  SourceInput,
   WorkspaceInput,
   QueueMessageInput,
   RemoveWorktreeInput,
@@ -516,6 +517,11 @@ export const invokes = {
   wslDistros:
     returns<{name: string; default: boolean; rootPath: string}[]>()(none),
   createWorkspace: returns()(z.tuple([WorkspaceInput])),
+  /**
+   * The image a new workspace that starts with this folder or repository would get as its icon, as a data URL: its
+   * logo, or its GitHub owner's picture. Null when there is none.
+   */
+  suggestWorkspaceIcon: returns<string | null>()(z.tuple([SourceInput])),
   /** Opens the Personal project on ~/n8n Werk/Personal, creating the folder and the project when they don't exist. */
   createPersonalWorkspace: returns()(none),
   updateWorkspace: returns()(z.tuple([Id, WorkspaceInput])),

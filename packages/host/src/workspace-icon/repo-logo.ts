@@ -104,20 +104,34 @@ export function rankLogos(files: readonly string[]): string[] {
     .map(l => l.file);
 }
 
+/**
+ * The attributes of each `name` tag outside comments, as text. Splits rather than matching a tag or comment as a whole:
+ * a file made of ones that never close would have that search to its end again from each, and freeze the host.
+ */
+function tags(markup: string, name: string): string[] {
+  const [start = '', ...comments] = markup.split('<!--');
+  const afterComments = comments.map(c => c.split('-->').slice(1).join('-->'));
+
+  return [start, ...afterComments]
+    .join('')
+    .split(new RegExp(`<${name}(?=[\\s/>])`, 'i'))
+    .slice(1)
+    .flatMap(rest => (rest.includes('>') ? [rest.split('>', 1)[0]!] : []));
+}
+
 /** The images a page names as its icon, as paths in the repository that might hold them. */
 export function linkedIcons(html: string, page: string): string[] {
-  const links = html.replace(/<!--[\s\S]*?-->/g, '').match(/<link\b[^>]*>/gi);
   const attribute = (tag: string, name: string) =>
     new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i')
       .exec(tag)
       ?.slice(1)
       .find(v => v !== undefined);
 
-  return (links ?? []).flatMap(tag => {
+  return tags(html, 'link').flatMap(tag => {
     const rel = attribute(tag, 'rel')?.toLowerCase().split(/\s+/) ?? [];
     if (!rel.includes('icon') && !rel.includes('apple-touch-icon')) return [];
     const href = (attribute(tag, 'href') ?? '')
-      .replace(/[?#].*$/, '')
+      .split(/[?#]/, 1)[0]!
       .replace(/^%PUBLIC_URL%/, '');
 
     // Another site's, or inline: not a file of the repository.
@@ -142,8 +156,8 @@ function checkLogo(bytes: Buffer, mime: string): void {
   let height: number;
 
   if (mime === 'image/svg+xml') {
-    const svg = bytes.toString('utf8').replace(/<!--[\s\S]*?-->/g, '');
-    const root = /<svg\b[^>]*>/i.exec(svg)?.[0] ?? '';
+    const svg = bytes.toString('utf8');
+    const [root = ''] = tags(svg, 'svg');
     // An <img> only draws an SVG that says it is one, and draws `currentColor` black, unseen on a dark theme.
     if (!root.includes('http://www.w3.org/2000/svg'))
       throw new Error('The SVG has no namespace.');

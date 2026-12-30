@@ -106,8 +106,6 @@ export async function iconImageFromFile(
       `Unsupported image format for "${basename(file)}". Use a PNG, JPEG, WebP, GIF, or SVG.`,
     );
 
-  check?.(bytes, mime);
-
   if (mime === 'image/svg+xml') {
     const dataUrl = `data:image/svg+xml;base64,${bytes.toString('base64')}`;
     if (dataUrl.length > MAX_WORKSPACE_IMAGE_CHARS)
@@ -115,8 +113,12 @@ export async function iconImageFromFile(
         `That SVG is too large to save as a workspace icon; keep it under 150 KB ("${basename(file)}").`,
       );
 
+    check?.(bytes, mime);
+
     return dataUrl;
   }
+
+  check?.(bytes, mime);
 
   // Scale raster images down to WORKSPACE_ICON_RASTER_SIZE (128px) via the host's image codec when available
   // (Electron nativeImage on desktop), falling back to the raw bytes in headless/test hosts.

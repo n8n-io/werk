@@ -1,4 +1,5 @@
 import {validateImage} from '@n8n-werk/core';
+import type {SourceInput} from '@n8n-werk/protocol/host-api/inputs';
 import {
   MAX_WORKSPACE_IMAGE_CHARS,
   WORKSPACE_ICON_RASTER_SIZE,
@@ -6,9 +7,15 @@ import {
 
 import type {AppContext} from '../app-context';
 import type {ImageCodec} from '../env';
+import {insideFoldersRoot} from '../folders-root';
 import {git} from '../git/git';
-import {canonicalRemote, refreshRepoIdentities} from '../git/repo-identity';
+import {
+  canonicalRemote,
+  refreshRepoIdentities,
+  repoIdentity,
+} from '../git/repo-identity';
 import {mapLimit} from '../map-limit';
+import type {StoredSource} from '../sources';
 import {findRepoLogo} from './repo-logo';
 
 /** Workspaces looked at together: an import can bring in dozens, and the app is in use meanwhile. */
@@ -107,28 +114,22 @@ async function ownerPicture(
   }
 }
 
-/**
- * The image that stands for a workspace: its repository's own logo, else its GitHub owner's picture, else null. The
- * first folder or repository decides, as it does the workspace's name.
- */
+/** A repository, by its checkout here (null without one, as in the cloud) and its remote. */
+interface Repo {
+  dir: string | null;
+  remote: string | null;
+}
+
+/** The image that stands for a repository: its own logo, else its GitHub owner's picture, else null. */
 async function findIcon(
   ctx: AppContext,
-  workspaceId: string,
+  {dir, remote}: Repo,
   pictures: Map<string, Promise<string | null>>,
 ): Promise<string | null> {
-  const source = ctx.store.workspace(workspaceId)?.sources[0];
-  if (!source) return null;
-  const dir = source.kind === 'folder' ? source.path : null;
+  const logo =
+    dir && (await findRepoLogo(dir, ctx.env.images).catch(() => null));
 
-  // Only a repository has a logo to look for: a plain folder can be anything, even the user's home.
-  if (dir && source.repo) {
-    const logo = await findRepoLogo(dir, ctx.env.images).catch(() => null);
-    if (logo) return logo;
-  }
-
-  const remote =
-    source.repo?.remote ?? (source.kind === 'repo' ? source.url : null);
-
+  if (logo) return logo;
   const owner = remote && (await ownerOf(remote, dir));
   // With internet access blocked, or a host kept offline, nothing is asked of GitHub on the user's behalf.
   if (
@@ -146,8 +147,51 @@ async function findIcon(
 }
 
 /**
+ * The repository a workspace's icon comes from. Its first folder or repository decides, as it does the workspace's name;
+ * null when that is a plain folder, which can be anything, even the user's home.
+ */
+function iconRepo(source: StoredSource | undefined): Repo | null {
+  if (source?.kind === 'repo') return {dir: null, remote: source.url};
+  if (!source?.path || !source.repo) return null;
+
+  return {dir: source.path, remote: source.repo.remote};
+}
+
+/** The icon a new workspace that starts with `source` would get, for the form that makes it. Never throws. */
+export async function suggestIcon(
+  ctx: AppContext,
+  source: SourceInput,
+): Promise<string | null> {
+  try {
+    if (source.kind === 'repo')
+      return await findIcon(ctx, {dir: null, remote: source.url}, new Map());
+    // As when it's made: a cloud host has no folders, and a server's must be inside its root.
+    if (
+      ctx.env.cloudOnly ||
+      !insideFoldersRoot(ctx.env.foldersRoot, source.path)
+    )
+      return null;
+    const repo = await repoIdentity(source.path);
+
+    return (
+      (repo &&
+        (await findIcon(
+          ctx,
+          {dir: source.path, remote: repo.remote},
+          new Map(),
+        ))) ??
+      null
+    );
+  } catch (err) {
+    console.error("Couldn't look for an icon to suggest:", err);
+
+    return null;
+  }
+}
+
+/**
  * Finds out what new workspaces are, in the background: which repository each folder is and, where the user didn't
- * pick an icon, a better one than the random one it started with. Never throws; what isn't found stays as it was.
+ * pick an icon, a better one than a random one. Never throws; what isn't found stays as it was.
  */
 export async function identifyNewWorkspaces(
   ctx: AppContext,
@@ -166,13 +210,17 @@ export async function identifyNewWorkspaces(
   );
 
   await mapLimit(ids, AT_ONCE, async id => {
-    try {
-      await identified.get(id);
-      if (!store.awaitsIcon(id)) return;
-      const image = await findIcon(ctx, id, pictures);
-      if (store.settleIcon(id, image)) ctx.broadcastWorkspace();
-    } catch (err) {
-      console.error("Couldn't look for a workspace's icon:", err);
-    }
+    await identified.get(id);
+    if (!store.awaitsIcon(id)) return;
+    const repo = iconRepo(store.workspace(id)?.sources[0]);
+    const image =
+      repo &&
+      (await findIcon(ctx, repo, pictures).catch(err => {
+        console.error("Couldn't look for a workspace's icon:", err);
+
+        return null;
+      }));
+
+    if (store.settleIcon(id, image)) ctx.broadcastWorkspace();
   });
 }

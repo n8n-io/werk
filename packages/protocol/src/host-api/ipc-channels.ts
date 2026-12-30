@@ -36,6 +36,7 @@ export const invokeChannels = {
   createWorkspaceFolder: 'workspace:create-folder',
   wslDistros: 'wsl:distros',
   createWorkspace: 'workspace:create',
+  suggestWorkspaceIcon: 'workspace:suggest-icon',
   createPersonalWorkspace: 'workspace:create-personal',
   updateWorkspace: 'workspace:update',
   deleteWorkspace: 'workspace:delete',

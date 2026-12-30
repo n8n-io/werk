@@ -1,9 +1,5 @@
 import type {SourceInput} from '@n8n-werk/protocol/host-api/inputs';
-import type {
-  GitHubReposResult,
-  WorkspaceIcon,
-} from '@n8n-werk/protocol/host-api/types';
-import {randomWorkspaceIcon} from '@n8n-werk/protocol/host-api/workspace-icons';
+import type {GitHubReposResult} from '@n8n-werk/protocol/host-api/types';
 import {
   ArrowLeftIcon,
   CheckIcon,
@@ -65,6 +61,7 @@ import {cn} from '@/lib/utils';
 
 import {WorkspaceIconPicker} from './project-icon';
 import {draftName, useWslDistros} from './sources';
+import {useNewWorkspaceIcon} from './use-new-workspace-icon';
 import {sortWslDistros, wslPickerMode} from './wsl-picker-pure';
 
 type WorkspaceItem =
@@ -94,6 +91,16 @@ type WorkspaceItem =
       /** True while the folder name tracks the workspace name above. */
       autoSynced: boolean;
     };
+
+/** Where a new workspace's icon comes from: its first item, or nowhere (null) when that's an empty folder to be made. */
+function iconSource(
+  item: WorkspaceItem | undefined,
+): SourceInput | null | undefined {
+  if (item?.kind === 'folder') return {kind: 'folder', path: item.path};
+  if (item?.kind === 'github') return {kind: 'repo', url: item.url};
+
+  return item && null;
+}
 
 const tildify = (p: string) =>
   p.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, '~');
@@ -142,9 +149,6 @@ function formatRelativeTime(iso: string): string {
 
 export function NewWorkspacePage({onClose}: {onClose: () => void}) {
   const [name, setName] = useState('');
-  // A new workspace starts with a random icon, which gives way to its repository's logo unless the user picks one.
-  const [startingIcon] = useState(() => randomWorkspaceIcon());
-  const [icon, setIcon] = useState<WorkspaceIcon | null>(startingIcon);
 
   const [items, setItems] = useState<WorkspaceItem[]>([]);
   const [picker, setPicker] = useState<'github' | 'blank' | null>(null);
@@ -370,6 +374,10 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
     return list;
   }, [items, pendingGh, pendingBlank]);
 
+  const {icon, setIcon, iconFor} = useNewWorkspaceIcon(
+    iconSource(effectiveItems[0]),
+  );
+
   const willClone = effectiveItems.some(i => i.kind === 'github');
   const existingDirs = useMemo(
     () => items.flatMap(i => (i.kind === 'folder' ? [i.path] : [])),
@@ -447,8 +455,8 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
       await host.createWorkspace({
         name: name.trim(),
         sources: resolvedSources,
-        icon,
-        ...(icon === startingIcon && {autoIcon: true}),
+        // A repository just cloned may have a logo of its own, which its address alone couldn't show.
+        icon: await iconFor(resolvedSources[0]),
         warnSharedCommits: false,
         memoryOff: false,
       });

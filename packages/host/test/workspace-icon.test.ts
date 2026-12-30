@@ -16,10 +16,14 @@ import {after, test, type TestContext} from 'node:test';
 import type {WorkspaceInput} from '@n8n-werk/protocol/host-api/inputs';
 import sharp from 'sharp';
 
+import type {AppContext} from '../src/app-context.ts';
 import {passthroughImages} from '../src/env.ts';
 import {connectInMemory, createHost} from '../src/index.ts';
 import {sharpImages} from '../src/node/images.ts';
-import {identifyNewWorkspaces} from '../src/workspace-icon/find-icon.ts';
+import {
+  identifyNewWorkspaces,
+  suggestIcon,
+} from '../src/workspace-icon/find-icon.ts';
 import {
   findRepoLogo,
   linkedIcons,
@@ -137,7 +141,7 @@ test('the logo that stands for the whole repository comes first', () => {
 
 test("a page's icon links lead to files of the repository only", () => {
   const html = `
-    <!-- <link rel="icon" href="/old.png"> -->
+    <!-- <link rel="icon" href="/old.png"> --><!-- <!-- <link rel="icon" href="/older.png"> -->
     <link rel="stylesheet" href="/style.css">
     <link rel="icon" href="https://cdn.example.com/a.png">
     <link rel="icon" href="data:image/png;base64,AAAA">
@@ -191,6 +195,23 @@ test('a logo that would not show well is passed over for the next one', async ()
       assert.match(decoded(await findRepoLogo(dir, images)), /good/, why);
     rmSync(join(dir, 'public'), {recursive: true});
     assert.equal(await findRepoLogo(dir, sharpImages), null, why);
+  }
+});
+
+test('a file made to be slow to read does not hold up the host', async () => {
+  const fill = (text: string, size: number) =>
+    text.repeat(Math.ceil(size / text.length)).slice(0, size);
+
+  for (const junk of ['<!--', '<svg ', '<link ', '?', ' viewBox="1']) {
+    // As large as each may be and still be looked into.
+    const dir = repo(temp(), {
+      'icon.svg': `<svg xmlns="http://www.w3.org/2000/svg" ${fill(junk, 140_000)}`,
+      'index.html': `<link rel="icon" href="${fill(junk, 250_000)}\n">`,
+    });
+
+    const started = performance.now();
+    assert.equal(await findRepoLogo(dir, passthroughImages), null);
+    assert.ok(performance.now() - started < 1000, junk);
   }
 });
 
@@ -341,7 +362,7 @@ test('importing gives each workspace its logo, else its owner’s picture, else 
     }),
   });
 
-  // The import is over before GitHub answers, with an icon on every workspace.
+  // The import is over before GitHub answers.
   const result = await client.invoke('runImport', {
     connections: [],
     projects: names.map(at),
@@ -349,6 +370,15 @@ test('importing gives each workspace its logo, else its owner’s picture, else 
   });
 
   assert.deepEqual([result.projects, result.problems], [names.length, []]);
+
+  // Windows see the default icon meanwhile, never a random one that then turns into another.
+  const shown = async (name: string) =>
+    (await client.invoke('getAppState')).workspaces.find(w => w.name === name)
+      ?.icon;
+
+  for (const name of ['no-logo', 'same-owner'])
+    assert.equal(await shown(name), undefined, name);
+
   const started = Object.fromEntries(names.map(n => [n, icon(n)]));
 
   for (const name of names) {
@@ -367,9 +397,7 @@ test('importing gives each workspace its logo, else its owner’s picture, else 
 
   // One owner's picture, asked for once.
   assert.deepEqual(asked, ['https://github.com/acme.png?size=128']);
-  // Windows are told.
-  const seen = await client.invoke('getAppState');
-  assert.ok(seen.workspaces.find(w => w.name === 'no-logo')?.icon?.image);
+  for (const name of names) assert.deepEqual(await shown(name), icon(name));
 });
 
 test('every way of not getting a picture leaves the random icon', async t => {
@@ -414,7 +442,10 @@ test('every way of not getting a picture leaves the random icon', async t => {
     assert.equal(icon(owner)?.image, undefined, owner);
   }
 
-  assert.equal(asked.length, Object.keys(answers).length);
+  assert.deepEqual(
+    asked.map(url => /com\/(.+)\.png/.exec(url)?.[1]),
+    Object.keys(answers),
+  );
 });
 
 test('an icon the user picked is never replaced', async t => {
@@ -442,25 +473,12 @@ test('an icon the user picked is never replaced', async t => {
   assert.equal(icon('default'), undefined);
   assert.deepEqual(asked, []);
 
-  // Filled in by that form and left alone, it's only a start; what is found goes over it.
-  await create('left alone', dir, {icon: mine, autoIcon: true});
-  assert.deepEqual(icon('left alone'), mine);
-  answer();
-  await settled('left alone');
-  assert.match(icon('left alone')?.image ?? '', /^data:image\/png/);
-  assert.equal(icon('left alone')?.glyph, 'rocket');
-
-  // Picked while the picture downloads: another icon, none, or the very one it started with.
-  const start = {glyph: 'book', color: 'mint' as const};
-
-  for (const [name, pick] of Object.entries({
-    another: mine,
-    none: null,
-    same: start,
-  })) {
+  // Picked while the picture downloads: another icon, none, or the very one it would fall back to.
+  for (const name of ['another', 'none', 'same']) {
     answered = new Promise<void>(r => (answer = r));
     asked.length = 0;
-    const {id} = await create(name, dir, {icon: start, autoIcon: true});
+    const {id} = await create(name, dir);
+    const pick = {another: mine, none: null, same: icon(name)!}[name];
     await until('the request', () => asked.length === 1);
     await client.invoke('updateWorkspace', id, {name, sources, icon: pick});
     answer();
@@ -524,16 +542,71 @@ test('a fork that kept its name shows the original’s owner; a renamed one its 
 test('a workspace that is a repository with no folder here, as in the cloud, gets the owner’s picture', async t => {
   const {host, asked} = await hostWith(t, picture);
   const {store} = host.context;
-  const {id} = store.createWorkspace({
-    name: 'api',
-    sources: [
-      {kind: 'repo', url: 'https://user:tok3n@github.com/acme/api.git'},
-    ],
-  });
+  const {id} = store.createWorkspace(
+    {
+      name: 'api',
+      sources: [
+        {kind: 'repo', url: 'https://user:tok3n@github.com/acme/api.git'},
+      ],
+    },
+    {findsIcon: true},
+  );
 
   await identifyNewWorkspaces(host.context, [id]);
   assert.ok(store.workspace(id)?.icon?.image);
   assert.deepEqual(asked, ['https://github.com/acme.png?size=128']);
+});
+
+test('the form is told the icon a workspace would get, before there is one', async t => {
+  const {home, host, client, asked, create, icon, settled} = await hostWith(
+    t,
+    picture,
+  );
+
+  const suggest = (path: string) =>
+    client.invoke('suggestWorkspaceIcon', {kind: 'folder', path});
+
+  const github = 'https://github.com/acme/x';
+  const logo = {'icon.svg': svg('own logo')};
+  const withLogo = repo(join(home, 'with-logo'), logo, github);
+  const without = repo(join(home, 'without'), {'README.md': 'x'}, github);
+  const plain = join(home, 'plain');
+  put(plain, logo);
+
+  assert.match(decoded(await suggest(withLogo)), /own logo/);
+  assert.deepEqual(asked, []);
+  assert.match((await suggest(without)) ?? '', /^data:image\/png/);
+  assert.match(
+    (await client.invoke('suggestWorkspaceIcon', {
+      kind: 'repo',
+      url: 'git@github.com:acme/x.git',
+    })) ?? '',
+    /^data:image\/png/,
+  );
+
+  assert.equal(await suggest(plain), null);
+  assert.equal(await suggest(join(home, 'gone')), null);
+  assert.equal(host.context.store.workspaces.length, 0);
+
+  // The same one it gets when it's made without the form.
+  await create('made', withLogo);
+  await settled('made');
+  assert.equal(icon('made')?.image, await suggest(withLogo));
+
+  // A server looks in folders inside its root only, and a cloud host in none.
+  const from = (env: object) =>
+    suggestIcon(
+      {
+        env: {...host.context.env, ...env},
+        settings: host.context.settings,
+        catalogPolicy: 'on-demand',
+      } as AppContext,
+      {kind: 'folder', path: withLogo},
+    );
+
+  assert.ok(await from({foldersRoot: home}));
+  assert.equal(await from({foldersRoot: plain}), null);
+  assert.equal(await from({cloudOnly: true}), null);
 });
 
 test('GitHub is not asked with internet access blocked, or by a host kept offline', async t => {

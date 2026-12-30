@@ -189,10 +189,13 @@ export function importHandlers(
         p => !p.existing && folders.has(p.path),
       )) {
         try {
-          const project = ctx.store.createWorkspace({
-            name: path.basename(folder),
-            sources: [{kind: 'folder', path: folder}],
-          });
+          const project = ctx.store.createWorkspace(
+            {
+              name: path.basename(folder),
+              sources: [{kind: 'folder', path: folder}],
+            },
+            {findsIcon: true},
+          );
 
           created.push(project.id);
           result.projects++;

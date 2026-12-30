@@ -44,7 +44,10 @@ export class WorkspaceRepo {
   private indexedArray: readonly StoredWorkspace[] | null = null;
   private indexedLength = -1;
   private byId = new Map<string, StoredWorkspace>();
-  /** The icons new workspaces started with that the user didn't pick, until a better one is found or they pick one. */
+  /**
+   * The random icons of new workspaces a better one is being looked for. Kept from windows meanwhile, which show the
+   * default, so nobody sees a random icon turn into another.
+   */
   private readonly startingIcons = new Map<string, WorkspaceIcon>();
 
   constructor(private readonly file: WorkspaceRecords) {}
@@ -88,13 +91,14 @@ export class WorkspaceRepo {
   }
 
   toPublic(p: StoredWorkspace): Workspace {
-    const {cloud, worktreeCopy, dismissedWorktrees, ...rest} = p;
+    const {cloud, worktreeCopy, dismissedWorktrees, icon, ...rest} = p;
     const dismissed = dismissedWorktrees?.length
       ? new Set(dismissedWorktrees)
       : null;
 
     return {
       ...rest,
+      ...(icon && !this.startingIcons.has(p.id) && {icon}),
       // Projects saved a plain list before there was an account-wide setting, and it replaced the default.
       ...(worktreeCopy && {
         worktreeCopy: Array.isArray(worktreeCopy)
@@ -135,10 +139,13 @@ export class WorkspaceRepo {
   }
 
   /**
-   * A project made without saying anything about its icon gets a random one; a null icon keeps the default. A random one
-   * waits for `settleIcon`, except a bot's: its folder is the app's own.
+   * A project made without saying anything about its icon gets a random one; a null icon keeps the default. With
+   * `findsIcon`, the caller looks for a better one than random and ends with `settleIcon`.
    */
-  create(input: WorkspaceInput, opts?: {botId?: string}): StoredWorkspace {
+  create(
+    input: WorkspaceInput,
+    opts?: {botId?: string; findsIcon?: boolean},
+  ): StoredWorkspace {
     this.file.refresh();
     const sources = normalizeSources(input.sources, []);
     const icon =
@@ -167,7 +174,7 @@ export class WorkspaceRepo {
 
     this.file.data.workspaces.push(workspace);
     this.file.save();
-    if (icon && (input.icon === undefined || input.autoIcon) && !opts?.botId)
+    if (icon && input.icon === undefined && opts?.findsIcon)
       this.startingIcons.set(workspace.id, {...icon});
 
     return workspace;
@@ -179,17 +186,21 @@ export class WorkspaceRepo {
 
   /**
    * Shows `image` instead of the icon a new project started with, unless the user picked one since: here, or in
-   * another copy of the app on the same data. Null keeps the icon. Either way the project is no longer waiting for one.
+   * another copy of the app on the same data. Null keeps the icon. Returns whether the project was waiting for this, so
+   * windows have an icon to be told about either way.
    */
   settleIcon(id: string, image: string | null): boolean {
     const started = this.startingIcons.get(id);
     this.startingIcons.delete(id);
-    if (!started || !image) return false;
+    if (!started) return false;
+    if (!image) return true;
     this.file.refresh();
     const workspace = this.get(id);
-    if (!workspace || !isDeepStrictEqual(workspace.icon, started)) return false;
-    workspace.icon = {...started, image};
-    this.file.save();
+
+    if (workspace && isDeepStrictEqual(workspace.icon, started)) {
+      workspace.icon = {...started, image};
+      this.file.save();
+    }
 
     return true;
   }
