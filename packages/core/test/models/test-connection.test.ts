@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
+import {HostError} from '@n8n-werk/protocol/host-api/errors';
 import {APICallError} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
@@ -183,4 +184,43 @@ test('subscription connection tests show subscription-specific messages on 401/4
       },
     );
   }
+});
+
+test('connection tests preserve HostError codes and surface unreachable Claude Code endpoints', async () => {
+  const bedrockErr = new HostError(
+    'Claude Code is configured for Amazon Bedrock, which bypasses the Anthropic Messages API relay. Connect Amazon Bedrock directly in Settings → Models instead.',
+    {code: 'claude-cli.unsupported-backend'},
+  );
+
+  await assert.rejects(
+    testModelConnection({
+      model: new MockLanguageModelV4({
+        doGenerate: async () => {
+          throw bedrockErr;
+        },
+      }),
+      subscription: true,
+    }),
+    (err: unknown) => {
+      assert.ok(err instanceof HostError);
+      assert.equal(err.code, 'claude-cli.unsupported-backend');
+      assert.match(err.message, /Amazon Bedrock/);
+
+      return true;
+    },
+  );
+
+  await assert.rejects(
+    testModelConnection({
+      model: new MockLanguageModelV4({
+        doGenerate: async () => {
+          throw new Error(
+            'Claude upstream request failed: fetch failed (ECONNREFUSED)',
+          );
+        },
+      }),
+      subscription: true,
+    }),
+    /Could not reach your configured Claude Code endpoint/,
+  );
 });

@@ -154,30 +154,32 @@ export function ClaudeCliHelp({
         </div>
       </div>
 
-      <ol className="mt-3 flex flex-col gap-2.5">
-        {steps.map((step, i) => (
-          <li key={step.command} className="flex flex-col gap-1.5">
-            {steps.length > 1 && (
-              <span className="flex items-center gap-2 text-[12px] text-muted-ink">
-                <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-floor-hover text-[10px] font-medium tabular-nums text-ink">
-                  {i + 1}
+      {steps.length > 0 && (
+        <ol className="mt-3 flex flex-col gap-2.5">
+          {steps.map((step, i) => (
+            <li key={step.command} className="flex flex-col gap-1.5">
+              {steps.length > 1 && (
+                <span className="flex items-center gap-2 text-[12px] text-muted-ink">
+                  <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-floor-hover text-[10px] font-medium tabular-nums text-ink">
+                    {i + 1}
+                  </span>
+                  {step.label}
                 </span>
-                {step.label}
-              </span>
-            )}
-            <div className="flex items-center gap-1 rounded-lg border border-hairline-soft bg-canvas py-1 pr-1 pl-3">
-              <code className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink">
-                {step.command}
-              </code>
-              <CopyButton
-                text={step.command}
-                label="Copy command"
-                className="opacity-100"
-              />
-            </div>
-          </li>
-        ))}
-      </ol>
+              )}
+              <div className="flex items-center gap-1 rounded-lg border border-hairline-soft bg-canvas py-1 pr-1 pl-3">
+                <code className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink">
+                  {step.command}
+                </code>
+                <CopyButton
+                  text={step.command}
+                  label="Copy command"
+                  className="opacity-100"
+                />
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
 
       {issue.detail && (
         <details className="group mt-3">

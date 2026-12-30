@@ -129,6 +129,8 @@ export function Onboarding({
               onAuthModeChange={ob.handleAuthModeChange}
               apiKey={ob.apiKey}
               baseURL={ob.baseURL}
+              claudeConfigDir={ob.claudeConfigDir}
+              onClaudeConfigDirChange={ob.handleClaudeConfigDirChange}
               showOthers={ob.showOthers}
               onShowOthersChange={ob.setShowOthers}
               onPickProvider={id => ob.pickProvider(id)}

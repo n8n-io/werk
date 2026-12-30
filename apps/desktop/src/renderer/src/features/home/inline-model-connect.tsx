@@ -95,6 +95,8 @@ export function InlineModelConnect({
               onAuthModeChange={mc.handleAuthModeChange}
               apiKey={mc.apiKey}
               baseURL={mc.baseURL}
+              claudeConfigDir={mc.claudeConfigDir}
+              onClaudeConfigDirChange={mc.handleClaudeConfigDirChange}
               showOthers={mc.showOthers}
               onShowOthersChange={mc.setShowOthers}
               onPickProvider={id => mc.pickProvider(id)}
