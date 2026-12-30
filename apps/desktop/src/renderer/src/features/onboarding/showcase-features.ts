@@ -6,7 +6,10 @@ import {
   GlobeIcon,
   LayersIcon,
   LayoutDashboardIcon,
+  LayoutGridIcon,
   MessageSquareIcon,
+  PanelRightIcon,
+  SlidersHorizontalIcon,
   PlugIcon,
   SparklesIcon,
   TerminalIcon,
@@ -94,6 +97,15 @@ export const FEATURE_SUBTABS: Partial<Record<FeatureId, SubTabOption[]>> = {
     {value: 'team', label: 'Bot teams', icon: UsersIcon},
     {value: 'trigger', label: 'Triggers', icon: ZapIcon},
   ],
+  mods: [
+    {value: 'sidebar', label: 'Sidebar panel', icon: PanelRightIcon},
+    {value: 'rail', label: 'Rail page', icon: LayoutGridIcon},
+    {
+      value: 'topbar',
+      label: 'Top bar & shortcuts',
+      icon: SlidersHorizontalIcon,
+    },
+  ],
   prototypes: [
     {value: 'prototypes', label: 'Prototypes', icon: SparklesIcon},
     {value: 'diagrams', label: 'Diagrams', icon: WorkflowIcon},
@@ -109,7 +121,7 @@ export const FEATURE_SUBTABS: Partial<Record<FeatureId, SubTabOption[]>> = {
 export const DEFAULT_SUBTAB: Record<FeatureId, string> = {
   'bots-team': 'spawn',
   memory: '',
-  mods: '',
+  mods: 'sidebar',
   apps: '',
   prototypes: 'prototypes',
   browser: 'browser',

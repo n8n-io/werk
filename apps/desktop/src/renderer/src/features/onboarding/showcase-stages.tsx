@@ -221,6 +221,14 @@ export function ShowcaseStage({id, subTab}: {id: FeatureId; subTab: string}) {
   );
 
   const [modEnabled, setModEnabled] = useState(true);
+  const [linearDone, setLinearDone] = useState<Record<string, boolean>>({
+    'ENG-418': true,
+    'ENG-422': false,
+    'ENG-431': false,
+  });
+
+  const [startedIssue, setStartedIssue] = useState<string | null>(null);
+  const [activeRailMod, setActiveRailMod] = useState<'hub' | 'threads'>('hub');
   const [deployChecks, setDeployChecks] = useState<Record<string, boolean>>({
     tests: true,
     migrations: true,
@@ -293,7 +301,7 @@ export function ShowcaseStage({id, subTab}: {id: FeatureId; subTab: string}) {
               </div>
               <div className="mx-2 mb-2 rounded-[12px] border border-hairline-soft bg-surface px-3.5 py-2.5 text-[12.5px] leading-[1.55] text-prose">
                 6 customers asked about invoice receipts across Gmail and Slack
-                this week — top support question by far.
+                this week, our top support question by far.
               </div>
             </div>
 
@@ -451,72 +459,65 @@ export function ShowcaseStage({id, subTab}: {id: FeatureId; subTab: string}) {
         );
       }
 
-      // Default: Real Thread transcript slice (actual size, clean, zero fake chrome)
+      // Default: Real Thread transcript slice (startup worker cross-app workflow)
       return (
         <div className="flex h-full flex-col justify-center gap-4 px-6 py-5 animate-in fade-in duration-150">
           <UserBubble>
-            Pull ENG-418 from Linear, fix the checkout retry bug, run tests, and
-            log it in Notion
+            Prep for tomorrow&apos;s Acme Corp renewal: pull recent emails,
+            check their Linear requests, and draft a brief in Notion
           </UserBubble>
 
-          {/* Real quiet ActivityGroup */}
-          <div>
+          {/* Real quiet activity summary line (click to expand) */}
+          <div className="px-1">
             <button
               type="button"
               onClick={() => setActivityOpen(o => !o)}
-              className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-[12px] text-muted-soft transition-colors hover:text-ink"
+              className="group inline-flex flex-wrap items-center gap-1.5 text-[12px] text-muted-ink transition-colors hover:text-ink"
             >
               <ChevronRightIcon
                 className={cn(
-                  'size-3.5 shrink-0 transition-transform duration-150',
+                  'size-3.5 text-muted-soft transition-transform duration-150',
                   activityOpen && 'rotate-90',
                 )}
               />
-              <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
-                <BrandGlyph icon={siLinear} className="size-3 text-muted-ink" />
-                <span className="text-muted-ink">Linear</span>
-                <span className="opacity-45">·</span>
-                <span>Edited 2 files</span>
-                <span className="opacity-45">·</span>
-                <span>Ran 14 tests</span>
-                <span className="opacity-45">·</span>
-                <BrandGlyph icon={siNotion} className="size-3 text-muted-ink" />
-                <span className="text-muted-ink">Notion</span>
-              </span>
+              <BrandGlyph icon={siGmail} className="size-3 text-muted-soft" />
+              <span>Gmail</span>
+              <span className="text-muted-soft/60">·</span>
+              <BrandGlyph icon={siLinear} className="size-3 text-muted-soft" />
+              <span>Linear</span>
+              <span className="text-muted-soft/60">·</span>
+              <BrandGlyph icon={siNotion} className="size-3 text-muted-soft" />
+              <span>Notion</span>
+              <span className="text-muted-soft/60">·</span>
+              <BrandGlyph
+                icon={siGooglecalendar}
+                className="size-3 text-muted-soft"
+              />
+              <span>Calendar</span>
             </button>
 
             {activityOpen && (
-              <div className="mt-1.5 ml-2.5 space-y-1.5 border-l border-hairline-soft pl-3.5 text-[12px]">
+              <div className="mt-2 ml-1.5 space-y-1.5 border-l border-hairline-soft pl-3.5 text-[12px]">
                 <div className="flex items-center gap-2 text-muted-ink">
                   <BrandGlyph
-                    icon={siLinear}
+                    icon={siGmail}
                     className="size-3 text-muted-soft"
                   />
                   <span>
-                    Read issue <span className="text-ink">ENG-418</span> from
-                    Linear
+                    Read <span className="text-ink">6 recent emails</span> from
+                    Acme Corp
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2 text-muted-ink">
-                  <span>
-                    Edited{' '}
-                    <span className="font-mono text-[11.5px] text-ink">
-                      checkout-client.ts
-                    </span>{' '}
-                    and{' '}
-                    <span className="font-mono text-[11.5px] text-ink">
-                      retry.test.ts
-                    </span>
+                  <span className="flex items-center gap-2">
+                    <BrandGlyph
+                      icon={siLinear}
+                      className="size-3 text-muted-soft"
+                    />
+                    <span>Checked 3 open customer requests</span>
                   </span>
-                  <span className="shrink-0 font-mono text-[11px]">
-                    <span className="text-success-ink">+24</span>{' '}
-                    <span className="text-error-ink">-9</span>
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2 text-muted-ink">
-                  <span>Ran checkout test suite</span>
                   <span className="shrink-0 text-[11px] text-success-ink">
-                    14 passed
+                    2 shipped
                   </span>
                 </div>
                 <div className="flex items-center gap-2 text-muted-ink">
@@ -525,8 +526,20 @@ export function ShowcaseStage({id, subTab}: {id: FeatureId; subTab: string}) {
                     className="size-3 text-muted-soft"
                   />
                   <span>
-                    Appended summary to{' '}
-                    <span className="text-ink">Q4 Release Notes</span>
+                    Drafted{' '}
+                    <span className="text-ink">Acme Corp Q4 Renewal Brief</span>
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 text-muted-ink">
+                  <BrandGlyph
+                    icon={siGooglecalendar}
+                    className="size-3 text-muted-soft"
+                  />
+                  <span>
+                    Attached brief to{' '}
+                    <span className="text-ink">
+                      Thu 10:00 AM · Renewal call
+                    </span>
                   </span>
                 </div>
               </div>
@@ -536,18 +549,14 @@ export function ShowcaseStage({id, subTab}: {id: FeatureId; subTab: string}) {
           {/* Plain prose assistant reply directly on canvas */}
           <div className="space-y-2.5 px-1">
             <p className="text-[13px] leading-[1.6] text-prose">
-              Reused the idempotency key across retries in{' '}
-              <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11.5px] text-ink">
-                checkout-client.ts
-              </code>
-              . All 14 tests pass and{' '}
-              <span className="font-medium text-ink">Q4 Release Notes</span> is
-              updated.
+              Your <span className="font-medium text-ink">Acme Corp</span> brief
+              is ready in Notion. They flagged invoice PDFs twice last month
+              (now shipped), and their seat upgrade request is in progress.
             </p>
             <div className="inline-flex items-center gap-1.5 rounded-lg border border-hairline-soft bg-surface px-2.5 py-1 text-[11.5px] text-muted-ink">
               <CalendarClockIcon className="size-3.5 shrink-0 text-muted-soft" />
               <span>
-                Scheduled follow-up · Tomorrow 9:00 AM · Check checkout errors
+                Scheduled follow-up · Tomorrow 9:00 AM · Send 3-bullet call prep
               </span>
             </div>
           </div>
@@ -632,6 +641,256 @@ export function ShowcaseStage({id, subTab}: {id: FeatureId; subTab: string}) {
     }
 
     case 'mods': {
+      const mode = subTab || 'sidebar';
+
+      if (mode === 'sidebar') {
+        const issues = [
+          {
+            id: 'ENG-418',
+            title: 'Fix checkout retry idempotency',
+            tag: 'Bug',
+          },
+          {
+            id: 'ENG-422',
+            title: 'Refresh onboarding welcome copy',
+            tag: 'Design',
+          },
+          {
+            id: 'ENG-431',
+            title: 'Send weekly Slack insights digest',
+            tag: 'Feature',
+          },
+        ];
+
+        const doneCount = issues.filter(i => linearDone[i.id]).length;
+
+        return (
+          <div className="flex h-full flex-col justify-center gap-3.5 px-6 py-5 animate-in fade-in duration-150">
+            <UserBubble>
+              Add a <AppMention icon={siLinear} label="Linear" /> sprint panel
+              to my right sidebar so I can track and launch issues
+            </UserBubble>
+
+            <div className="grid grid-cols-[1fr_230px] gap-3">
+              {/* Quiet thread context on the left */}
+              <div className="flex flex-col justify-between rounded-[14px] border border-hairline-soft bg-surface/60 p-3.5">
+                <div className="space-y-2">
+                  <div className="text-[11px] font-medium text-muted-soft">
+                    Active thread
+                  </div>
+                  <div className="text-[12.5px] leading-relaxed text-prose">
+                    {startedIssue ? (
+                      <>
+                        Started working on{' '}
+                        <span className="font-mono text-[12px] font-medium text-ink">
+                          {startedIssue}
+                        </span>{' '}
+                        from your Linear sidebar mod.
+                      </>
+                    ) : (
+                      'Your conversation stays on the left while your custom Linear panel stays live beside it.'
+                    )}
+                  </div>
+                </div>
+                <div className="mt-3 flex items-center gap-1.5 text-[11px] text-muted-soft">
+                  <BlocksIcon className="size-3" />
+                  <span>Mod slot: Right sidebar</span>
+                </div>
+              </div>
+
+              {/* Custom Linear sidebar panel mod */}
+              <div className="overflow-hidden rounded-[14px] border border-hairline bg-surface-card">
+                <div className="flex items-center justify-between border-b border-hairline-soft px-3 py-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-ink">
+                    <BrandGlyph
+                      icon={siLinear}
+                      className="size-3 text-muted-ink"
+                    />
+                    My Sprint
+                  </span>
+                  <span className="text-[10.5px] tabular-nums text-muted-soft">
+                    {doneCount}/{issues.length} done
+                  </span>
+                </div>
+                <div className="divide-y divide-hairline-soft">
+                  {issues.map(issue => {
+                    const done = Boolean(linearDone[issue.id]);
+
+                    return (
+                      <div
+                        key={issue.id}
+                        className="flex flex-col gap-1 px-3 py-2 text-[11.5px]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLinearDone(prev => ({
+                              ...prev,
+                              [issue.id]: !prev[issue.id],
+                            }))
+                          }
+                          className="flex w-full items-start gap-2 text-left"
+                        >
+                          <span
+                            className={cn(
+                              'mt-0.5 flex size-3.5 shrink-0 items-center justify-center rounded-[4px] border transition-colors',
+                              done
+                                ? 'border-ink bg-ink text-canvas'
+                                : 'border-hairline bg-surface text-transparent',
+                            )}
+                          >
+                            <CheckIcon className="size-2.5 stroke-[2.5]" />
+                          </span>
+                          <span
+                            className={cn(
+                              'min-w-0 flex-1 leading-snug',
+                              done
+                                ? 'text-muted-soft line-through'
+                                : 'text-ink',
+                            )}
+                          >
+                            {issue.title}
+                          </span>
+                        </button>
+                        <div className="flex items-center justify-between pl-5.5 text-[10.5px]">
+                          <span className="font-mono text-muted-soft">
+                            {issue.id} · {issue.tag}
+                          </span>
+                          {!done && (
+                            <button
+                              type="button"
+                              onClick={() => setStartedIssue(issue.id)}
+                              className="text-attention-ink hover:underline"
+                            >
+                              {startedIssue === issue.id
+                                ? 'Opened'
+                                : 'Start thread'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      if (mode === 'rail') {
+        return (
+          <div className="flex h-full flex-col justify-center gap-3.5 px-6 py-5 animate-in fade-in duration-150">
+            <UserBubble>
+              Add a Weekly Hub page to the left rail combining{' '}
+              <AppMention icon={siGooglecalendar} label="Calendar" /> and{' '}
+              <AppMention icon={siLinear} label="Linear" />
+            </UserBubble>
+
+            <div className="grid grid-cols-[56px_minmax(0,1fr)] overflow-hidden rounded-[16px] border border-hairline bg-surface-card">
+              {/* Left icon rail showing custom mod item */}
+              <div className="flex flex-col items-center gap-2 border-r border-hairline-soft bg-surface py-3">
+                <button
+                  type="button"
+                  onClick={() => setActiveRailMod('threads')}
+                  title="Threads"
+                  className={cn(
+                    'flex size-8 items-center justify-center rounded-lg border transition-colors',
+                    activeRailMod === 'threads'
+                      ? 'border-hairline bg-selected text-ink'
+                      : 'border-transparent text-muted-soft hover:text-ink',
+                  )}
+                >
+                  <MessageSquareIcon className="size-4" />
+                </button>
+                <div className="h-px w-5 bg-hairline-soft" />
+                <button
+                  type="button"
+                  onClick={() => setActiveRailMod('hub')}
+                  title="Weekly Hub (Custom mod)"
+                  className={cn(
+                    'relative flex size-8 items-center justify-center rounded-lg border transition-colors',
+                    activeRailMod === 'hub'
+                      ? 'border-attention-ink/40 bg-attention-ink/15 text-attention-ink'
+                      : 'border-transparent text-muted-soft hover:text-ink',
+                  )}
+                >
+                  <BlocksIcon className="size-4" />
+                  <span className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-attention-ink" />
+                </button>
+                <span className="text-[9px] font-medium text-muted-soft">
+                  Mod
+                </span>
+              </div>
+
+              {/* Rail page body */}
+              {activeRailMod === 'hub' ? (
+                <div className="space-y-3 p-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="text-[13px] font-medium text-ink">
+                        Weekly Hub
+                      </div>
+                      <div className="text-[11px] text-muted-soft">
+                        Custom rail page · Calendar + Linear
+                      </div>
+                    </div>
+                    <span className="rounded-full border border-hairline-soft bg-surface px-2 py-0.5 text-[10.5px] text-muted-ink">
+                      Rail mod
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="rounded-[10px] border border-hairline-soft bg-surface p-2.5">
+                      <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-ink">
+                        <BrandGlyph
+                          icon={siGooglecalendar}
+                          className="size-3 text-muted-ink"
+                        />
+                        Today
+                      </div>
+                      <div className="space-y-1.5 text-[11px] text-muted-ink">
+                        <div className="truncate">10:30 · Design review</div>
+                        <div className="truncate">
+                          14:00 · Q4 launch sign-off
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-[10px] border border-hairline-soft bg-surface p-2.5">
+                      <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-ink">
+                        <BrandGlyph
+                          icon={siLinear}
+                          className="size-3 text-muted-ink"
+                        />
+                        Priority tasks
+                      </div>
+                      <div className="space-y-1.5 text-[11px] text-muted-ink">
+                        <div className="truncate">ENG-418 · Checkout retry</div>
+                        <div className="truncate">
+                          ENG-422 · Onboarding copy
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center justify-center gap-1.5 p-6 text-center">
+                  <div className="text-[12.5px] font-medium text-ink">
+                    Back in Threads
+                  </div>
+                  <p className="text-[11.5px] text-muted-soft">
+                    Click the highlighted Mod icon on the left rail to jump back
+                    into your Weekly Hub anytime.
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      }
+
+      // Default / 'topbar': Top bar status badge + Cmd+K shortcut + interactive checklist
       const checklistItems = [
         {id: 'tests', label: 'Customer announcement drafted'},
         {id: 'migrations', label: 'Pricing page updated'},
@@ -647,14 +906,9 @@ export function ShowcaseStage({id, subTab}: {id: FeatureId; subTab: string}) {
       return (
         <div className="flex h-full flex-col justify-center gap-3.5 px-6 py-5 animate-in fade-in duration-150">
           <UserBubble>
-            Add a Launch Tracker mod with a status badge in the top bar and a
-            checklist in the sidebar
+            Add a Launch Tracker badge in the top bar and a quick command
+            palette checklist
           </UserBubble>
-
-          <div className="flex items-center gap-1.5 px-1 text-[11px] text-muted-soft">
-            <ArrowDownIcon className="size-3" />
-            <span>Werk built and added this tool to your workspace</span>
-          </div>
 
           <div className="overflow-hidden rounded-[16px] border border-hairline bg-surface-card">
             <div className="flex items-center justify-between gap-3 border-b border-hairline-soft px-4 py-3">
@@ -667,7 +921,7 @@ export function ShowcaseStage({id, subTab}: {id: FeatureId; subTab: string}) {
                     Launch Tracker
                   </div>
                   <div className="text-[11px] text-muted-soft">
-                    Your custom mod · Top bar + Sidebar
+                    Top bar pill · Cmd+K shortcut
                   </div>
                 </div>
               </div>
@@ -707,7 +961,7 @@ export function ShowcaseStage({id, subTab}: {id: FeatureId; subTab: string}) {
               )}
             >
               <div className="flex items-center justify-between rounded-[10px] border border-hairline-soft bg-surface px-3 py-2 text-[11.5px]">
-                <span className="text-muted-soft">Added to top bar</span>
+                <span className="text-muted-soft">Top bar badge</span>
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-hairline-soft bg-surface-card px-2.5 py-0.5 font-medium text-ink">
                   <span
                     className={cn(
@@ -723,13 +977,9 @@ export function ShowcaseStage({id, subTab}: {id: FeatureId; subTab: string}) {
 
               <div className="overflow-hidden rounded-[10px] border border-hairline-soft bg-surface">
                 <div className="flex items-center justify-between border-b border-hairline-soft px-3 py-2 text-[11.5px]">
-                  <span className="font-medium text-ink">
-                    Added to sidebar · Launch checklist
-                  </span>
-                  <span className="tabular-nums text-muted-soft">
-                    {allDone
-                      ? 'All done'
-                      : `${completedChecks}/${checklistItems.length} done`}
+                  <span className="font-medium text-ink">Launch checklist</span>
+                  <span className="font-mono text-[10.5px] text-muted-soft">
+                    Command palette · Launch check
                   </span>
                 </div>
                 <div className="divide-y divide-hairline-soft">
@@ -1249,7 +1499,7 @@ export function ShowcaseStage({id, subTab}: {id: FeatureId; subTab: string}) {
               </div>
               {!compact && (
                 <div className="text-[10.5px] text-muted-soft">
-                  Pay only for active seats — change anytime.
+                  Pay only for active seats. Change anytime.
                 </div>
               )}
             </div>
@@ -1357,7 +1607,7 @@ export function ShowcaseStage({id, subTab}: {id: FeatureId; subTab: string}) {
       return (
         <div className="flex h-full flex-col justify-center gap-3 px-6 py-4 animate-in fade-in duration-150">
           <UserBubble>
-            Redesign our pricing page — show me two options to compare
+            Redesign our pricing page and show me two options to compare
           </UserBubble>
 
           {/* Real n8n Werk ArtifactCard */}

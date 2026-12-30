@@ -25,7 +25,7 @@ const SUBTAB_COPY: Record<
   'bots-team:spawn': {
     title: 'Threads for deep work',
     description:
-      'Run multi-step work across your code and connected apps, with scheduled follow-ups built in.',
+      'Run multi-step work across your docs, inbox, and connected apps, with scheduled follow-ups built in.',
     hint: 'Click the activity line to expand or fold the steps.',
   },
   'bots-team:team': {
@@ -43,7 +43,7 @@ const SUBTAB_COPY: Record<
   'prototypes:prototypes': {
     title: 'Compare interactive prototypes',
     description:
-      'Test UI options side by side using your real components — click around to try each variant live.',
+      'Test UI options side by side using your real components. Click around to try each variant live.',
     hint: 'Click either preview to expand it, or click Choose to pick your favourite.',
   },
   'prototypes:diagrams': {
@@ -82,11 +82,23 @@ const SUBTAB_COPY: Record<
       'Learns your preferences and workspace facts, and always lets you edit or forget anything.',
     hint: 'Edit the memory inline, or click Remember / Cancel to try it.',
   },
-  'mods:': {
-    title: 'Add custom tools right inside Werk',
+  'mods:sidebar': {
+    title: 'Custom sidebar panels',
     description:
-      'Ask Werk to build your own sidebar panels, status badges, or shortcuts — turn them on or off anytime.',
-    hint: 'Toggle the switch to turn the mod off, or check off the last item to see the top bar badge update.',
+      'Pin live views from Linear, Notion, or your own trackers right beside your thread.',
+    hint: 'Click any Linear issue to toggle its status, or click Start thread to hand it to Werk.',
+  },
+  'mods:rail': {
+    title: 'Full-page apps in the left rail',
+    description:
+      'Add your own icon to the left rail to open a custom dashboard combining your connected apps.',
+    hint: 'Click icons in the left rail to switch between your custom Weekly Hub mod and Threads.',
+  },
+  'mods:topbar': {
+    title: 'Live status badges & quick shortcuts',
+    description:
+      'Add status pills to the top bar, composer banners, or command palette shortcuts, and turn them on or off anytime.',
+    hint: 'Toggle the mod switch, or check off the last item to see the top bar badge turn green.',
   },
   'apps:': {
     title: 'Work across all your tools in one thread',
