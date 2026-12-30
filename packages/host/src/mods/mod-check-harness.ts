@@ -56,6 +56,7 @@ export const MOD_CHECK_THEME_VARS: Record<
   dark: {
     '--color-canvas': 'oklch(27% 0 89.88)',
     '--color-floor': 'oklch(27% 0 89.88)',
+    '--color-floor-hover': 'rgb(255 255 255 / 10%)',
     '--color-surface': 'oklch(31% 0 89.88)',
     '--color-surface-soft': 'oklch(31.71% 0 89.88)',
     '--color-surface-card':
@@ -63,16 +64,19 @@ export const MOD_CHECK_THEME_VARS: Record<
     '--color-surface-strong': 'oklch(38.67% 0 89.88)',
     '--color-ink': '#ffffff',
     '--color-body': '#ffffff',
+    '--color-prose': 'oklch(88% 0 0)',
     '--color-muted': 'oklch(92.19% 0 89.88)',
     '--color-muted-ink': 'oklch(92.19% 0 89.88)',
     '--color-muted-soft': 'oklch(79.21% 0 89.88)',
     '--color-hairline': 'rgb(255 255 255 / 15%)',
     '--color-hairline-soft': 'rgb(255 255 255 / 10%)',
     '--color-hairline-strong': 'rgb(255 255 255 / 20%)',
+    '--color-focus-ring': 'rgb(255 255 255 / 70%)',
     '--color-primary': 'oklch(78.07% 0.136 5.02)',
     '--color-on-primary': 'oklch(20.46% 0 89.88)',
     '--color-attention-ink': 'oklch(78.07% 0.136 5.02)',
     '--color-selected': 'rgb(255 255 255 / 15%)',
+    '--color-on-selected': '#ffffff',
     '--color-danger': 'oklch(80.53% 0.1109 19.78)',
     '--color-accent': 'oklch(78.07% 0.136 5.02)',
     '--color-accent-ink': 'oklch(78.07% 0.136 5.02)',
@@ -84,34 +88,48 @@ export const MOD_CHECK_THEME_VARS: Record<
     '--color-warning-soft': 'oklch(76% 0.03 240 / 0.12)',
     '--color-error-ink': 'oklch(81% 0.13 15)',
     '--color-error-soft': 'oklch(71% 0.17 15 / 0.13)',
+    '--shadow-sm': '0 1px 2px rgb(0 0 0 / 25%)',
+    '--shadow-card-edge':
+      '0 0 0 0.5px rgb(255 255 255 / 15%), 0 1px 2px rgb(0 0 0 / 30%)',
     '--radius-xs': '4px',
     '--radius-control': '8px',
     '--radius-card': '12px',
     '--radius-pill': '400px',
+    '--text-h3-size': '16px',
+    '--text-h3-leading': '20px',
+    '--text-body-size': '14px',
+    '--text-body-leading': '20px',
+    '--text-small-size': '13px',
+    '--text-small-leading': '18px',
+    '--text-caption-size': '12px',
+    '--text-caption-leading': '16px',
     '--font-sans':
-      'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-    '--font-mono':
-      '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+      'Inter Variable, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif',
+    '--font-mono': 'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
   },
   light: {
     '--color-canvas': 'oklch(97.5% 0.002 90)',
     '--color-floor': 'oklch(95.5% 0.002 90)',
+    '--color-floor-hover': 'rgb(0 0 0 / 4.5%)',
     '--color-surface': 'oklch(99.5% 0.001 90)',
     '--color-surface-soft': 'oklch(96% 0.002 90)',
     '--color-surface-card': 'oklch(94.5% 0.002 90)',
     '--color-surface-strong': 'oklch(92% 0.002 90)',
     '--color-ink': 'oklch(20.46% 0 89.88)',
     '--color-body': 'oklch(24% 0 89.88)',
+    '--color-prose': 'oklch(27% 0 89.88)',
     '--color-muted': 'oklch(44% 0 89.88)',
     '--color-muted-ink': 'oklch(44% 0 89.88)',
     '--color-muted-soft': 'oklch(53% 0 89.88)',
     '--color-hairline': 'rgb(0 0 0 / 9%)',
     '--color-hairline-soft': 'rgb(0 0 0 / 6%)',
     '--color-hairline-strong': 'rgb(0 0 0 / 16%)',
+    '--color-focus-ring': 'rgb(0 0 0 / 40%)',
     '--color-primary': 'oklch(78.07% 0.136 5.02)',
     '--color-on-primary': 'oklch(20.46% 0 89.88)',
     '--color-attention-ink': 'oklch(52% 0.18 5)',
     '--color-selected': 'rgb(0 0 0 / 7%)',
+    '--color-on-selected': 'oklch(20.46% 0 89.88)',
     '--color-danger': 'oklch(44.46% 0.1774 26.79)',
     '--color-accent': 'oklch(78.07% 0.136 5.02)',
     '--color-accent-ink': 'oklch(52% 0.18 5)',
@@ -123,14 +141,24 @@ export const MOD_CHECK_THEME_VARS: Record<
     '--color-warning-soft': 'oklch(50% 0.035 240 / 0.11)',
     '--color-error-ink': 'oklch(44.46% 0.1774 26.79)',
     '--color-error-soft': 'oklch(97.05% 0.0129 17.38)',
+    '--shadow-sm': '0 1px 2px rgb(0 0 0 / 6%)',
+    '--shadow-card-edge':
+      '0 0 0 0.5px rgb(0 0 0 / 12%), 0 1px 2px rgb(0 0 0 / 8%)',
     '--radius-xs': '4px',
     '--radius-control': '8px',
     '--radius-card': '12px',
     '--radius-pill': '400px',
+    '--text-h3-size': '16px',
+    '--text-h3-leading': '20px',
+    '--text-body-size': '14px',
+    '--text-body-leading': '20px',
+    '--text-small-size': '13px',
+    '--text-small-leading': '18px',
+    '--text-caption-size': '12px',
+    '--text-caption-leading': '16px',
     '--font-sans':
-      'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-    '--font-mono':
-      '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+      'Inter Variable, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif',
+    '--font-mono': 'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
   },
 };
 
@@ -411,10 +439,25 @@ export function buildModCheckScript(
     const pendingErrors = (check && check.inFlight > 0)
       ? ['Timed out waiting for ' + check.inFlight + ' pending mod RPC call(s).']
       : [];
+    const designIssues = [];
+    const fallbackIcons = Array.from(
+      document.querySelectorAll('svg[data-werk-icon-fallback="1"]'),
+    )
+      .map(el => el.getAttribute('data-werk-icon-name') || 'unknown')
+      .filter(Boolean);
+    if (fallbackIcons.length) {
+      const unique = Array.from(new Set(fallbackIcons));
+      designIssues.push(
+        'Unknown <werk-icon> name(s) fell back to placeholder icon: ' +
+          unique.slice(0, 8).join(', '),
+      );
+    }
     const errors = [...(base?.errors || []), ...uiErrors, ...stepErrors, ...pendingErrors];
+    const issues = [...(base?.issues || []), ...designIssues];
     return {
       ...(base || {}),
       errors,
+      issues,
       stepResults,
     };
   })()`;

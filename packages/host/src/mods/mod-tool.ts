@@ -621,7 +621,7 @@ export function modAppTool(mods: ModManager, opts?: ModAppToolOptions): Tool {
                 const inspection = await opts
                   .inspect({
                     url: rendered.url,
-                    width: slot.kind === 'panel' ? 420 : 1200,
+                    width: slot.kind === 'panel' ? 280 : 1200,
                     script: checkScript,
                     capture: input.capture ?? true,
                     modRpcBridge: {url: bridge.url, token: bridge.token},

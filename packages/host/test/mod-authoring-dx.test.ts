@@ -1178,7 +1178,27 @@ test('Phase 5: HTML mod slots automatically receive Werk UI kit CSS and Lucide i
   });
 
   assert.equal(rendered.kind, 'html');
-  assert.match(rendered.html, /\.werk-btn-primary/);
+  assert.match(
+    rendered.html,
+    /@font-face\{font-family:'Inter Variable';src:url\('werk-preview:\/\/kit\/inter\.woff2'\)/,
+  );
+
+  assert.match(
+    rendered.html,
+    /\.werk-btn-primary\{background:var\(--color-ink/,
+  );
+
+  assert.match(
+    rendered.html,
+    /\.werk-badge\{[^}]*background:var\(--color-surface-soft/,
+  );
+
+  assert.match(rendered.html, /\.werk-toolbar\{/);
+  assert.match(rendered.html, /\.werk-stats\{/);
+  assert.match(rendered.html, /\.werk-row\{/);
+  assert.match(rendered.html, /"git-pull-request":/);
+  assert.match(rendered.html, /"check-circle-2":"circle-check"/);
+  assert.match(rendered.html, /data-werk-icon-fallback/);
   assert.match(rendered.html, /window\.n8nWerkMod\.icon = renderIcon/);
   assert.match(rendered.html, /customElements\.define\('werk-icon'/);
 

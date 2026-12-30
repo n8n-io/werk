@@ -14,7 +14,7 @@ A **mod** is a folder containing a `mod.json` manifest and a `host.ts` entrypoin
 3. Call `werk_mods` with `action: "reload"` (and optional `id`) right after writing or editing files. n8n Werk rescans disk, hot-reloads changed or previously errored mods, and returns the live status, registered UI slots, and any load/runtime error.
 4. If the mod is `disabled`, call `werk_mods` with `action: "enable"` and `id` (optionally pass `workspaceIds: ["<id>", ...]` to scope to specific workspaces, or `null` for all workspaces; workspace mods require user approval in Settings → Mods).
 5. Smoke-test any RPC handler with `werk_mods` `action: "rpc"` (`id`, `method`, `payload`).
-6. Verify any panel, rail page, or artefact tab with `werk_mods` `action: "check"` (`id`, optional `kind: "panel" | "rail" | "artifact"`, `slotId`, `theme: "dark" | "light" | "both"`, and interactive `steps: [{click?, fill?, waitFor?, eval?}]`). It wires a live RPC bridge to your mod's real `ctx.rpc` handlers, waits for initial RPCs to settle, runs any interactive steps, checks for JS/asset errors, and captures dark/light PNG screenshots — never spin up a throwaway localhost server.
+6. Verify any panel, rail page, or artefact tab with `werk_mods` `action: "check"` (`id`, optional `kind: "panel" | "rail" | "artifact"`, `slotId`, `theme: "dark" | "light" | "both"`, and interactive `steps: [{click?, fill?, waitFor?, eval?}]`). It wires a live RPC bridge to your mod's real `ctx.rpc` handlers, waits for initial RPCs to settle, runs any interactive steps, checks for JS/asset errors and unknown `<werk-icon>` fallbacks, and captures dark/light PNG screenshots — inspect the screenshots to verify native visual fit in both themes, and never spin up a throwaway localhost server.
 7. Read runtime logs and HTML iframe errors with `werk_mods` `action: "logs"` (`id`, optional `limit`, `clear`) instead of adding temporary debug RPC methods.
 8. Once verified, you can open a rail page or panel directly for the user with `werk_mods` `action: "open"` (`id`, optional `kind`, `slotId`). If reload, RPC, check, or logs report an error, fix the file and reload again in the same turn.
 
@@ -178,8 +178,54 @@ export default {
     - `await window.n8nWerkMod.openBrowserTab(url)` requires `browser.open`. Use it on a user action: it opens or focuses a tab in the current local desktop thread using the signed-in browser session without another prompt. Only HTTP(S) URLs on `localhost`, `127.0.0.1` or `[::1]` without credentials are accepted. Feature-detect the method and handle navigation errors.
     - `window.n8nWerkMod.onEvent((event, data) => { ... })`
   - **Web links just work**: write `<a href="https://...">` with no click handler and no `browser.open`. A click or Enter opens it where the user's "Open web links in" setting says, like a link in the chat; a modifier key, middle click or `download` uses their default browser. Only absolute http(s) addresses without credentials open, and only after a real press in your frame: one press opens one link, and `link.click()` from a timer or event is refused (logged in the frame's console). To handle a click yourself, call `event.preventDefault()`. `#anchors` and relative links stay in your frame.
-  - **Built-in Werk UI Kit & Lucide icons**: HTML slots automatically include `.werk-btn`, `.werk-btn-primary`, `.werk-btn-ghost`, `.werk-btn-danger`, `.werk-input`, `.werk-select`, `.werk-textarea`, `.werk-card`, `.werk-badge`, `.werk-tabs`, `.werk-tab`, `.werk-modal`, `.werk-empty`, `.werk-skeleton`, `.werk-kbd`, plus `window.n8nWerkMod.icon(name, {size?})` and `<werk-icon name="workflow"></werk-icon>` — no need to bundle giant icon packs or hand-roll basic form chrome.
-  - Style using n8n Werk's injected CSS variables so light and dark themes work automatically: `--color-canvas`, `--color-floor`, `--color-surface`, `--color-surface-soft`, `--color-surface-card`, `--color-surface-strong`, `--color-ink`, `--color-body`, `--color-muted`, `--color-muted-soft`, `--color-hairline`, `--color-hairline-soft`, `--color-hairline-strong`, `--color-primary`, `--color-on-primary`, `--color-attention-ink`, `--color-selected`, `--color-danger`, `--color-success-ink`, `--color-success-soft`, `--color-info-ink`, `--color-info-soft`, `--color-warning-ink`, `--color-warning-soft`, `--color-error-ink`, `--color-error-soft`, `--radius-xs`, `--radius-control`, `--radius-card`, `--radius-pill`, `--font-sans`, `--font-mono`. Never hardcode light-only or dark-only colours.
+  - **Built-in Werk UI Kit, Inter Variable font & Lucide icons**: HTML slots automatically load the bundled `Inter Variable` font and include `.werk-page`, `.werk-toolbar`, `.werk-title`, `.werk-eyebrow`, `.werk-caption`, `.werk-stats`, `.werk-stat`, `.werk-stat-value`, `.werk-stat-label`, `.werk-list`, `.werk-row`, `.werk-row-actions`, `.werk-btn`, `.werk-btn-primary`, `.werk-btn-ghost`, `.werk-btn-danger`, `.werk-btn-sm`, `.werk-btn-icon`, `.werk-input`, `.werk-select`, `.werk-textarea`, `.werk-card`, `.werk-badge`, `.werk-badge-good`, `.werk-badge-info`, `.werk-badge-warn`, `.werk-badge-bad`, `.werk-tabs`, `.werk-tabs-line`, `.werk-tab`, `.werk-modal`, `.werk-empty`, `.werk-skeleton`, `.werk-kbd`, `.werk-divider`, plus `window.n8nWerkMod.icon(name, {size?})` and `<werk-icon name="workflow"></werk-icon>` (160+ Lucide icons built in; `werk_mods check` flags unknown icon names).
+  - Style using n8n Werk's injected CSS variables so light and dark themes work automatically: `--color-canvas`, `--color-floor`, `--color-floor-hover`, `--color-surface`, `--color-surface-soft`, `--color-surface-card`, `--color-surface-strong`, `--color-ink`, `--color-body`, `--color-prose`, `--color-muted`, `--color-muted-soft`, `--color-hairline`, `--color-hairline-soft`, `--color-hairline-strong`, `--color-focus-ring`, `--color-primary`, `--color-on-primary`, `--color-attention-ink`, `--color-selected`, `--color-on-selected`, `--color-danger`, `--color-success-ink`, `--color-success-soft`, `--color-info-ink`, `--color-info-soft`, `--color-warning-ink`, `--color-warning-soft`, `--color-error-ink`, `--color-error-soft`, `--shadow-sm`, `--shadow-card-edge`, `--radius-xs`, `--radius-control`, `--radius-card`, `--radius-pill`, `--text-h3-size`, `--text-body-size`, `--text-small-size`, `--text-caption-size`, `--font-sans`, `--font-mono`. Never hardcode colours.
+
+### Designing native-fitting HTML mods
+
+Mods should look indistinguishable from built-in n8n Werk panels — quiet, minimal, hairline-based chrome:
+
+1. **Monochrome primary actions, quiet brand accent**: Primary buttons use `.werk-btn-primary` (monochrome ink on surface). Reserve `--color-attention-ink` / `--color-primary` for tiny accents or active indicators, never for big fills, hero headers, or buttons.
+2. **Flat, hairline-based hierarchy**: Prefer `.werk-list` + `.werk-row` (borderless hover rows separated by `--color-hairline-soft`) over wrapping every item in a bordered `.werk-card`. Use an inline `.werk-stats` strip for summary metrics instead of boxed KPI tiles. Avoid gradients, heavy drop shadows, and glassmorphism.
+3. **Zero hardcoded colours**: Never write hex, `rgb()`, `hsl()`, or raw colour names in CSS or HTML — use only Werk's semantic `var(--color-*)` tokens so light and dark modes stay balanced.
+4. **Quiet typography & visual restraint**: Use the inherited `Inter Variable` font everywhere (reserve `--font-mono` strictly for code, hashes, ports, or SHAs — never for UI labels or section headings). Keep font sizes restrained (`13px` body, `12px` `.werk-caption`, `11px` `.werk-eyebrow`, max `20–24px` medium weight for key figures — avoid giant bold hero numbers or crowded multi-section dashboards in narrow sidebars). Prefer whitespace and `.werk-tabs-line` (underline tabs matching built-in panels) over stacked horizontal divider lines and chunky boxed controls. Always use `<werk-icon name="..." size="14"></werk-icon>` — never emojis.
+5. **Match the host slot's chrome and layout**:
+   - **Right-sidebar panels** (~260–280px wide, flush edge-to-edge): keep headers, stat strips, and placeholders concise so nothing wraps or clips.
+   - **Full-page rail views**: wrap content in `.werk-page` (centered `max-width: 920px` with generous padding and whitespace between sections instead of stacked full-width horizontal divider bars). Never repeat the page icon/title below Werk's window bar — put tabs, search, or primary actions on one quiet top bar (or use `registerRailPage`'s `headerActions`). Prefer switching between distinct datasets with `.werk-tabs` in a clean single-column list rather than cramming two dense lists side by side, and put per-row action buttons inside `.werk-row-actions` so they appear quietly on hover instead of cluttering every row.
+6. **Compose from `.werk-*` primitives first**: Keep custom CSS minimal (layout only) rather than re-inventing buttons, badges, tabs, or rows:
+
+```html
+<header class="werk-toolbar">
+  <div style="display:flex;align-items:center;gap:6px;min-width:0">
+    <werk-icon name="git-branch" size="14"></werk-icon>
+    <span class="werk-title">main</span>
+  </div>
+  <button class="werk-btn werk-btn-ghost werk-btn-icon" title="Refresh">
+    <werk-icon name="refresh-cw" size="13"></werk-icon>
+  </button>
+</header>
+
+<div class="werk-stats">
+  <div class="werk-stat">
+    <span class="werk-stat-value">4</span
+    ><span class="werk-stat-label">Open</span>
+  </div>
+  <div class="werk-stat">
+    <span class="werk-stat-value" style="color:var(--color-error-ink)">1</span
+    ><span class="werk-stat-label">Failing</span>
+  </div>
+</div>
+
+<div class="werk-list" style="padding:4px">
+  <div class="werk-row">
+    <div style="flex:1;min-width:0">
+      <div class="werk-title">Fix webhook retry backoff</div>
+      <div class="werk-caption">#412 · anna · 14m ago</div>
+    </div>
+    <span class="werk-badge werk-badge-good">Passed</span>
+  </div>
+</div>
+```
 
 ## Runtime & Sandbox Constraints
 

@@ -172,7 +172,7 @@ export function PanelTabs({
             className={cn(
               side
                 ? 'w-10 shrink-0 justify-center gap-0 pt-2'
-                : 'h-full shrink-0 justify-center gap-0 px-1',
+                : 'h-full min-w-0 shrink-0 justify-start gap-0 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
             )}
           />
         }
