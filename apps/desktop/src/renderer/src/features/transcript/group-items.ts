@@ -290,7 +290,8 @@ export function keptInView(items: Item[]): Set<Item> {
 /**
  * The messages that steered a turn, and the answer each came right after. An agent that says something and goes on
  * working has a tool call next, so a reply with a message straight after it was the agent's last word until then. Not so
- * when a quick reply answered the message: the agent was busy, about to run a call that a saved thread only has later.
+ * when a call after the message had started before it: the agent was writing that call, which a saved thread only has
+ * from when it ran.
  */
 export function steersAndAnswers(items: Item[]): Item[] {
   const out: Item[] = [];
@@ -298,9 +299,11 @@ export function steersAndAnswers(items: Item[]): Item[] {
 
   for (const [n, i] of items.entries()) {
     if (i.kind === 'user' && i.steered) {
-      const next = items[n + 1];
-      const busy = next?.kind === 'assistant' && next.quick;
-      if (answer && !busy) out.push(answer);
+      const at = i.steeredAt ?? 0;
+      const callBegun = (later: Item) =>
+        later.kind === 'tool' && (later.startedAt ?? Infinity) <= at;
+
+      if (answer && !items.slice(n + 1).some(callBegun)) out.push(answer);
       out.push(i);
       answer = undefined;
     } else if (isAssistantReply(i)) answer = i;
