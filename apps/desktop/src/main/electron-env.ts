@@ -48,7 +48,8 @@ function fit(image: NativeImage, edge: number): NativeImage {
 export const electronImages: ImageCodec = {
   async downscale(bytes, mediaType, {edge, maxBytes}) {
     const image = nativeImage.createFromBuffer(bytes);
-    if (image.isEmpty()) return {bytes, mediaType};
+    if (image.isEmpty())
+      throw new Error(`Could not decode ${mediaType} image.`);
     const {width, height} = image.getSize();
     const longest = Math.max(width, height);
     if (longest <= edge && bytes.length <= maxBytes) return {bytes, mediaType};

@@ -337,7 +337,7 @@ export function resolveSubagentModel(
   const effort = threadEffort(connected, thread?.subagentEffort);
 
   try {
-    const {model, providerOptions, modelHarness} = resolveModel(
+    const {model, providerOptions, modelHarness, maxOutput} = resolveModel(
       {...connected, effort},
       keys,
       env,
@@ -357,6 +357,7 @@ export function resolveSubagentModel(
       providerOptions,
       modelHarness,
       contextWindow: subagentWindow(settings, thread, config),
+      maxOutput,
     };
   } catch (err) {
     // A subagent model without a key shouldn't stop the thread itself from running.
@@ -408,7 +409,7 @@ export function resolveRequestedSubagentModel(
   }
 
   const {config: connected, keys, env} = connection;
-  const {model, providerOptions, modelHarness} = resolveModel(
+  const {model, providerOptions, modelHarness, maxOutput} = resolveModel(
     {...connected, ...(choice.effort && {effort: choice.effort})},
     keys,
     env,
@@ -426,5 +427,6 @@ export function resolveRequestedSubagentModel(
       request.contextLimit === undefined
         ? subagentWindow(settings, thread, choice.model)
         : choice.contextLimit,
+    maxOutput,
   };
 }

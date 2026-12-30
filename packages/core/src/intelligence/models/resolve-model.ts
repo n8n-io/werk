@@ -171,6 +171,7 @@ export function resolveModel(
     model,
     label: `${config.providerName}: ${config.name}`,
     contextWindow: effectiveContextWindow(config),
+    maxOutput: effectiveConfig.maxOutput,
     modelHarness: {
       ...modelHarness,
       compactionLimits: memoryLimits({...effectiveConfig, effort}),

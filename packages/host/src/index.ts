@@ -21,7 +21,7 @@ export {
   type HostEdge,
   hostTelemetry,
 } from './boot.ts';
-export {readRunSkills} from '@n8n-werk/core';
+export {discoverOpenAICompatibleModels, readRunSkills} from '@n8n-werk/core';
 export {AppContext, type LocalPlaces, type Place} from './app-context.ts';
 export {
   abortConflicts,

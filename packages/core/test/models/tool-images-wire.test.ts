@@ -15,7 +15,13 @@ import {
 } from '../../src/intelligence/models/harness/tool-media.ts';
 import {tempSandbox} from '../helpers.ts';
 
-const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9]);
+const PNG = new Uint8Array(
+  Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+    'base64',
+  ),
+);
+
 const B64 = Buffer.from(PNG).toString('base64');
 
 const history: ModelMessage[] = [

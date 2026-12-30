@@ -259,6 +259,10 @@ export {MEMORY_EVENT, ROLE} from './shared/constants.ts';
 export {rankBM25, searchWords} from './shared/bm25.ts';
 export {writeFileAtomic} from './shared/durable-file.ts';
 export {
+  type ImageValidationResult,
+  validateImage,
+} from './shared/image-validation.ts';
+export {
   applyCheckpoint,
   closeUnansweredCalls,
   lastCalls,

@@ -325,13 +325,22 @@ export async function discoverBifrostModels(
     if (!id || seen.has(id) || !isBifrostChatModel(id)) continue;
     seen.add(id);
 
+    const rec = item as Record<string, unknown>;
+    const positiveInt = (v: unknown): number | undefined =>
+      typeof v === 'number' && Number.isFinite(v) && v >= 1024 ? v : undefined;
+
+    const maxOutputFromApi =
+      positiveInt(rec.max_output_tokens) ??
+      positiveInt(rec.max_completion_tokens) ??
+      positiveInt(rec.max_tokens);
+
     const {model: match, lab} = bifrostModelLookup(catalog, id);
     models.push({
       id,
       name: match?.name ?? friendlyBifrostName(id),
       providerId: BIFROST_PROVIDER_ID,
       contextWindow: match?.contextWindow ?? DEFAULT_BIFROST_CONTEXT,
-      maxOutput: match?.maxOutput ?? 0,
+      maxOutput: maxOutputFromApi ?? match?.maxOutput ?? 0,
       reasoning: match?.reasoning ?? null,
       cost: match?.cost,
       ...(match?.fastMode ? {fastMode: match.fastMode} : {}),

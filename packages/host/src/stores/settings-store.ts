@@ -2356,6 +2356,9 @@ export class SettingsStore {
               ? bifrostAdapterForModel(modelId)
               : credential.adapter,
           contextWindow: Math.floor(input.contextWindow),
+          ...(input.maxOutput !== undefined
+            ? {maxOutput: Math.floor(input.maxOutput)}
+            : {}),
           reasoning: input.reasoning,
           price: input.price,
           capabilities: input.capabilities,
@@ -2459,6 +2462,11 @@ export class SettingsStore {
           else model.contextLimit = next.contextLimit;
         }
       }
+    }
+
+    if (u.maxOutput !== undefined) {
+      model.maxOutput =
+        u.maxOutput === null || u.maxOutput <= 0 ? 0 : Math.floor(u.maxOutput);
     }
 
     if (u.effort !== undefined) {
@@ -2665,6 +2673,7 @@ export class SettingsStore {
         baseURL: config.baseURL,
         contextWindow: config.contextWindow,
         contextLimit: config.contextLimit ?? null,
+        maxOutput: config.maxOutput,
         reasoning: config.reasoning,
         effort: validEffort(config.reasoning, config.effort),
         ...(config.fastMode

@@ -719,7 +719,11 @@ test('sign-in errors are surfaced in view() even before a server has connected',
 });
 
 test('MCP image content blocks are passed through on ToolResult.images', async () => {
-  const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const pngBytes = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+    'base64',
+  );
+
   const http = createServer((req, res) => {
     let body = '';
     req.on('data', c => (body += c));
