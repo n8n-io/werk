@@ -2155,7 +2155,9 @@ export class AppContext {
     if (eventsChanged && activeId) this.eventsChangedThread = activeId;
     else if (this.eventsChangedThread !== activeId)
       this.eventsChangedThread = null;
-    const needEvents = withEvents || this.eventsChangedThread === activeId;
+    const needEvents =
+      withEvents ||
+      (activeId !== null && this.eventsChangedThread === activeId);
 
     return this.sessionInfo(needEvents).then(
       info => {
