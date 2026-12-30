@@ -210,6 +210,16 @@ function FileMenuBody({
         <CopyIcon />
         Copy path
       </Item>
+      {!found.dir && line !== undefined && (
+        <Item
+          onClick={() =>
+            void navigator.clipboard.writeText(`${found.relative}:${line}`)
+          }
+        >
+          <CopyIcon />
+          Copy path with line
+        </Item>
+      )}
     </>
   );
 }
