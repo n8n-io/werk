@@ -303,6 +303,8 @@ export function useAppState(callbacks: Callbacks) {
     // mid-turn, or a getSession raced the stream): the gap is fetched from the host before anything newer is applied.
     let lastSeq = -1;
     let catchingUp: CoreEvent[] | null = null;
+    // For each session being fetched after a push, the events that came meanwhile: it may have been read before them.
+    const cameMeanwhile = new Set<CoreEvent[]>();
 
     const sessionCache = new SessionCache();
     sessionCacheRef.current = sessionCache;
@@ -326,11 +328,12 @@ export function useAppState(callbacks: Callbacks) {
 
     let coldBlankTimer: ReturnType<typeof setTimeout> | undefined;
 
+    /** Gives whether the transcript was built again from the session's events, rather than kept. */
     const showSession = (
       info: SessionInfo,
       navigated: boolean,
       replaced = false,
-    ) => {
+    ): boolean => {
       const incomingLastSeq = info.events.at(-1)?.seq ?? -1;
       const cachedHit =
         opening.current !== null &&
@@ -425,6 +428,8 @@ export function useAppState(callbacks: Callbacks) {
         setRestored(restoreOnShow.current);
         restoreOnShow.current = null;
       }
+
+      return !cachedHit;
     };
 
     let disposed = false;
@@ -606,6 +611,7 @@ export function useAppState(callbacks: Callbacks) {
     };
 
     const offEvent = host.onEvent(event => {
+      for (const events of cameMeanwhile) events.push(event);
       if (event.sessionId !== openThread.current) return;
 
       if (catchingUp) {
@@ -743,18 +749,26 @@ export function useAppState(callbacks: Callbacks) {
           }
         } else {
           // Not the thread shown here, just switched to it, or retrying after a thread load error: fetch full events.
-          void host.getSession().then(full => {
-            if (disposed) return;
-            if (opening.current && full.threadId !== opening.current.thread)
-              return;
-            if (
-              !opening.current &&
-              (full.threadId !== expectedThread ||
-                (!navigated && openThread.current !== expectedThread))
-            )
-              return;
-            showSession(full, navigated, replaced);
-          });
+          const meanwhile: CoreEvent[] = [];
+          cameMeanwhile.add(meanwhile);
+
+          void host
+            .getSession()
+            .finally(() => cameMeanwhile.delete(meanwhile))
+            .then(full => {
+              if (disposed) return;
+              if (opening.current && full.threadId !== opening.current.thread)
+                return;
+              if (
+                !opening.current &&
+                (full.threadId !== expectedThread ||
+                  (!navigated && openThread.current !== expectedThread))
+              )
+                return;
+              if (!showSession(full, navigated, replaced)) return;
+              for (const e of meanwhile)
+                if (e.sessionId === full.threadId) apply(e);
+            });
         }
 
         return;
