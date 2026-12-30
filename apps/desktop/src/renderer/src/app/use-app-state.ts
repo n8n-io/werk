@@ -94,6 +94,7 @@ function sameSessionMeta(a: SessionInfo | null, b: SessionInfo): boolean {
     a.sandbox === b.sandbox &&
     a.error === b.error &&
     a.errorSource === b.errorSource &&
+    a.historyIncomplete === b.historyIncomplete &&
     a.promptSuggestion === b.promptSuggestion &&
     a.hasEarlierEvents === b.hasEarlierEvents &&
     a.earliestSeq === b.earliestSeq &&
@@ -101,9 +102,12 @@ function sameSessionMeta(a: SessionInfo | null, b: SessionInfo): boolean {
     a.omittedFinishedTurns === b.omittedFinishedTurns &&
     a.botQueuePaused === b.botQueuePaused &&
     a.botQueuePauseReason === b.botQueuePauseReason &&
+    a.pricing?.input === b.pricing?.input &&
+    a.pricing?.output === b.pricing?.output &&
     a.spend?.cost === b.spend?.cost &&
     a.spend?.calls === b.spend?.calls &&
     a.spend?.planCost === b.spend?.planCost &&
+    a.spend?.unpriced === b.spend?.unpriced &&
     sameQueued(a.queued, b.queued)
   );
 }
@@ -695,7 +699,8 @@ export function useAppState(callbacks: Callbacks) {
           shownSession.current?.errorSource !== 'thread';
 
         if (canReuseTranscript) {
-          setSession(prev =>
+          const prev = shownSession.current;
+          const merged: SessionInfo =
             prev && prev.threadId === info.threadId
               ? {
                   ...info,
@@ -706,14 +711,24 @@ export function useAppState(callbacks: Callbacks) {
                   omittedFinishedTurns:
                     info.omittedFinishedTurns ?? prev.omittedFinishedTurns,
                 }
-              : info,
-          );
+              : info;
 
-          setQueued(info.queued);
-          setBotQueueState({
-            paused: Boolean(info.botQueuePaused),
-            reason: info.botQueuePauseReason,
-          });
+          if (merged.threadId) {
+            const cached = sessionCache.get(merged.threadId);
+
+            if (cached) {
+              cached.info = {...merged, events: [], eventsOmitted: true};
+            }
+          }
+
+          if (!sameSessionMeta(prev, merged)) {
+            setSession(merged);
+            setQueued(merged.queued);
+            setBotQueueState({
+              paused: Boolean(merged.botQueuePaused),
+              reason: merged.botQueuePauseReason,
+            });
+          }
         } else {
           // Not the thread shown here, just switched to it, or retrying after a thread load error: fetch full events.
           void host.getSession().then(full => {

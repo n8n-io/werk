@@ -1323,7 +1323,7 @@ export class AppContext {
         });
       },
       onThreadChanged: threadId => {
-        if (store.activeThreadId === threadId) this.broadcastSession();
+        if (store.activeThreadId === threadId) this.broadcastSession(true);
       },
       onTurnWithdrawn: (threadId, empty) => {
         if (!empty) return;
@@ -2141,10 +2141,11 @@ export class AppContext {
   }
 
   /**
-   * Pushes the open session to the windows. `withEvents: false` when only its settings changed (model, policy, a
-   * project's options): the thread's whole event log needn't go to the window again and be replayed there.
+   * Pushes the open session to the windows. Defaults to metadata-only (`withEvents: false`) so the thread's event log
+   * isn't resent and replayed on unrelated or settings-only updates. Pass `true` only when switching threads or when
+   * the active thread's event log itself changed.
    */
-  broadcastSession(withEvents = true): Promise<void> {
+  broadcastSession(withEvents = false): Promise<void> {
     const seq = ++this.sessionPushSeq;
 
     return this.sessionInfo(withEvents).then(
@@ -2227,7 +2228,7 @@ export class AppContext {
     );
 
     this.broadcastWorkspace();
-    void this.broadcastSession().finally(release);
+    void this.broadcastSession(true).finally(release);
   }
 
   /**

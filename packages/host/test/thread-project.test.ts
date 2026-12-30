@@ -162,7 +162,8 @@ test("a thread that isn't open moves without opening it", async () => {
   });
 
   assert.equal(store.activeThreadId, other.id);
-  assert.deepEqual(calls.slice(-2), ['workspace', 'session']);
+  assert.deepEqual(calls.slice(-1), ['workspace']);
+  assert.ok(!calls.includes('session'));
 });
 
 test('a failed sandbox move leaves the thread where it was', async () => {

@@ -312,8 +312,7 @@ export function settingsHandlers(
         // Sessions build their subagent tool and memory, and their models, when they're created.
         ctx.threads.invalidateAll();
         // Where threads can run follows the cloud flag and its connection: the sidebar and composer read it.
-        if (ctx.cloudChanged()) ctx.broadcastSession();
-        else ctx.broadcastSession(false);
+        ctx.broadcastSession(ctx.cloudChanged());
         ctx.broadcastWorkspace();
         ctx.broadcastSettings();
       }

@@ -197,7 +197,7 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
         if (w.placement === 'cloud') store.removeWorktree(workspaceId, w.id);
       store.updateCloud(workspaceId, null);
       ctx.broadcastWorkspace();
-      ctx.broadcastSession();
+      if (store.activeWorkspaceId === workspaceId) ctx.broadcastSession(false);
       await ctx.cloud.destroyMachine(workspaceId, boxId);
     },
 
