@@ -10,6 +10,7 @@ import {
   capitalize,
   contextLimitOptions,
   effortBars,
+  formatContextOption,
   formatTokens,
 } from '@/lib/model-format';
 
@@ -129,7 +130,7 @@ export function ModelControls({
           }}
           options={contextSizes.map(n => ({
             value: String(n),
-            label: `${formatTokens(n)} context`,
+            label: `${formatContextOption(n, contextSizes)} context`,
           }))}
         />
       )}

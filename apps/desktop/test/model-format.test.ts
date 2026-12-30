@@ -4,20 +4,20 @@ import {test} from 'node:test';
 import {
   bifrostRoute,
   contextLimitOptions,
+  formatContextOption,
   formatTokens,
 } from '../src/renderer/src/lib/model-format.ts';
 
 test('contextLimitOptions scales cleanly for tiny and low context windows', () => {
   assert.deepEqual(contextLimitOptions(0), []);
+  // Below 10K, only the full window is offered so users aren't shown limits too small for a first request.
   assert.deepEqual(contextLimitOptions(1_000), [1_000]);
-  assert.deepEqual(contextLimitOptions(1_400), [1_400]);
-  assert.deepEqual(contextLimitOptions(1_500), [1_000, 1_500]);
-  assert.deepEqual(contextLimitOptions(4_096), [1_000, 2_000, 3_000, 4_096]);
-  assert.deepEqual(contextLimitOptions(8_192), [2_000, 4_000, 6_000, 8_192]);
-  assert.deepEqual(contextLimitOptions(16_384), [5_000, 10_000, 16_384]);
+  assert.deepEqual(contextLimitOptions(4_096), [4_096]);
+  assert.deepEqual(contextLimitOptions(8_192), [8_192]);
+  assert.deepEqual(contextLimitOptions(16_384), [10_000, 16_384]);
   assert.deepEqual(contextLimitOptions(32_768), [10_000, 20_000, 32_768]);
   assert.deepEqual(contextLimitOptions(65_536), [20_000, 40_000, 65_536]);
-  assert.deepEqual(contextLimitOptions(12_288), [5_000, 10_000, 12_288]);
+  assert.deepEqual(contextLimitOptions(12_288), [10_000, 12_288]);
   assert.deepEqual(contextLimitOptions(124_000), [50_000, 100_000, 124_000]);
   assert.deepEqual(contextLimitOptions(128_000), [50_000, 100_000, 128_000]);
   assert.deepEqual(
@@ -131,9 +131,16 @@ test('contextLimitOptions keeps a custom current limit below the model window', 
     [50_000, 100_200, 150_000, 200_000],
   );
 
+  // A saved current limit close to the full window stays selectable, with exact labels to disambiguate.
+  const opts = contextLimitOptions(1_050_000, 1_048_576);
   assert.deepEqual(
-    contextLimitOptions(1_050_000, 1_048_576),
-    [200_000, 400_000, 600_000, 800_000, 1_050_000],
+    opts,
+    [200_000, 400_000, 600_000, 800_000, 1_048_576, 1_050_000],
+  );
+
+  assert.deepEqual(
+    opts.map(n => formatContextOption(n, opts)),
+    ['200K', '400K', '600K', '800K', '1,048,576', '1,050,000'],
   );
 });
 

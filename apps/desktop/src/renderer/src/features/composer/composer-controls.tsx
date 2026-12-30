@@ -9,7 +9,7 @@ import {
 import {Button} from '@/components/ui/button';
 import {ModStatusPills} from '@/features/mods';
 import {host} from '@/lib/host';
-import {contextLimitOptions, formatTokens} from '@/lib/model-format';
+import {contextLimitOptions, formatContextOption} from '@/lib/model-format';
 
 type ModelInfo = AppSettings['models'][number];
 
@@ -237,7 +237,7 @@ export function ComposerControls({
             {sizes.map(n => (
               <PickerOption
                 key={n}
-                label={formatTokens(n)}
+                label={formatContextOption(n, sizes)}
                 checked={n === current}
                 onClick={() => void setContext(m, String(n))}
               />
@@ -325,7 +325,7 @@ export function ComposerControls({
                               : 'rounded-md border border-hairline bg-surface px-2.5 py-1 type-caption font-medium text-ink hover:bg-floor-hover'
                           }
                         >
-                          {formatTokens(n)}
+                          {formatContextOption(n, sizes)}
                         </button>
                       ))}
                     </div>

@@ -24,8 +24,14 @@ export function formatTokens(n: number): string {
 const MIN_CONTEXT_LIMIT = 1_000;
 
 /**
+ * Minimum suggested context limit in the picker: below this, the default system prompt, tool definitions,
+ * and a first user message would immediately hit context-full on an empty thread.
+ */
+const MIN_SUGGESTED_CONTEXT_LIMIT = 10_000;
+
+/**
  * Picks a clean `{1, 2, 5} × 10^k` step size (at least 1K) so the picker shows
- * roughly 3–5 options across any context window, from small local models (4K–32K)
+ * roughly 3–5 options across any context window, from small local models (16K–32K)
  * up to multi-million token models (1M–10M+).
  */
 function contextStep(contextWindow: number): number {
@@ -42,9 +48,24 @@ function contextStep(contextWindow: number): number {
 }
 
 /**
+ * Formats one context-window option for a picker: uses `formatTokens`, falling back to the exact
+ * token count when another option in `options` would otherwise render with the same short label
+ * (e.g. a saved `1,048,576` limit next to a `1,050,000` full window).
+ */
+export function formatContextOption(
+  n: number,
+  options: readonly number[],
+): string {
+  const short = formatTokens(n);
+  const collides = options.some(o => o !== n && formatTokens(o) === short);
+
+  return collides ? n.toLocaleString('en-US') : short;
+}
+
+/**
  * Context-window sizes to offer for a model, smallest first: scale-adaptive round increments below the model's
- * window (skipping a trailing step within half a step of the full window, e.g. 1M when the window is 1.05M),
- * the full window, and `current` if it's something else (e.g. set by the agent or saved earlier).
+ * window (skipping steps too small for a first request or too close to the full window, e.g. 1M when the window
+ * is 1.05M), the full window, and `current` if it's something else (e.g. set by the agent or saved earlier).
  */
 export function contextLimitOptions(
   contextWindow: number,
@@ -54,21 +75,27 @@ export function contextLimitOptions(
 
   const step = contextStep(contextWindow);
   const fullLabel = formatTokens(contextWindow);
-  const byLabel = new Map<string, number>([[fullLabel, contextWindow]]);
+  const stepsByLabel = new Map<string, number>();
 
   for (let n = step; n < contextWindow; n += step) {
+    if (n < MIN_SUGGESTED_CONTEXT_LIMIT) continue;
     if (contextWindow - n < step * 0.35) break;
     const label = formatTokens(n);
     if (label === fullLabel) break;
-    byLabel.set(label, n);
+    stepsByLabel.set(label, n);
   }
+
+  const sizes = new Set<number>([contextWindow, ...stepsByLabel.values()]);
 
   if (current && current >= MIN_CONTEXT_LIMIT && current < contextWindow) {
+    // Replace a generated step that shares the same short label, but always keep both current and contextWindow.
     const label = formatTokens(current);
-    if (label !== fullLabel) byLabel.set(label, current);
+    const collidingStep = stepsByLabel.get(label);
+    if (collidingStep !== undefined) sizes.delete(collidingStep);
+    sizes.add(current);
   }
 
-  return [...byLabel.values()].sort((a, b) => a - b);
+  return [...sizes].sort((a, b) => a - b);
 }
 
 export const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
