@@ -45,7 +45,14 @@ export function threadOwnSettings(
 ): ThreadOwnSettings {
   const model = settings.modelFor(modelId);
   // Effort and context window belong to a model: only carried over when the new thread runs on the same one.
-  const sameModel = from && model && settings.modelFor(from.modelId) === model;
+  // Require the stored modelId to match directly so a removed model falling back to `model` never carries stale effort.
+  const sameModel =
+    from &&
+    model &&
+    (from.modelId
+      ? from.modelId === model.id
+      : settings.modelFor(from.modelId) === model);
+
   const fav = !sameModel ? settings.favoriteModel?.(model?.id) : undefined;
 
   return {
@@ -92,7 +99,12 @@ export function chooseModel(
   settings: Pick<SettingsStore, 'models' | 'modelFor' | 'favoriteModels'> & {
     usableModels?: readonly ModelConfig[];
   },
-  parent: Pick<ThreadMeta, 'modelId' | 'effort' | 'contextLimit'> | undefined,
+  parent:
+    | (Pick<ThreadMeta, 'modelId' | 'effort' | 'contextLimit'> & {
+        /** Model ID that supplied `parent.effort`, when it differs from `parent.modelId` (e.g. subagent fallback). */
+        effortModelId?: string;
+      })
+    | undefined,
   request: ModelRequest,
   /** The model when none is asked for; the parent's by default. */
   fallbackId: string | null | undefined = parent?.modelId,
@@ -125,6 +137,11 @@ export function chooseModel(
   if (!model) throw new Error('There is no model to run it on.');
   const parentModel = parent && settings.modelFor(parent.modelId);
   const sameModel = parentModel?.id === model.id;
+  const effortSourceModelId = parent?.effortModelId ?? parent?.modelId;
+  const sameEffortModel = Boolean(
+    effortSourceModelId && effortSourceModelId === model.id,
+  );
+
   const levels = model.reasoning?.levels ?? [];
 
   let effort: string | undefined;
@@ -148,7 +165,7 @@ export function chooseModel(
     effort =
       inherited &&
       (levels.includes(inherited) ||
-        (sameModel && acceptsUnlistedEffort(model)))
+        (sameEffortModel && acceptsUnlistedEffort(model)))
         ? inherited
         : (model.effort ?? undefined);
   }

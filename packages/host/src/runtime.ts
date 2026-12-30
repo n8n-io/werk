@@ -102,7 +102,7 @@ export function resolveRuntime(
   }
 
   const {config: connected, keys, env} = connection;
-  const sameModel = !thread?.modelId || thread.modelId === config.id;
+  const sameModel = Boolean(thread?.modelId && thread.modelId === config.id);
   const effort = threadEffort(connected, thread?.effort, sameModel);
   const fast = threadFast(connected, thread?.fast);
   // Calls on it are the thread's in the usage ledger: the agent's unless a scope says otherwise (subagents, memory).
@@ -341,8 +341,11 @@ export function resolveSubagentModel(
   }
 
   const {config: connected, keys, env} = connection;
-  const sameSubagentModel =
-    !thread?.subagentModelId || thread.subagentModelId === connected.id;
+  const sameSubagentModel = Boolean(
+    thread?.subagentModelId
+      ? thread.subagentModelId === connected.id
+      : thread?.modelId && thread.modelId === connected.id,
+  );
 
   const effort = threadEffort(
     connected,
@@ -408,6 +411,9 @@ export function resolveRequestedSubagentModel(
     {
       modelId: subagentModel?.id ?? thread.modelId,
       effort: thread.subagentEffort ?? thread.effort,
+      effortModelId: thread.subagentEffort
+        ? (thread.subagentModelId ?? subagentModel?.id ?? thread.modelId)
+        : thread.modelId,
       contextLimit: thread.contextLimit,
     },
     request,
