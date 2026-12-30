@@ -50,6 +50,10 @@ import {
   sidebarThreads,
 } from '@/features/sidebar/project-places';
 import type {TodosState} from '@/features/todos';
+import {
+  GroupGlyph,
+  WorkspaceIconPicker,
+} from '@/features/workspaces/project-icon';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {showNotice} from '@/lib/notify';
@@ -398,7 +402,11 @@ function Details({
                 )}
                 onClick={() => go(g.id)}
               >
-                <Folder size={15} className="shrink-0" />
+                {g.icon ? (
+                  <GroupGlyph icon={g.icon} size={18} />
+                ) : (
+                  <Folder size={15} className="shrink-0" />
+                )}
                 <span className="min-w-0 flex-1 truncate">{g.name}</span>
                 <ChevronRight size={14} className="shrink-0 text-muted-soft" />
               </button>
@@ -408,9 +416,23 @@ function Details({
       ) : (
         <>
           <PageHeader>
-            <PageTitle className="min-w-0 wrap-anywhere">
-              {group.id === 'default' ? defaultGroup.name : group.name}
-            </PageTitle>
+            <div className="flex min-w-0 items-center gap-3">
+              {group.id !== 'default' && (
+                <WorkspaceIconPicker
+                  key={group.id}
+                  kind="project"
+                  value={group.icon ?? null}
+                  onChange={icon =>
+                    void host
+                      .saveWorkspaceGroup(project.id, {...group, icon}, 'edit')
+                      .catch(failed)
+                  }
+                />
+              )}
+              <PageTitle className="min-w-0 wrap-anywhere">
+                {group.id === 'default' ? defaultGroup.name : group.name}
+              </PageTitle>
+            </div>
             {group.description && (
               <PageDescription className="whitespace-pre-wrap break-words text-muted-ink">
                 {group.description}
@@ -621,6 +643,7 @@ function ProjectForm({
 }) {
   const [name, setName] = useState(editing?.name ?? '');
   const [description, setDescription] = useState(editing?.description ?? '');
+  const [icon, setIcon] = useState(editing?.icon ?? null);
   const [saving, setSaving] = useState(false);
   const duplicate = groups.some(
     g =>
@@ -641,6 +664,7 @@ function ProjectForm({
           id,
           name: name.trim(),
           description: description.trim(),
+          icon,
         },
         editing ? 'edit' : 'create',
       );
@@ -671,18 +695,25 @@ function ProjectForm({
             void save();
           }}
         >
-          <label htmlFor="group-name" className="flex flex-col gap-2">
-            Project name
-            <Input
-              id="group-name"
-              autoFocus
-              required
-              maxLength={200}
-              value={name}
-              onChange={e => setName(e.target.value)}
-              placeholder="Review agent improvements"
-            />
-          </label>
+          <div className="flex flex-col gap-2">
+            <label htmlFor="group-name">Project name</label>
+            <div className="flex items-center gap-2.5">
+              <WorkspaceIconPicker
+                kind="project"
+                value={icon}
+                onChange={setIcon}
+              />
+              <Input
+                id="group-name"
+                autoFocus
+                required
+                maxLength={200}
+                value={name}
+                onChange={e => setName(e.target.value)}
+                placeholder="Review agent improvements"
+              />
+            </div>
+          </div>
           {duplicate && (
             <p className="text-danger">This project name is already in use.</p>
           )}
