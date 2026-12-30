@@ -91,11 +91,11 @@ export function ModFlowDialog({
                 <p className="mt-0.5 type-small break-words text-muted-ink">
                   {stageSummary(stage)}
                 </p>
-                {stage.tools && (
-                  <p className="mt-1 type-caption break-words text-muted-ink">
-                    {toolsText(stage.tools)}
-                  </p>
-                )}
+                <p className="mt-1 type-caption break-words text-muted-ink">
+                  {stage.tools
+                    ? toolsText(stage.tools)
+                    : 'May use every app and tool.'}
+                </p>
                 {stage.checks?.length ? (
                   <p className="mt-1 type-caption break-words text-muted-ink">
                     Runs on this computer:{' '}

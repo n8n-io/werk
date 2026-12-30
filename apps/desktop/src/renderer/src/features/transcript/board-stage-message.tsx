@@ -83,9 +83,12 @@ export function BoardStageMessage({
             )}
             <span className="font-medium text-ink">{info.stageName}</span>
             {info.sentBy && (
-              <span className="text-muted-ink">
-                Sent by the mod {info.sentBy}
-              </span>
+              <>
+                <span className="text-muted-soft">·</span>
+                <span className="text-muted-ink">
+                  Sent by the mod {info.sentBy}
+                </span>
+              </>
             )}
           </div>
         </div>
