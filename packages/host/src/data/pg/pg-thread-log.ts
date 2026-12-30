@@ -87,14 +87,11 @@ function spliceCachedJson(
 
 /** Max threads whose incremental write-prefix state is retained in memory (LRU). */
 const MAX_WRITTEN_STATE = 6;
-/** How much conversation that state may hold on to, in characters of its JSON; the latest thread stays whatever its size. */
-const WRITTEN_STATE_BUDGET = 64 * 1024 * 1024;
 const MAX_KEPT_HASHES = 64;
 
 interface WrittenState {
-  /** The saved version this describes, and its size. */
+  /** The saved version this describes. */
   version: number;
-  size: number;
   historyRefs: readonly unknown[];
   msgLengths: number[];
   userCounts: number[];
@@ -894,18 +891,11 @@ export class PgThreadLog implements ThreadLog {
   private rememberWritten(id: string, state: WrittenState): void {
     this.written.delete(id);
     this.written.set(id, state);
-    let chars = 0;
-    for (const s of this.written.values()) chars += s.size;
 
-    for (const [oldest, s] of this.written) {
-      if (
-        oldest === id ||
-        (this.written.size <= MAX_WRITTEN_STATE &&
-          chars <= WRITTEN_STATE_BUDGET)
-      )
-        break;
+    while (this.written.size > MAX_WRITTEN_STATE) {
+      const oldest = this.written.keys().next().value;
+      if (oldest === undefined) break;
       this.written.delete(oldest);
-      chars -= s.size;
     }
   }
 
@@ -1117,7 +1107,6 @@ export class PgThreadLog implements ThreadLog {
       if (!this.sharedWriter) {
         this.rememberWritten(id, {
           version,
-          size,
           historyRefs: [...data.history],
           msgLengths,
           userCounts,
