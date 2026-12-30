@@ -3,6 +3,7 @@ import {test} from 'node:test';
 
 import type {CoreEvent} from '@n8n-werk/protocol';
 
+import {compactEvents} from '../../../packages/host/src/stores/workspace/event-compaction.ts';
 import {
   botSteps,
   groupBotItems,
@@ -272,6 +273,62 @@ test('messages sent while the bot works show in order, each with its reply', () 
     'assistant: Tuesday as well, then.',
     'assistant: Friday 3, Monday 2, Tuesday 4.',
   ]);
+});
+
+test('an answer finished before the user wrote again stays in view, and the notes before it fold', () => {
+  const t = reduce(emptyTranscript, {
+    type: 'load',
+    events: [
+      ...working,
+      ev({type: 'assistant.delta', text: 'You closed 12 issues.'}),
+      ev({type: 'turn.steered', text: 'and monday?', at: 2}),
+      ev({type: 'assistant.delta', text: 'Checking Monday.'}),
+      ...call('c3', 'mcp__linear__list_issues'),
+      ev({type: 'assistant.delta', text: 'Monday: 2.'}),
+      ev({type: 'turn.finished', status: 'completed', usage: step}),
+    ],
+  });
+
+  assert.deepEqual(shape(groupBotItems(t.items)).slice(0, -2), [
+    'user',
+    'assistant: Checking Linear for Friday.',
+    'assistant: You closed 12 issues.',
+    'user',
+    'assistant: Checking Monday.',
+    'assistant: Monday: 2.',
+  ]);
+});
+
+test('a note said before a call folds the same after a reload, with a quick reply sent as the call was written', () => {
+  const events = [
+    ...working,
+    ev({type: 'assistant.delta', text: 'Now the calendar.'}),
+    // Shown while its input is written; the saved thread keeps only the start that has the input.
+    ev({type: 'tool.started', callId: 'c3', tool: 'read_file', at: 2}),
+    ev({type: 'turn.steered', text: 'and monday?', at: 3}),
+    ev({type: 'turn.replied', text: 'Adding Monday.', at: 3}),
+    ...call('c3', 'read_file', {path: 'calendar.md'}),
+    ev({type: 'assistant.delta', text: 'Friday 3, Monday 2.'}),
+    ev({type: 'turn.finished', status: 'completed', usage: step}),
+  ];
+
+  const shown = (list: CoreEvent[]) =>
+    shape(
+      groupBotItems(
+        reduce(emptyTranscript, {type: 'load', events: list}).items,
+      ),
+    ).filter(s => s.startsWith('assistant') || s === 'user');
+
+  const live = shown(events);
+  assert.deepEqual(live, [
+    'user',
+    'assistant: Checking Linear for Friday.',
+    'user',
+    'assistant: Adding Monday.',
+    'assistant: Friday 3, Monday 2.',
+  ]);
+
+  assert.deepEqual(shown(compactEvents(events)), live);
 });
 
 test('other threads group as they always did', () => {
