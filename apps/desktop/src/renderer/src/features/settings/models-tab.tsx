@@ -155,9 +155,12 @@ function FavoriteModelsSection({
     : null;
 
   const currentContext = focusedModel
-    ? (focusedFav?.contextLimit ??
-      focusedModel.contextLimit ??
-      focusedModel.contextWindow)
+    ? Math.min(
+        focusedFav?.contextLimit ??
+          focusedModel.contextLimit ??
+          focusedModel.contextWindow,
+        focusedModel.contextWindow,
+      )
     : 0;
 
   const contextSizes = focusedModel

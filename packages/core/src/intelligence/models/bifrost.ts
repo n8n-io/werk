@@ -242,7 +242,6 @@ function friendlyBifrostName(modelId: string): string {
 }
 
 const DEFAULT_BIFROST_CONTEXT = 200_000;
-const DEFAULT_CONTEXT_LIMIT = 200_000;
 
 /**
  * Queries a Bifrost gateway's `/openai/v1/models` endpoint using the user's virtual key
@@ -373,9 +372,6 @@ export function configFromBifrostModel(
     adapter,
     envKey: 'BIFROST_API_KEY',
     contextWindow,
-    ...(contextWindow > DEFAULT_CONTEXT_LIMIT
-      ? {contextLimit: DEFAULT_CONTEXT_LIMIT}
-      : {}),
     maxOutput: meta?.maxOutput ?? 0,
     reasoning,
     effort: defaultEffort(reasoning),

@@ -295,6 +295,8 @@ test('discoverOpenAICompatibleModels prices models from a LiteLLM proxy /model/i
   );
 
   assert.deepEqual(config.price, {input: 2.5, output: 10, cacheRead: 0.25});
+  assert.equal(config.contextWindow, 262144);
+  assert.equal(config.contextLimit, undefined);
 });
 
 test('discoverOpenAICompatibleModels still lists models when /model/info is missing', async () => {

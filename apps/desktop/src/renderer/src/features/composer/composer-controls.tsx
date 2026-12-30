@@ -199,10 +199,12 @@ export function ComposerControls({
   };
 
   const extraPane = (m: ModelInfo) => {
-    const current =
+    const current = Math.min(
       (threadId ? session.threadContextLimit : null) ??
-      m.contextLimit ??
-      m.contextWindow;
+        m.contextLimit ??
+        m.contextWindow,
+      m.contextWindow,
+    );
 
     const sizes = contextLimitOptions(m.contextWindow, current);
     const showSpeed = Boolean(m.supportsFast);
@@ -265,10 +267,12 @@ export function ComposerControls({
           }}
           extra={extraPane}
           mobileExtra={m => {
-            const current =
+            const current = Math.min(
               (threadId ? session.threadContextLimit : null) ??
-              m.contextLimit ??
-              m.contextWindow;
+                m.contextLimit ??
+                m.contextWindow,
+              m.contextWindow,
+            );
 
             const sizes = contextLimitOptions(m.contextWindow, current);
             const showSpeed = Boolean(m.supportsFast);

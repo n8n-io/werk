@@ -20,28 +20,55 @@ export function formatTokens(n: number): string {
   return `${Math.round(n / 1000)}K`;
 }
 
-/** Step between offered context-window sizes. */
-const CONTEXT_STEP = 200_000;
+/** Minimum context limit the host accepts, in tokens. */
+const MIN_CONTEXT_LIMIT = 1_000;
 
 /**
- * Context-window sizes to offer for a model, smallest first: increments of 200K below the model's window
- * (skipping a trailing step within half a step of the full window, e.g. 1M when the window is 1.05M), the full
- * window, and `current` if it's something else (e.g. set by the agent).
+ * Picks a clean `{1, 2, 5} × 10^k` step size (at least 1K) so the picker shows
+ * roughly 3–5 options across any context window, from small local models (4K–32K)
+ * up to multi-million token models (1M–10M+).
+ */
+function contextStep(contextWindow: number): number {
+  let magnitude = MIN_CONTEXT_LIMIT;
+
+  for (;;) {
+    for (const mult of [1, 2, 5]) {
+      const step = mult * magnitude;
+      if (contextWindow / step <= 6) return step;
+    }
+
+    magnitude *= 10;
+  }
+}
+
+/**
+ * Context-window sizes to offer for a model, smallest first: scale-adaptive round increments below the model's
+ * window (skipping a trailing step within half a step of the full window, e.g. 1M when the window is 1.05M),
+ * the full window, and `current` if it's something else (e.g. set by the agent or saved earlier).
  */
 export function contextLimitOptions(
   contextWindow: number,
   current?: number,
 ): number[] {
-  const sizes = new Set([contextWindow]);
+  if (!Number.isFinite(contextWindow) || contextWindow <= 0) return [];
 
-  for (let n = CONTEXT_STEP; n < contextWindow; n += CONTEXT_STEP) {
-    if (n > CONTEXT_STEP && contextWindow - n < CONTEXT_STEP / 2) break;
-    sizes.add(n);
+  const step = contextStep(contextWindow);
+  const fullLabel = formatTokens(contextWindow);
+  const byLabel = new Map<string, number>([[fullLabel, contextWindow]]);
+
+  for (let n = step; n < contextWindow; n += step) {
+    if (contextWindow - n < step * 0.35) break;
+    const label = formatTokens(n);
+    if (label === fullLabel) break;
+    byLabel.set(label, n);
   }
 
-  if (current && current < contextWindow) sizes.add(current);
+  if (current && current >= MIN_CONTEXT_LIMIT && current < contextWindow) {
+    const label = formatTokens(current);
+    if (label !== fullLabel) byLabel.set(label, current);
+  }
 
-  return [...sizes].sort((a, b) => a - b);
+  return [...byLabel.values()].sort((a, b) => a - b);
 }
 
 export const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

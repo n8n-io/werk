@@ -240,17 +240,7 @@ export function effectiveContextWindow(
   );
 }
 
-/** The context window a newly added model is capped at; the user can raise it up to the model's full window. */
-const DEFAULT_CONTEXT_LIMIT = 200_000;
-
-/** The cap a newly added model starts with: `DEFAULT_CONTEXT_LIMIT`, or none when the model's window is no larger. */
-function defaultContextLimit(contextWindow: number): {contextLimit?: number} {
-  return contextWindow > DEFAULT_CONTEXT_LIMIT
-    ? {contextLimit: DEFAULT_CONTEXT_LIMIT}
-    : {};
-}
-
-/** Builds a config for a catalog or discovered model, starting at its default effort and context cap. */
+/** Builds a config for a catalog or discovered model, starting at its default effort and full context window. */
 export function configFromCatalogModel(
   provider: {
     id: string;
@@ -273,7 +263,6 @@ export function configFromCatalogModel(
     baseURL: provider.baseURL,
     envKey: provider.env?.[0],
     contextWindow: model.contextWindow,
-    ...defaultContextLimit(model.contextWindow),
     maxOutput: model.maxOutput,
     reasoning: model.reasoning,
     effort: defaultEffort(model.reasoning),
@@ -282,7 +271,7 @@ export function configFromCatalogModel(
   };
 }
 
-/** Builds a config for a catalog model, starting at its default effort and context cap. */
+/** Builds a config for a catalog model, starting at its default effort and full context window. */
 export function configFromCatalog(
   catalog: Catalog,
   providerId: string,
@@ -329,7 +318,6 @@ export function configFromCustom(
     adapter: input.adapter,
     baseURL: input.baseURL || undefined,
     contextWindow: input.contextWindow,
-    ...defaultContextLimit(input.contextWindow),
     maxOutput: 0,
     reasoning,
     effort: defaultEffort(reasoning),
