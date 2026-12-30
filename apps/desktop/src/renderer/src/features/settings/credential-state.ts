@@ -12,6 +12,10 @@ export function isSubscriptionCredential(c: CredentialSummary): boolean {
   );
 }
 
+export function isClaudeCliConfigCredential(c: CredentialSummary): boolean {
+  return c.authKind === 'claude-cli-config';
+}
+
 export function subscriptionProviderFor(
   c: CredentialSummary,
 ): 'anthropic' | 'openai' | null {
@@ -55,6 +59,7 @@ export function modelAuthBadge(
 
   if (cred.isLocal) return 'Local';
   if (cred.authKind === 'claude-subscription') return 'Claude plan';
+  if (cred.authKind === 'claude-cli-config') return 'Claude Code';
   if (cred.authKind === 'chatgpt-subscription') return 'ChatGPT plan';
 
   const sameProviderCount = credentials.filter(
@@ -79,10 +84,14 @@ export function modelGroupLabel(
   if (!cred) return model.providerName;
 
   if (cred.authKind === 'claude-subscription') return 'Claude plan';
+  if (cred.authKind === 'claude-cli-config')
+    return 'Claude Code (local config)';
   if (cred.authKind === 'chatgpt-subscription') return 'ChatGPT plan';
 
   const hasSiblingSubscription = credentials.some(
-    c => c.providerId === cred.providerId && isSubscriptionCredential(c),
+    c =>
+      c.providerId === cred.providerId &&
+      (isSubscriptionCredential(c) || isClaudeCliConfigCredential(c)),
   );
 
   if (hasSiblingSubscription) return `${model.providerName} (API key)`;
@@ -100,10 +109,13 @@ export function credentialAuthBadge(
 ): string | null {
   if (cred.isLocal) return 'Local';
   if (cred.authKind === 'claude-subscription') return 'Claude plan';
+  if (cred.authKind === 'claude-cli-config') return 'Claude Code';
   if (cred.authKind === 'chatgpt-subscription') return 'ChatGPT plan';
 
   const hasSiblingSubscription = credentials.some(
-    c => c.providerId === cred.providerId && isSubscriptionCredential(c),
+    c =>
+      c.providerId === cred.providerId &&
+      (isSubscriptionCredential(c) || isClaudeCliConfigCredential(c)),
   );
 
   return hasSiblingSubscription ? 'API key' : null;
@@ -128,9 +140,11 @@ export function credentialStatus(c: CredentialSummary): {
       tone: 'warn',
       label: isSubscriptionCredential(c)
         ? 'Reconnect required'
-        : c.adapter === 'google-vertex'
-          ? 'Not configured'
-          : 'No key',
+        : isClaudeCliConfigCredential(c)
+          ? 'Desktop only'
+          : c.adapter === 'google-vertex'
+            ? 'Not configured'
+            : 'No key',
     };
   }
 

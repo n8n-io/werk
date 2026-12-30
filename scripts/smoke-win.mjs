@@ -68,7 +68,7 @@ const exe = join(installDir, 'n8n Werk.exe');
 assert.ok(existsSync(exe), `Expected installed executable at ${exe}`);
 const uninstaller = join(installDir, 'Uninstall n8n Werk.exe');
 
-checkSignatures([installer, ...codeFiles(installDir)], {
+await checkSignatures([installer, ...codeFiles(installDir)], {
   signed: process.env.WERK_SIGNED === '1',
   ours: [installer, exe, uninstaller],
 });

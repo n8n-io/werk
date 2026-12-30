@@ -10,6 +10,8 @@ export const CLAUDE_CLI_PROBLEMS = [
   'login-incomplete',
   'login-timed-out',
   'start-failed',
+  'unsupported-backend',
+  'oauth-token-blocked',
 ] as const;
 
 export type ClaudeCliProblem = (typeof CLAUDE_CLI_PROBLEMS)[number];

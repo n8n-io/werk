@@ -264,7 +264,6 @@ export function threadWorkspaceHost(
       if (store.activeThreadId === threadId) ctx.activate(target.id, threadId);
       else {
         ctx.broadcastWorkspace();
-        ctx.broadcastSession();
       }
 
       const repos = folders(target.id, 'cloud');
@@ -292,7 +291,6 @@ export function threadWorkspaceHost(
     if (store.activeThreadId === threadId) ctx.activate(target.id, threadId);
     else {
       ctx.broadcastWorkspace();
-      ctx.broadcastSession();
     }
 
     return [

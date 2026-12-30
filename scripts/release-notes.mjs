@@ -12,7 +12,7 @@ const GEMINI_API_BASE =
 const MAX_COMMITS = 50;
 const MAX_PROMPT_CHARS = 40_000;
 const PR_CONCURRENCY = 5;
-const REQUEST_TIMEOUT_MS = 60_000;
+const REQUEST_TIMEOUT_MS = 120_000;
 
 const SYSTEM_PROMPT = [
   'You write concise, plain-English release notes for n8n Werk (a desktop app and CLI).',
@@ -21,7 +21,7 @@ const SYSTEM_PROMPT = [
   'Output format:',
   '- Start with a short 1-2 sentence overview paragraph summarizing the release.',
   '- Follow with a blank line and a flat bulleted list ("- ...") of user-facing changes.',
-  '- Begin each bullet with a short **bold lead-in** followed by a clear explanation of what changed for the user.',
+  '- Begin each bullet with a short **bold lead-in** followed by 1-2 short, targeted sentences explaining what changed for the user. Keep each point scannable and skip implementation detail.',
   '',
   'Rules:',
   '- Merge closely related commits into a single bullet.',
@@ -393,7 +393,6 @@ export async function generateReleaseNotes({
         ],
         generationConfig: {
           temperature: 0.2,
-          maxOutputTokens: 4096,
         },
       }),
     });

@@ -730,6 +730,12 @@ test('custom models can be edited in place; catalog ones cannot', async () => {
   assert.equal(m.contextLimit, null);
   assert.equal(m.effort, 'off');
 
+  // Raising a custom model's window above 200K / 1M without a cap stays uncapped at the full window.
+  store.updateModel(id!, {contextWindow: 2_000_000});
+  m = store.toPublic(catalog).models.find(x => x.id === id)!;
+  assert.equal(m.contextWindow, 2_000_000);
+  assert.equal(m.contextLimit, null);
+
   assert.throws(
     () => store.updateModel(id!, {name: '  '}),
     /name and a model ID/,

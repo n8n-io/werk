@@ -123,9 +123,8 @@ export class CommitAttributionTracker {
       check: ({moment, calls, last}) => {
         if (moment === 'step') {
           const committed = (calls ?? []).some(call => {
-            if (call.ok === false) return false;
-
             if (call.tool === 'run_command') {
+              if (call.ok === false) return false;
               if (call.meta?.job !== undefined) return false;
 
               if (
@@ -148,7 +147,9 @@ export class CommitAttributionTracker {
                 const stepOk = (step: (typeof steps)[number]) =>
                   step.tool === 'run_command' &&
                   step.status === 'ok' &&
-                  (step.exitCode === undefined || step.exitCode === 0);
+                  (call.ok === false
+                    ? step.exitCode === 0
+                    : step.exitCode === undefined || step.exitCode === 0);
 
                 if (
                   steps.some(
@@ -177,6 +178,8 @@ export class CommitAttributionTracker {
 
                 if (!hasUnrecordedSteps && !hasClippedRun) return false;
               }
+
+              if (call.ok === false) return false;
 
               return code !== undefined && GIT_COMMIT.test(code);
             }

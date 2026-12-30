@@ -21,7 +21,6 @@ import {
 import type {ModelConfig} from './model-config.ts';
 
 const DEFAULT_OPENAI_COMPATIBLE_CONTEXT = 128_000;
-const DEFAULT_CONTEXT_LIMIT = 200_000;
 
 function friendlyModelName(modelId: string): string {
   const leaf = modelId.includes('/')
@@ -373,9 +372,6 @@ export function configFromOpenAICompatibleModel(
     baseURL: baseURL ?? provider?.baseURL,
     envKey: provider?.env[0],
     contextWindow,
-    ...(contextWindow > DEFAULT_CONTEXT_LIMIT
-      ? {contextLimit: DEFAULT_CONTEXT_LIMIT}
-      : {}),
     maxOutput: meta?.maxOutput ?? 0,
     reasoning,
     effort: defaultEffort(reasoning),

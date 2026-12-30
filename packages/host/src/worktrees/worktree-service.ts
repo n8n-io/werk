@@ -448,10 +448,20 @@ export function worktreePlaces(ctx: AppContext) {
   }
 
   /** Sessions rebuild so their sandbox points at the right folders; the sidebar and open thread follow. */
-  function changed(threadIds: readonly string[]): void {
+  function changed(
+    threadIds: readonly string[],
+    opts?: {workspaceId?: string; broadcast?: boolean},
+  ): void {
     for (const id of threadIds) ctx.threads.invalidate(id);
+    if (opts?.broadcast === false) return;
     ctx.broadcastWorkspace();
-    ctx.broadcastSession();
+
+    const active = store.activeThreadId;
+    const sessionAffected = active
+      ? threadIds.includes(active)
+      : !opts?.workspaceId || store.activeWorkspaceId === opts.workspaceId;
+
+    if (sessionAffected) ctx.broadcastSession(false);
   }
 
   return {
@@ -691,14 +701,17 @@ export function worktreeService(ctx: AppContext) {
     await ctx.mcp?.closeWorktree?.(workspaceId, worktreeId);
     store.removeWorktree(workspaceId, worktreeId);
 
-    if (
-      input.threads === 'archive' &&
-      threads.some(t => t.id === activeThread)
-    ) {
+    const activated =
+      input.threads === 'archive' && threads.some(t => t.id === activeThread);
+
+    if (activated) {
       ctx.activate(workspaceId, null, null, m.placement);
     }
 
-    changed(threads.map(t => t.id));
+    changed(
+      threads.map(t => t.id),
+      {workspaceId, broadcast: !activated},
+    );
 
     return {...removed, trashPaths, g: m.g};
   }

@@ -162,6 +162,7 @@ export const CredentialAuthKind = z.enum([
   'api-key',
   'vertex-adc',
   'claude-subscription',
+  'claude-cli-config',
   'chatgpt-subscription',
 ]);
 export type CredentialAuthKind = z.infer<typeof CredentialAuthKind>;
@@ -189,6 +190,8 @@ export const CredentialSummary = z.object({
   accountEmail: z.string().optional(),
   /** Connected plan name for subscription credentials (e.g. "pro", "max"), when available. */
   accountPlan: z.string().optional(),
+  /** Optional Claude Code configuration directory (`CLAUDE_CONFIG_DIR`) for `claude-cli-config` credentials. */
+  configDir: z.string().optional(),
   hasKey: z.boolean(),
   /** The last connection check: "untested" until one has run against the current key and endpoint. */
   status: CredentialStatus,
@@ -411,11 +414,15 @@ export const CredentialInput = z.strictObject({
   providerId: Id,
   /** Only used when `providerId` is "custom". */
   adapter: AdapterId.optional(),
+  /** Explicit auth kind for local CLI config credentials; defaults to API key / Vertex ADC. */
+  authKind: z.enum(['api-key', 'claude-cli-config']).optional(),
   baseURL: url.optional(),
+  /** Optional Claude Code configuration directory (`CLAUDE_CONFIG_DIR`) for `claude-cli-config`. */
+  configDir: text(1024).optional(),
   /** Vertex AI with Application Default Credentials: the GCP project and location (e.g. `global`, `us-central1`). */
   project: text(200).optional(),
   location: text(100).optional(),
-  /** Required to save (except Vertex AI with ADC); absent in a proposal whose client asks the user for it. */
+  /** Required to save (except Vertex AI with ADC or `claude-cli-config`); absent in a proposal whose client asks the user for it. */
   apiKey: apiKey.optional(),
   /** Custom HTTP headers sent with every request for this credential. */
   headers: CustomHeaders.optional(),
@@ -425,6 +432,8 @@ export type CredentialInput = z.infer<typeof CredentialInput>;
 export const CredentialUpdate = z.strictObject({
   name: text(200).optional(),
   baseURL: url.optional(),
+  /** Replaces or clears (empty string) the optional `CLAUDE_CONFIG_DIR` for `claude-cli-config`. */
+  configDir: text(1024).optional(),
   project: text(200).optional(),
   location: text(100).optional(),
   /** A non-empty string replaces the key; empty string clears it (e.g. switching Vertex AI to ADC). */

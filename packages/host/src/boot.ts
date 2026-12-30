@@ -131,10 +131,10 @@ export async function bootHost({
     if (next) {
       mutableEnv.cloudProvider = remoteCloudProvider(next);
       mutableFeatureFlags.cloud = true;
-      built.context.cloudChanged();
+      const moved = built.context.cloudChanged();
       built.context.broadcastSettings();
       built.context.broadcastWorkspace();
-      void built.context.broadcastSession();
+      void built.context.broadcastSession(moved);
 
       syncEngine = new CloudSyncEngine({
         storage: fullLocalStorage,
@@ -154,7 +154,7 @@ export async function bootHost({
               !threads.running(scope.threadId) &&
               store.activeThreadId === scope.threadId
             )
-              void built.context.broadcastSession();
+              void built.context.broadcastSession(true);
             built.context.broadcastWorkspace();
 
             return;
@@ -170,10 +170,10 @@ export async function bootHost({
     } else {
       mutableEnv.cloudProvider = undefined;
       mutableFeatureFlags.cloud = baseCloudFlag;
-      built.context.cloudChanged();
+      const moved = built.context.cloudChanged();
       built.context.broadcastSettings();
       built.context.broadcastWorkspace();
-      void built.context.broadcastSession();
+      void built.context.broadcastSession(moved);
     }
   };
 

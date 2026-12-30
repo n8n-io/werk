@@ -4,6 +4,16 @@ import {fileUrlToPath, isWindowsDrivePath} from '../lib/paths';
 export const stripLocation = (text: string): string =>
   text.replace(/(?::\d+){1,2}$|#L\d+(?:-L?\d+)?$/, '');
 
+/** The 1-based line number in "src/app.ts:42", "src/app.ts:42:7", or "src/app.ts#L42-L50", if any. */
+export function parseLocationLine(text: string): number | undefined {
+  const match = /(?::(\d+)(?::\d+)?|#L(\d+)(?:-L?\d+)?)$/.exec(text);
+  const raw = match?.[1] ?? match?.[2];
+  if (!raw) return undefined;
+  const line = Number(raw);
+
+  return line >= 1 ? line : undefined;
+}
+
 /**
  * Whether text could be a file path: one word with a slash or a file extension, and not a URL.
  * Only a guess; the file is looked up before it is shown as openable.

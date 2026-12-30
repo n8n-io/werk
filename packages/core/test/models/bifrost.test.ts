@@ -236,6 +236,7 @@ describe('Bifrost gateway helpers', () => {
     assert.equal(model.cost?.input, 4);
     assert.equal(model.cost?.output, 20);
     assert.equal(config.contextWindow, 1_000_000);
+    assert.equal(config.contextLimit, undefined);
     assert.equal(config.effort, 'medium');
 
     // Lab attribution is preserved for other OpenRouter-routed and tilde-prefixed models offline.

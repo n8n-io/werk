@@ -94,6 +94,7 @@ function sameSessionMeta(a: SessionInfo | null, b: SessionInfo): boolean {
     a.sandbox === b.sandbox &&
     a.error === b.error &&
     a.errorSource === b.errorSource &&
+    a.historyIncomplete === b.historyIncomplete &&
     a.promptSuggestion === b.promptSuggestion &&
     a.hasEarlierEvents === b.hasEarlierEvents &&
     a.earliestSeq === b.earliestSeq &&
@@ -101,9 +102,12 @@ function sameSessionMeta(a: SessionInfo | null, b: SessionInfo): boolean {
     a.omittedFinishedTurns === b.omittedFinishedTurns &&
     a.botQueuePaused === b.botQueuePaused &&
     a.botQueuePauseReason === b.botQueuePauseReason &&
+    a.pricing?.input === b.pricing?.input &&
+    a.pricing?.output === b.pricing?.output &&
     a.spend?.cost === b.spend?.cost &&
     a.spend?.calls === b.spend?.calls &&
     a.spend?.planCost === b.spend?.planCost &&
+    a.spend?.unpriced === b.spend?.unpriced &&
     sameQueued(a.queued, b.queued)
   );
 }
@@ -374,11 +378,13 @@ export function useAppState(callbacks: Callbacks) {
 
       if (!metaUnchanged) {
         // Don't retain 10k-100k raw CoreEvents in React state once reduced into Transcript.
-        setSession(
+        const nextSession =
           effectiveInfo.events.length > 0
             ? {...effectiveInfo, events: [], eventsOmitted: true}
-            : effectiveInfo,
-        );
+            : effectiveInfo;
+
+        shownSession.current = nextSession;
+        setSession(nextSession);
 
         setHasEarlierEvents(Boolean(effectiveInfo.hasEarlierEvents));
         setQueued(effectiveInfo.queued);
@@ -695,25 +701,44 @@ export function useAppState(callbacks: Callbacks) {
           shownSession.current?.errorSource !== 'thread';
 
         if (canReuseTranscript) {
-          setSession(prev =>
+          const prev = shownSession.current;
+          const merged: SessionInfo =
             prev && prev.threadId === info.threadId
               ? {
                   ...info,
-                  hasEarlierEvents:
-                    info.hasEarlierEvents ?? prev.hasEarlierEvents,
-                  earliestSeq: info.earliestSeq ?? prev.earliestSeq,
-                  totalEventCount: info.totalEventCount ?? prev.totalEventCount,
-                  omittedFinishedTurns:
-                    info.omittedFinishedTurns ?? prev.omittedFinishedTurns,
+                  hasEarlierEvents: prev.hasEarlierEvents,
+                  earliestSeq: prev.earliestSeq,
+                  totalEventCount: prev.totalEventCount ?? info.totalEventCount,
+                  omittedFinishedTurns: prev.omittedFinishedTurns,
                 }
-              : info,
-          );
+              : info;
 
-          setQueued(info.queued);
-          setBotQueueState({
-            paused: Boolean(info.botQueuePaused),
-            reason: info.botQueuePauseReason,
-          });
+          if (merged.threadId) {
+            const cached = sessionCache.get(merged.threadId);
+
+            if (cached) {
+              cached.info = {
+                ...merged,
+                events: [],
+                eventsOmitted: true,
+                hasEarlierEvents: cached.info.hasEarlierEvents,
+                earliestSeq: cached.info.earliestSeq,
+                totalEventCount:
+                  cached.info.totalEventCount ?? merged.totalEventCount,
+                omittedFinishedTurns: cached.info.omittedFinishedTurns,
+              };
+            }
+          }
+
+          if (!sameSessionMeta(prev, merged)) {
+            shownSession.current = merged;
+            setSession(merged);
+            setQueued(merged.queued);
+            setBotQueueState({
+              paused: Boolean(merged.botQueuePaused),
+              reason: merged.botQueuePauseReason,
+            });
+          }
         } else {
           // Not the thread shown here, just switched to it, or retrying after a thread load error: fetch full events.
           void host.getSession().then(full => {

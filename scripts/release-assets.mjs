@@ -67,6 +67,85 @@ export function filenames(version) {
   };
 }
 
+function parseScalar(raw) {
+  const value = raw.trim();
+  if (value === '') return '';
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  if (value === 'null' || value === '~') return null;
+
+  if (
+    value.length >= 2 &&
+    ((value.startsWith("'") && value.endsWith("'")) ||
+      (value.startsWith('"') && value.endsWith('"')))
+  ) {
+    if (value.startsWith("'")) return value.slice(1, -1).replaceAll("''", "'");
+
+    return JSON.parse(value);
+  }
+
+  if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) return Number(value);
+
+  return value;
+}
+
+// Strict parser for electron-builder's flat updater manifests (latest-*.yml)
+// so verify and delivery jobs don't need pnpm install just to import the yaml package.
+export function parseUpdaterYaml(text) {
+  const result = {};
+  let currentList = null;
+  let currentItem = null;
+
+  for (const rawLine of text.replaceAll('\r\n', '\n').split('\n')) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+
+    const indent = rawLine.length - rawLine.trimStart().length;
+
+    if (indent === 0) {
+      currentList = null;
+      currentItem = null;
+      const sep = trimmed.indexOf(':');
+      assert(sep > 0, `Unexpected YAML line: ${rawLine}`);
+      const key = trimmed.slice(0, sep).trim();
+      const rest = trimmed.slice(sep + 1).trim();
+
+      if (rest === '') {
+        currentList = [];
+        result[key] = currentList;
+      } else {
+        result[key] = parseScalar(rest);
+      }
+
+      continue;
+    }
+
+    assert(currentList, `Unexpected indented YAML line: ${rawLine}`);
+
+    if (trimmed.startsWith('- ')) {
+      currentItem = {};
+      currentList.push(currentItem);
+      const entry = trimmed.slice(2).trim();
+      const sep = entry.indexOf(':');
+      assert(sep > 0, `Unexpected YAML sequence entry: ${rawLine}`);
+      currentItem[entry.slice(0, sep).trim()] = parseScalar(
+        entry.slice(sep + 1),
+      );
+
+      continue;
+    }
+
+    assert(currentItem, `Unexpected indented YAML mapping: ${rawLine}`);
+    const sep = trimmed.indexOf(':');
+    assert(sep > 0, `Unexpected YAML mapping line: ${rawLine}`);
+    currentItem[trimmed.slice(0, sep).trim()] = parseScalar(
+      trimmed.slice(sep + 1),
+    );
+  }
+
+  return result;
+}
+
 export async function verifyPackagedFeed(path) {
   const {parse} = await import('yaml');
   const config = parse(readFileSync(path, 'utf8'));
@@ -103,7 +182,6 @@ export async function hashStream(stream) {
 
 // One set of invariants for the staged files and the actual public downloads.
 export async function verifyMetadata(version, hashes, read) {
-  const {parse} = await import('yaml');
   const names = filenames(version);
   assert.deepEqual(Object.keys(hashes).sort(), Object.values(names).sort());
 
@@ -133,7 +211,7 @@ export async function verifyMetadata(version, hashes, read) {
       `${feed} changed`,
     );
 
-    const info = parse(bytes.toString());
+    const info = parseUpdaterYaml(bytes.toString());
     assert.equal(info.version, version);
     assert.equal(info.path, payloads[0]);
     assert.equal(info.sha512, hashes[info.path].sha512);

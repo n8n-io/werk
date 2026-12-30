@@ -75,7 +75,7 @@ async function around(path: string, line: number, query: string) {
 
 /** The project's files, as the palette opens them: a file in its tab, a folder in the right panel's tree. */
 export interface ProjectFiles {
-  open: (path: string) => void;
+  open: (path: string, line?: number) => void;
   show: (dir?: string) => void;
   /** Opens the file tree's name field for a new file. */
   create: () => void;
@@ -95,7 +95,7 @@ function searchIn(dir: string, open: ProjectFiles['open']) {
         labelClassName: 'font-mono text-[12px]',
         icon: <TextSearchIcon />,
         detail: `${shown}:${m.line}`,
-        run: () => open(m.path),
+        run: () => open(m.path, m.line),
         expand: () => around(m.path, m.line, query),
       };
     });

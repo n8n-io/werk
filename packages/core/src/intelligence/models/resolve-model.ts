@@ -120,6 +120,12 @@ export function resolveModel(
 
   const tempCacheKey = `${effectiveConfig.providerId}\0${baseURL ?? ''}\0${adapterModelId}`;
 
+  const isPlanSubscription =
+    Boolean(subscription) &&
+    !(
+      subscription?.kind === 'claude-cli' && subscription.mode === 'user-config'
+    );
+
   const model = wrapLanguageModel({
     model: adapter.create(adapterModelId, {
       apiKey: found.key,
@@ -137,7 +143,7 @@ export function resolveModel(
     middleware: [
       meteringMiddleware(effectiveConfig, {
         ...tags,
-        ...(subscription ? {subscription: true} : {}),
+        ...(isPlanSubscription ? {subscription: true} : {}),
       }),
       temperatureFallbackMiddleware(tempCacheKey),
     ],
@@ -170,6 +176,6 @@ export function resolveModel(
       compactionLimits: memoryLimits({...effectiveConfig, effort}),
     },
     ...(Object.keys(options).length > 0 ? {providerOptions: options} : {}),
-    ...(subscription ? {subscription: true} : {}),
+    ...(isPlanSubscription ? {subscription: true} : {}),
   };
 }

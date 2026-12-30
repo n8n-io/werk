@@ -308,6 +308,11 @@ import {
   terminals,
 } from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {
+  type NewTabItemKind,
+  setNewTabPlacement,
+  useNewTabPlacements,
+} from '@/lib/new-tab-placement';
 import {showNotice} from '@/lib/notify';
 import {
   newThreadKey,
@@ -438,6 +443,7 @@ export function App() {
   // Terminals and tabs need a host on this machine; without one their buttons are hidden.
   const local = localApi();
   const isMobile = useIsMobile();
+  const newTabPlacements = useNewTabPlacements();
   const terminalCwds = useTerminalCwds();
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [mobileBotSheetOpen, setMobileBotSheetOpen] = useState(false);
@@ -2809,16 +2815,17 @@ export function App() {
   );
 
   const onSelectTreeFile = useCallback(
-    (path: string, newTab?: boolean, split?: Edge) => {
+    (path: string, newTab?: boolean, split?: Edge, line?: number) => {
       const id = openFileTab(
         path,
         newTab || split ? undefined : {from: 'tree', keep: isFileTabDirty},
       );
 
+      if (line) revealFileLine(id, line);
       if (split) openInSplit(id, split);
       else setActiveTabId(id);
     },
-    [setActiveTabId, openFileTab, openInSplit, isFileTabDirty],
+    [setActiveTabId, openFileTab, revealFileLine, openInSplit, isFileTabDirty],
   );
 
   const onRunCommandInTerminal = useCallback(
@@ -4185,14 +4192,22 @@ export function App() {
       'workspace-settings': () => {
         if (project) openProject(project);
       },
-      // Opens the New artefact tab in the focused pane.
-      'new-tab': () =>
-        newArtifactIn(
+      // Opens the New artefact tab in the focused pane (or its default split placement).
+      'new-tab': () => {
+        const targetPane =
           showingNewArtifactInOtherPane && !showingTab && newArtifactPane
             ? newArtifactPane.id
-            : panes.focus,
-        ),
-      // Opens a new built-in browser tab in the focused pane.
+            : panes.focus;
+
+        if (
+          isMobile ||
+          newTabPlacements.artifact === 'tab' ||
+          !splitNewArtifact(newTabPlacements.artifact, targetPane)
+        ) {
+          newArtifactIn(targetPane);
+        }
+      },
+      // Opens a new built-in browser tab in the focused pane (or its default split placement).
       'new-browser': () => {
         const targetPane =
           showingNewArtifactInOtherPane && !showingTab && newArtifactPane
@@ -4206,11 +4221,30 @@ export function App() {
               ? {key: panes.key, pane: targetPane}
               : null;
 
+        const placement = isMobile ? 'tab' : newTabPlacements.browser;
+        const targetKey = target?.key ?? panes.key;
         if (showingNewArtifact) closePage('new-artifact');
         void tabs.browserTabs
           .open()
           .then(id => {
             if (!id) return;
+
+            if (placement !== 'tab' && targetKey) {
+              const result = panes.splitIn(id, {
+                key: targetKey,
+                beside: targetPane,
+                edge: placement,
+              });
+
+              if (result === 'split') {
+                setActiveTabId(id);
+
+                return;
+              }
+
+              if (result === 'queued') return;
+            }
+
             if (target) panes.putIn(id, target);
             setActiveTabId(id);
           })
@@ -4226,8 +4260,32 @@ export function App() {
       // Flips between the conversation and a terminal; from a page in front of them, such as Settings, to the terminal.
       'toggle-terminal': () =>
         dispatch({type: 'leave'}, () => {
-          if (showingTool) selectTab(null);
-          else tabs.showTerminal();
+          if (showingTool) {
+            selectTab(null);
+          } else if (
+            !isMobile &&
+            newTabPlacements.terminal !== 'tab' &&
+            !tabs.toolTabs.some(t => t.kind === 'terminal')
+          ) {
+            const placement = newTabPlacements.terminal;
+            const targetPane = panes.focus;
+            const targetKey = panes.key;
+            void tabs.openTerminalTab().then(id => {
+              if (!id) return;
+
+              if (targetKey) {
+                panes.splitIn(id, {
+                  key: targetKey,
+                  beside: targetPane,
+                  edge: placement,
+                });
+              } else {
+                panes.openInSplit(id, placement, targetPane);
+              }
+            });
+          } else {
+            tabs.showTerminal();
+          }
         }),
       'split-right': () => splitNewArtifact('right'),
       'split-down': () => splitNewArtifact('bottom'),
@@ -4742,9 +4800,11 @@ export function App() {
       },
       files: explorerKey
         ? {
-            open: path => {
+            open: (path, line) => {
               toThread();
-              setActiveTabId(openProjectFile(path));
+              const id = openProjectFile(path);
+              if (line) revealFileLine(id, line);
+              setActiveTabId(id);
             },
             show: dir => {
               toThread();
@@ -5070,8 +5130,8 @@ export function App() {
   };
 
   /** Splits `paneId` (or the focused pane) on `edge` and opens the new-artefact page inside the new pane. */
-  const splitNewArtifact = (edge: Edge, paneId?: string) => {
-    if (!showingStrip || isMobile) return;
+  const splitNewArtifact = (edge: Edge, paneId?: string): boolean => {
+    if (!showingStrip || isMobile) return false;
     const beside =
       paneId ??
       (showingNewArtifactInOtherPane && !showingTab && newArtifactPane
@@ -5082,10 +5142,12 @@ export function App() {
       focus: false,
     });
 
-    if (!created) return;
+    if (!created) return false;
     setNewArtifactSplit(true);
     panes.openNextIn(created, {beside, edge});
     openPage({kind: 'new-artifact'});
+
+    return true;
   };
 
   const goToStop = (stop: string) => {
@@ -7513,6 +7575,31 @@ export function App() {
       setActiveTabId(id);
     };
 
+    const placeInPane = (id: string, kind: NewTabItemKind) => {
+      if (showingNewArtifact) closePage('new-artifact');
+      const placement = isMobile ? 'tab' : newTabPlacements[kind];
+      const targetKey = target?.key ?? panes.key;
+
+      if (placement !== 'tab' && targetKey) {
+        const result = panes.splitIn(id, {
+          key: targetKey,
+          beside: pane.id,
+          edge: placement,
+        });
+
+        if (result === 'split') {
+          setActiveTabId(id);
+
+          return;
+        }
+
+        if (result === 'queued') return;
+      }
+
+      if (target) panes.putIn(id, target);
+      setActiveTabId(id);
+    };
+
     const open = new Map<string, OpenTabChoice>();
     for (const t of browserTabs.tabs)
       open.set(t.id, {id: t.id, title: browserTitle(t), kind: 'browser'});
@@ -7548,19 +7635,12 @@ export function App() {
     });
 
     return {
-      onNewThread:
-        listedWorkspace.workspaces.length > 0
-          ? () => {
-              if (showingNewArtifact) closePage('new-artifact');
-              newThread();
-            }
-          : undefined,
       folders,
       onNewTerminal: hasShell
         ? (i?: number) => {
             if (showingNewArtifact) closePage('new-artifact');
             void tabs.openTerminalTab(i).then(id => {
-              if (id && target) panes.putIn(id, target);
+              if (id) placeInPane(id, 'terminal');
             });
           }
         : undefined,
@@ -7570,16 +7650,26 @@ export function App() {
               if (showingNewArtifact) closePage('new-artifact');
               void browserTabs
                 .open()
-                .then(id => id && showInPane(id))
+                .then(id => id && placeInPane(id, 'browser'))
                 .catch((err: unknown) => console.error(err));
             }
           : undefined,
       onOpenExplorer: () => {
-        showInPane(fileTabs.openPicker());
+        placeInPane(fileTabs.openPicker(), 'explorer');
         showFiles();
       },
-      onOpenNewArtifact: () => newArtifactIn(pane.id),
+      onOpenNewArtifact: () => {
+        if (
+          isMobile ||
+          newTabPlacements.artifact === 'tab' ||
+          !splitNewArtifact(newTabPlacements.artifact, pane.id)
+        ) {
+          newArtifactIn(pane.id);
+        }
+      },
       onSplit: isMobile ? undefined : edge => splitNewArtifact(edge, pane.id),
+      placements: newTabPlacements,
+      onSetPlacement: setNewTabPlacement,
       openTabs,
       onOpenTab: showInPane,
       artifacts: [...artifacts.byGroup.values()].map(a => {

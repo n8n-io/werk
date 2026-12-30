@@ -913,3 +913,46 @@ test('nightlies fail closed on missing green builds, inconsistent CI or a reserv
   jobs[0].conclusion = 'skipped';
   await assert.rejects(planRelease(api, env, cwd), /unsuccessful/);
 });
+
+test('manual dispatches start checking main CI in parallel with candidate selection', async t => {
+  const {cwd, base, commit} = nativeRepo(t);
+  writeFileSync(join(cwd, 'apps/desktop/new.ts'), 'release');
+  const sha = commit();
+  const {api} = githubFixture(sha, cwd, base);
+  const env = dispatch(cwd, sha);
+
+  let releaseHistory;
+  const historyStarted = new Promise(resolve => {
+    releaseHistory = resolve;
+  });
+
+  let ciCheckedWhileHistoryPending = false;
+  let historyPending = false;
+
+  const racingApi = {
+    ...api,
+    async all(path) {
+      if (path === '/releases') {
+        historyPending = true;
+        const gate = new Promise(resolve => setTimeout(resolve, 25));
+        releaseHistory();
+        await gate;
+        historyPending = false;
+      }
+
+      return api.all(path);
+    },
+    async get(path) {
+      if (path.includes('/actions/workflows/ci.yml/runs')) {
+        await historyStarted;
+        if (historyPending) ciCheckedWhileHistoryPending = true;
+      }
+
+      return api.get(path);
+    },
+  };
+
+  const result = await planRelease(racingApi, env, cwd);
+  assert.equal(result.operation, 'build');
+  assert.equal(ciCheckedWhileHistoryPending, true);
+});
