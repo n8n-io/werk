@@ -283,7 +283,7 @@ interface BudgetedPayloadInput {
   backgroundJobs?: unknown[];
   failedEdits?: unknown[];
   logs?: string[];
-  meta: {calls: number; durationMs: number};
+  meta: {calls: number; durationMs: number; hint?: string};
 }
 
 function describeValueShape(val: unknown): string {

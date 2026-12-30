@@ -18,7 +18,10 @@ import type {ToolNamespace} from '../../src/control/capabilities/tools/tool-cata
 import {Session} from '../../src/control/loop/session.ts';
 import {decideMcp} from '../../src/control/policy/approval-policy.ts';
 import {Jobs} from '../../src/execution/jobs.ts';
-import {scriptModeProvider} from '../../src/harness/script-mode.ts';
+import {
+  SCRIPT_MODE_SECTION,
+  scriptModeProvider,
+} from '../../src/harness/script-mode.ts';
 import {harnessTools} from '../../src/harness/tools.ts';
 import {callsStep, tempSandbox, textStep} from '../helpers.ts';
 
@@ -3988,6 +3991,111 @@ test('run_script appends one-line sandbox hints on blocked globals and rejects n
     assert.match(result.e1.error ?? '', /identical/i);
     assert.equal(result.e2.ok, false);
     assert.match(result.e2.failed[0]?.error ?? '', /identical/i);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('default SCRIPT_MODE_SECTION includes batching, error isolation, shape inspection, and large-write splitting guidance', () => {
+  const body = SCRIPT_MODE_SECTION.body;
+  assert.ok(body);
+
+  assert.match(
+    body,
+    /batch independent file reads, searches, small targeted edits, shell checks, and MCP calls into a single `run_script` using `Promise\.all`/,
+  );
+
+  assert.match(body, /\{optional: true\}/);
+  assert.match(body, /\.catch\(\(\) => null\)/);
+  assert.match(body, /fs\.batchEdit/);
+  assert.match(
+    body,
+    /inspect unfamiliar MCP\/CLI return shapes before chaining `.map`\/`.slice`/i,
+  );
+
+  assert.match(body, /split large file writes/);
+  assert.doesNotMatch(body, /read_file/);
+  assert.deepEqual(scriptModeProvider().sections, [SCRIPT_MODE_SECTION]);
+});
+
+test('run_script fs.list and fs.search accept null dir and emit meta.hint on 2+ consecutive 1-op scripts', async () => {
+  const {dir, sandbox} = tempSandbox();
+  await sandbox.writeFile('alpha.txt', 'needle_one\n');
+  await sandbox.writeFile('beta.txt', 'needle_two\n');
+
+  try {
+    const tool = runScriptTool();
+    const ctx = {
+      sandbox,
+      policy: 'yolo' as const,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async () => ({}),
+      scriptState: Object.create(null) as Record<string, unknown>,
+    };
+
+    // 1st 1-op call: fs.list(null) works and no hint yet
+    const r1 = await tool.run(
+      {title: 'list root with null dir', code: 'return await fs.list(null);'},
+      ctx,
+    );
+
+    assert.equal(r1.ok, true, r1.output);
+    const p1 = JSON.parse(r1.output) as {
+      result: string[];
+      meta: {calls: number; hint?: string};
+    };
+
+    assert.ok(p1.result.includes('alpha.txt'));
+    assert.equal(p1.meta.calls, 1);
+    assert.equal(p1.meta.hint, undefined);
+
+    // 2nd consecutive 1-op call: fs.search with null dir works and triggers meta.hint
+    const r2 = await tool.run(
+      {
+        title: 'search with null dir',
+        code: "return await fs.search('needle_', null, {filesOnly: true});",
+      },
+      ctx,
+    );
+
+    assert.equal(r2.ok, true);
+    const p2 = JSON.parse(r2.output) as {
+      result: string[];
+      meta: {calls: number; hint?: string};
+    };
+
+    assert.equal(p2.result.length, 2);
+    assert.equal(p2.meta.calls, 1);
+    assert.match(p2.meta.hint ?? '', /2 consecutive 1-op scripts/);
+
+    // Batched call resets the streak
+    const r3 = await tool.run(
+      {
+        title: 'batched reads',
+        code: "return await Promise.all([fs.read('alpha.txt'), fs.read('beta.txt')]);",
+      },
+      ctx,
+    );
+
+    assert.equal(r3.ok, true);
+    const p3 = JSON.parse(r3.output) as {meta: {calls: number; hint?: string}};
+    assert.equal(p3.meta.calls, 2);
+    assert.equal(p3.meta.hint, undefined);
+
+    // Next single 1-op call after reset has no hint
+    const r4 = await tool.run(
+      {
+        title: 'single read after reset',
+        code: "return await fs.read('alpha.txt');",
+      },
+      ctx,
+    );
+
+    assert.equal(r4.ok, true);
+    const p4 = JSON.parse(r4.output) as {meta: {calls: number; hint?: string}};
+    assert.equal(p4.meta.calls, 1);
+    assert.equal(p4.meta.hint, undefined);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
