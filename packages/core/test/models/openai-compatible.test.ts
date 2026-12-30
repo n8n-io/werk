@@ -1,13 +1,37 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, {afterEach} from 'node:test';
+
+import type {ModelMessage} from 'ai';
 
 import {
   configFromOpenAICompatibleModel,
   discoverOpenAICompatibleModels,
+  modelHarnessFor,
+  resolveModel,
+  Session,
   snapshotCatalog,
   withOpenAICompatibleDialect,
 } from '../../src/index.ts';
 import {withMaxCompletionTokensFallback} from '../../src/intelligence/models/adapters/openai-compatible.ts';
+import {adapterFor} from '../../src/intelligence/models/adapters/registry.ts';
+import {stripPriorTurnReasoning} from '../../src/intelligence/models/harness/prior-reasoning.ts';
+import {tempSandbox} from '../helpers.ts';
+
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+function sseResponse(events: unknown[]): Response {
+  const body =
+    events.map(e => `data: ${JSON.stringify(e)}\n\n`).join('') +
+    'data: [DONE]\n\n';
+
+  return new Response(body, {
+    status: 200,
+    headers: {'content-type': 'text/event-stream'},
+  });
+}
 
 test('withOpenAICompatibleDialect appends JSON instruction to system message when json_object lacks "json"', async () => {
   let sentBody: unknown;
@@ -320,4 +344,309 @@ test('discoverOpenAICompatibleModels still lists models when /model/info is miss
     models?.map(m => [m.id, m.cost]),
     [['some-model', undefined]],
   );
+});
+
+test('stripPriorTurnReasoning clears plain reasoning from prior turns while keeping active-turn and signed reasoning', () => {
+  const signedPart = {
+    type: 'reasoning' as const,
+    text: 'signed summary',
+    providerOptions: {
+      openrouter: {
+        reasoning_details: [{type: 'reasoning.encrypted', data: 'abc'}],
+      },
+    },
+  };
+
+  const messages: ModelMessage[] = [
+    {role: 'user', content: 'Turn 1'},
+    {
+      role: 'assistant',
+      content: [
+        {type: 'reasoning', text: 'old thought 1'},
+        {type: 'text', text: 'Answer 1'},
+      ],
+    },
+    {
+      role: 'assistant',
+      content: [{type: 'reasoning', text: 'thought only'}],
+    },
+    {
+      role: 'assistant',
+      content: [signedPart, {type: 'text', text: 'Signed answer'}],
+    },
+    {role: 'user', content: 'Turn 2'},
+    {
+      role: 'assistant',
+      content: [
+        {type: 'reasoning', text: 'active tool thought'},
+        {
+          type: 'tool-call',
+          toolCallId: 'c1',
+          toolName: 'run_script',
+          input: {title: 'check', code: 'return 1'},
+        },
+      ],
+    },
+    {
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolCallId: 'c1',
+          toolName: 'run_script',
+          output: {type: 'text', value: '1'},
+        },
+      ],
+    },
+  ];
+
+  const snapshot = structuredClone(messages);
+  const cleaned = stripPriorTurnReasoning(messages);
+
+  // Input is never mutated.
+  assert.deepEqual(messages, snapshot);
+
+  // Prior-turn plain reasoning is stripped; reasoning-only assistant message gets placeholder text.
+  assert.deepEqual(cleaned[1]!.content, [{type: 'text', text: 'Answer 1'}]);
+  assert.deepEqual(cleaned[2]!.content, [{type: 'text', text: '(no reply)'}]);
+  // Signed OpenRouter reasoning_details are preserved untouched.
+  assert.deepEqual(cleaned[3]!.content, [
+    signedPart,
+    {type: 'text', text: 'Signed answer'},
+  ]);
+
+  // Active-turn tool-call reasoning after the last user message is preserved.
+  assert.deepEqual(cleaned[5]!.content, messages[5]!.content);
+
+  // Single-turn conversation with no prior assistant reasoning returns the same reference.
+  const singleTurn: ModelMessage[] = [
+    {role: 'user', content: 'Only turn'},
+    messages[5]!,
+  ];
+
+  assert.equal(stripPriorTurnReasoning(singleTurn), singleTurn);
+});
+
+test('openai-compatible harness preserves active-turn reasoning before tool-returned images', () => {
+  const harness = modelHarnessFor({
+    adapter: 'openai-compatible',
+    providerId: 'ollama',
+    modelId: 'qwen3:32b',
+  });
+
+  const messages: ModelMessage[] = [
+    {role: 'user', content: 'Inspect the chart'},
+    {
+      role: 'assistant',
+      content: [
+        {type: 'reasoning', text: 'I should read the PNG first.'},
+        {
+          type: 'tool-call',
+          toolCallId: 'c1',
+          toolName: 'run_script',
+          input: {
+            title: 'Read image',
+            code: 'return await fs.readImage("a.png")',
+          },
+        },
+      ],
+    },
+    {
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolCallId: 'c1',
+          toolName: 'run_script',
+          output: {
+            type: 'content',
+            value: [
+              {type: 'text', text: 'Loaded image'},
+              {
+                type: 'file',
+                data: {type: 'data', data: 'iVBORw0KGgo='},
+                mediaType: 'image/png',
+              },
+            ],
+          },
+        },
+      ],
+    },
+  ];
+
+  const transformed = harness.messages(messages, {
+    sessionId: 's',
+    cacheKey: 'k',
+    step: 1,
+  });
+
+  // moveToolMedia appends a synthetic user message for the image, but active-turn reasoning must remain.
+  assert.equal(transformed.length, 4);
+  assert.equal(transformed[3]!.role, 'user');
+  assert.deepEqual(transformed[1]!.content, messages[1]!.content);
+});
+
+test('openai-compatible wire protocol preserves same-turn reasoning_content and clears prior user turns', async () => {
+  const {sandbox} = tempSandbox();
+  const requests: Array<{
+    messages: Array<{role: string; reasoning_content?: string}>;
+  }> = [];
+
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as {
+      messages: Array<{role: string; reasoning_content?: string}>;
+    };
+
+    requests.push(body);
+
+    if (requests.length === 1) {
+      return sseResponse([
+        {
+          id: 'c-1',
+          model: 'qwen3-32b',
+          choices: [
+            {
+              index: 0,
+              delta: {
+                role: 'assistant',
+                reasoning_content: 'Turn 1 step 1 thought.',
+              },
+              finish_reason: null,
+            },
+          ],
+        },
+        {
+          id: 'c-1',
+          model: 'qwen3-32b',
+          choices: [
+            {
+              index: 0,
+              delta: {
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: 'call_1',
+                    type: 'function',
+                    function: {
+                      name: 'run_script',
+                      arguments: JSON.stringify({
+                        title: 'Ping',
+                        code: 'return "ok";',
+                      }),
+                    },
+                  },
+                ],
+              },
+              finish_reason: 'tool_calls',
+            },
+          ],
+        },
+      ]);
+    }
+
+    if (requests.length === 2) {
+      return sseResponse([
+        {
+          id: 'c-2',
+          model: 'qwen3-32b',
+          choices: [
+            {
+              index: 0,
+              delta: {
+                role: 'assistant',
+                reasoning_content: 'Turn 1 final thought.',
+                content: 'Turn 1 done.',
+              },
+              finish_reason: 'stop',
+            },
+          ],
+        },
+      ]);
+    }
+
+    return sseResponse([
+      {
+        id: 'c-3',
+        model: 'qwen3-32b',
+        choices: [
+          {
+            index: 0,
+            delta: {role: 'assistant', content: 'Turn 2 done.'},
+            finish_reason: 'stop',
+          },
+        ],
+      },
+    ]);
+  }) as typeof fetch;
+
+  const model = adapterFor('openai-compatible', 'custom').create('qwen3-32b', {
+    apiKey: 'test',
+    baseURL: 'http://localhost:11434/v1',
+    providerName: 'Custom',
+  });
+
+  const modelHarness = modelHarnessFor({
+    adapter: 'openai-compatible',
+    providerId: 'custom',
+    modelId: 'qwen3-32b',
+  });
+
+  const session = new Session({
+    model,
+    modelHarness,
+    sandbox,
+    memory: false,
+    onEvent: () => {},
+  });
+
+  const turn1 = await session.run('First question');
+  assert.equal(turn1.status, 'completed');
+  const turn2 = await session.run('Second question');
+  assert.equal(turn2.status, 'completed');
+
+  assert.equal(requests.length, 3);
+
+  // Request 2 (same-turn tool continuation): Turn 1 step 1 reasoning_content MUST be present.
+  const req2Assistants = requests[1]!.messages.filter(
+    m => m.role === 'assistant',
+  );
+
+  assert.equal(req2Assistants.length, 1);
+  assert.equal(req2Assistants[0]!.reasoning_content, 'Turn 1 step 1 thought.');
+
+  // Request 3 (new user turn): prior-turn reasoning_content MUST be cleared from Turn 1 assistants.
+  const req3Assistants = requests[2]!.messages.filter(
+    m => m.role === 'assistant',
+  );
+
+  assert.equal(req3Assistants.length, 2);
+  assert.equal(req3Assistants[0]!.reasoning_content, undefined);
+  assert.equal(req3Assistants[1]!.reasoning_content, undefined);
+});
+
+test('resolveModel forwards explicit effort for unlisted OpenAI-compatible and local models without sending it when unset', () => {
+  const localConfig = configFromOpenAICompatibleModel(
+    'ollama',
+    'Ollama',
+    'qwen3:32b',
+    snapshotCatalog(),
+    undefined,
+    'http://localhost:11434/v1',
+  );
+
+  assert.equal(localConfig.reasoning, null);
+
+  // Without explicit effort: nothing extra sent to local/non-reasoning endpoints.
+  const withoutEffort = resolveModel(localConfig, {keyless: true});
+  assert.equal(withoutEffort.providerOptions?.openaiCompatible, undefined);
+
+  // With explicit effort (e.g. CLI --effort high): reasoningEffort is forwarded.
+  const withEffort = resolveModel(
+    {...localConfig, effort: 'high'},
+    {keyless: true},
+  );
+
+  assert.deepEqual(withEffort.providerOptions?.openaiCompatible, {
+    reasoningEffort: 'high',
+  });
 });

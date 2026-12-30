@@ -125,11 +125,17 @@ export function chooseModel(
   let effort: string | undefined;
 
   if (request.effort?.trim()) {
-    if (!levels.length)
-      throw new Error(`${model.name} has no reasoning effort to set.`);
-    effort = levels.find(l => norm(l) === norm(request.effort!));
-    if (!effort)
-      throw new Error(`${model.name} offers ${levels.join(', ')} effort.`);
+    if (!levels.length) {
+      if (model.adapter === 'openai-compatible') {
+        effort = request.effort.trim().toLowerCase();
+      } else {
+        throw new Error(`${model.name} has no reasoning effort to set.`);
+      }
+    } else {
+      effort = levels.find(l => norm(l) === norm(request.effort!));
+      if (!effort)
+        throw new Error(`${model.name} offers ${levels.join(', ')} effort.`);
+    }
   } else {
     const inherited =
       parent?.effort ?? (sameModel ? parentModel?.effort : undefined);

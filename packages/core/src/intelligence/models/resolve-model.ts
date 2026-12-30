@@ -62,7 +62,13 @@ export function resolveModel(
     'keyless' in found ? undefined : effectiveConfig.providerId,
   );
 
-  const effort = validEffort(effectiveConfig.reasoning, effectiveConfig.effort);
+  const effort =
+    !effectiveConfig.reasoning &&
+    effectiveConfig.adapter === 'openai-compatible' &&
+    effectiveConfig.effort
+      ? effectiveConfig.effort
+      : validEffort(effectiveConfig.reasoning, effectiveConfig.effort);
+
   const rawBaseURL = keys.baseURL || effectiveConfig.baseURL;
   const baseURL =
     isBifrost && rawBaseURL

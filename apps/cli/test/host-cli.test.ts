@@ -575,6 +575,88 @@ test('werk reuses a saved loop --base-url connection and its model', async () =>
   }
 });
 
+test('modelForRun upgrades custom models for --effort without overwriting toggle reasoning, and unlisted OpenAI-compatible models keep explicit --effort', async () => {
+  const host = await connectHost({ephemeral: true, env, loadCatalog: false});
+
+  try {
+    let settings = await host.client.invoke('addCredential', {
+      name: `werk --base-url ${fakeUrl}`,
+      providerId: 'custom',
+      adapter: 'openai-compatible',
+      baseURL: fakeUrl,
+      apiKey: 'test',
+    });
+
+    const credId = settings.credentials[0]!.id;
+
+    // A saved custom model with reasoning: [] stays null without --effort, then upgrades when --effort is passed.
+    settings = await host.client.invoke('addModels', [
+      {
+        kind: 'custom',
+        name: 'custom/saved-local',
+        modelId: 'saved-local',
+        credentialId: credId,
+        contextWindow: 64_000,
+        reasoning: [],
+      },
+      {
+        kind: 'custom',
+        name: 'custom/toggle-model',
+        modelId: 'toggle-model',
+        credentialId: credId,
+        contextWindow: 64_000,
+        reasoning: 'toggle',
+      },
+    ]);
+
+    const savedId = settings.models.find(
+      m => m.name === 'custom/saved-local',
+    )!.id;
+
+    const toggleId = settings.models.find(
+      m => m.name === 'custom/toggle-model',
+    )!.id;
+
+    await modelForRun(host.client, {model: savedId, env});
+    settings = await host.client.invoke('getSettings');
+    assert.equal(settings.models.find(m => m.id === savedId)?.reasoning, null);
+
+    await modelForRun(host.client, {model: savedId, effort: 'high', env});
+    settings = await host.client.invoke('getSettings');
+    assert.deepEqual(settings.models.find(m => m.id === savedId)?.reasoning, {
+      via: 'effort',
+      levels: ['low', 'medium', 'high', 'xhigh', 'max'],
+    });
+
+    // Toggle reasoning on a custom model is never clobbered by --effort.
+    await modelForRun(host.client, {model: toggleId, effort: 'high', env});
+    settings = await host.client.invoke('getSettings');
+    assert.deepEqual(settings.models.find(m => m.id === toggleId)?.reasoning, {
+      via: 'toggle',
+      levels: ['off', 'on'],
+    });
+  } finally {
+    await host.close();
+  }
+
+  // An unlisted --base-url OpenAI-compatible model (registered with reasoning: null) still forwards explicit --effort.
+  await script([{say: 'Done.'}]);
+  const {result} = await ephemeral(
+    'say hi',
+    join(dataDir, 'effort-custom.jsonl'),
+    '--effort',
+    'max',
+  );
+
+  assert.equal(result.status, 'completed');
+  const started = result.events.find(
+    (e: {type: string; runtime?: {effort?: string | null}}) =>
+      e.type === 'turn.started',
+  ) as {runtime?: {effort?: string | null}} | undefined;
+
+  assert.equal(started?.runtime?.effort, 'max');
+});
+
 test('ephemeral Bifrost models share one connection without changing the parent or child default', async () => {
   const opus = 'bifrost/anthropic/claude-opus-5-5';
   const astra = 'bifrost/openai/gpt-6.3-astra';

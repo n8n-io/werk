@@ -140,12 +140,16 @@ export function resolveRuntime(
   };
 }
 
-/** A thread's own effort when its model offers it (a bot's conversation keeps one), else the model's setting. */
+/** A thread's own effort when its model offers it (or an unlisted OpenAI-compatible model was given an explicit effort), else the model's setting. */
 export function threadEffort(
   config: ModelConfig,
   own: string | undefined,
 ): string | null {
-  return own && config.reasoning?.levels.includes(own) ? own : config.effort;
+  if (!own) return config.effort;
+  if (config.reasoning?.levels.includes(own)) return own;
+  if (config.adapter === 'openai-compatible' && !config.reasoning) return own;
+
+  return config.effort;
 }
 
 function threadFast(config: ModelConfig, own: boolean | undefined): boolean {

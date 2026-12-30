@@ -3,6 +3,7 @@ import type {JSONObject} from '@ai-sdk/provider';
 import {BIFROST_PROVIDER_ID} from '../bifrost.ts';
 import type {ModelConfig} from '../model-config.ts';
 import type {ModelHarnessLayer} from './harness.ts';
+import {stripPriorTurnReasoning} from './prior-reasoning.ts';
 import {markWorkspace} from './prompt-cache.ts';
 import {splitSteeredTurns} from './steer-turns.ts';
 import {wrapToolTextAsJson} from './tool-json.ts';
@@ -181,13 +182,15 @@ export const googleVertex: ModelHarnessLayer = {
 export const openaiCompatible: ModelHarnessLayer = {
   name: 'openai-compatible',
   match: {adapter: 'openai-compatible'},
+  // Clear prior-turn reasoning_content before moveToolMedia runs so synthetic image-carrier user messages never
+  // look like a new user turn; active-turn tool-call reasoning stays intact.
   // Chat completions' tool results take only text: an image left there would be sent as its base64, a token for every
   // few bytes. Images in a user message are standard, so they go in one right after the results.
-  messages: messages => moveToolMedia(messages),
+  messages: messages => moveToolMedia(stripPriorTurnReasoning(messages)),
   // Most compatible servers ignore unknown options, and those that support effort use this field.
   providerOptions: ({reasoning, effort, fast, fastMode}, prev) => {
     const extra: JSONObject = {
-      ...(reasoning?.via === 'effort' && effort
+      ...(effort && (!reasoning || reasoning.via === 'effort')
         ? {reasoningEffort: effort}
         : {}),
       ...(fast && fastMode?.body ? (fastMode.body as JSONObject) : {}),
