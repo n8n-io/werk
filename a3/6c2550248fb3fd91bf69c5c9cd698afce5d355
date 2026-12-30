@@ -1,0 +1,24 @@
+apps/desktop/src/renderer/src/features/changes/changes-page.tsx
+  h_8a472ace01776f 87,1664
+apps/desktop/src/renderer/src/features/changes/review.ts
+  h_8a472ace01776f 6,197-208
+apps/desktop/test/github-review-blocked.test.ts
+  h_8a472ace01776f 13,210-221
+packages/host/src/git/branch-pr.ts
+  h_8a472ace01776f 1182-1197,1200-1201,1205,1214-1223,1311,1337,1348
+packages/host/test/branch-pr.test.ts
+  h_8a472ace01776f 399-400,414-415,899,1045-1089,1159
+packages/protocol/src/host-api/types.ts
+  h_8a472ace01776f 982-983
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a36c2550248fb3fd91bf69c5c9cd698afce5d355",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
