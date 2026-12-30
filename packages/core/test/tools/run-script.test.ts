@@ -4096,6 +4096,30 @@ test('run_script fs.list and fs.search accept null dir and emit meta.hint on 2+ 
     const p4 = JSON.parse(r4.output) as {meta: {calls: number; hint?: string}};
     assert.equal(p4.meta.calls, 1);
     assert.equal(p4.meta.hint, undefined);
+
+    // Failed script resets the streak so the following 1-op call does not emit a hint
+    const rFail = await tool.run(
+      {
+        title: 'failed batch resets streak',
+        code: "await Promise.all([fs.read('alpha.txt'), fs.read('missing.txt')]);",
+      },
+      ctx,
+    );
+
+    assert.equal(rFail.ok, false);
+
+    const r5 = await tool.run(
+      {
+        title: 'single read after failure',
+        code: "return await fs.read('alpha.txt');",
+      },
+      ctx,
+    );
+
+    assert.equal(r5.ok, true);
+    const p5 = JSON.parse(r5.output) as {meta: {calls: number; hint?: string}};
+    assert.equal(p5.meta.calls, 1);
+    assert.equal(p5.meta.hint, undefined);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

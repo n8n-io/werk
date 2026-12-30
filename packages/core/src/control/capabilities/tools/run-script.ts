@@ -2269,6 +2269,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         const backgroundJobs = runningDetachedJobs();
 
         if (timedOut) {
+          singleOpStreaks.set(sessionState, 0);
           const payload = {
             timedOut: true,
             timeoutMs: timeout_ms,
@@ -2336,6 +2337,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           ...(images.length ? {images} : {}),
         };
       } catch (err) {
+        singleOpStreaks.set(sessionState, 0);
         const rawMsg = err instanceof Error ? err.message : String(err);
         const sandboxHint = /\bfetch is not defined\b/.test(rawMsg)
           ? ' (pure JS sandbox — use sh(["curl", ...]) or a connected MCP tool instead)'
