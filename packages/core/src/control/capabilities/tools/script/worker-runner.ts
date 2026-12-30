@@ -132,21 +132,23 @@ const BUFFER_TAG = '__n8nWerkBufferV1';
 const MAX_LOG_LINES = 200;
 const MAX_LOG_LINE_CHARS = 16_384;
 const MAX_TOTAL_LOG_BYTES = 256 * 1024;
+const MAX_ERROR_FIELD_CHARS = 8_192;
 
 let started = false;
 let settled = false;
 let VmErrorCtor = Error;
 let VmObjectProto = null;
-let initialStateKeys = new Set();
-const accessedStateKeys = new Set();
-const mutatedStateKeys = new Set();
-const deletedStateKeys = new Set();
+let baselineState = Object.create(null);
 let rawState = Object.create(null);
 let stateProxy = null;
 let logCount = 0;
 let logBytes = 0;
 let maxMessageBytes = 128 * 1024 * 1024;
 let inFlightRpcBytes = 0;
+
+function usedBudgetBytes() {
+  return logBytes + inFlightRpcBytes;
+}
 
 function safeToString(val) {
   try {
@@ -177,7 +179,6 @@ function measureMessageBytes(value) {
     if (ArrayBuffer.isView(cur)) {
       if (!seenBuffers.has(cur.buffer)) {
         seenBuffers.add(cur.buffer);
-        // Only count backing bytes beyond the view's own byteLength (already counted in serializedBytes).
         extraBackingBytes += Math.max(0, cur.buffer.byteLength - cur.byteLength);
       }
       continue;
@@ -258,6 +259,55 @@ function decodeBuffers(value, seen) {
   return value;
 }
 
+function valuesEqual(a, b, seen) {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (!seen) seen = new WeakMap();
+  let set = seen.get(a);
+  if (set && set.has(b)) return true;
+  if (!set) { set = new WeakSet(); seen.set(a, set); }
+  set.add(b);
+  if (Buffer.isBuffer(a) || Buffer.isBuffer(b)) {
+    if (!Buffer.isBuffer(a) || !Buffer.isBuffer(b)) return false;
+    return a.equals(b);
+  }
+  if (ArrayBuffer.isView(a) || ArrayBuffer.isView(b)) {
+    if (!ArrayBuffer.isView(a) || !ArrayBuffer.isView(b)) return false;
+    if (a.constructor !== b.constructor || a.byteLength !== b.byteLength) return false;
+    return Buffer.from(a.buffer, a.byteOffset, a.byteLength).equals(
+      Buffer.from(b.buffer, b.byteOffset, b.byteLength),
+    );
+  }
+  if (a instanceof Date || b instanceof Date) {
+    return a instanceof Date && b instanceof Date && Object.is(a.getTime(), b.getTime());
+  }
+  if (a instanceof RegExp || b instanceof RegExp) {
+    return a instanceof RegExp && b instanceof RegExp && a.source === b.source && a.flags === b.flags;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!valuesEqual(a[i], b[i], seen)) return false;
+    }
+    return true;
+  }
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const ka = Object.keys(a);
+    const kb = Object.keys(b);
+    if (ka.length !== kb.length) return false;
+    for (let i = 0; i < ka.length; i++) {
+      const k = ka[i];
+      if (!(k in b) || !valuesEqual(a[k], b[k], seen)) return false;
+    }
+    return true;
+  }
+  try {
+    return v8.serialize(encodeBuffers(a)).equals(v8.serialize(encodeBuffers(b)));
+  } catch {
+    return false;
+  }
+}
+
 function unwrapStateProxy(value, seen) {
   if (value === stateProxy) return rawState;
   if (value === null || value === undefined || typeof value !== 'object') return value;
@@ -282,19 +332,24 @@ function unwrapStateProxy(value, seen) {
   return value;
 }
 
+function clipText(str, max) {
+  if (typeof str !== 'string' || str.length <= max) return str;
+  return str.slice(0, max) + '…';
+}
+
 function serializeError(err) {
   if (err && typeof err === 'object') {
     let name = 'Error';
     let message;
     let stack;
     let code;
-    try { if (typeof err.name === 'string' && err.name) name = err.name; } catch {}
-    try { message = typeof err.message === 'string' ? err.message : safeToString(err); } catch { message = '[Unprintable error]'; }
-    try { if (typeof err.stack === 'string') stack = err.stack; } catch {}
-    try { if (typeof err.code === 'string' || typeof err.code === 'number') code = err.code; } catch {}
+    try { if (typeof err.name === 'string' && err.name) name = clipText(err.name, 256); } catch {}
+    try { message = clipText(typeof err.message === 'string' ? err.message : safeToString(err), MAX_ERROR_FIELD_CHARS); } catch { message = '[Unprintable error]'; }
+    try { if (typeof err.stack === 'string') stack = clipText(err.stack, MAX_ERROR_FIELD_CHARS); } catch {}
+    try { if (typeof err.code === 'string' || typeof err.code === 'number') code = typeof err.code === 'string' ? clipText(err.code, 256) : err.code; } catch {}
     return { name, message, stack, code };
   }
-  return { name: 'Error', message: safeToString(err) };
+  return { name: 'Error', message: clipText(safeToString(err), MAX_ERROR_FIELD_CHARS) };
 }
 
 function deserializeError(info) {
@@ -328,12 +383,13 @@ function cloneRecordOnce(record) {
 function snapshotState(stateObj) {
   const selected = {};
   for (const key of Object.keys(stateObj)) {
-    if (initialStateKeys.has(key) && !accessedStateKeys.has(key)) continue;
-    selected[key] = stateObj[key];
+    const val = stateObj[key];
+    if (key in baselineState && valuesEqual(baselineState[key], val)) continue;
+    selected[key] = val;
   }
   const cloned = cloneRecordOnce(selected);
   const deletedKeys = [];
-  for (const key of deletedStateKeys) {
+  for (const key of Object.keys(baselineState)) {
     if (!(key in stateObj)) deletedKeys.push(key);
   }
   return { state: cloned, deletedKeys };
@@ -365,45 +421,45 @@ function sanitizeForClone(value, seen) {
 }
 
 function createStateProxy(targetObj) {
-  return new Proxy(targetObj, {
-    get(target, prop, receiver) {
-      if (typeof prop === 'string') accessedStateKeys.add(prop);
-      return Reflect.get(target, prop, receiver);
-    },
-    set(target, prop, value, receiver) {
-      if (typeof prop === 'string') {
-        accessedStateKeys.add(prop);
-        mutatedStateKeys.add(prop);
-        deletedStateKeys.delete(prop);
+  return new Proxy(targetObj, {});
+}
+
+/** Cycle-safe 3-way merge of external (background) changes into local worker state, preserving local edits. */
+function mergeIncomingObject(localObj, baseObj, incomingObj, visited) {
+  if (!visited) visited = new WeakMap();
+  let byBase = visited.get(localObj);
+  if (!byBase) { byBase = new WeakMap(); visited.set(localObj, byBase); }
+  let byIn = byBase.get(baseObj);
+  if (!byIn) { byIn = new WeakSet(); byBase.set(baseObj, byIn); }
+  if (byIn.has(incomingObj)) return;
+  byIn.add(incomingObj);
+
+  for (const key of Object.keys(baseObj)) {
+    if (!(key in incomingObj)) {
+      if (key in localObj && valuesEqual(baseObj[key], localObj[key])) {
+        delete localObj[key];
       }
-      return Reflect.set(target, prop, value, receiver);
-    },
-    deleteProperty(target, prop) {
-      if (typeof prop === 'string') {
-        mutatedStateKeys.add(prop);
-        if (initialStateKeys.has(prop)) deletedStateKeys.add(prop);
+    }
+  }
+  for (const key of Object.keys(incomingObj)) {
+    if (!(key in baseObj)) {
+      if (!(key in localObj)) {
+        localObj[key] = incomingObj[key];
       }
-      return Reflect.deleteProperty(target, prop);
-    },
-    defineProperty(target, prop, descriptor) {
-      if (typeof prop === 'string') {
-        accessedStateKeys.add(prop);
-        mutatedStateKeys.add(prop);
-        deletedStateKeys.delete(prop);
+    } else if (!valuesEqual(baseObj[key], incomingObj[key])) {
+      if (isPlainObject(localObj[key]) && isPlainObject(baseObj[key]) && isPlainObject(incomingObj[key])) {
+        mergeIncomingObject(localObj[key], baseObj[key], incomingObj[key], visited);
+      } else if (key in localObj && valuesEqual(baseObj[key], localObj[key])) {
+        localObj[key] = incomingObj[key];
       }
-      return Reflect.defineProperty(target, prop, descriptor);
-    },
-  });
+    }
+  }
 }
 
 function mergeExternalStateSync(encodedSync) {
-  const synced = decodeBuffers(encodedSync || {});
-  for (const key of Object.keys(synced)) {
-    if (!mutatedStateKeys.has(key) && !deletedStateKeys.has(key)) {
-      rawState[key] = synced[key];
-      initialStateKeys.add(key);
-    }
-  }
+  const incoming = Object.assign(Object.create(null), decodeBuffers(encodedSync || {}));
+  mergeIncomingObject(rawState, baselineState, incoming);
+  baselineState = Object.assign(Object.create(null), decodeBuffers(structuredClone(encodedSync || {})));
 }
 
 function readHeapSnapshot() {
@@ -420,7 +476,7 @@ function readHeapSnapshot() {
 
 function checkMessageBudget(msg, label) {
   const bytes = measureMessageBytes(msg);
-  if (bytes > maxMessageBytes) {
+  if (usedBudgetBytes() + bytes > maxMessageBytes) {
     throw new RangeError(
       label + ' (' + Math.round(bytes / (1024 * 1024)) + ' MB) exceeds script worker memory limit',
     );
@@ -470,39 +526,37 @@ function sendError(err, uncaughtAsync) {
   if (settled) return;
   settled = true;
   const heap = readHeapSnapshot();
+  const serializedErr = serializeError(err);
   let snap;
   try {
     snap = snapshotState(rawState);
-    if (measureMessageBytes(snap.state) > maxMessageBytes) {
-      snap = undefined;
-    }
   } catch {
     snap = undefined;
   }
+  let payload = {
+    type: 'error',
+    error: serializedErr,
+    state: snap ? snap.state : undefined,
+    deletedKeys: snap ? snap.deletedKeys : undefined,
+    heap,
+    uncaughtAsync: Boolean(uncaughtAsync),
+  };
   try {
-    parentPort.postMessage({
-      type: 'error',
-      error: serializeError(err),
-      state: snap ? snap.state : undefined,
-      deletedKeys: snap ? snap.deletedKeys : undefined,
-      heap,
-      uncaughtAsync: Boolean(uncaughtAsync),
-    });
-  } catch {
-    try {
-      parentPort.postMessage({
+    if (usedBudgetBytes() + measureMessageBytes(payload) > maxMessageBytes) {
+      payload = {
         type: 'error',
-        error: { name: 'Error', message: safeToString(err) },
+        error: serializedErr,
         heap,
         uncaughtAsync: Boolean(uncaughtAsync),
-      });
-    } catch {
-      parentPort.postMessage({
-        type: 'error',
-        error: { name: 'Error', message: 'Script failed' },
-        uncaughtAsync: Boolean(uncaughtAsync),
-      });
+      };
     }
+    parentPort.postMessage(payload);
+  } catch {
+    parentPort.postMessage({
+      type: 'error',
+      error: { name: 'Error', message: clipText(safeToString(err), MAX_ERROR_FIELD_CHARS) },
+      uncaughtAsync: Boolean(uncaughtAsync),
+    });
   }
   parentPort.close();
 }
@@ -529,7 +583,7 @@ function rpc(target, method, args) {
         return;
       }
     }
-    if (bytes > maxMessageBytes || inFlightRpcBytes + bytes > maxMessageBytes) {
+    if (usedBudgetBytes() + bytes > maxMessageBytes) {
       reject(
         deserializeError({
           name: 'RangeError',
@@ -559,7 +613,7 @@ function makeRpcApi(target, methods) {
 }
 
 function logFn(...args) {
-  if (logCount >= MAX_LOG_LINES || logBytes >= MAX_TOTAL_LOG_BYTES) return;
+  if (logCount >= MAX_LOG_LINES || logBytes >= MAX_TOTAL_LOG_BYTES || usedBudgetBytes() >= maxMessageBytes) return;
   let line = args
     .map(a => {
       if (typeof a === 'string') return a;
@@ -574,11 +628,11 @@ function logFn(...args) {
     line = line.slice(0, MAX_LOG_LINE_CHARS) + '…';
   }
   const lineBytes = Buffer.byteLength(line, 'utf8');
-  if (logBytes + lineBytes > MAX_TOTAL_LOG_BYTES) {
-    const remaining = MAX_TOTAL_LOG_BYTES - logBytes;
-    if (remaining <= 0) return;
-    line = line.slice(0, remaining) + '…';
-    logBytes = MAX_TOTAL_LOG_BYTES;
+  const allowedBytes = Math.min(MAX_TOTAL_LOG_BYTES - logBytes, maxMessageBytes - usedBudgetBytes());
+  if (allowedBytes <= 0) return;
+  if (lineBytes > allowedBytes) {
+    line = line.slice(0, allowedBytes) + '…';
+    logBytes += allowedBytes;
   } else {
     logBytes += lineBytes;
   }
@@ -621,9 +675,9 @@ function runScript(payload) {
   if (typeof payload.maxMessageBytes === 'number' && payload.maxMessageBytes > 0) {
     maxMessageBytes = payload.maxMessageBytes;
   }
-  const decodedInitial = decodeBuffers(payload.initialState || {});
-  rawState = Object.assign(Object.create(null), decodedInitial);
-  initialStateKeys = new Set(Object.keys(rawState));
+  const encodedInitial = payload.initialState || {};
+  rawState = Object.assign(Object.create(null), decodeBuffers(encodedInitial));
+  baselineState = Object.assign(Object.create(null), decodeBuffers(structuredClone(encodedInitial)));
   stateProxy = createStateProxy(rawState);
 
   const clockView = payload.clockSab ? new Int32Array(payload.clockSab) : null;
@@ -1302,7 +1356,7 @@ export function runInIsolatedWorker(
     );
   }
 
-  const initialBaseline = decodeHostBuffers(initialState) as Record<
+  let currentBaseline = decodeHostBuffers(initialState) as Record<
     string,
     unknown
   >;
@@ -1503,17 +1557,7 @@ export function runInIsolatedWorker(
     const syncStateToWorker = () => {
       try {
         const synced = cloneInitialState(opts.state, maxMessageBytes);
-        const decodedSynced = decodeHostBuffers(synced) as Record<
-          string,
-          unknown
-        >;
-
-        for (const key of Object.keys(decodedSynced)) {
-          if (!(key in initialBaseline)) {
-            initialBaseline[key] = decodedSynced[key];
-          }
-        }
-
+        currentBaseline = decodeHostBuffers(synced) as Record<string, unknown>;
         postToWorker({type: 'state-sync', state: synced});
       } catch {
         // Ignore if state cannot be synced.
@@ -1586,7 +1630,7 @@ export function runInIsolatedWorker(
             opts.state,
             msg.state,
             msg.deletedKeys,
-            initialBaseline,
+            currentBaseline,
             maxMessageBytes,
           );
         } catch (err) {
@@ -1611,7 +1655,7 @@ export function runInIsolatedWorker(
               opts.state,
               msg.state,
               msg.deletedKeys,
-              initialBaseline,
+              currentBaseline,
               maxMessageBytes,
             );
           } catch {

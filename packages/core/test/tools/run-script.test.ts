@@ -4716,6 +4716,72 @@ test('run_script worker preserves Buffers, shared references, concurrent nested 
       fromBg: 'visible-now',
       localFg: 'kept',
     });
+
+    // 8. bg.wait() preserves nested foreground edits and reflects background deletions
+    await tool.run(
+      {
+        title: 'seed nested + deletable',
+        code: 'state.box = {}; state.dropMe = "gone"; return "ok";',
+      },
+      ctx,
+    );
+
+    const bgDel = await tool.run(
+      {
+        title: 'bg deletes dropMe and adds box.bg',
+        background: true,
+        code: 'await new Promise(r => setTimeout(r, 80)); delete state.dropMe; state.box.bg = 2; return "ok";',
+      },
+      ctx,
+    );
+
+    const {scriptId: delId} = JSON.parse(bgDel.output) as {scriptId: string};
+
+    const fgPreserve = await tool.run(
+      {
+        title: 'fg nested edit survives bg.wait and sees deletion',
+        code: `
+          state.box.fg = 1;
+          await bg.wait(${JSON.stringify(delId)}, 5000);
+          return {box: state.box, hasDropMe: 'dropMe' in state};
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(fgPreserve.ok, true, fgPreserve.output);
+    assert.deepEqual(JSON.parse(fgPreserve.output).result, {
+      box: {fg: 1, bg: 2},
+      hasDropMe: false,
+    });
+
+    // 9. Reading a large unchanged key does not count against final result message budget
+    const bigReadState: Record<string, unknown> = Object.assign(
+      Object.create(null) as Record<string, unknown>,
+      {existing: new Uint8Array(5 * 1024 * 1024)},
+    );
+
+    const bigReadResult = await runInIsolatedWorker({
+      code: 'const n = state.existing.byteLength; return {n, fresh: new Uint8Array(5 * 1024 * 1024).byteLength};',
+      timeoutMs: 5_000,
+      cwd: '',
+      state: bigReadState,
+      namespaces: [],
+      handlers: {
+        fs: {},
+        sh: async () => ({}),
+        bg: {},
+        call: async () => ({}),
+      },
+      onLog: () => {},
+      signal: new AbortController().signal,
+      maxOldGenerationSizeMb: 32,
+    });
+
+    assert.deepEqual(bigReadResult, {
+      n: 5 * 1024 * 1024,
+      fresh: 5 * 1024 * 1024,
+    });
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
