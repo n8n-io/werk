@@ -120,7 +120,17 @@ export function createVoiceRecords(host: Host): VoiceRecords {
         data: {memories: entries.map(e => e.text)},
       };
     },
-    createBot: async ({name, job, apps = [], routine}) => {
+    createBot: async ({name, job, apps, routine}) => {
+      // A bot made without its app looks fine and then can't do its job.
+      if (!Array.isArray(apps)) {
+        return {
+          ok: false,
+          summary: 'The bot was not made: apps is missing',
+          detail:
+            'Pass apps: every app or service the job needs, such as Linear, or [] when it needs none.',
+        };
+      }
+
       const {bots} = await host.listBots();
 
       if (bots.some(b => b.name.toLowerCase() === name.trim().toLowerCase())) {

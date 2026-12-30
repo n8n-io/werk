@@ -64,6 +64,72 @@ function makeCallbacks() {
   return {cb, errors, statuses};
 }
 
+test('a bot made during a session is listened for by name, with the other recognition settings kept', async () => {
+  const {TurnVoiceClient} =
+    await import('../src/renderer/src/features/voice/turn-voice-client.ts');
+
+  const client = new TurnVoiceClient(makeCallbacks().cb);
+  const sent: Record<string, unknown>[] = [];
+
+  const internal = client as unknown as {
+    sendJson: (message: Record<string, unknown>) => void;
+    handleEvent: (event: Record<string, unknown>) => void;
+  };
+
+  internal.sendJson = message => sent.push(message);
+  const before = makeSnapshot('Thread A');
+
+  const made: VoiceAppSnapshot = {
+    ...before,
+    bots: [{id: 'b', name: 'Standup', threadId: 'bt', status: 'idle'}],
+  };
+
+  client.updateSnapshot(before);
+  assert.equal(sent.length, 0, 'nothing to update before the session is there');
+
+  internal.handleEvent({
+    type: 'session.created',
+    session: {
+      audio: {
+        input: {
+          transcription: {
+            model: 'gpt-transcribe',
+            prompt: 'Commands',
+            language: null,
+            languages: ['en'],
+          },
+        },
+      },
+    },
+  });
+
+  client.updateSnapshot(made);
+  client.updateSnapshot(made);
+
+  const inputs = sent.map(
+    m =>
+      (
+        m.session as {
+          audio: {input: {transcription: Record<string, unknown>}};
+        }
+      ).audio.input.transcription,
+  );
+
+  const last = inputs.at(-1) ?? {};
+  assert.equal(inputs.length, 2, 'the same names are not sent again');
+  assert.ok((last.keywords as string[]).includes('Standup'));
+
+  assert.deepEqual(
+    {...last, keywords: undefined},
+    {
+      model: 'gpt-transcribe',
+      prompt: 'Commands',
+      languages: ['en'],
+      keywords: undefined,
+    },
+  );
+});
+
 test('OpenAIRealtimeClient.connect suppresses late error after disconnect()', async t => {
   let rejectMic!: (err: Error) => void;
   const origNavigator = globalThis.navigator;

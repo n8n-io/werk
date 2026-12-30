@@ -11,6 +11,8 @@ import {
 } from './ws-realtime-clients';
 
 const RATE = 24000;
+/** Takes names to listen for, also while a session runs. */
+const KEYWORD_MODEL = 'gpt-transcribe';
 const BYTES_PER_MS = (RATE * 2) / 1000;
 /** Kept while nobody talks, so a reconnect doesn't miss how a sentence starts. */
 const KEEP_QUIET_BYTES = 1500 * BYTES_PER_MS;
@@ -32,6 +34,21 @@ function spokenLanguages(): string[] {
   return [...new Set([...codes, 'en'])].slice(0, 4);
 }
 
+/** The recognition settings in use, without the unset ones: the service sends those as null but refuses them. */
+function recognitionOf(session: unknown): Record<string, unknown> | null {
+  const settings = (
+    session as {
+      audio?: {input?: {transcription?: Record<string, unknown> | null}};
+    } | null
+  )?.audio?.input?.transcription;
+
+  return settings
+    ? Object.fromEntries(
+        Object.entries(settings).filter(([, value]) => value !== null),
+      )
+    : null;
+}
+
 /**
  * Voice in two halves: speech recognition that knows the names in this app writes down what was said, and a model reads
  * it together with the app's state and acts. Audio the service hasn't confirmed is kept, so a dropped connection costs
@@ -44,6 +61,8 @@ export class TurnVoiceClient extends BaseWsRealtimeClient {
   private model = '';
   private voice: string | undefined;
   private vocabulary = '';
+  /** How this session recognizes speech, as the service reported it. */
+  private recognition: Record<string, unknown> | null = null;
   /** Audio not written down yet, oldest first. */
   private unheard: Uint8Array[] = [];
   /** For each finished piece, how much of `unheard` it took. */
@@ -121,12 +140,17 @@ export class TurnVoiceClient extends BaseWsRealtimeClient {
     const names = voiceVocabulary(snapshot);
     const key = names.join('\n');
     if (key === this.vocabulary || this.hearing) return;
+    // The other models take names only when a session starts.
+    if (this.recognition?.model !== KEYWORD_MODEL) return;
     this.vocabulary = key;
+    // An update replaces the recognition settings, so it repeats the ones that stay.
     this.sendJson({
       type: 'session.update',
       session: {
         type: 'transcription',
-        audio: {input: {transcription: {keywords: names}}},
+        audio: {
+          input: {transcription: {...this.recognition, keywords: names}},
+        },
       },
     });
   }
@@ -298,6 +322,7 @@ export class TurnVoiceClient extends BaseWsRealtimeClient {
   private async open(): Promise<void> {
     const names = voiceVocabulary(this.now());
     this.vocabulary = names.join('\n');
+    this.recognition = null;
 
     const session = await host.voiceRealtimeSession({
       provider: 'openai',
@@ -391,6 +416,12 @@ export class TurnVoiceClient extends BaseWsRealtimeClient {
     const id = typeof event.item_id === 'string' ? event.item_id : '';
 
     switch (event.type) {
+      case 'session.created':
+        this.recognition = recognitionOf(event.session);
+        // Something may have been made or renamed while it connected.
+        this.updateSnapshot(this.now());
+        break;
+
       case 'input_audio_buffer.speech_started':
         this.speechStarted(id || undefined);
         break;

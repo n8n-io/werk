@@ -563,7 +563,7 @@ export function voiceAppApi(snapshot: VoiceAppSnapshot): string {
     '- app.approval: respond(approvedOrDecision, {note?, remember?}), answerQuestion(answers?, {skip?})',
     "- app.tasks: add({title, day?: 'today'|'tomorrow'|'YYYY-MM-DD', notes?}), complete(title), list()",
     '- app.memory: remember(text), list() -> what is saved about the user',
-    "- app.bots.create({name, job, apps?: [names of connected apps], routine?: {prompt, schedule}}) -> job says who the bot is, routine.prompt what it is asked each time. schedule: {kind:'daily'|'weekdays', time:'09:00'} | {kind:'weekly', day:0-6 (0 is Sunday), time} | {kind:'hourly', minute} | {kind:'once', date:'YYYY-MM-DD', time}",
+    "- app.bots.create({name, job, apps, routine?: {prompt, schedule}}) -> job says who the bot is, routine.prompt what it is asked each time. apps lists every app or service the job needs, connected or not: ['Linear'] for issues in Linear, ['GitHub'] for pull requests, [] for none. Its result says which are not connected: tell the user. schedule: {kind:'daily'|'weekdays', time:'09:00'} | {kind:'weekly', day:0-6 (0 is Sunday), time} | {kind:'hourly', minute} | {kind:'once', date:'YYYY-MM-DD', time}",
     '- app.worktrees: create(project?), manage(project?)',
     "- app.settings: setModel({model?, effort?, subagentModel?, subagentEffort?}), update({policy?: 'read-only'|'ask'|'auto'|'yolo', network?: 'off'|'git'|'full', theme?: 'light'|'dark'|'system', voiceInputMode?: 'live'|'ptt', voiceSpokenReplies?: boolean, featureFlag?: {id, enabled}}) and nothing else. policy is what the agent may do by itself: read-only changes nothing, ask asks first, auto asks for risky steps, yolo never asks",
   ].join('\n');

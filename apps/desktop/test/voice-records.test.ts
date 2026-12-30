@@ -95,14 +95,28 @@ test('a bot gets its schedule and says which apps are not connected', async () =
   assert.deepEqual(saved[0]?.mcpServers, ['linear']);
   assert.equal(saved[0]?.policy, 'ask');
 
-  const twice = await records.createBot({name: 'standup', job: 'x'});
+  const twice = await records.createBot({name: 'standup', job: 'x', apps: []});
   const wrong = await records.createBot({
     name: 'New',
     job: 'x',
+    apps: [],
     routine: {prompt: 'x', schedule: {kind: 'daily', time: 'nine'}},
   });
 
   assert.deepEqual([twice.ok, wrong.ok, saved.length], [false, false, 1]);
+});
+
+test('a bot is not made until it is clear which apps it needs', async () => {
+  const {records, saved} = setup();
+  const unclear = {name: 'Overdue', job: 'You watch my Linear issues.'};
+
+  const made = await records.createBot(
+    unclear as Parameters<typeof records.createBot>[0],
+  );
+
+  assert.equal(made.ok, false);
+  assert.match(made.detail ?? '', /apps/);
+  assert.equal(saved.length, 0);
 });
 
 test('speech recognition gets names, not whole titles that would pull other words toward them', () => {

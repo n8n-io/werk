@@ -318,7 +318,8 @@ export interface VoiceRecords {
   createBot: (input: {
     name: string;
     job: string;
-    apps?: string[];
+    /** Every app the job needs, connected or not. Empty when it needs none. */
+    apps: string[];
     routine?: {prompt: string; schedule: unknown};
   }) => Promise<VoiceToolResult>;
 }
