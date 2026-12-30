@@ -1,4 +1,5 @@
 import {execFile} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {existsSync, mkdirSync, readdirSync, statSync} from 'node:fs';
 import path from 'node:path';
 import {promisify} from 'node:util';
@@ -204,13 +205,34 @@ const SCOPE_TTL_MS = 5 * 60_000;
 
 const scopes = new WeakMap<
   ExecRunner,
-  {at: number; scope: Promise<SearchScope>}
+  {key: string; at: number; scope: Promise<SearchScope>}
 >();
 
-/** Whose repos a search covers, kept for a few minutes so typing costs one request per search. */
-function searchScope(exec: ExecRunner): Promise<SearchScope> {
+/** Local identity for the active `gh` host and account, so `gh auth switch` never reuses another account's cache. */
+async function ghAuthKey(exec: ExecRunner): Promise<string> {
+  const {stdout} = await exec('gh', ['auth', 'token'], {
+    timeout: GH_LIST_TIMEOUT_MS,
+    maxBuffer: 64 * 1024,
+    env: {...process.env, GH_PROMPT_DISABLED: '1'},
+  });
+
+  const token = stdout.trim();
+  if (!token) throw new Error('no oauth token');
+
+  const host = (process.env.GH_HOST ?? '').trim().toLowerCase();
+  const hash = createHash('sha256').update(token).digest('hex');
+
+  return `${host}\0${hash}`;
+}
+
+/** Whose repos a search covers, kept for a few minutes per authenticated account so typing costs one API request. */
+async function searchScope(exec: ExecRunner): Promise<SearchScope> {
+  const key = await ghAuthKey(exec);
   const cached = scopes.get(exec);
-  if (cached && Date.now() - cached.at < SCOPE_TTL_MS) return cached.scope;
+
+  if (cached && cached.key === key && Date.now() - cached.at < SCOPE_TTL_MS) {
+    return cached.scope;
+  }
 
   const scope = Promise.all([
     ghApi(exec, ['user/orgs?per_page=100']),
@@ -222,7 +244,7 @@ function searchScope(exec: ExecRunner): Promise<SearchScope> {
     shared: parseGitHubReposJson(shared),
   }));
 
-  const entry = {at: Date.now(), scope};
+  const entry = {key, at: Date.now(), scope};
   scopes.set(exec, entry);
 
   scope.catch(() => {
@@ -281,16 +303,20 @@ export async function searchGitHubRepos(
     ]);
 
     const found = parseGitHubReposJson(stdout);
-    const names = new Set(found.map(r => r.fullName));
-    const needle = owner ? `${owner}/${words}` : words;
+    const names = new Set(found.map(r => r.fullName.toLowerCase()));
+    const terms = words.split(' ');
+    const matchesShared = (repo: GitHubRepoSummary) =>
+      owner
+        ? repo.owner.toLowerCase() === owner &&
+          terms.every(term => repo.name.toLowerCase().includes(term))
+        : repo.fullName.toLowerCase().includes(words);
 
     return {
       status: 'connected',
       repos: [
         ...found,
         ...shared.filter(
-          r =>
-            !names.has(r.fullName) && r.fullName.toLowerCase().includes(needle),
+          r => !names.has(r.fullName.toLowerCase()) && matchesShared(r),
         ),
       ],
     };

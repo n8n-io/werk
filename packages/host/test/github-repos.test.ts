@@ -166,11 +166,22 @@ describe('searchGitHubRepos', () => {
     pushed_at: '2026-06-18T21:46:45Z',
   });
 
-  const fakeGh = (search: () => unknown) => {
+  const fakeGh = (
+    search: () => unknown,
+    opts?: {
+      token?: () => string;
+      orgs?: () => {login: string}[];
+      shared?: () => unknown[];
+    },
+  ) => {
     const queries: string[] = [];
     let scopeCalls = 0;
 
     const exec: ExecRunner = async (_cmd, args) => {
+      if (args[0] === 'auth' && args[1] === 'token') {
+        return {stdout: `${opts?.token?.() ?? 'token-a'}\n`, stderr: ''};
+      }
+
       let out: unknown;
 
       if (args.includes('search/repositories')) {
@@ -179,8 +190,11 @@ describe('searchGitHubRepos', () => {
       } else {
         scopeCalls++;
         out = args[1]?.startsWith('user/orgs')
-          ? [{login: 'n8n-io'}]
-          : [raw('friend/letape-shared'), raw('friend/other')];
+          ? (opts?.orgs?.() ?? [{login: 'n8n-io'}])
+          : (opts?.shared?.() ?? [
+              raw('friend/letape-shared'),
+              raw('friend/other'),
+            ]);
       }
 
       return {stdout: JSON.stringify(out), stderr: ''};
@@ -212,10 +226,49 @@ describe('searchGitHubRepos', () => {
     assert.equal(gh.scopeCalls(), 2);
   });
 
-  it('searches the owner in owner/name', async () => {
-    const gh = fakeGh(() => ({items: []}));
-    await searchGitHubRepos('n8n-io/werk', gh.exec);
-    assert.deepEqual(gh.queries, ['q=werk in:name fork:true user:n8n-io']);
+  it('searches the owner in owner/name and enforces exact owner match on shared repos', async () => {
+    const gh = fakeGh(() => ({items: []}), {
+      shared: () => [raw('not-acme/tool'), raw('Acme/tool-kit')],
+    });
+
+    const result = await searchGitHubRepos('acme/tool', gh.exec);
+    assert.equal(result.status, 'connected');
+    assert.deepEqual(gh.queries, ['q=tool in:name fork:true user:acme']);
+    assert.deepEqual(
+      result.repos.map(r => r.fullName),
+      ['Acme/tool-kit'],
+    );
+  });
+
+  it('reloads search scope when the active GitHub account changes', async () => {
+    let account: 'a' | 'b' = 'a';
+    const gh = fakeGh(() => ({items: []}), {
+      token: () => (account === 'a' ? 'token-account-a' : 'token-account-b'),
+      orgs: () => (account === 'a' ? [{login: 'org-a'}] : [{login: 'org-b'}]),
+      shared: () =>
+        account === 'a'
+          ? [raw('secret-a/private-tool')]
+          : [raw('secret-b/other-tool')],
+    });
+
+    const first = await searchGitHubRepos('tool', gh.exec);
+    assert.deepEqual(
+      first.repos.map(r => r.fullName),
+      ['secret-a/private-tool'],
+    );
+
+    account = 'b';
+    const second = await searchGitHubRepos('tool', gh.exec);
+    assert.deepEqual(
+      second.repos.map(r => r.fullName),
+      ['secret-b/other-tool'],
+    );
+
+    assert.equal(gh.scopeCalls(), 4);
+    assert.deepEqual(gh.queries, [
+      'q=tool in:name fork:true user:@me org:org-a',
+      'q=tool in:name fork:true user:@me org:org-b',
+    ]);
   });
 
   it('does not let typed text add qualifiers or exclusions', async () => {

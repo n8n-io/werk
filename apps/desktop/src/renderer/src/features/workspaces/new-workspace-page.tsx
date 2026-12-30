@@ -165,6 +165,12 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
   const [selectedUrl, setSelectedUrl] = useState<string | null>(null);
   const [repoSearches, setRepoSearches] = useState<RepoSearches>({});
   const [failedSearch, setFailedSearch] = useState<string | null>(null);
+
+  const updateQuery = (next: string) => {
+    setQuery(next);
+    setFailedSearch(null);
+  };
+
   const [cloneParentDir, setCloneParentDir] = useState<string | null>(null);
 
   // New folder sub-view state
@@ -394,7 +400,7 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
     );
 
     setSelectedUrl(null);
-    setQuery('');
+    updateQuery('');
     setPicker(null);
   };
 
@@ -446,7 +452,7 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
     setItems(working);
     setPicker(null);
     setSelectedUrl(null);
-    setQuery('');
+    updateQuery('');
     setCustomBlankName(null);
 
     const resolvedSources: SourceInput[] = [];
@@ -772,7 +778,7 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
                       value={query}
                       onChange={e => {
                         const next = e.target.value;
-                        setQuery(next);
+                        updateQuery(next);
 
                         if (parseGitUrl(next)) {
                           setSelectedUrl(null);
@@ -793,7 +799,7 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
                     {query && (
                       <button
                         type="button"
-                        onClick={() => setQuery('')}
+                        onClick={() => updateQuery('')}
                         className="p-1 text-muted-ink hover:text-ink"
                         aria-label="Clear search"
                       >
