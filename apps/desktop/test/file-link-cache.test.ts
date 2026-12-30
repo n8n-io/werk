@@ -376,6 +376,31 @@ describe('file-link-cache', () => {
     );
   });
 
+  it('never caches unscoped fallback results marked cacheable: false', async () => {
+    const findFiles = async (paths: string[]) => ({
+      hits: paths.map(p => ({folder: 'repo', relative: p})),
+      cacheable: false,
+    });
+
+    const hit = await resolveFileCandidates(
+      'local:w1:wt-a',
+      ['src/legacy.ts'],
+      findFiles,
+      {now: () => 1000},
+    );
+
+    assert.deepEqual(hit, {
+      target: 'src/legacy.ts',
+      folder: 'repo',
+      relative: 'src/legacy.ts',
+    });
+
+    assert.deepEqual(
+      peekFileCandidates('local:w1:wt-a', ['src/legacy.ts'], 1000),
+      {found: null, fresh: false},
+    );
+  });
+
   it('compares FoundFile values accurately', () => {
     const a = {target: 'a.ts', folder: 'repo', relative: 'a.ts'};
     assert.equal(sameFoundFile(null, null), true);

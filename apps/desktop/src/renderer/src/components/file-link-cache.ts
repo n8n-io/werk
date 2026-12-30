@@ -11,10 +11,13 @@ export interface FoundFile {
 }
 
 export type FindFileHit = Omit<FoundFile, 'target'> | null;
+export type FindFilesBatchResult =
+  | FindFileHit[]
+  | {hits: FindFileHit[]; cacheable: boolean};
 export type FindFilesBatchFn = (
   paths: string[],
   scope: string,
-) => Promise<FindFileHit[]>;
+) => Promise<FindFilesBatchResult>;
 
 interface CacheEntry {
   found: FoundFile | null;
@@ -33,8 +36,13 @@ export interface ResolveFileOptions {
   now?: () => number;
 }
 
+interface LookupOutcome {
+  hit: FindFileHit;
+  cacheable: boolean;
+}
+
 interface PendingResolver {
-  resolve: (hit: FindFileHit) => void;
+  resolve: (outcome: LookupOutcome) => void;
   reject: (err: unknown) => void;
 }
 
@@ -143,11 +151,16 @@ function flushBatch(scope: string): void {
     void Promise.resolve()
       .then(() => findFiles(chunk, scope))
       .then(
-        results => {
-          for (const [j, path] of chunk.entries()) {
-            const hit = results[j] ?? null;
+        raw => {
+          const hits = Array.isArray(raw) ? raw : raw.hits;
+          const cacheable = Array.isArray(raw) ? true : raw.cacheable;
 
-            for (const {resolve} of resolvers.get(path) ?? []) resolve(hit);
+          for (const [j, path] of chunk.entries()) {
+            const hit = hits[j] ?? null;
+
+            for (const {resolve} of resolvers.get(path) ?? []) {
+              resolve({hit, cacheable});
+            }
           }
         },
         err => {
@@ -163,8 +176,8 @@ function enqueueLookup(
   scope: string,
   candidate: string,
   findFiles: FindFilesBatchFn,
-): Promise<FindFileHit> {
-  return new Promise<FindFileHit>((resolve, reject) => {
+): Promise<LookupOutcome> {
+  return new Promise<LookupOutcome>((resolve, reject) => {
     let batch = pendingBatches.get(scope);
 
     if (!batch) {
@@ -221,15 +234,18 @@ export async function resolveFileCandidates(
 
     if (!pending) {
       pending = enqueueLookup(scope, candidate, findFiles)
-        .then(hit => (hit ? {...hit, target: candidate} : null))
-        .then(found => {
+        .then(({hit, cacheable}) => {
           if (!isActiveFileScope(scope)) {
             throw new Error(
               'File lookup scope no longer matches the active checkout.',
             );
           }
 
-          cache.set(key, {found, at: now()});
+          const found = hit ? {...hit, target: candidate} : null;
+
+          if (cacheable) {
+            cache.set(key, {found, at: now()});
+          }
 
           return found;
         })

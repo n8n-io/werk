@@ -59,7 +59,8 @@ const SCOPE_MISMATCH_RE = /active checkout/i;
 
 /**
  * Batches lookups over `host.findFiles` bound to `scope`. Scope-mismatch errors propagate so stale responses are
- * dropped rather than cached; other errors fall back to per-path `host.findFile` for older remote hosts.
+ * dropped; older remote hosts without `findFiles` fall back to per-path `host.findFile` marked `cacheable: false`
+ * so unscoped responses are never stored in the checkout cache.
  */
 const findFilesBatch: FindFilesBatchFn = (paths, scope) =>
   host.findFiles(paths, scope).catch(async err => {
@@ -73,7 +74,7 @@ const findFilesBatch: FindFilesBatchFn = (paths, scope) =>
       );
     }
 
-    const results = await Promise.all(
+    const hits = await Promise.all(
       paths.map(path => host.findFile(path).catch(() => null)),
     );
 
@@ -83,7 +84,7 @@ const findFilesBatch: FindFilesBatchFn = (paths, scope) =>
       );
     }
 
-    return results;
+    return {hits, cacheable: false};
   });
 
 function FileLinkChip({
