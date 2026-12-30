@@ -341,10 +341,11 @@ export function resolveSubagentModel(
   }
 
   const {config: connected, keys, env} = connection;
+  const expectedSubagentModelId =
+    thread?.subagentModelId ?? settings.subagentModel?.id ?? thread?.modelId;
+
   const sameSubagentModel = Boolean(
-    thread?.subagentModelId
-      ? thread.subagentModelId === connected.id
-      : thread?.modelId && thread.modelId === connected.id,
+    expectedSubagentModelId && expectedSubagentModelId === connected.id,
   );
 
   const effort = threadEffort(
