@@ -1,0 +1,36 @@
+apps/desktop/src/renderer/src/features/mods/mod-slot-catalog.ts
+  h_8fb27e0cdf6d1e 236-249,461
+apps/desktop/src/renderer/src/features/mods/mod-slot-map.tsx
+  h_8fb27e0cdf6d1e 309-315
+apps/desktop/src/renderer/src/features/mods/use-mod-ui.ts
+  h_8fb27e0cdf6d1e 37
+apps/desktop/src/renderer/src/features/sidebar/worktree-menu.tsx
+  h_8fb27e0cdf6d1e 43,276-281
+apps/desktop/src/renderer/src/features/sidebar/worktree-mod-items.tsx
+  h_8fb27e0cdf6d1e 1-37
+apps/desktop/test/mod-slot-catalog.test.ts
+  h_8fb27e0cdf6d1e 18,88-90,133-136,230,233
+packages/host/skills/mod-author/SKILL.md
+  h_8fb27e0cdf6d1e 155
+packages/host/skills/mod-author/werk.d.ts
+  h_8fb27e0cdf6d1e 107,115-116
+packages/host/src/mods/mod-manager.ts
+  h_8fb27e0cdf6d1e 314,2658,2795,2868-2873,2887,3134,4467-4477,5289,5391,5403
+packages/host/src/mods/types.ts
+  h_8fb27e0cdf6d1e 511,519-520
+packages/host/test/mods.test.ts
+  h_8fb27e0cdf6d1e 2470-2516
+packages/protocol/src/host-api/mods.ts
+  h_8fb27e0cdf6d1e 531,567
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1c50ef74eb7475c53d9c3bf8914fcb6c93189c1d",
+  "prompts": {},
+  "humans": {
+    "h_8fb27e0cdf6d1e": {
+      "author": "Tomi Turtiainen <10324676+tomi@users.noreply.github.com>"
+    }
+  }
+}
