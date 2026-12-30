@@ -31,7 +31,7 @@ const MAX_OUTPUT = 6000;
 
 /** Script calls that change something. A script without them only looks or opens pages. */
 const CHANGES =
-  /\.(?:create|send|stop|rename|archive|unarchive|delete|fork|import|run|setDraft|appendDraft|clearDraft|stageAll|commit|push|pull|respond|answerQuestion|setModel|update|closeOverlay|add|complete|remember)\s*\(|create_file|close_tab/;
+  /\.(?:create|send|stop|rename|archive|unarchive|delete|fork|import|run|setDraft|appendDraft|clearDraft|stageAll|commit|push|pull|respond|answerQuestion|setModel|update|closeOverlay|add|complete|remember|forget|pin|set|tool)\s*\(|create_file|close_tab/;
 
 /** Opening something is harmless when more words follow, and stopping can't wait. */
 function canRunEarly({name, args}: VoiceThinkResult['calls'][number]): boolean {

@@ -265,8 +265,11 @@ import {createMacWork} from '@/features/voice/mac-work';
 import {createVoiceScreen} from '@/features/voice/screen-control';
 import {useVoiceControl} from '@/features/voice/use-voice-control';
 import {findBestByName} from '@/features/voice/voice-actions';
+import {createVoiceAppTool} from '@/features/voice/voice-app-tool';
+import {createConsent} from '@/features/voice/voice-consent';
 import {VoiceHud} from '@/features/voice/voice-hud';
 import {createVoiceRecords} from '@/features/voice/voice-records';
+import {createVoiceSettings} from '@/features/voice/voice-settings';
 import type {
   VoiceAppBridge,
   VoiceAppSnapshot,
@@ -446,7 +449,19 @@ const workOnMac = createMacWork({
   check: input => host.voiceWorkCheck(input),
 });
 
-const voiceRecords = createVoiceRecords(host);
+const voiceConsent = createConsent();
+
+const voiceRecords = createVoiceRecords({
+  host,
+  consent: voiceConsent,
+  appTool: createVoiceAppTool(host, voiceConsent),
+});
+
+const voiceSettings = createVoiceSettings({
+  host,
+  consent: voiceConsent,
+  save: patch => host.updateSettings(patch),
+});
 
 const workOnScreen = createVoiceWork({
   surface: 'werk',
@@ -5454,6 +5469,7 @@ export function App() {
         : null;
 
     const snapshot: VoiceAppSnapshot = {
+      settingsGuide: voiceSettings.guide(),
       activeWorkspaceId: project?.id ?? null,
       activeProjectName: project?.name ?? null,
       activeCheckoutKey: explorerKey ?? null,
@@ -5721,6 +5737,16 @@ export function App() {
             summary: `Restored "${match.title || 'New thread'}"`,
           };
         }
+
+        case 'pin':
+        case 'unpin':
+          if (!targetId) return {ok: false, summary: 'No thread to pin'};
+          await host.pinThread(targetId, action === 'pin');
+
+          return {
+            ok: true,
+            summary: action === 'pin' ? 'Pinned thread' : 'Unpinned thread',
+          };
 
         case 'delete':
           if (!targetId) return {ok: false, summary: 'No thread to delete'};
@@ -7513,6 +7539,8 @@ export function App() {
     workOnScreen,
     workOnMac,
     records: voiceRecords,
+    settings: voiceSettings,
+    consent: voiceConsent,
     endVoiceSession: () => {
       // Handled inside useVoiceControl wrapper.
     },

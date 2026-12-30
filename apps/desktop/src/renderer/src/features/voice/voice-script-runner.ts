@@ -1,7 +1,9 @@
 import {evalIsolatedVoiceScript} from './voice-script-interpreter';
+import type {VoiceSettings} from './voice-settings';
 import type {
   VoiceAppBridge,
   VoiceApprovalPolicy,
+  VoiceBotChanges,
   VoiceInputModePreference,
   VoiceNetworkAccess,
   VoicePanelTab,
@@ -93,6 +95,22 @@ export async function runVoiceAppScript(
 
   const subActions: Array<{tool: string; summary: string; ok: boolean}> = [];
   let navigated = false;
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_SCRIPT_TIMEOUT_MS;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  let timedOut = () => {};
+
+  let ended = false;
+
+  const stopTimer = () => {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  };
+
+  const startTimer = () => {
+    stopTimer();
+    if (!ended) timer = setTimeout(() => timedOut(), timeoutMs);
+  };
 
   const unwrapToolResult = (
     res: VoiceToolResult,
@@ -151,23 +169,48 @@ export async function runVoiceAppScript(
 
   const record = async (
     tool: string,
-    act: (records: VoiceRecords) => Promise<VoiceToolResult>,
+    act: (
+      records: VoiceRecords,
+      settings: VoiceSettings,
+    ) => Promise<VoiceToolResult>,
   ): Promise<VoiceToolResult & Record<string, unknown>> => {
-    const res = opts.bridge.records
-      ? await act(opts.bridge.records).catch(
-          (err: unknown): VoiceToolResult => ({
-            ok: false,
-            summary: err instanceof Error ? err.message : 'It was not saved',
-          }),
-        )
-      : {ok: false, summary: 'Not available here'};
+    const {records, settings} = opts.bridge;
+
+    // The host has its own limits, and some of its work takes longer than a script may.
+    stopTimer();
+
+    const res =
+      records && settings
+        ? await act(records, settings).catch(
+            (err: unknown): VoiceToolResult => ({
+              ok: false,
+              summary: err instanceof Error ? err.message : 'It was not saved',
+            }),
+          )
+        : {ok: false, summary: 'Not available here'};
+
+    startTimer();
 
     subActions.push({tool, summary: res.summary, ok: res.ok});
 
     return unwrapToolResult(res);
   };
 
+  const asking = (confirmed: unknown) => ({
+    turn: opts.bridge.spokenTurn?.() ?? 0,
+    confirmed: confirmed === true,
+  });
+
   const app = {
+    tool: (name: string, input: Record<string, unknown>, confirmed?: boolean) =>
+      record(name, r =>
+        r.appTool({
+          tool: name,
+          input,
+          threadId: opts.bridge.getSnapshot().activeThreadId,
+          ask: asking(confirmed),
+        }),
+      ),
     state: () => {
       const s = opts.bridge.getSnapshot();
 
@@ -363,6 +406,11 @@ export async function runVoiceAppScript(
           ...(thread ? {thread} : {}),
         }),
       import: () => callTool('manage_thread', {action: 'import'}),
+      pin: (thread?: string, pinned = true) =>
+        callTool('manage_thread', {
+          action: pinned ? 'pin' : 'unpin',
+          ...(thread ? {thread} : {}),
+        }),
     },
     terminal: {
       open: () => callTool('control_ui', {action: 'open_terminal'}),
@@ -508,16 +556,34 @@ export async function runVoiceAppScript(
         record('tasks.add', r => r.addTask(task)),
       complete: (title: string, done = true) =>
         record('tasks.complete', r => r.completeTask(title, done)),
+      update: (
+        title: string,
+        changes: Parameters<VoiceRecords['updateTask']>[1],
+      ) => record('tasks.update', r => r.updateTask(title, changes)),
+      delete: (title: string, confirmed?: boolean) =>
+        record('tasks.delete', r => r.deleteTask(title, asking(confirmed))),
       list: () => record('tasks.list', r => r.listTasks()),
     },
     memory: {
       remember: (text: string) =>
         record('memory.remember', r => r.remember(text)),
+      forget: (about: string, confirmed?: boolean) =>
+        record('memory.forget', r => r.forget(about, asking(confirmed))),
       list: () => record('memory.list', r => r.listMemories()),
     },
     bots: {
-      create: (bot: Parameters<VoiceRecords['createBot']>[0]) =>
-        record('bots.create', r => r.createBot(bot)),
+      list: () => record('bots.list', r => r.listBots()),
+      get: (name: string) => record('bots.get', r => r.getBot(name)),
+      create: (
+        bot: Parameters<VoiceRecords['createBot']>[0],
+        confirmed?: boolean,
+      ) => record('bots.create', r => r.createBot(bot, asking(confirmed))),
+      update: (name: string, changes: VoiceBotChanges, confirmed?: boolean) =>
+        record('bots.update', r =>
+          r.updateBot(name, changes, asking(confirmed)),
+        ),
+      delete: (name: string, confirmed?: boolean) =>
+        record('bots.delete', r => r.deleteBot(name, asking(confirmed))),
     },
     worktrees: {
       create: (project?: string) =>
@@ -549,7 +615,14 @@ export async function runVoiceAppScript(
         voiceInputMode?: VoiceInputModePreference;
         voiceSpokenReplies?: boolean;
         featureFlag?: {id: string; enabled: boolean};
+        confirmed?: boolean;
       }) => callTool('update_settings', updOpts),
+      get: (name?: string) =>
+        record('settings.get', (_r, settings) => settings.get(name)),
+      set: (values: Record<string, unknown>, confirmed?: boolean) =>
+        record('settings.set', (_r, settings) =>
+          settings.set(values, asking(confirmed)),
+        ),
     },
     git: {
       status: async () => {
@@ -621,17 +694,14 @@ export async function runVoiceAppScript(
     },
   };
 
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_SCRIPT_TIMEOUT_MS;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-
   try {
-    const runPromise = evalIsolatedVoiceScript(rawCode, app);
-
     const timeoutPromise = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => {
+      timedOut = () =>
         reject(new Error(`Script timed out after ${timeoutMs}ms`));
-      }, timeoutMs);
     });
+
+    startTimer();
+    const runPromise = evalIsolatedVoiceScript(rawCode, app);
 
     const output = await Promise.race([runPromise, timeoutPromise]);
     const sanitized = sanitizeResult(output);
@@ -670,6 +740,7 @@ export async function runVoiceAppScript(
         : {}),
     };
   } finally {
-    if (timer !== null) clearTimeout(timer);
+    ended = true;
+    stopTimer();
   }
 }

@@ -154,7 +154,7 @@ export function smallThreadModel(
 }
 
 /** Thinks a little: enough to plan from a screen, without the wait of the model's usual effort. */
-function lightReasoning(config: ModelConfig): ModelConfig {
+export function lightReasoning(config: ModelConfig): ModelConfig {
   return config.reasoning?.via === 'effort' &&
     config.reasoning.levels.includes('low')
     ? {...config, effort: 'low'}

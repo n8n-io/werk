@@ -1,5 +1,9 @@
 import type {VoiceWorkStep} from '@n8n-werk/protocol/host-api/ipc';
 
+import type {VoiceAppTool} from './voice-app-tool';
+import type {VoiceAsk, VoiceConsent} from './voice-consent';
+import type {VoiceSettings} from './voice-settings';
+
 export type VoicePanelTab =
   | 'pulls'
   | 'changes'
@@ -78,7 +82,9 @@ export type VoiceThreadAction =
   | 'delete'
   | 'fork'
   | 'export'
-  | 'import';
+  | 'import'
+  | 'pin'
+  | 'unpin';
 
 export type VoiceApprovalPolicy = 'read-only' | 'ask' | 'auto' | 'yolo';
 export type VoiceNetworkAccess = 'off' | 'git' | 'full';
@@ -211,6 +217,8 @@ export interface VoiceSessionTurn {
 }
 
 export interface VoiceAppSnapshot {
+  /** The settings voice can change directly, with what each takes. */
+  settingsGuide?: string;
   /** The user is in another app, so an app they name is that app and not a part of n8n Werk. */
   away?: boolean;
   activeWorkspaceId: string | null;
@@ -315,17 +323,61 @@ export interface VoiceRecords {
   listTasks: () => Promise<VoiceToolResult>;
   remember: (text: string) => Promise<VoiceToolResult>;
   listMemories: () => Promise<VoiceToolResult>;
-  createBot: (input: {
-    name: string;
-    job: string;
-    /** Every app the job needs, connected or not. Empty when it needs none. */
-    apps: string[];
-    routine?: {prompt: string; schedule: unknown};
-  }) => Promise<VoiceToolResult>;
+  updateTask: (
+    title: string,
+    changes: {title?: string; day?: string; notes?: string},
+  ) => Promise<VoiceToolResult>;
+  deleteTask: (title: string, ask: VoiceAsk) => Promise<VoiceToolResult>;
+  forget: (about: string, ask: VoiceAsk) => Promise<VoiceToolResult>;
+  listBots: () => Promise<VoiceToolResult>;
+  getBot: (name: string) => Promise<VoiceToolResult>;
+  createBot: (
+    bot: VoiceBotChanges & {name: string; job: string},
+    ask: VoiceAsk,
+  ) => Promise<VoiceToolResult>;
+  updateBot: (
+    name: string,
+    changes: VoiceBotChanges,
+    ask: VoiceAsk,
+  ) => Promise<VoiceToolResult>;
+  deleteBot: (name: string, ask: VoiceAsk) => Promise<VoiceToolResult>;
+  /** One of the tools agents change n8n Werk with. */
+  appTool: VoiceAppTool;
+}
+
+export interface VoiceBotTrigger {
+  id?: string;
+  /** An event of n8n Werk, such as thread.finished. */
+  event?: string;
+  match?: Record<string, string[]>;
+  /** A trigger of a connected app or a mod, as the bot has it. */
+  when?: unknown;
+  prompt: string;
+  enabled?: boolean;
+}
+
+export interface VoiceBotChanges {
+  name?: string;
+  job?: string;
+  /** Every app the job needs, connected or not. Empty when it needs none. */
+  apps?: string[];
+  /** The full lists; what is left out goes. */
+  routines?: {
+    id?: string;
+    prompt: string;
+    schedule: unknown;
+    enabled?: boolean;
+  }[];
+  triggers?: VoiceBotTrigger[];
+  model?: string;
+  muted?: boolean;
 }
 
 export interface VoiceAppBridge {
   records?: VoiceRecords;
+  settings?: VoiceSettings;
+  /** Without it, what needs a yes is never done. */
+  consent?: VoiceConsent;
   getSnapshot: () => VoiceAppSnapshot;
   /** Snapshot captured when the user started speaking for the current voice turn, if active. */
   getTurnSnapshot?: () => VoiceAppSnapshot | null;

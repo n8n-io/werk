@@ -13,6 +13,7 @@ import {
   findBestByName,
   resolveSettingsTab,
 } from '../src/renderer/src/features/voice/voice-actions.ts';
+import {createConsent} from '../src/renderer/src/features/voice/voice-consent.ts';
 import {
   isEditableTarget,
   isInteractiveControlTarget,
@@ -443,6 +444,9 @@ test('get_app_state returns capabilities and manage_thread unarchive forwards ar
 
 test('manage_thread delete requires exact match and explicit confirmation', async () => {
   const {bridge, calls} = makeBridge(makeSnapshot());
+  let turn = 1;
+  bridge.consent = createConsent();
+  bridge.spokenTurn = () => turn;
 
   const fuzzyRes = await executeVoiceTool(
     'manage_thread',
@@ -460,7 +464,16 @@ test('manage_thread delete requires exact match and explicit confirmation', asyn
   );
 
   assert.equal(unconfirmedRes.ok, false);
+
+  const answeredItself = await executeVoiceTool(
+    'manage_thread',
+    {action: 'delete', thread: 'Fix auth middleware', confirmed: true},
+    bridge,
+  );
+
+  assert.equal(answeredItself.ok, false);
   assert.equal(calls.length, 0);
+  turn = 2;
 
   const confirmedRes = await executeVoiceTool(
     'manage_thread',
@@ -473,6 +486,28 @@ test('manage_thread delete requires exact match and explicit confirmation', asyn
     fn: 'manageThread',
     args: {action: 'delete', threadId: 't2', title: undefined},
   });
+});
+
+test('letting the agent do everything without asking waits for a yes', async () => {
+  const {bridge} = makeBridge(makeSnapshot());
+  const seen: unknown[] = [];
+  let turn = 1;
+  bridge.consent = createConsent();
+  bridge.spokenTurn = () => turn;
+
+  bridge.updateSettings = async opts => {
+    seen.push(opts.policy);
+  };
+
+  const set = (args: Record<string, unknown>) =>
+    executeVoiceTool('update_settings', args, bridge);
+
+  assert.match((await set({policy: 'yolo'})).summary, /needs a yes/);
+  assert.equal((await set({policy: 'yolo', confirmed: true})).ok, false);
+  assert.equal((await set({policy: 'ask'})).ok, true);
+  turn = 2;
+  assert.equal((await set({policy: 'yolo', confirmed: true})).ok, true);
+  assert.deepEqual(seen, ['ask', 'yolo']);
 });
 
 test('navigate_view validates capabilities and resolves settings aliases', async () => {

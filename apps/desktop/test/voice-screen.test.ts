@@ -61,10 +61,20 @@ test('a yes covers the dialog it opens and nothing else', () => {
 });
 
 test('an old question cannot be answered later', () => {
-  const allowed = createConfirmGate();
+  let now = 0;
+  const allowed = createConfirmGate(() => now);
   allowed(press);
+  now = 60_000;
   assert.equal(allowed({...press, turn: 9, confirmed: true}), false);
   assert.equal(allowed({...press, turn: 10, confirmed: true}), true);
+});
+
+test('a yes said with pauses still answers the question', () => {
+  let now = 0;
+  const allowed = createConfirmGate(() => now);
+  allowed(press);
+  now = 5000;
+  assert.equal(allowed({...press, turn: 5, confirmed: true}), true);
 });
 
 test('a yes to one thing does not confirm another', () => {

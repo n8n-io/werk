@@ -68,16 +68,27 @@ export interface RiskyPress {
   confirmed: boolean;
 }
 
-/** Turns a question stays open for, so an old one can't be answered by accident. */
+/**
+ * How long a question stays open, so an old one can't be answered by accident. Every pause starts another turn ("um …
+ * yes … do it"), so a slow answer counts too while the question is fresh.
+ */
 const ANSWER_WITHIN_TURNS = 2;
+const ANSWER_WITHIN_MS = 20_000;
 
 /**
  * Lets a risky press through only when it was asked about in an earlier spoken turn and the user has spoken since, so
  * the model can't answer for them. The dialog such a press opens belongs to the same yes.
  */
-export function createConfirmGate(): (press: RiskyPress) => boolean {
-  let asked: {key: string; turn: number} | null = null;
+export function createConfirmGate(
+  now: () => number = Date.now,
+): (press: RiskyPress) => boolean {
+  let asked: {key: string; turn: number; at: number} | null = null;
   let granted: {word: string; turn: number} | null = null;
+
+  const open = (press: RiskyPress) =>
+    asked?.key === press.key &&
+    (press.turn - asked.turn <= ANSWER_WITHIN_TURNS ||
+      now() - asked.at <= ANSWER_WITHIN_MS);
 
   return press => {
     if (
@@ -90,23 +101,15 @@ export function createConfirmGate(): (press: RiskyPress) => boolean {
       return true;
     }
 
-    if (
-      press.confirmed &&
-      asked?.key === press.key &&
-      press.turn > asked.turn &&
-      press.turn - asked.turn <= ANSWER_WITHIN_TURNS
-    ) {
+    if (press.confirmed && asked && open(press) && press.turn > asked.turn) {
       asked = null;
       granted = {word: press.word, turn: press.turn};
 
       return true;
     }
 
-    if (
-      asked?.key !== press.key ||
-      press.turn - asked.turn > ANSWER_WITHIN_TURNS
-    ) {
-      asked = {key: press.key, turn: press.turn};
+    if (!open(press)) {
+      asked = {key: press.key, turn: press.turn, at: now()};
     }
 
     return false;

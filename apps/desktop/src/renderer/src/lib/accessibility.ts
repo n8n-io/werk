@@ -113,6 +113,10 @@ export function setAccessibility(patch: Partial<Preferences>): void {
   update();
 }
 
+export function getAccessibility(): Readonly<Preferences> {
+  return preferences;
+}
+
 export function subscribeAccessibility(listener: () => void): () => void {
   listeners.add(listener);
 

@@ -5,6 +5,7 @@ import type {
   VoiceWorkVerdict,
 } from '@n8n-werk/protocol/host-api/ipc';
 
+import {needsYes} from './voice-consent';
 import type {
   ScreenStep,
   VoiceScreen,
@@ -134,13 +135,7 @@ export function createVoiceWork(
             history: [...history, `- ${what}: waiting for the user's yes`],
           };
 
-          return {
-            ok: false,
-            summary: `"${result.needsYes}" needs a yes`,
-            detail:
-              'Nothing risky has happened yet. Ask the user to confirm in a few words and stop. After they say yes, call this again with confirmed: true.',
-            data: {needsConfirmation: true},
-          };
+          return needsYes(result.needsYes);
         }
 
         const landed = result.changed ? pageOf(await deps.screen.look()) : '';
@@ -188,10 +183,22 @@ export function createVoiceWork(
       if (interrupted || !plan.finished) continue;
       onStep('Checking the result');
 
-      const verdict = await deps.check({
-        ...context(await deps.screen.look()),
-        claim: plan.say.slice(0, 600),
-      });
+      let verdict: VoiceWorkVerdict;
+
+      try {
+        verdict = await deps.check({
+          ...context(await deps.screen.look()),
+          claim: plan.say.slice(0, 600),
+        });
+      } catch {
+        // The steps ran. Calling that a failure would have the user do them again.
+        return {
+          ok: true,
+          summary: plan.say || 'The steps are done',
+          detail:
+            'The result could not be checked. Say what was done and that you could not check it.',
+        };
+      }
 
       if (verdict.status === 'done') return {ok: true, summary: verdict.say};
 

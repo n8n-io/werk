@@ -164,6 +164,25 @@ test('a change waits for a longer silence than opening something', async () => {
   turns.stop();
 });
 
+test('a setting is changed only after the longer silence, reading one is not held back', async () => {
+  for (const [code, waits] of [
+    ["return await app.settings.set({'Reduce motion': true})", true],
+    ["return await app.tool('werk_threads', {action: 'unschedule'})", true],
+    ["return await app.settings.get('Reduce motion')", false],
+  ] as const) {
+    const {turns, ran} = setup((_said, last) =>
+      last.role === 'tool' ? say('Ok.') : call('run_app_script', {code}),
+    );
+
+    turns.speechStarted();
+    turns.speechEnded(400);
+    turns.heard('Less motion');
+    await tick(80);
+    assert.equal(ran.length === 0, waits, code);
+    turns.stop();
+  }
+});
+
 test('noise and thinking sounds neither run nor change a request', async () => {
   const {turns, ran, heard, asked} = setup(opener);
 

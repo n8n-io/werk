@@ -1,13 +1,21 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
+import type {VoiceAppToolRequest} from '../src/renderer/src/features/voice/voice-app-tool.ts';
+import {createConsent} from '../src/renderer/src/features/voice/voice-consent.ts';
 import {resolveVoiceModel} from '../src/renderer/src/features/voice/voice-models.ts';
 import {createVoiceRecords} from '../src/renderer/src/features/voice/voice-records.ts';
 import {voiceVocabulary} from '../src/renderer/src/features/voice/voice-turn-prompt.ts';
 import type {VoiceAppSnapshot} from '../src/renderer/src/features/voice/voice-types.ts';
 
+const first = {turn: 1, confirmed: false};
+const yes = {turn: 2, confirmed: true};
+
 function setup() {
   const saved: Record<string, unknown>[] = [];
+  const tools: VoiceAppToolRequest[] = [];
+  const removed: string[] = [];
+
   const tasks = [
     {
       id: 'a',
@@ -18,34 +26,87 @@ function setup() {
     {id: 'b', title: 'Book the train', completed: false, plannedFor: 'today'},
   ];
 
+  const bots: Record<string, unknown>[] = [
+    {
+      id: 'b1',
+      name: 'Standup',
+      job: 'You sum up threads.',
+      mcpServers: [],
+      routines: [
+        {
+          id: 'r1',
+          prompt: 'Sum up',
+          schedule: {kind: 'daily', time: '09:00'},
+          enabled: true,
+          nextRunAt: 1,
+          lastRunAt: null,
+        },
+      ],
+      triggers: [],
+    },
+  ];
+
   const records = createVoiceRecords({
-    todosCreate: async (input: Record<string, unknown>) => {
-      saved.push(input);
+    consent: createConsent(),
+    appTool: async request => {
+      tools.push(request);
 
-      return {plannedFor: null, ...input};
+      if (request.input.action === 'create') {
+        bots.push({
+          id: 'new',
+          name: request.input.name,
+          job: request.input.job,
+          mcpServers: request.input.apps,
+          routines: (request.input.routines as object[]).map(r => ({
+            enabled: true,
+            nextRunAt: 1,
+            ...r,
+          })),
+          triggers: (request.input.triggers as {prompt: string}[]).map(x => ({
+            enabled: true,
+            ...x,
+          })),
+        });
+      }
+
+      return {ok: true, summary: 'Saved'};
     },
-    todosUpdate: async (input: Record<string, unknown>) => {
-      saved.push(input);
+    host: {
+      todosCreate: async (input: Record<string, unknown>) => {
+        saved.push(input);
 
-      return input;
-    },
-    todosSnapshot: async () => ({tasks}),
-    memoryApply: async (scope: unknown, change: {fields: unknown}) => {
-      saved.push({scope, change});
+        return {plannedFor: null, ...input};
+      },
+      todosUpdate: async (input: Record<string, unknown>) => {
+        saved.push(input);
 
-      return change.fields;
-    },
-    memoryFind: async () => [{text: 'Likes short answers'}],
-    listBots: async () => ({bots: [{name: 'Standup'}]}),
-    mcp: async () => ({servers: [{name: 'linear'}, {name: 'slack'}]}),
-    saveBot: async (_id: null, input: Record<string, unknown>) => {
-      saved.push(input);
+        return {title: 'Book the train', ...input};
+      },
+      todosDelete: async (id: string) => {
+        removed.push(id);
+      },
+      todosSnapshot: async () => ({tasks}),
+      memoryApply: async (
+        scope: unknown,
+        change: {fields?: unknown; entryId?: string},
+      ) => {
+        if (change.entryId) removed.push(change.entryId);
+        saved.push({scope, change});
 
-      return {...input, routines: []};
-    },
-  } as unknown as Parameters<typeof createVoiceRecords>[0]);
+        return change.fields;
+      },
+      memoryFind: async () => [
+        {id: 'm1', scope: {kind: 'user'}, text: 'Likes short answers'},
+      ],
+      listBots: async () => ({bots}),
+      deleteBot: async (id: string) => {
+        removed.push(id);
+      },
+      mcp: async () => ({servers: [{name: 'linear'}, {name: 'slack'}]}),
+    } as unknown as Parameters<typeof createVoiceRecords>[0]['host'],
+  });
 
-  return {records, saved};
+  return {records, saved, tools, removed};
 }
 
 test('a task keeps its day apart from its title, and a day it cannot read is refused', async () => {
@@ -62,6 +123,13 @@ test('a task keeps its day apart from its title, and a day it cannot read is ref
   const refused = await records.addTask({title: 'Call Ana', day: 'Friday'});
   assert.equal(refused.ok, false);
   assert.equal(saved.length, 1);
+
+  await records.updateTask('train', {day: 'none'});
+  assert.deepEqual(saved[1], {id: 'b', plannedFor: null});
+
+  // The date, since the word would still say tomorrow when the day comes.
+  await records.updateTask('train', {day: 'tomorrow'});
+  assert.match(String(saved[2]?.plannedFor), /^\d{4}-\d{2}-\d{2}$/);
 });
 
 test('only the task that clearly fits is ticked off', async () => {
@@ -76,47 +144,134 @@ test('only the task that clearly fits is ticked off', async () => {
   assert.equal(saved.length, 1);
 });
 
-test('a bot gets its schedule and says which apps are not connected', async () => {
-  const {records, saved} = setup();
+test('a bot is made with its apps and says which are not connected', async () => {
+  const {records, tools} = setup();
 
-  const made = await records.createBot({
-    name: 'Overdue',
-    job: 'You watch my issues.',
-    apps: ['Linear', 'Jira'],
-    routine: {
-      prompt: 'What is overdue?',
-      schedule: {kind: 'weekly', day: 5, time: '15:00'},
+  const made = await records.createBot(
+    {
+      name: 'Overdue',
+      job: 'You watch my issues.',
+      apps: ['Linear', 'Jira'],
+      routines: [
+        {
+          prompt: 'What is overdue?',
+          schedule: {kind: 'weekly', day: 5, time: '15:00'},
+        },
+      ],
     },
-  });
+    first,
+  );
 
   assert.equal(made.ok, true);
   assert.match(made.detail ?? '', /Jira/);
-  assert.doesNotMatch(made.detail ?? '', /Linear/);
-  assert.deepEqual(saved[0]?.mcpServers, ['linear']);
-  assert.equal(saved[0]?.policy, 'ask');
+  assert.doesNotMatch(made.detail ?? '', /Linear|only works when/);
+  assert.equal(tools[0]?.tool, 'werk_bots');
+  assert.deepEqual(tools[0]?.input.apps, ['linear']);
+});
 
-  const twice = await records.createBot({name: 'standup', job: 'x', apps: []});
-  const wrong = await records.createBot({
-    name: 'New',
-    job: 'x',
+test('a bot that never starts by itself is not reported as one that does', async () => {
+  const {records, tools} = setup();
+  const idle = {
+    name: 'Watchdog',
+    job: 'Tell me when a thread fails.',
     apps: [],
-    routine: {prompt: 'x', schedule: {kind: 'daily', time: 'nine'}},
-  });
+  };
 
-  assert.deepEqual([twice.ok, wrong.ok, saved.length], [false, false, 1]);
+  const plain = await records.createBot(idle, first);
+  assert.match(plain.detail ?? '', /only works when someone writes to it/);
+
+  const watching = await records.createBot(
+    {
+      ...idle,
+      name: 'Guard',
+      triggers: [
+        {
+          event: 'thread.finished',
+          match: {status: ['failed']},
+          prompt: 'Tell me which.',
+        },
+      ],
+    },
+    first,
+  );
+
+  assert.match(watching.summary, /one trigger on/);
+  assert.equal(watching.detail, '');
+
+  assert.deepEqual(tools[1]?.input.triggers, [
+    {
+      prompt: 'Tell me which.',
+      when: {
+        source: 'loop',
+        event: 'thread.finished',
+        match: {status: ['failed']},
+      },
+    },
+  ]);
 });
 
 test('a bot is not made until it is clear which apps it needs', async () => {
-  const {records, saved} = setup();
-  const unclear = {name: 'Overdue', job: 'You watch my Linear issues.'};
+  const {records, tools} = setup();
 
   const made = await records.createBot(
-    unclear as Parameters<typeof records.createBot>[0],
+    {name: 'Overdue', job: 'You watch my Linear issues.'},
+    first,
   );
 
   assert.equal(made.ok, false);
   assert.match(made.detail ?? '', /apps/);
-  assert.equal(saved.length, 0);
+  assert.equal(tools.length, 0);
+});
+
+test('a bot is changed by name, with the ids that keep its routines', async () => {
+  const {records, tools} = setup();
+  const bot = await records.getBot('standup');
+  const {routines} = bot.data as {
+    routines: {id: string; prompt: string; schedule: unknown}[];
+  };
+
+  await records.updateBot(
+    'standup',
+    {
+      routines: routines.map(r => ({
+        ...r,
+        schedule: {kind: 'weekdays', time: '09:30'},
+      })),
+    },
+    first,
+  );
+
+  assert.deepEqual(tools[0]?.input, {
+    action: 'update',
+    bot: 'b1',
+    routines: [
+      {
+        id: 'r1',
+        prompt: 'Sum up',
+        schedule: {kind: 'weekdays', time: '09:30'},
+        enabled: true,
+      },
+    ],
+  });
+});
+
+test('deleting waits until the user spoke again and said yes', async () => {
+  const {records, removed} = setup();
+
+  // The model says yes for them in the same breath.
+  const rushed = await records.deleteBot('standup', {turn: 1, confirmed: true});
+  assert.equal(rushed.ok, false);
+  assert.match(rushed.summary, /needs a yes/);
+  assert.deepEqual(removed, []);
+
+  assert.equal((await records.deleteBot('standup', yes)).ok, true);
+  assert.equal((await records.deleteTask('train', first)).ok, false);
+  assert.equal((await records.deleteTask('train', yes)).ok, true);
+  assert.equal((await records.forget('short answers', first)).ok, false);
+
+  // A yes to one thing is not a yes to another.
+  assert.equal((await records.deleteTask('Priya', yes)).ok, false);
+  assert.deepEqual(removed, ['b1', 'b']);
 });
 
 test('speech recognition gets names, not whole titles that would pull other words toward them', () => {

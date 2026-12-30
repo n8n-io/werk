@@ -7,6 +7,8 @@ import {
   thinkVoiceTurn,
 } from '@n8n-werk/core';
 import type {
+  VoiceAppToolInput,
+  VoiceAppToolResult,
   VoiceRealtimeConnectInput,
   VoiceRealtimeConnectResult,
   VoiceRealtimeSessionInput,
@@ -22,7 +24,8 @@ import type {
 } from '@n8n-werk/protocol/host-api/ipc';
 
 import type {AppContext} from '../app-context';
-import {quickThreadModel} from '../thread-model';
+import {runVoiceAppTool} from '../composition/voice-app-tools';
+import {lightReasoning, quickThreadModel} from '../thread-model';
 
 const DEFAULT_REALTIME_MODELS = [
   'gpt-realtime-2.1',
@@ -36,6 +39,8 @@ const DEFAULT_GEMINI_LIVE_MODEL = 'gemini-live-1';
 const DEFAULT_XAI_VOICE_MODEL = 'grok-voice-2.0';
 const UPSTREAM_FETCH_TIMEOUT_MS = 15_000;
 
+/** Reads what was said unless the user picked another. */
+const DEFAULT_TURN_MODEL = 'gpt-6-sol';
 const SPEECH_MODEL = 'gpt-4o-mini-tts';
 /** The best at accents and names first, then what older projects have. */
 const TRANSCRIBE_MODELS = ['gpt-transcribe', 'gpt-4o-transcribe'] as const;
@@ -215,9 +220,46 @@ export function voiceHandlers(
     throw new Error('OpenAI did not return a client secret for voice.');
   };
 
+  /** The model that understands what is said, or null when voice runs on another provider. */
+  const ownModel = (threadId: string | null) => {
+    const conn = ctx.settings.openaiConnection();
+    const picked = ctx.settings.toPublic(ctx.catalog).voiceModelId ?? '';
+    const [provider, id] = picked.split('/');
+
+    const config =
+      conn &&
+      (configFromCatalog(
+        ctx.catalog,
+        'openai',
+        provider === 'openai' && id && !id.includes('realtime')
+          ? id
+          : DEFAULT_TURN_MODEL,
+      ) ??
+        null);
+
+    return conn && config
+      ? resolveModel(
+          lightReasoning(config),
+          {model: conn.apiKey, baseURL: conn.baseURL},
+          {},
+          {},
+          {
+            threadId: threadId ?? undefined,
+            workspaceId: threadId
+              ? ctx.store.thread(threadId)?.workspaceId
+              : undefined,
+          },
+        )
+      : null;
+  };
+
+  /** The careful one is voice's own: the open thread can run on a model that is offline or can't do this. */
   const workModel = (threadId: string | null, careful: boolean) => {
     requireVoice();
-    const resolved = quickThreadModel(ctx, threadId ?? undefined, careful);
+
+    const resolved =
+      (careful ? ownModel(threadId) : null) ??
+      quickThreadModel(ctx, threadId ?? undefined, careful);
 
     if (!resolved)
       throw new Error('There is no model to use. Add one in Settings.');
@@ -281,6 +323,14 @@ export function voiceHandlers(
       }
 
       return {audio: Buffer.from(await res.arrayBuffer()).toString('base64')};
+    },
+
+    voiceAppTool: async (
+      input: VoiceAppToolInput,
+    ): Promise<VoiceAppToolResult> => {
+      requireVoice();
+
+      return runVoiceAppTool(ctx, input);
     },
 
     voiceWorkPlan: async ({

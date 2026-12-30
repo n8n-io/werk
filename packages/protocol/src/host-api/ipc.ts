@@ -447,6 +447,23 @@ export interface VoiceSpeakResult {
   audio: string;
 }
 
+/** One of the tools agents change n8n Werk with (`APP_TOOLS`), run because the user asked for it out loud. */
+export const VoiceAppToolInput = z.object({
+  tool: z.string().min(1).max(60),
+  input: z.record(z.string(), z.unknown()),
+  /** The thread the user is in, whose place, workspace and settings the tool works on. */
+  threadId: z.string().min(1).max(200).nullable(),
+  /** The user was asked about this change and said yes. */
+  confirmed: z.boolean(),
+});
+
+export type VoiceAppToolInput = z.infer<typeof VoiceAppToolInput>;
+
+export type VoiceAppToolResult =
+  | {status: 'done' | 'failed'; summary: string; output: string}
+  /** Nothing changed: it needs a yes first, or something only the user can give, such as a key. */
+  | {status: 'ask' | 'user'; what: string};
+
 /** What voice asks a model while it works toward an outcome on screen. */
 export const VoiceWorkInput = z.object({
   /** Where the work happens: n8n Werk's own window, or the Mac's other apps. */
@@ -1992,6 +2009,8 @@ export const invokes = {
   voiceThink: returns<VoiceThinkResult>()(z.tuple([VoiceThinkInput])),
   /** Says a short reply out loud, as audio. */
   voiceSpeak: returns<VoiceSpeakResult>()(z.tuple([VoiceSpeakInput])),
+  /** Changes or reads the app the way an agent's tool does, for the user. */
+  voiceAppTool: returns<VoiceAppToolResult>()(z.tuple([VoiceAppToolInput])),
   /** The next steps toward a spoken outcome, from what is on screen. */
   voiceWorkPlan: returns<VoiceWorkPlan>()(z.tuple([VoiceWorkPlanInput])),
   /** Whether the screen shows the outcome the user asked for. */

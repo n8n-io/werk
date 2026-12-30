@@ -1,5 +1,6 @@
 import {SETTINGS_INDEX} from '../settings/settings-search-index';
 import {pickOption} from './screen-rules';
+import {needsYes} from './voice-consent';
 import {norm, scoreMatch} from './voice-match';
 import {runVoiceAppScript} from './voice-script-runner';
 import type {
@@ -243,6 +244,20 @@ export const VIEW_LABELS: Record<VoiceView, string> = {
   usage: 'Usage',
   new_artifact: 'New tab picker',
 };
+
+/** Null when the user agreed to `what`, otherwise the answer that has them asked. */
+function askFirst(
+  bridge: VoiceAppBridge,
+  what: string,
+  confirmed: unknown,
+): VoiceToolResult | null {
+  return bridge.consent
+    ? bridge.consent(what, {
+        turn: bridge.spokenTurn?.() ?? 0,
+        confirmed: parseBoolArg(confirmed) === true,
+      })
+    : needsYes(what);
+}
 
 export async function executeVoiceTool(
   name: string,
@@ -724,12 +739,14 @@ export async function executeVoiceTool(
         };
       }
 
-      if (action === 'delete' && parseBoolArg(rawArgs.confirmed) !== true) {
-        return {
-          ok: false,
-          summary: `Confirm deleting "${targetTitle}"`,
-          detail: `Permanent deletion requires confirmation. Ask the user to confirm deleting "${targetTitle}", then call manage_thread again with confirmed: true.`,
-        };
+      if (action === 'delete') {
+        const wait = askFirst(
+          bridge,
+          `Delete the thread "${targetTitle}"`,
+          rawArgs.confirmed,
+        );
+
+        if (wait) return wait;
       }
 
       const res = await bridge.manageThread({
@@ -748,6 +765,8 @@ export async function executeVoiceTool(
         fork: `Forked "${targetTitle}"`,
         export: `Opened export for "${targetTitle}"`,
         import: 'Opened thread import',
+        pin: `Pinned "${targetTitle}"`,
+        unpin: `Unpinned "${targetTitle}"`,
       };
 
       return {ok: true, summary: labels[action] ?? 'Updated thread'};
@@ -1639,6 +1658,16 @@ export async function executeVoiceTool(
           detail:
             'Specify policy, network, theme, voiceInputMode, voiceSpokenReplies, or featureFlag.',
         };
+      }
+
+      if (policy === 'yolo') {
+        const wait = askFirst(
+          bridge,
+          'Let the agent do everything without asking',
+          rawArgs.confirmed,
+        );
+
+        if (wait) return wait;
       }
 
       const res = await bridge.updateSettings({
