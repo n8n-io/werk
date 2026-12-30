@@ -119,10 +119,12 @@ export async function modelForRun(
             ).catch(() => null)
         : null;
 
-    // Only forward fields the endpoint actually reported (skip the 128K fallback default and unset fields).
+    // Only forward fields the endpoint actually reported (preserving valid 128K windows while skipping fallbacks).
     const discoveredList = (probe ?? []).map(m => ({
       id: m.id,
-      ...(m.contextWindow !== 128_000 ? {contextWindow: m.contextWindow} : {}),
+      ...(m.reportedContextWindow !== undefined
+        ? {contextWindow: m.reportedContextWindow}
+        : {}),
       ...(m.maxOutput > 0 ? {maxOutput: m.maxOutput} : {}),
       ...(m.reasoning
         ? {
