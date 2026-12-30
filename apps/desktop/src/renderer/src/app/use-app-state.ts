@@ -691,11 +691,13 @@ export function useAppState(callbacks: Callbacks) {
         (!before || !!before.archivedAt);
 
       // Only settings changed, or a remote SSE push omitted a large event log: reuse the transcript when we already
-      // have this thread loaded without a load error, otherwise fetch the full session over gzipped HTTP.
+      // have this thread loaded without a load error, otherwise fetch the full session over gzipped HTTP. So too when
+      // the events it was made from are no longer the thread's.
       if (info.eventsOmitted) {
         const expectedThread = opening.current?.thread ?? info.threadId;
         const canReuseTranscript =
           !navigated &&
+          !info.eventsChanged &&
           seenSession.current &&
           !opening.current &&
           shownSession.current?.errorSource !== 'thread';
