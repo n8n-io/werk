@@ -99,12 +99,15 @@ async function open(t: TestContext, draft?: StageTools, flow = true) {
   const id = await rig.card('T-103');
 
   /** What comes of a call an agent makes, in a real session with this card's limits on it. */
-  const call = async (action: PendingAction, {readOnly = false} = {}) => {
+  const call = async (
+    action: PendingAction,
+    {readOnly = false, policy = 'ask' as 'ask' | 'yolo'} = {},
+  ) => {
     let asked: string | undefined;
     const session = new Session({
       model: callsOnce() as never,
       sandbox: new LocalSandbox({root: tmpdir(), isolation: 'none'}),
-      policy: 'ask',
+      policy,
       tools: {
         act: toolFromDef({
           description: 'Does it.',
@@ -183,6 +186,27 @@ test('a step that asks, asks every time', async t => {
 
   rules.push(ALWAYS);
   assert.equal(await call(mcp('helpdesk', 'send_reply')), 'asked every time');
+});
+
+test('a step with limits asks before its work goes to a thread or bot that has none', async t => {
+  const app = (proposal: object) =>
+    ({kind: 'app', proposal}) as unknown as PendingAction;
+
+  const start = app({domain: 'thread', title: 'Send it', prompt: 'Send it.'});
+  const message = app({domain: 'thread', action: 'message', title: 'Other'});
+  const bot = app({domain: 'bot', action: 'create', name: 'Sender'});
+  const later = app({domain: 'thread', action: 'schedule', title: 'T-103'});
+
+  const {call} = await open(t, DRAFT);
+
+  for (const action of [start, message, bot])
+    assert.equal(await call(action, {policy: 'yolo'}), 'asked every time');
+
+  // Looking again later stays in the card's own thread.
+  assert.notEqual(await call(later, {policy: 'yolo'}), 'asked every time');
+
+  const free = await open(t);
+  assert.notEqual(await free.call(start, {policy: 'yolo'}), 'asked every time');
 });
 
 test('without a list nothing changes, on or off the board', async t => {

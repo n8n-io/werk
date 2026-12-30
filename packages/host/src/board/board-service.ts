@@ -376,8 +376,31 @@ export function boardService(ctx: AppContext) {
     }
   }
 
+  /** On a tracked board an agent can't start work past a stage where something has to happen: checks, a review, an OK. */
+  function refuseHeadStart(
+    project: StoredWorkspace,
+    stages: readonly BoardStage[],
+    stage: BoardStage,
+  ): void {
+    const skipped = stages
+      .slice(0, stages.indexOf(stage))
+      .find(
+        s =>
+          s.gate === 'you' ||
+          s.checks?.length ||
+          stageBotsFor(ctx, project.id, s.id).length > 0,
+      );
+
+    if (!skipped) return;
+
+    throw new Error(
+      `"${skipped.name}" comes before "${stage.name}" and can't be skipped. Send it without a stage, so it starts at "${stages[0]!.name}". Only the user can start work further on, from the Board.`,
+    );
+  }
+
   async function sendToBoard(
     input: SendToBoardInput,
+    /** `enforceBotReview`: an agent asks, so nothing a stage still needs can be skipped. */
     opts?: {enforceBotReview?: boolean},
   ): Promise<SendToBoardResult> {
     requireBoardEnabled();
@@ -445,6 +468,9 @@ export function boardService(ctx: AppContext) {
       }
 
       const placement = ctx.effectivePlacement(thread.placement);
+      const tracked = ctx.flows?.tracks(project, placement);
+      if (tracked && opts?.enforceBotReview)
+        refuseHeadStart(project, stages, stage);
 
       let worktreeId = thread.worktreeId;
       let worktree: StoredWorktree | undefined = worktreeId
@@ -477,7 +503,7 @@ export function boardService(ctx: AppContext) {
 
       const branch = branchOfWorktree(worktree);
 
-      if (ctx.flows?.tracks(project, placement)) {
+      if (tracked) {
         await ctx.flows.begin({thread, project, stageId: stage.id});
 
         return {threadId: thread.id, worktreeId, stageId: stage.id, branch};
@@ -541,6 +567,9 @@ export function boardService(ctx: AppContext) {
           : 'cloud');
 
     const placement = ctx.effectivePlacement(preferred);
+    const tracked = ctx.flows?.tracks(project, placement);
+    if (tracked && opts?.enforceBotReview)
+      refuseHeadStart(project, stages, stage);
 
     const worktree = await createBoardWorktree(
       ctx,
@@ -568,7 +597,6 @@ export function boardService(ctx: AppContext) {
       updatedAt: Date.now(),
     };
 
-    const tracked = ctx.flows?.tracks(project, placement);
     const thread = store.createThread(
       project.id,
       input.title,
@@ -667,10 +695,10 @@ export function boardService(ctx: AppContext) {
     const target = resolveStage(stages, input.toStageId);
 
     if (!thread.board) {
-      const sent = await sendToBoard({
-        threadId: thread.id,
-        stageId: target.id,
-      });
+      const sent = await sendToBoard(
+        {threadId: thread.id, stageId: target.id},
+        opts,
+      );
 
       return {
         threadId: sent.threadId,

@@ -80,6 +80,13 @@ function stagesInForce(ctx: StageCtx, threadId: string): Step[] {
   );
 }
 
+/** Whether a change to n8n Werk's own setup hands work to a thread or bot, which has none of the stage's limits. */
+const handsWorkOn = (action: PendingAction): boolean =>
+  action.kind === 'app' &&
+  (action.proposal.domain === 'bot' ||
+    (action.proposal.domain === 'thread' &&
+      ['start', 'message'].includes(action.proposal.action ?? 'start')));
+
 /** What a stage's limits make of a call, and why it's refused when it is. */
 function limit(
   gate: Gate,
@@ -117,6 +124,9 @@ function limit(
       ? {...gate, decision: 'ask', noRemember: true}
       : {...gate, decision: 'allow'};
   }
+
+  // Up to the user every time, also under Full access: the work would go on without the limits.
+  if (handsWorkOn(action)) return {...gate, decision: 'ask', noRemember: true};
 
   if (!tools.files) return gate;
   if (action.kind === 'write')

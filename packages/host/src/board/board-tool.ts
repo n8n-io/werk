@@ -247,12 +247,15 @@ export function boardToolProvider(
             if (input.action === 'send') {
               if (input.title) {
                 const p = resolveProject(input.workspace ?? input.project);
-                const res = await svc.sendToBoard({
-                  workspaceId: p.id,
-                  title: input.title,
-                  ...(input.prompt && {prompt: input.prompt}),
-                  ...(input.stage && {stageId: input.stage}),
-                });
+                const res = await svc.sendToBoard(
+                  {
+                    workspaceId: p.id,
+                    title: input.title,
+                    ...(input.prompt && {prompt: input.prompt}),
+                    ...(input.stage && {stageId: input.stage}),
+                  },
+                  {enforceBotReview: true},
+                );
 
                 return ok(
                   JSON.stringify(res, null, 2),
