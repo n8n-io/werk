@@ -70,6 +70,7 @@ import type {
   CallInfo,
   ModelHarness,
 } from '../../intelligence/models/harness/harness.ts';
+import {markRetryHint} from '../../intelligence/models/harness/prior-reasoning.ts';
 import {baseModelHarness} from '../../intelligence/models/harness/registry.ts';
 import {withUsage} from '../../intelligence/models/usage/meter.ts';
 import {modelToolSet} from '../../intelligence/tool-view.ts';
@@ -1886,7 +1887,10 @@ export class Session {
     }
 
     if (retryHint) {
-      messages = [...messages, {role: ROLE.user, content: retryHint}];
+      messages = [
+        ...messages,
+        markRetryHint({role: ROLE.user, content: retryHint}),
+      ];
     }
 
     const {tools, names} = this.nameTools(call);

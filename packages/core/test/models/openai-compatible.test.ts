@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test, {afterEach} from 'node:test';
 
+import {STEERED} from '@n8n-werk/protocol';
 import type {ModelMessage} from 'ai';
 
 import {
@@ -14,7 +15,10 @@ import {
 } from '../../src/index.ts';
 import {withMaxCompletionTokensFallback} from '../../src/intelligence/models/adapters/openai-compatible.ts';
 import {adapterFor} from '../../src/intelligence/models/adapters/registry.ts';
-import {stripPriorTurnReasoning} from '../../src/intelligence/models/harness/prior-reasoning.ts';
+import {
+  markRetryHint,
+  stripPriorTurnReasoning,
+} from '../../src/intelligence/models/harness/prior-reasoning.ts';
 import {tempSandbox} from '../helpers.ts';
 
 const realFetch = globalThis.fetch;
@@ -649,4 +653,93 @@ test('resolveModel forwards explicit effort for unlisted OpenAI-compatible and l
   assert.deepEqual(withEffort.providerOptions?.openaiCompatible, {
     reasoningEffort: 'high',
   });
+
+  // OpenRouter and DeepSeek use their own SDKs, so models without declared reasoning do not accept unlisted effort.
+  const unlistedOpenRouter = configFromOpenAICompatibleModel(
+    'openrouter',
+    'OpenRouter',
+    'vendor/non-reasoning',
+    snapshotCatalog(),
+    undefined,
+    'https://openrouter.ai/api/v1',
+  );
+
+  const resolvedOr = resolveModel(
+    {...unlistedOpenRouter, effort: 'high'},
+    {model: 'test-key'},
+  );
+
+  assert.equal(resolvedOr.providerOptions, undefined);
+});
+
+test('stripPriorTurnReasoning preserves active-turn reasoning across steered user messages and retry hints', () => {
+  const messages: ModelMessage[] = [
+    {role: 'user', content: 'Turn 1'},
+    {
+      role: 'assistant',
+      content: [
+        {type: 'reasoning', text: 'turn 1 old thought'},
+        {type: 'text', text: 'Turn 1 reply'},
+      ],
+    },
+    {role: 'user', content: 'Turn 2'},
+    {
+      role: 'assistant',
+      content: [
+        {type: 'reasoning', text: 'turn 2 step 1 thought'},
+        {
+          type: 'tool-call',
+          toolCallId: 'c1',
+          toolName: 'run_script',
+          input: {title: 'step 1', code: 'return 1'},
+        },
+      ],
+    },
+    {
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolCallId: 'c1',
+          toolName: 'run_script',
+          output: {type: 'text', value: '1'},
+        },
+      ],
+    },
+    {role: 'user', content: 'Mid-turn steer', providerOptions: STEERED},
+    {
+      role: 'assistant',
+      content: [
+        {type: 'reasoning', text: 'turn 2 post-steer thought'},
+        {
+          type: 'tool-call',
+          toolCallId: 'c2',
+          toolName: 'run_script',
+          input: {title: 'step 2', code: 'return 2'},
+        },
+      ],
+    },
+    {
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolCallId: 'c2',
+          toolName: 'run_script',
+          output: {type: 'text', value: '2'},
+        },
+      ],
+    },
+    markRetryHint({
+      role: 'user',
+      content: '<system_reminder>Retry with a tool call.</system_reminder>',
+    }),
+  ];
+
+  const cleaned = stripPriorTurnReasoning(messages);
+  // Turn 1 reasoning is stripped.
+  assert.deepEqual(cleaned[1]!.content, [{type: 'text', text: 'Turn 1 reply'}]);
+  // Both Turn 2 assistant reasoning blocks (before steer and before retry hint) are preserved.
+  assert.deepEqual(cleaned[3]!.content, messages[3]!.content);
+  assert.deepEqual(cleaned[6]!.content, messages[6]!.content);
 });

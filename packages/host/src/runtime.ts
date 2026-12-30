@@ -2,6 +2,7 @@ import {existsSync} from 'node:fs';
 import {basename} from 'node:path';
 
 import {
+  acceptsUnlistedEffort,
   type Catalog,
   effectiveContextWindow,
   type MemoryModel,
@@ -101,7 +102,8 @@ export function resolveRuntime(
   }
 
   const {config: connected, keys, env} = connection;
-  const effort = threadEffort(connected, thread?.effort);
+  const sameModel = !thread?.modelId || thread.modelId === config.id;
+  const effort = threadEffort(connected, thread?.effort, sameModel);
   const fast = threadFast(connected, thread?.fast);
   // Calls on it are the thread's in the usage ledger: the agent's unless a scope says otherwise (subagents, memory).
   const tags = threadId ? {threadId, workspaceId} : {workspaceId};
@@ -140,14 +142,15 @@ export function resolveRuntime(
   };
 }
 
-/** A thread's own effort when its model offers it (or an unlisted OpenAI-compatible model was given an explicit effort), else the model's setting. */
+/** A thread's own effort when its model offers it (or the same unlisted OpenAI-compatible model was given an explicit effort), else the model's setting. */
 export function threadEffort(
   config: ModelConfig,
   own: string | undefined,
+  sameModel = true,
 ): string | null {
   if (!own) return config.effort;
   if (config.reasoning?.levels.includes(own)) return own;
-  if (config.adapter === 'openai-compatible' && !config.reasoning) return own;
+  if (sameModel && acceptsUnlistedEffort(config)) return own;
 
   return config.effort;
 }
@@ -338,7 +341,14 @@ export function resolveSubagentModel(
   }
 
   const {config: connected, keys, env} = connection;
-  const effort = threadEffort(connected, thread?.subagentEffort);
+  const sameSubagentModel =
+    !thread?.subagentModelId || thread.subagentModelId === connected.id;
+
+  const effort = threadEffort(
+    connected,
+    thread?.subagentEffort,
+    sameSubagentModel,
+  );
 
   try {
     const {model, providerOptions, modelHarness} = resolveModel(

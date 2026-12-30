@@ -1,4 +1,9 @@
-import {type ModelConfig, norm, pick} from '@n8n-werk/core';
+import {
+  acceptsUnlistedEffort,
+  type ModelConfig,
+  norm,
+  pick,
+} from '@n8n-werk/core';
 
 import type {SettingsStore} from '../stores/settings-store';
 import type {ThreadMeta} from '../stores/workspace/types';
@@ -126,7 +131,7 @@ export function chooseModel(
 
   if (request.effort?.trim()) {
     if (!levels.length) {
-      if (model.adapter === 'openai-compatible') {
+      if (acceptsUnlistedEffort(model)) {
         effort = request.effort.trim().toLowerCase();
       } else {
         throw new Error(`${model.name} has no reasoning effort to set.`);
@@ -141,7 +146,9 @@ export function chooseModel(
       parent?.effort ?? (sameModel ? parentModel?.effort : undefined);
 
     effort =
-      inherited && levels.includes(inherited)
+      inherited &&
+      (levels.includes(inherited) ||
+        (sameModel && acceptsUnlistedEffort(model)))
         ? inherited
         : (model.effort ?? undefined);
   }

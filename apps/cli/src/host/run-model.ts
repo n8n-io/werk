@@ -3,57 +3,6 @@ import type {SettingsView} from '@n8n-werk/protocol';
 
 import type {CliOptions} from '../args.ts';
 
-const CUSTOM_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
-
-type ModelSummary = SettingsView['models'][number];
-
-function customReasoningUpdate(
-  model: ModelSummary,
-  effort: string | undefined,
-): string[] | undefined {
-  if (!effort || model.source !== 'custom') return undefined;
-  if (model.reasoning?.via === 'toggle') return undefined;
-  if (!model.reasoning) return [...CUSTOM_EFFORT_LEVELS];
-
-  if (
-    model.reasoning.via === 'effort' &&
-    !model.reasoning.levels.includes(effort)
-  ) {
-    return [...model.reasoning.levels, effort];
-  }
-
-  return undefined;
-}
-
-async function ensureBaseUrlCredential(
-  client: HostClient,
-  settings: SettingsView,
-  baseUrl: string,
-  provider: {id: string; local?: boolean} | undefined,
-  key: string | undefined,
-): Promise<{settings: SettingsView; credentialId: string | undefined}> {
-  const name = `werk --base-url ${baseUrl}`;
-  const legacyName = `loop --base-url ${baseUrl}`;
-  let credentialId =
-    settings.credentials.find(c => c.name === name)?.id ??
-    settings.credentials.find(c => c.name === legacyName)?.id;
-
-  if (!credentialId) {
-    settings = await client.invoke('addCredential', {
-      name,
-      ...(provider
-        ? {providerId: provider.id}
-        : {providerId: 'custom', adapter: 'openai-compatible'}),
-      baseURL: baseUrl,
-      ...(key || (provider && !provider.local) ? {apiKey: key ?? 'none'} : {}),
-    });
-
-    credentialId = settings.credentials.find(c => c.name === name)?.id;
-  }
-
-  return {settings, credentialId};
-}
-
 /**
  * The model a run starts on: `--model` (else `WERK_MODEL` or legacy `LOOP_MODEL`), by name or id as the host knows it. A
  * `<provider>/<model>` it doesn't know yet is added as the app's Settings page adds one, so a fresh `--data-dir` runs
@@ -68,9 +17,8 @@ export async function modelForRun(
     model,
     baseUrl,
     enableModels,
-    effort,
     env,
-  }: Pick<CliOptions, 'model' | 'baseUrl' | 'enableModels' | 'effort'> & {
+  }: Pick<CliOptions, 'model' | 'baseUrl' | 'enableModels'> & {
     env: NodeJS.ProcessEnv;
   },
 ): Promise<string | undefined> {
@@ -85,23 +33,12 @@ export async function modelForRun(
 
   let settings = await client.invoke('getSettings');
   const lower = wanted.toLowerCase();
-  const knownModel = settings.models.find(
+  const known = settings.models.some(
     m => m.id === wanted || m.name.toLowerCase() === lower,
   );
 
   const cut = wanted.indexOf('/');
-
-  if ((knownModel && !baseUrl && !enableModels) || cut < 1) {
-    const reasoning = knownModel
-      ? customReasoningUpdate(knownModel, effort)
-      : undefined;
-
-    if (knownModel && reasoning) {
-      await client.invoke('updateModel', knownModel.id, {reasoning});
-    }
-
-    return wanted;
-  }
+  if ((known && !baseUrl && !enableModels) || cut < 1) return wanted;
 
   const providerId = wanted.slice(0, cut);
   const provider = (await client.invoke('getProviders')).find(
@@ -112,16 +49,26 @@ export async function modelForRun(
   let credentialId: string | undefined;
 
   if (baseUrl) {
-    const ensured = await ensureBaseUrlCredential(
-      client,
-      settings,
-      baseUrl,
-      provider,
-      key,
-    );
+    const name = `werk --base-url ${baseUrl}`;
+    const legacyName = `loop --base-url ${baseUrl}`;
+    credentialId =
+      settings.credentials.find(c => c.name === name)?.id ??
+      settings.credentials.find(c => c.name === legacyName)?.id;
 
-    settings = ensured.settings;
-    credentialId = ensured.credentialId;
+    if (!credentialId) {
+      settings = await client.invoke('addCredential', {
+        name,
+        ...(provider
+          ? {providerId}
+          : {providerId: 'custom', adapter: 'openai-compatible'}),
+        baseURL: baseUrl,
+        ...(key || (provider && !provider.local)
+          ? {apiKey: key ?? 'none'}
+          : {}),
+      });
+
+      credentialId = settings.credentials.find(c => c.name === name)?.id;
+    }
 
     if (!credentialId && enableModels)
       throw new Error(`Couldn't create the connection for ${wanted}.`);
@@ -130,22 +77,15 @@ export async function modelForRun(
   }
 
   // Only the parent establishes a proxy connection. Extra models reuse it, never another key.
-  const register = async (id: string, modelEffort?: string) => {
-    const added = await registerModel(
-      client,
-      settings,
-      id,
-      credentialId,
-      modelEffort,
-    );
-
+  const register = async (id: string) => {
+    const added = await registerModel(client, settings, id, credentialId);
     if (enableModels && added.keySource === 'missing')
       throw new Error(`Missing credentials for ${id}.`);
 
     return added.id;
   };
 
-  const parent = await register(wanted, effort);
+  const parent = await register(wanted);
   const extras = new Set(enableModels);
   extras.delete(wanted);
 
@@ -166,7 +106,6 @@ async function registerModel(
   settings: SettingsView,
   wanted: string,
   credentialId?: string,
-  effort?: string,
 ) {
   const cut = wanted.indexOf('/');
   const providerId = wanted.slice(0, cut);
@@ -218,7 +157,7 @@ async function registerModel(
           modelId,
           credentialId,
           contextWindow: 200_000,
-          reasoning: effort ? [...CUSTOM_EFFORT_LEVELS] : [],
+          reasoning: [],
         },
       ]);
     }
@@ -227,21 +166,13 @@ async function registerModel(
   const added = found();
   if (!added) throw new Error(`Couldn't add the model ${wanted}.`);
 
-  // A model the data folder had, now on this endpoint or with an explicit --effort (never mutate a subscription model).
-  const needsCredential = Boolean(
+  // A model the data folder had, now on this endpoint (never mutate a subscription model).
+  if (
     credentialId &&
     added.credentialId !== credentialId &&
-    !isSubscriptionModel(added.id),
-  );
-
-  const reasoning = customReasoningUpdate(added, effort);
-
-  if (needsCredential || reasoning) {
-    await client.invoke('updateModel', added.id, {
-      ...(needsCredential ? {credentialId} : {}),
-      ...(reasoning ? {reasoning} : {}),
-    });
-  }
+    !isSubscriptionModel(added.id)
+  )
+    await client.invoke('updateModel', added.id, {credentialId});
 
   return added;
 }

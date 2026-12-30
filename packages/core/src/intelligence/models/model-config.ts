@@ -232,6 +232,22 @@ export function findApiKey(
 }
 
 /**
+ * Whether a model without declared reasoning levels accepts an explicit thread effort override (e.g. CLI `--effort`).
+ * Limited to providers served by the generic `@ai-sdk/openai-compatible` adapter (custom gateways, Ollama, LM Studio),
+ * excluding OpenRouter and DeepSeek which use their own SDKs and option builders.
+ */
+export function acceptsUnlistedEffort(
+  config: Pick<ModelConfig, 'adapter' | 'providerId' | 'reasoning'>,
+): boolean {
+  return (
+    config.adapter === 'openai-compatible' &&
+    !config.reasoning &&
+    config.providerId !== 'openrouter' &&
+    config.providerId !== 'deepseek'
+  );
+}
+
+/**
  * The context window a thread gets: the model's, lowered by the model's cap and then the thread's, if set.
  * A cap can never raise the window above what the model accepts.
  */

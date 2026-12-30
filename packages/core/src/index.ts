@@ -101,6 +101,7 @@ export {
   configFromCustom,
   DEFAULT_MODELS,
   DEFAULT_SMALL_MODELS,
+  acceptsUnlistedEffort,
   effectiveContextWindow,
   findApiKey,
   type ModelConfig,

@@ -1,7 +1,7 @@
 import type {JSONObject} from '@ai-sdk/provider';
 
 import {BIFROST_PROVIDER_ID} from '../bifrost.ts';
-import type {ModelConfig} from '../model-config.ts';
+import {acceptsUnlistedEffort, type ModelConfig} from '../model-config.ts';
 import type {ModelHarnessLayer} from './harness.ts';
 import {stripPriorTurnReasoning} from './prior-reasoning.ts';
 import {markWorkspace} from './prompt-cache.ts';
@@ -188,9 +188,11 @@ export const openaiCompatible: ModelHarnessLayer = {
   // few bytes. Images in a user message are standard, so they go in one right after the results.
   messages: messages => moveToolMedia(stripPriorTurnReasoning(messages)),
   // Most compatible servers ignore unknown options, and those that support effort use this field.
-  providerOptions: ({reasoning, effort, fast, fastMode}, prev) => {
+  providerOptions: (config, prev) => {
+    const {reasoning, effort, fast, fastMode} = config;
     const extra: JSONObject = {
-      ...(effort && (!reasoning || reasoning.via === 'effort')
+      ...(effort &&
+      (reasoning?.via === 'effort' || acceptsUnlistedEffort(config))
         ? {reasoningEffort: effort}
         : {}),
       ...(fast && fastMode?.body ? (fastMode.body as JSONObject) : {}),

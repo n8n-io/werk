@@ -14,6 +14,7 @@ import {modelHarnessFor} from './harness/registry.ts';
 import {mergeHeaders, providerHeadersFor} from './headers.ts';
 import {isLocalProvider} from './local-providers.ts';
 import {
+  acceptsUnlistedEffort,
   effectiveContextWindow,
   findApiKey,
   markSubscriptionModel,
@@ -63,9 +64,7 @@ export function resolveModel(
   );
 
   const effort =
-    !effectiveConfig.reasoning &&
-    effectiveConfig.adapter === 'openai-compatible' &&
-    effectiveConfig.effort
+    acceptsUnlistedEffort(effectiveConfig) && effectiveConfig.effort
       ? effectiveConfig.effort
       : validEffort(effectiveConfig.reasoning, effectiveConfig.effort);
 

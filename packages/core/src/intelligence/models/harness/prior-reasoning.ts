@@ -1,9 +1,25 @@
+import {isSteered} from '@n8n-werk/protocol';
 import type {ModelMessage} from 'ai';
 
 import {PART, ROLE} from '../../../shared/constants.ts';
 
 /** Placeholder kept if stripping prior-turn reasoning leaves an assistant message empty. */
 const ONLY_THOUGHT = '(no reply)';
+
+/** Non-enumerable tag for ephemeral retry-hint user messages appended mid-turn by the session loop. */
+const RETRY_HINT = Symbol.for('n8n-werk.retryHint');
+
+/** Marks an ephemeral retry-hint user message so prior-turn reasoning stripping stays within the active turn. */
+export function markRetryHint<T extends ModelMessage>(message: T): T {
+  Object.defineProperty(message, RETRY_HINT, {value: true});
+
+  return message;
+}
+
+/** Whether `message` is an ephemeral retry-hint user message appended during the active turn. */
+export function isRetryHint(message: ModelMessage): boolean {
+  return Boolean((message as unknown as Record<symbol, unknown>)[RETRY_HINT]);
+}
 
 type OptionsMap = Record<string, Record<string, unknown> | undefined>;
 
@@ -20,8 +36,8 @@ function isSignedReasoningPart(options: OptionsMap | undefined): boolean {
 }
 
 /**
- * Strips plain `reasoning` parts from assistant messages strictly before the last user message while keeping
- * reasoning intact for tool-call steps within the active user turn.
+ * Strips plain `reasoning` parts from assistant messages strictly before the active turn's user message while keeping
+ * reasoning intact for tool-call steps, user steers, and retry hints within the active turn.
  *
  * OpenAI-compatible reasoning servers (DeepSeek, vLLM, SGLang, llama.cpp, Ollama, LM Studio) expect
  * `reasoning_content` to be preserved during same-turn tool-call loops (preserving KV cache and thought continuity)
@@ -31,20 +47,26 @@ function isSignedReasoningPart(options: OptionsMap | undefined): boolean {
 export function stripPriorTurnReasoning(
   messages: ModelMessage[],
 ): ModelMessage[] {
-  let lastUserIdx = -1;
+  let activeTurnIdx = -1;
 
   for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i]?.role === ROLE.user) {
-      lastUserIdx = i;
+    const message = messages[i];
+
+    if (
+      message?.role === ROLE.user &&
+      !isSteered(message) &&
+      !isRetryHint(message)
+    ) {
+      activeTurnIdx = i;
       break;
     }
   }
 
-  if (lastUserIdx <= 0) return messages;
+  if (activeTurnIdx <= 0) return messages;
 
   let out: ModelMessage[] | undefined;
 
-  for (let i = 0; i < lastUserIdx; i++) {
+  for (let i = 0; i < activeTurnIdx; i++) {
     const message = messages[i];
     if (
       !message ||

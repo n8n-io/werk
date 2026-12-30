@@ -575,8 +575,29 @@ test('werk reuses a saved loop --base-url connection and its model', async () =>
   }
 });
 
-test('modelForRun upgrades custom models for --effort without overwriting toggle reasoning, and unlisted OpenAI-compatible models keep explicit --effort', async () => {
-  const host = await connectHost({ephemeral: true, env, loadCatalog: false});
+test('CLI --effort forwards on unlisted OpenAI-compatible models without mutating saved defaults or bypassing declared levels', async () => {
+  // 1. An unlisted --base-url OpenAI-compatible model forwards explicit --effort on the thread.
+  await script([{say: 'Done.'}]);
+  const {result: withEffort} = await ephemeral(
+    'say hi',
+    join(dataDir, 'effort-custom.jsonl'),
+    '--effort',
+    'max',
+  );
+
+  assert.equal(withEffort.status, 'completed');
+  const startedWith = withEffort.events.find(
+    (e: {type: string; runtime?: {effort?: string | null}}) =>
+      e.type === 'turn.started',
+  ) as {runtime?: {effort?: string | null}} | undefined;
+
+  assert.equal(startedWith?.runtime?.effort, 'max');
+
+  // 2. Running a saved custom model with --effort high does not mutate its saved default for later runs without --effort.
+  const fresh = realpathSync(mkdtempSync(join(tmpdir(), 'loop-cli-effort-')));
+  const host = await connectHost({dataDir: fresh, env, loadCatalog: false});
+  let savedId = '';
+  let restrictedId = '';
 
   try {
     let settings = await host.client.invoke('addCredential', {
@@ -588,8 +609,6 @@ test('modelForRun upgrades custom models for --effort without overwriting toggle
     });
 
     const credId = settings.credentials[0]!.id;
-
-    // A saved custom model with reasoning: [] stays null without --effort, then upgrades when --effort is passed.
     settings = await host.client.invoke('addModels', [
       {
         kind: 'custom',
@@ -601,60 +620,79 @@ test('modelForRun upgrades custom models for --effort without overwriting toggle
       },
       {
         kind: 'custom',
-        name: 'custom/toggle-model',
-        modelId: 'toggle-model',
+        name: 'custom/restricted-effort',
+        modelId: 'restricted-effort',
         credentialId: credId,
         contextWindow: 64_000,
-        reasoning: 'toggle',
+        reasoning: ['low', 'high'],
       },
     ]);
 
-    const savedId = settings.models.find(
-      m => m.name === 'custom/saved-local',
+    savedId = settings.models.find(m => m.name === 'custom/saved-local')!.id;
+    restrictedId = settings.models.find(
+      m => m.name === 'custom/restricted-effort',
     )!.id;
-
-    const toggleId = settings.models.find(
-      m => m.name === 'custom/toggle-model',
-    )!.id;
-
-    await modelForRun(host.client, {model: savedId, env});
-    settings = await host.client.invoke('getSettings');
-    assert.equal(settings.models.find(m => m.id === savedId)?.reasoning, null);
-
-    await modelForRun(host.client, {model: savedId, effort: 'high', env});
-    settings = await host.client.invoke('getSettings');
-    assert.deepEqual(settings.models.find(m => m.id === savedId)?.reasoning, {
-      via: 'effort',
-      levels: ['low', 'medium', 'high', 'xhigh', 'max'],
-    });
-
-    // Toggle reasoning on a custom model is never clobbered by --effort.
-    await modelForRun(host.client, {model: toggleId, effort: 'high', env});
-    settings = await host.client.invoke('getSettings');
-    assert.deepEqual(settings.models.find(m => m.id === toggleId)?.reasoning, {
-      via: 'toggle',
-      levels: ['off', 'on'],
-    });
   } finally {
     await host.close();
   }
 
-  // An unlisted --base-url OpenAI-compatible model (registered with reasoning: null) still forwards explicit --effort.
-  await script([{say: 'Done.'}]);
-  const {result} = await ephemeral(
-    'say hi',
-    join(dataDir, 'effort-custom.jsonl'),
-    '--effort',
-    'max',
+  const runOnFresh = async (model: string, extra: string[] = []) => {
+    const stdout = capture();
+    const stderr = capture();
+    const code = await main(
+      [
+        '-p',
+        'hello',
+        '--model',
+        model,
+        '--policy',
+        'yolo',
+        '--output',
+        'json',
+        '--data-dir',
+        fresh,
+        ...extra,
+      ],
+      {
+        stdin: new PassThrough(),
+        stdout: stdout.stream,
+        stderr: stderr.stream,
+        env,
+        cwd: work,
+        connect: options => connectHost({...options, loadCatalog: false}),
+      },
+    );
+
+    return {
+      code,
+      json: JSON.parse(stdout.text) as {
+        status: string;
+        error?: string;
+        events?: Array<{type: string; runtime?: {effort?: string | null}}>;
+      },
+    };
+  };
+
+  await script([{say: 'First.'}, {say: 'First.'}]);
+  const r1 = await runOnFresh(savedId, ['--effort', 'high']);
+  assert.equal(r1.code, 0);
+  assert.equal(
+    r1.json.events?.find(e => e.type === 'turn.started')?.runtime?.effort,
+    'high',
   );
 
-  assert.equal(result.status, 'completed');
-  const started = result.events.find(
-    (e: {type: string; runtime?: {effort?: string | null}}) =>
-      e.type === 'turn.started',
-  ) as {runtime?: {effort?: string | null}} | undefined;
+  await script([{say: 'Second.'}, {say: 'Second.'}]);
+  const r2 = await runOnFresh(savedId);
+  assert.equal(r2.code, 0);
+  assert.equal(
+    r2.json.events?.find(e => e.type === 'turn.started')?.runtime?.effort,
+    null,
+  );
 
-  assert.equal(started?.runtime?.effort, 'max');
+  // 3. A custom model with declared levels ['low', 'high'] rejects unsupported --effort max.
+  const r3 = await runOnFresh(restrictedId, ['--effort', 'max']);
+  assert.equal(r3.code, 2);
+  assert.match(r3.json.error ?? '', /low, high/);
 });
 
 test('ephemeral Bifrost models share one connection without changing the parent or child default', async () => {
