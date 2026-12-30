@@ -1,25 +1,37 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import type {McpCatalogEntry, McpServerConfig} from '@n8n-werk/protocol';
+
 import {catalogMatcher} from '../src/renderer/src/features/mcp/catalog-match.ts';
 
-const n8n = {
-  name: 'n8n',
-  server: 'n8n',
-  config: {url: '${N8N_INSTANCE_URL}/mcp-server/http'},
-};
+const catalogEntry = (
+  server: string,
+  name: string,
+  config: McpServerConfig,
+): McpCatalogEntry => ({
+  id: server,
+  server,
+  name,
+  config,
+  description: '',
+  source: 'curated',
+  auth: 'none',
+  secrets: [],
+});
 
-const github = {
-  name: 'GitHub',
-  server: 'github',
-  config: {url: 'https://github.example/mcp'},
-};
+const n8n = catalogEntry('n8n', 'n8n', {
+  url: '${N8N_INSTANCE_URL}/mcp-server/http',
+});
 
-const playwright = {
-  name: 'Playwright',
-  server: 'playwright',
-  config: {command: 'npx', args: ['playwright-mcp']},
-};
+const github = catalogEntry('github', 'GitHub', {
+  url: 'https://github.example/mcp',
+});
+
+const playwright = catalogEntry('playwright', 'Playwright', {
+  command: 'npx',
+  args: ['playwright-mcp'],
+});
 
 const match = catalogMatcher([n8n, github, playwright]);
 

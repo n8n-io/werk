@@ -1,14 +1,12 @@
 import type {McpCatalogEntry, McpServerStatus} from '@n8n-werk/protocol';
 
-type CatalogKeys = Pick<McpCatalogEntry, 'name' | 'server' | 'config'>;
-
 /**
  * Finds the catalog entry behind a saved server, and the title to show for it. The URL decides first: the name is the
  * user's to change, and may be another entry's.
  */
-export function catalogMatcher<T extends CatalogKeys>(entries: readonly T[]) {
-  const byName = new Map<string, T>();
-  const byUrl = new Map<string, T>();
+export function catalogMatcher(entries: readonly McpCatalogEntry[]) {
+  const byName = new Map<string, McpCatalogEntry>();
+  const byUrl = new Map<string, McpCatalogEntry>();
 
   for (const entry of entries) {
     byName.set(entry.server, entry);
@@ -17,7 +15,7 @@ export function catalogMatcher<T extends CatalogKeys>(entries: readonly T[]) {
 
   return (
     server: Pick<McpServerStatus, 'name' | 'config'>,
-  ): {entry?: T; title: string} => {
+  ): {entry?: McpCatalogEntry; title: string} => {
     const entry =
       (server.config.url ? byUrl.get(server.config.url) : undefined) ??
       byName.get(server.name);
