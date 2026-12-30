@@ -38,6 +38,7 @@ export const HOST_FLAG_DEFAULTS: Record<FeatureFlagId, boolean> = {
   voiceControl: false,
   mods: true,
   projects: false,
+  shortcutReasons: false,
 };
 
 /** The signed-in cloud account attached to a local-first desktop host. */

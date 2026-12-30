@@ -235,6 +235,7 @@ export const FeatureFlagId = z.enum([
   'voiceControl',
   'mods',
   'projects',
+  'shortcutReasons',
 ]);
 export type FeatureFlagId = z.infer<typeof FeatureFlagId>;
 
@@ -271,6 +272,11 @@ export const FEATURE_FLAGS: Record<
     label: 'Projects',
     description:
       'Group worktrees and tasks into named projects with a project overview, Catch-up summaries, and Linear ticket launches.',
+  },
+  shortcutReasons: {
+    label: 'Shortcut explanations',
+    description:
+      "Show a short notice with the reason when a keyboard shortcut can't do anything right now. Vim keys always say why.",
   },
 };
 

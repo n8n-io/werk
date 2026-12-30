@@ -455,6 +455,9 @@ const KEY_REASON = {
   clear: () => dismissNotice('key-reason'),
 };
 
+/** For shortcuts while the `shortcutReasons` flag is off: nothing new is said, but what a Vim key said still clears. */
+const QUIET_KEY_REASON = {...KEY_REASON, show: () => {}};
+
 export function App() {
   // Terminals and tabs need a host on this machine; without one their buttons are hidden.
   const local = localApi();
@@ -532,6 +535,7 @@ export function App() {
   const voiceControlOn = useFeatureFlag('voiceControl');
   const modsOn = useFeatureFlag('mods');
   const projectsOn = useFeatureFlag('projects');
+  const shortcutReasonsOn = useFeatureFlag('shortcutReasons');
   const availableSettingsTabs = useSettingsTabs();
   // A tab whose feature flag is off (e.g. Cloud, opened from an old error) shows Feature flags, where it's turned on.
   const settingsTab = tabToOpen<SettingsTabId>(
@@ -2203,6 +2207,13 @@ export function App() {
     workspaceSettings(held?: boolean): void;
     escape(): boolean;
     modContext(): ModRenderContext;
+    /** The same actions for Vim keys, which say why they can't run whether or not shortcuts do. */
+    vim: {
+      newThread(held: boolean): void;
+      toggleTerminal(held: boolean): void;
+      newWorktree(held: boolean): void;
+      cycleTab(step: 1 | -1, held: boolean): void;
+    };
   }>({
     toggleTerminal: () => {},
     close: () => {},
@@ -2222,6 +2233,12 @@ export function App() {
     workspaceSettings: () => {},
     escape: () => false,
     modContext: () => ({}),
+    vim: {
+      newThread: () => {},
+      toggleTerminal: () => {},
+      newWorktree: () => {},
+      cycleTab: () => {},
+    },
   });
 
   const {palette, quickOpen, setQuickOpen} = useAppShortcuts({
@@ -2280,18 +2297,18 @@ export function App() {
         palette.current?.close();
         palette.current?.toggle(THREADS_PAGE);
       },
-      newThread: held => keys.current.newThread(held),
+      newThread: held => keys.current.vim.newThread(held),
       findFile: () => {
         // As Cmd+P: with no project open there are no files to find, and a finder asked for now would open later.
         if (!canQuickOpen) return;
         palette.current?.close();
         setQuickOpen(true);
       },
-      toggleTerminal: held => keys.current.toggleTerminal(held),
+      toggleTerminal: held => keys.current.vim.toggleTerminal(held),
       toggleSidebar: () => toggleSidebarIn('main'),
-      nextTab: held => keys.current.cycleTab(1, held),
-      previousTab: held => keys.current.cycleTab(-1, held),
-      newWorktree: held => keys.current.newWorktree(held),
+      nextTab: held => keys.current.vim.cycleTab(1, held),
+      previousTab: held => keys.current.vim.cycleTab(-1, held),
+      newWorktree: held => keys.current.vim.newWorktree(held),
     },
     {
       title: (modId, commandId) =>
@@ -4334,12 +4351,27 @@ export function App() {
     },
   );
 
-  /** What a shortcut or Vim key runs: the action, or a notice with why it can't run now. */
+  /** What a shortcut runs: the action or, with the `shortcutReasons` flag on, a notice with why it can't run now. */
   const byKey = (id: AppActionId) => (held?: boolean) =>
+    runByKey(
+      actions[id],
+      shortcutReasonsOn ? KEY_REASON : QUIET_KEY_REASON,
+      held,
+    );
+
+  /** What a Vim key runs: the action, or the notice. Vim-style navigation is itself something the user turned on. */
+  const byVimKey = (id: AppActionId) => (held: boolean) =>
     runByKey(actions[id], KEY_REASON, held);
 
   keys.current = {
     modContext: () => modContext,
+    vim: {
+      newThread: byVimKey('new-thread'),
+      toggleTerminal: byVimKey('toggle-terminal'),
+      newWorktree: byVimKey('new-worktree'),
+      cycleTab: (step, held) =>
+        byVimKey(step === 1 ? 'next-tab' : 'prev-tab')(held),
+    },
     newWorktree: byKey('new-worktree'),
     manageWorktrees: byKey('manage-worktrees'),
     workspaceSettings: byKey('workspace-settings'),

@@ -24,6 +24,7 @@ test('the desktop starts with tasks and mods on and the other feature flags off'
     voiceControl: false,
     mods: true,
     projects: false,
+    shortcutReasons: false,
   });
 });
 
