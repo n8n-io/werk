@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  statSync,
   unlinkSync,
 } from 'node:fs';
 import {
@@ -580,12 +581,14 @@ export async function startEmbeddedPostgres(options: {
 
   const bins = await resolvePostgresBinaries();
   const isWin = process.platform === 'win32';
-  const pgLogFile = join(dirname(databaseDir), 'postgres.log');
+  // One per cluster: others can be next to this one, and what a failed start wrote decides what's tried next.
+  const pgLogFile = `${resolve(databaseDir)}.log`;
 
   // Use `spawn` with `stdio: 'ignore'` instead of `execFile`: on Windows, `postgres.exe` inherits open
   // stdout/stderr pipes from `pg_ctl.exe`, which would keep `execFile` waiting forever after `pg_ctl` exits.
   const runPgCtl = (args: string[]) =>
     new Promise<void>((resolveCtl, rejectCtl) => {
+      const before = existsSync(pgLogFile) ? statSync(pgLogFile).size : 0;
       const child = spawn(bins.pg_ctl, args, {
         windowsHide: true,
         stdio: 'ignore',
@@ -601,7 +604,9 @@ export async function startEmbeddedPostgres(options: {
         }
 
         const logTail = existsSync(pgLogFile)
-          ? readFileSync(pgLogFile, 'utf8')
+          ? readFileSync(pgLogFile)
+              .subarray(before)
+              .toString('utf8')
               .split(/\r?\n/)
               .filter(Boolean)
               .slice(-5)
@@ -806,8 +811,8 @@ export async function startEmbeddedPostgres(options: {
   // elevated Administrator tokens via CreateRestrictedToken (just like `initdb.exe`), hides the console window,
   // waits cleanly with `-w`, and performs a clean fast shutdown instead of `taskkill /F`.
   if (isWin) {
-    // Keep postgres.log outside databaseDir: on Windows, crash-recovery SyncDataDirectory() walks every file
-    // inside PGDATA and hits a sharing violation if pg_ctl holds postgres.log open there.
+    // Keep the log outside databaseDir: on Windows, crash-recovery SyncDataDirectory() walks every file
+    // inside PGDATA and hits a sharing violation if pg_ctl holds the log open there.
     const pidFile = join(databaseDir, 'postmaster.pid');
     const prevPidContent = existsSync(pidFile)
       ? readFileSync(pidFile, 'utf8')
@@ -860,6 +865,7 @@ export async function startEmbeddedPostgres(options: {
         stopping = runPgCtl(['stop', '-D', databaseDir, '-m', 'fast'])
           .then(() => {
             stopped = true;
+            if (!persistent) osPlatform.rmSync(pgLogFile);
           })
           .finally(() => {
             stopping = null;

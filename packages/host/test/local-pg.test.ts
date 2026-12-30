@@ -219,6 +219,36 @@ test('startEmbeddedPostgres takes another port when something else gets the one 
     await cluster?.stop().catch(() => {});
     taken.server.close();
     rmSync(dir, {recursive: true, force: true});
+    rmSync(`${dir}.log`, {force: true});
+  }
+});
+
+test('startEmbeddedPostgres keeps its port when an earlier start is the one that found it taken', async () => {
+  const parent = mkdtempSync(join(tmpdir(), 'n8n-loop-pg-log-'));
+  const dir = join(parent, 'pg');
+  const portError = 'FATAL:  could not create any TCP/IP sockets\n';
+  mkdirSync(dir);
+  // Not a cluster Postgres can start, for a reason another port doesn't solve.
+  writeFileSync(join(dir, 'PG_VERSION'), '1\n');
+  writeFileSync(`${dir}.log`, portError);
+  writeFileSync(join(parent, 'postgres.log'), portError);
+  let picks = 0;
+
+  try {
+    await assert.rejects(
+      startEmbeddedPostgres({
+        databaseDir: dir,
+        pickPort: async () => {
+          picks++;
+
+          return 1;
+        },
+      }),
+    );
+
+    assert.equal(picks, 1);
+  } finally {
+    rmSync(parent, {recursive: true, force: true});
   }
 });
 
