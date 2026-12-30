@@ -610,8 +610,7 @@ export function useAppState(callbacks: Callbacks) {
         });
     };
 
-    const offEvent = host.onEvent(event => {
-      for (const events of cameMeanwhile) events.push(event);
+    const receive = (event: CoreEvent) => {
       if (event.sessionId !== openThread.current) return;
 
       if (catchingUp) {
@@ -628,6 +627,11 @@ export function useAppState(callbacks: Callbacks) {
       }
 
       apply(event);
+    };
+
+    const offEvent = host.onEvent(event => {
+      for (const events of cameMeanwhile) events.push(event);
+      receive(event);
     });
 
     function apply(event: CoreEvent) {
@@ -765,9 +769,9 @@ export function useAppState(callbacks: Callbacks) {
                   (!navigated && openThread.current !== expectedThread))
               )
                 return;
-              if (!showSession(full, navigated, replaced)) return;
-              for (const e of meanwhile)
-                if (e.sessionId === full.threadId) apply(e);
+              // As if they came now, so one that was missed among them is asked for too.
+              if (showSession(full, navigated, replaced))
+                meanwhile.forEach(receive);
             });
         }
 
