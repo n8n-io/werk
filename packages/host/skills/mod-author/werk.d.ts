@@ -1617,6 +1617,7 @@ export interface ScriptStep {
 export interface ScriptTelemetry {
   stepCount: number;
   catalogCalls: Array<ScriptCatalogCall>;
+  worker?: ScriptWorkerMetrics;
 }
 
 export interface MemoryProposalRef {
@@ -1867,6 +1868,14 @@ export interface ModTriggerFieldOption {
 export interface ScriptCatalogCall {
   target: string;
   status: 'denied' | 'error' | 'ok';
+}
+
+export interface ScriptWorkerMetrics {
+  warm: boolean;
+  startMs: number;
+  exitReason: 'aborted' | 'error' | 'ok' | 'oom' | 'timeout' | 'uncaught_async';
+  heapUsedMb?: number;
+  heapTotalMb?: number;
 }
 
 export type RuleMatch =

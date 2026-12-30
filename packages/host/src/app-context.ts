@@ -992,6 +992,26 @@ export class AppContext {
             ...(scriptCallToolCount > 0
               ? {script_call_tool_count: scriptCallToolCount}
               : {}),
+            ...(isRunScript && event.scriptTelemetry?.worker
+              ? {
+                  ...(event.scriptTelemetry.worker.heapUsedMb !== undefined
+                    ? {
+                        script_worker_heap_used_mb:
+                          event.scriptTelemetry.worker.heapUsedMb,
+                      }
+                    : {}),
+                  ...(event.scriptTelemetry.worker.heapTotalMb !== undefined
+                    ? {
+                        script_worker_heap_total_mb:
+                          event.scriptTelemetry.worker.heapTotalMb,
+                      }
+                    : {}),
+                  script_worker_warm: event.scriptTelemetry.worker.warm,
+                  script_worker_start_ms: event.scriptTelemetry.worker.startMs,
+                  script_worker_exit_reason:
+                    event.scriptTelemetry.worker.exitReason,
+                }
+              : {}),
           });
 
           for (const call of scriptCatalogCalls) {
@@ -1101,6 +1121,27 @@ export class AppContext {
                 : {}),
               ...(scriptCallToolCount > 0
                 ? {script_call_tool_count: scriptCallToolCount}
+                : {}),
+              ...(isRunScript && event.scriptTelemetry?.worker
+                ? {
+                    ...(event.scriptTelemetry.worker.heapUsedMb !== undefined
+                      ? {
+                          script_worker_heap_used_mb:
+                            event.scriptTelemetry.worker.heapUsedMb,
+                        }
+                      : {}),
+                    ...(event.scriptTelemetry.worker.heapTotalMb !== undefined
+                      ? {
+                          script_worker_heap_total_mb:
+                            event.scriptTelemetry.worker.heapTotalMb,
+                        }
+                      : {}),
+                    script_worker_warm: event.scriptTelemetry.worker.warm,
+                    script_worker_start_ms:
+                      event.scriptTelemetry.worker.startMs,
+                    script_worker_exit_reason:
+                      event.scriptTelemetry.worker.exitReason,
+                  }
                 : {}),
             });
 

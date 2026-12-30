@@ -1,12 +1,19 @@
-import {stripTypeScriptTypes} from 'node:module';
-import {Script} from 'node:vm';
-
 import {safeSlice} from '../../../../shared/text.ts';
+
+export interface PausableTimeoutSnapshot {
+  remaining: number;
+  startedAt: number;
+  status: 'running' | 'paused' | 'stopped';
+}
 
 export interface PausableTimeout {
   pause(): void;
   resume(): void;
   timeRemainingMs(): number;
+  snapshot(): PausableTimeoutSnapshot;
+  onStateChange(
+    listener: (snapshot: PausableTimeoutSnapshot) => void,
+  ): () => void;
   stop(): void;
 }
 
@@ -19,12 +26,39 @@ export function createPausableTimeout(
   let pauseDepth = 0;
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const listeners = new Set<(snapshot: PausableTimeoutSnapshot) => void>();
+
+  const currentSnapshot = (): PausableTimeoutSnapshot => {
+    let status: PausableTimeoutSnapshot['status'] = 'running';
+
+    if (stopped) {
+      status = 'stopped';
+    } else if (pauseDepth > 0) {
+      status = 'paused';
+    }
+
+    return {
+      remaining: stopped ? 0 : remaining,
+      startedAt,
+      status,
+    };
+  };
+
+  const notify = () => {
+    if (listeners.size === 0) return;
+    const snap = currentSnapshot();
+
+    for (const listener of listeners) {
+      listener(snap);
+    }
+  };
 
   const fire = () => {
     if (stopped) return;
     stopped = true;
     remaining = 0;
     timer = undefined;
+    notify();
     onTimeout();
   };
 
@@ -33,6 +67,7 @@ export function createPausableTimeout(
     startedAt = Date.now();
     timer = setTimeout(fire, remaining);
     timer.unref?.();
+    notify();
   };
 
   arm();
@@ -51,6 +86,7 @@ export function createPausableTimeout(
       }
 
       pauseDepth++;
+      if (pauseDepth === 1) notify();
     },
     resume() {
       if (stopped || pauseDepth === 0) return;
@@ -67,13 +103,24 @@ export function createPausableTimeout(
 
       return Math.max(0, remaining - (Date.now() - startedAt));
     },
+    snapshot: currentSnapshot,
+    onStateChange(listener) {
+      listeners.add(listener);
+
+      return () => {
+        listeners.delete(listener);
+      };
+    },
     stop() {
+      if (stopped) return;
       stopped = true;
 
       if (timer) {
         clearTimeout(timer);
         timer = undefined;
       }
+
+      notify();
     },
   };
 }
@@ -130,21 +177,4 @@ export function scriptErrorLocation(err: unknown): string {
   const line = Math.max(1, Number(m[1]) - 1);
 
   return m[2] ? ` (at line ${line}:${m[2]})` : ` (at line ${line})`;
-}
-
-/** Compiles a wrapped script as JS, falling back to stripping TypeScript type annotations on SyntaxError. */
-export function compileScript(wrapped: string): Script {
-  try {
-    return new Script(wrapped, {filename: 'run_script.js'});
-  } catch (err) {
-    if (!(err instanceof SyntaxError)) throw err;
-
-    try {
-      const stripped = stripTypeScriptTypes(wrapped, {mode: 'strip'});
-
-      return new Script(stripped, {filename: 'run_script.js'});
-    } catch {
-      throw err;
-    }
-  }
 }

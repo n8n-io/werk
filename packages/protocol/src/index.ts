@@ -532,10 +532,32 @@ export const ScriptCatalogCall = z.object({
 });
 export type ScriptCatalogCall = z.infer<typeof ScriptCatalogCall>;
 
+/** How an isolated `run_script` worker execution ended. */
+export const ScriptWorkerExitReason = z.enum([
+  'ok',
+  'error',
+  'oom',
+  'timeout',
+  'aborted',
+  'uncaught_async',
+]);
+export type ScriptWorkerExitReason = z.infer<typeof ScriptWorkerExitReason>;
+
+/** Runtime metrics from the isolated `run_script` worker for tuning heap limits and startup latency. */
+export const ScriptWorkerMetrics = z.object({
+  heapUsedMb: z.number().nonnegative().optional(),
+  heapTotalMb: z.number().nonnegative().optional(),
+  warm: z.boolean(),
+  startMs: z.number().nonnegative(),
+  exitReason: ScriptWorkerExitReason,
+});
+export type ScriptWorkerMetrics = z.infer<typeof ScriptWorkerMetrics>;
+
 /** Execution telemetry summary for `run_script`, independent of the 64-step UI transcript cap. */
 export const ScriptTelemetry = z.object({
   stepCount: z.number().int().nonnegative(),
   catalogCalls: z.array(ScriptCatalogCall),
+  worker: ScriptWorkerMetrics.optional(),
 });
 export type ScriptTelemetry = z.infer<typeof ScriptTelemetry>;
 
