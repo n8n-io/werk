@@ -271,6 +271,29 @@ describe('searchGitHubRepos', () => {
     ]);
   });
 
+  it('fetches scope without caching when gh auth token is unavailable', async () => {
+    const gh = fakeGh(() => ({items: [raw('me/legacy-app')]}), {
+      token: () => {
+        throw Object.assign(new Error('unknown command "token"'), {
+          code: 1,
+          stderr: 'unknown command "token" for "gh auth"',
+        });
+      },
+    });
+
+    const first = await searchGitHubRepos('legacy', gh.exec);
+    const second = await searchGitHubRepos('legacy', gh.exec);
+
+    assert.equal(first.status, 'connected');
+    assert.equal(second.status, 'connected');
+    assert.deepEqual(
+      first.repos.map(r => r.fullName),
+      ['me/legacy-app'],
+    );
+
+    assert.equal(gh.scopeCalls(), 4);
+  });
+
   it('does not let typed text add qualifiers or exclusions', async () => {
     const gh = fakeGh(() => ({items: []}));
     await searchGitHubRepos('-foo user:evil "x"', gh.exec);

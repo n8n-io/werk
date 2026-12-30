@@ -208,33 +208,29 @@ const scopes = new WeakMap<
   {key: string; at: number; scope: Promise<SearchScope>}
 >();
 
-/** Local identity for the active `gh` host and account, so `gh auth switch` never reuses another account's cache. */
-async function ghAuthKey(exec: ExecRunner): Promise<string> {
-  const {stdout} = await exec('gh', ['auth', 'token'], {
-    timeout: GH_LIST_TIMEOUT_MS,
-    maxBuffer: 64 * 1024,
-    env: {...process.env, GH_PROMPT_DISABLED: '1'},
-  });
+/** Local identity for the active `gh` host and account, or null when unavailable (e.g. older `gh` CLI). */
+async function ghAuthKey(exec: ExecRunner): Promise<string | null> {
+  try {
+    const {stdout} = await exec('gh', ['auth', 'token'], {
+      timeout: GH_LIST_TIMEOUT_MS,
+      maxBuffer: 64 * 1024,
+      env: {...process.env, GH_PROMPT_DISABLED: '1'},
+    });
 
-  const token = stdout.trim();
-  if (!token) throw new Error('no oauth token');
+    const token = stdout.trim();
+    if (!token) return null;
 
-  const host = (process.env.GH_HOST ?? '').trim().toLowerCase();
-  const hash = createHash('sha256').update(token).digest('hex');
+    const host = (process.env.GH_HOST ?? '').trim().toLowerCase();
+    const hash = createHash('sha256').update(token).digest('hex');
 
-  return `${host}\0${hash}`;
+    return `${host}\0${hash}`;
+  } catch {
+    return null;
+  }
 }
 
-/** Whose repos a search covers, kept for a few minutes per authenticated account so typing costs one API request. */
-async function searchScope(exec: ExecRunner): Promise<SearchScope> {
-  const key = await ghAuthKey(exec);
-  const cached = scopes.get(exec);
-
-  if (cached && cached.key === key && Date.now() - cached.at < SCOPE_TTL_MS) {
-    return cached.scope;
-  }
-
-  const scope = Promise.all([
+function fetchSearchScope(exec: ExecRunner): Promise<SearchScope> {
+  return Promise.all([
     ghApi(exec, ['user/orgs?per_page=100']),
     ghApi(exec, [
       'user/repos?sort=pushed&per_page=100&affiliation=collaborator',
@@ -243,7 +239,20 @@ async function searchScope(exec: ExecRunner): Promise<SearchScope> {
     orgs: (JSON.parse(orgs) as {login: string}[]).map(o => o.login),
     shared: parseGitHubReposJson(shared),
   }));
+}
 
+/** Whose repos a search covers, kept for a few minutes per authenticated account so typing costs one API request. */
+async function searchScope(exec: ExecRunner): Promise<SearchScope> {
+  const key = await ghAuthKey(exec);
+  if (!key) return fetchSearchScope(exec);
+
+  const cached = scopes.get(exec);
+
+  if (cached && cached.key === key && Date.now() - cached.at < SCOPE_TTL_MS) {
+    return cached.scope;
+  }
+
+  const scope = fetchSearchScope(exec);
   const entry = {key, at: Date.now(), scope};
   scopes.set(exec, entry);
 

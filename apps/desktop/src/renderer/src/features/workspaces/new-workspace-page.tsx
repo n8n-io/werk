@@ -166,11 +166,6 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
   const [repoSearches, setRepoSearches] = useState<RepoSearches>({});
   const [failedSearch, setFailedSearch] = useState<string | null>(null);
 
-  const updateQuery = (next: string) => {
-    setQuery(next);
-    setFailedSearch(null);
-  };
-
   const [cloneParentDir, setCloneParentDir] = useState<string | null>(null);
 
   // New folder sub-view state
@@ -228,10 +223,23 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
   );
 
   // The recent repos are only a start: what's typed is searched on GitHub, which reaches every repo.
+  const normalizedSearchTerm = (raw: string) =>
+    ghState?.status === 'connected' && !parseGitUrl(raw)
+      ? repoSearchTerm(raw).slice(0, 200)
+      : '';
+
   const searchTerm =
     ghState?.status === 'connected' && !parsedUrl
       ? repoSearchTerm(query).slice(0, 200)
       : '';
+
+  const updateQuery = (next: string) => {
+    setQuery(next);
+
+    if (normalizedSearchTerm(next) !== searchTerm) {
+      setFailedSearch(null);
+    }
+  };
 
   const searched = !searchTerm || Object.hasOwn(repoSearches, searchTerm);
   const searchFailed = !searched && failedSearch === searchTerm;
