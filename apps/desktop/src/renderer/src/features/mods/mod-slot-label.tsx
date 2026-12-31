@@ -59,8 +59,10 @@ export function ModSlotMenuItems({
     <ContextMenuGroup>
       <ContextMenuLabel>From the {slot.modName} mod</ContextMenuLabel>
       {openModOverview && (
-        <ContextMenuItem onClick={() => openModOverview(slot.modId)}>
-          <PuzzleIcon size={13} />
+        <ContextMenuItem
+          icon={<PuzzleIcon size={13} />}
+          onClick={() => openModOverview(slot.modId)}
+        >
           Open mod settings
         </ContextMenuItem>
       )}

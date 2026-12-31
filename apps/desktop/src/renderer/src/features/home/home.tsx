@@ -762,15 +762,22 @@ export function NewThread({
                 className="min-w-48"
               >
                 {projects.map(p => (
-                  <DropdownMenuItem key={p.id} onClick={() => onProject(p.id)}>
-                    <ProjectGlyph icon={p.icon} size={13} />
+                  <DropdownMenuItem
+                    key={p.id}
+                    icon={<ProjectGlyph icon={p.icon} size={13} />}
+                    rightContent={
+                      p.id === project.id && <CheckIcon size={13} />
+                    }
+                    onClick={() => onProject(p.id)}
+                  >
                     <span className="flex-1 truncate">{p.name}</span>
-                    {p.id === project.id && <CheckIcon size={13} />}
                   </DropdownMenuItem>
                 ))}
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={onNewProject}>
-                  <PlusIcon size={13} />
+                <DropdownMenuItem
+                  icon={<PlusIcon size={13} />}
+                  onClick={onNewProject}
+                >
                   <span className="flex-1">New workspace</span>
                 </DropdownMenuItem>
               </DropdownMenuContent>

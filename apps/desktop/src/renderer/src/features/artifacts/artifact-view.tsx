@@ -1680,12 +1680,16 @@ function SaveMenu({
     <ContextMenu>
       <ContextMenuTrigger render={children} />
       <ContextMenuContent>
-        <ContextMenuItem onClick={() => void save()}>
-          <DownloadIcon />
+        <ContextMenuItem
+          icon={<DownloadIcon />}
+          rightContent={
+            <span className="ml-auto pl-4 text-xs tracking-widest text-muted-ink">
+              {shortcutHint('save-file')}
+            </span>
+          }
+          onClick={() => void save()}
+        >
           Save page as…
-          <span className="ml-auto pl-4 text-xs tracking-widest text-muted-ink">
-            {shortcutHint('save-file')}
-          </span>
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>

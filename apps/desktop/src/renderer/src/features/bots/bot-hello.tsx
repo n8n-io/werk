@@ -12,7 +12,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {menuMetaClass} from '@/components/ui/menu-styles';
 import {PixelDither} from '@/features/home/home';
 
 import {BotFace} from './bot-face';
@@ -129,8 +128,10 @@ export function BotHeader({
     <DropdownMenu>
       <DropdownMenuTrigger render={<BotPill bot={bot} />} />
       <DropdownMenuContent align="center" className="min-w-60 max-w-96">
-        <DropdownMenuItem onClick={onSettings}>
-          <Settings2Icon size={13} />
+        <DropdownMenuItem
+          icon={<Settings2Icon size={13} />}
+          onClick={onSettings}
+        >
           Settings
         </DropdownMenuItem>
         <DropdownMenuSeparator />
@@ -142,11 +143,11 @@ export function BotHeader({
             <DropdownMenuItem
               key={r.id}
               disabled={busyReason !== undefined}
+              icon={<CalendarClockIcon size={13} />}
+              rightContent={routineScheduleLabel(r)}
               onClick={() => onRunRoutine?.(r)}
             >
-              <CalendarClockIcon size={13} />
               <span className="min-w-0 flex-1 truncate">{routineLine(r)}</span>
-              <span className={menuMetaClass}>{routineScheduleLabel(r)}</span>
             </DropdownMenuItem>
           ))}
         </DropdownMenuGroup>

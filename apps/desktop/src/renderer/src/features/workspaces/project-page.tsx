@@ -955,9 +955,9 @@ function AddMenu({
         {kinds.map(k => (
           <DropdownMenuItem
             key={k.key ?? k.kind}
+            icon={<SourceIcon kind={k.kind} size={13} />}
             onClick={() => void choose(k)}
           >
-            <SourceIcon kind={k.kind} size={13} />
             {k.label}
           </DropdownMenuItem>
         ))}

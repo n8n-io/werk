@@ -852,16 +852,22 @@ export function ModsTab({
               <MoreHorizontalIcon className="size-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => setNewGroupOpen(true)}>
-                <FolderPlusIcon className="size-3.5" />
+              <DropdownMenuItem
+                icon={<FolderPlusIcon className="size-3.5" />}
+                onClick={() => setNewGroupOpen(true)}
+              >
                 New group
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => void mods.refresh()}>
-                <RefreshCwIcon className="size-3.5" />
+              <DropdownMenuItem
+                icon={<RefreshCwIcon className="size-3.5" />}
+                onClick={() => void mods.refresh()}
+              >
                 Rescan folders
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => void mods.openFolder()}>
-                <FolderOpenIcon className="size-3.5" />
+              <DropdownMenuItem
+                icon={<FolderOpenIcon className="size-3.5" />}
+                onClick={() => void mods.openFolder()}
+              >
                 Open mods folder
               </DropdownMenuItem>
             </DropdownMenuContent>

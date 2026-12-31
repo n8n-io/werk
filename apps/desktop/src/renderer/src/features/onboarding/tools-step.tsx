@@ -125,20 +125,21 @@ function ServerOverflowMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-40">
         {onReconnect && (
-          <DropdownMenuItem onClick={onReconnect}>
-            <RotateCwIcon />
+          <DropdownMenuItem icon={<RotateCwIcon />} onClick={onReconnect}>
             Reconnect
           </DropdownMenuItem>
         )}
         {onSignOut && (
-          <DropdownMenuItem onClick={onSignOut}>
-            <LogOutIcon />
+          <DropdownMenuItem icon={<LogOutIcon />} onClick={onSignOut}>
             Sign out
           </DropdownMenuItem>
         )}
         {onDisconnect && (
-          <DropdownMenuItem variant="destructive" onClick={onDisconnect}>
-            <XIcon size={13} />
+          <DropdownMenuItem
+            variant="destructive"
+            icon={<XIcon size={13} />}
+            onClick={onDisconnect}
+          >
             Disconnect
           </DropdownMenuItem>
         )}

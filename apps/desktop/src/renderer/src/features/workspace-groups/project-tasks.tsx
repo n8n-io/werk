@@ -243,8 +243,7 @@ function Actions({link, ask}: {link: Link; ask: (link: Link) => void}) {
         <Ellipsis />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem onClick={() => ask(link)}>
-          <Unlink size={14} />
+        <DropdownMenuItem icon={<Unlink size={14} />} onClick={() => ask(link)}>
           {link.field === 'issueIds' ? 'Unlink ticket' : 'Disconnect project'}
         </DropdownMenuItem>
       </DropdownMenuContent>

@@ -1130,6 +1130,13 @@ function EntryRow({
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="min-w-44">
                   <DropdownMenuItem
+                    icon={
+                      entry.pinned ? (
+                        <PinOffIcon size={14} />
+                      ) : (
+                        <PinIcon size={14} />
+                      )
+                    }
                     onClick={() =>
                       void update(
                         {
@@ -1141,14 +1148,16 @@ function EntryRow({
                       )
                     }
                   >
-                    {entry.pinned ? (
-                      <PinOffIcon size={14} />
-                    ) : (
-                      <PinIcon size={14} />
-                    )}
                     {entry.pinned ? 'Unpin' : 'Pin to top'}
                   </DropdownMenuItem>
                   <DropdownMenuItem
+                    icon={
+                      entry.status === 'stale' ? (
+                        <ArchiveRestoreIcon size={14} />
+                      ) : (
+                        <ArchiveIcon size={14} />
+                      )
+                    }
                     onClick={() =>
                       void update(
                         {
@@ -1163,14 +1172,10 @@ function EntryRow({
                       )
                     }
                   >
-                    {entry.status === 'stale' ? (
-                      <ArchiveRestoreIcon size={14} />
-                    ) : (
-                      <ArchiveIcon size={14} />
-                    )}
                     {entry.status === 'stale' ? 'Restore' : 'Archive'}
                   </DropdownMenuItem>
                   <DropdownMenuItem
+                    icon={<HistoryIcon size={14} />}
                     onClick={() =>
                       history
                         ? setHistory(null)
@@ -1179,20 +1184,20 @@ function EntryRow({
                           )
                     }
                   >
-                    <HistoryIcon size={14} />
                     {history ? 'Hide history' : 'Show history'}
                   </DropdownMenuItem>
                   {isThread(entry.source) && (
                     <DropdownMenuItem
+                      icon={<MessageSquareTextIcon size={14} />}
                       onClick={() => onOpenThread(threadIdOf(entry.source)!)}
                     >
-                      <MessageSquareTextIcon size={14} />
                       Open the thread it came from
                     </DropdownMenuItem>
                   )}
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     variant="destructive"
+                    icon={<TrashIcon size={14} />}
                     onClick={() =>
                       void update(
                         {kind: 'remove', entryId: entry.id},
@@ -1200,7 +1205,6 @@ function EntryRow({
                       )
                     }
                   >
-                    <TrashIcon size={14} />
                     Forget
                   </DropdownMenuItem>
                 </DropdownMenuContent>

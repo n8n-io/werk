@@ -575,17 +575,18 @@ export function ModRightSidebar({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem
+                icon={<SparklesIcon className="size-3.5" />}
                 onClick={() =>
                   onAskLoop(
                     `Customize the installed mod "${mod.id}" (${mod.name}) in ${mod.folderPath}. First inspect its files and ask me what I'd like to change.`,
                   )
                 }
               >
-                <SparklesIcon className="size-3.5" />
                 Ask n8n Werk to change it
               </DropdownMenuItem>
               {onExport && mod.status !== 'error' && (
                 <DropdownMenuItem
+                  icon={<UploadIcon className="size-3.5" />}
                   onClick={async () => {
                     setExportError(null);
                     const res = await onExport();
@@ -595,19 +596,20 @@ export function ModRightSidebar({
                     }
                   }}
                 >
-                  <UploadIcon className="size-3.5" />
                   Export…
                 </DropdownMenuItem>
               )}
-              <DropdownMenuItem onClick={() => void onOpenFolder()}>
-                <FolderOpenIcon className="size-3.5" />
+              <DropdownMenuItem
+                icon={<FolderOpenIcon className="size-3.5" />}
+                onClick={() => void onOpenFolder()}
+              >
                 Open folder
               </DropdownMenuItem>
               <DropdownMenuItem
+                icon={<Trash2Icon className="size-3.5" />}
                 onClick={() => setConfirmRemoveModId(mod.id)}
                 className="text-error-ink"
               >
-                <Trash2Icon className="size-3.5" />
                 Remove
               </DropdownMenuItem>
             </DropdownMenuContent>

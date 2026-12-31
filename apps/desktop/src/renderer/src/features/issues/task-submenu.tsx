@@ -38,21 +38,22 @@ export function TaskSubmenu({
 
   return (
     <DropdownMenuSub>
-      <DropdownMenuSubTrigger>
-        <CircleCheckIcon size={13} />
+      <DropdownMenuSubTrigger icon={<CircleCheckIcon size={13} />}>
         Task
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="min-w-44">
         {onLink && (
-          <DropdownMenuItem onClick={onLink}>
-            <LinkIcon size={13} />
+          <DropdownMenuItem icon={<LinkIcon size={13} />} onClick={onLink}>
             Link task…
           </DropdownMenuItem>
         )}
         {onLink && unlinkCount > 0 && <DropdownMenuSeparator />}
         {unlinkCount === 1 && issueId && onUnlinkIssue && (
-          <DropdownMenuItem variant="destructive" onClick={onUnlinkIssue}>
-            <Link2OffIcon size={13} />
+          <DropdownMenuItem
+            variant="destructive"
+            icon={<Link2OffIcon size={13} />}
+            onClick={onUnlinkIssue}
+          >
             Unlink {issueId}
           </DropdownMenuItem>
         )}
@@ -62,9 +63,9 @@ export function TaskSubmenu({
           onUnlinkTask && (
             <DropdownMenuItem
               variant="destructive"
+              icon={<Link2OffIcon size={13} />}
               onClick={() => onUnlinkTask(unlinkableTasks[0]!)}
             >
-              <Link2OffIcon size={13} />
               <span className="max-w-44 truncate">
                 Unlink {unlinkableTasks[0].key ?? unlinkableTasks[0].id}
               </span>
@@ -74,8 +75,13 @@ export function TaskSubmenu({
           <DropdownMenuGroup>
             <DropdownMenuLabel>Unlink</DropdownMenuLabel>
             {issueId && onUnlinkIssue && (
-              <DropdownMenuItem variant="destructive" onClick={onUnlinkIssue}>
-                <SourceIcon source="linear" size={12} className="shrink-0" />
+              <DropdownMenuItem
+                variant="destructive"
+                icon={
+                  <SourceIcon source="linear" size={12} className="shrink-0" />
+                }
+                onClick={onUnlinkIssue}
+              >
                 <span className="font-mono text-[11px]">{issueId}</span>
               </DropdownMenuItem>
             )}
@@ -87,13 +93,15 @@ export function TaskSubmenu({
                   <DropdownMenuItem
                     key={linkedTaskKey(link.source, link.id)}
                     variant="destructive"
+                    icon={
+                      <SourceIcon
+                        source={link.source}
+                        size={12}
+                        className="shrink-0"
+                      />
+                    }
                     onClick={() => onUnlinkTask(link)}
                   >
-                    <SourceIcon
-                      source={link.source}
-                      size={12}
-                      className="shrink-0"
-                    />
                     <span className="max-w-40 truncate font-mono text-[11px]">
                       {key}
                     </span>

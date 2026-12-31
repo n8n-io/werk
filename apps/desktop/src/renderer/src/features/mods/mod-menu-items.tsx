@@ -5,6 +5,7 @@ import type {
 } from '@n8n-werk/protocol/host-api/mods';
 import type {ComponentType, ReactNode} from 'react';
 
+import type {MenuRowProps} from '@/components/ui/menu-row';
 import {menuMetaClass} from '@/components/ui/menu-styles';
 import {cn} from '@/lib/utils';
 
@@ -25,11 +26,13 @@ export function ModMenuItems({
   context: ModRenderContext;
   /** Off in menus whose own items have none. */
   icons?: boolean;
-  Item: ComponentType<{
-    title?: string;
-    onClick?: () => void;
-    children?: ReactNode;
-  }>;
+  Item: ComponentType<
+    {
+      title?: string;
+      onClick?: () => void;
+      children?: ReactNode;
+    } & Pick<MenuRowProps, 'icon' | 'rightContent'>
+  >;
 }) {
   return items.map(item => {
     const Icon = modIcon(item.icon);
@@ -42,16 +45,18 @@ export function ModMenuItems({
       >
         <Item
           title={item.label}
+          icon={icons && <Icon size={13} />}
+          // Says whose item it is, next to the app's own.
+          rightContent={
+            <span className={cn(menuMetaClass, 'max-w-24 truncate pl-2')}>
+              {item.modName}
+            </span>
+          }
           onClick={() =>
             void runModAction(item, {kind, itemId: item.id, context})
           }
         >
-          {icons && <Icon size={13} />}
           <span className="min-w-0 truncate">{item.label}</span>
-          {/* Says whose item it is, next to the app's own. */}
-          <span className={cn(menuMetaClass, 'max-w-24 truncate pl-2')}>
-            {item.modName}
-          </span>
         </Item>
       </ModBoundary>
     );

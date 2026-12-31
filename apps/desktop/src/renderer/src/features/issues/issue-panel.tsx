@@ -118,26 +118,28 @@ export function IssuePanel({thread}: {thread: ThreadSummary}): ReactNode {
                 sideOffset={6}
                 className="min-w-52"
               >
-                <DropdownMenuItem onClick={() => setChanging(true)}>
-                  <PlusIcon size={13} />
+                <DropdownMenuItem
+                  icon={<PlusIcon size={13} />}
+                  onClick={() => setChanging(true)}
+                >
                   Link task…
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 {totalCount === 1 && id && (
                   <DropdownMenuItem
                     variant="destructive"
+                    icon={<Link2OffIcon size={13} />}
                     onClick={unlinkLinear}
                   >
-                    <Link2OffIcon size={13} />
                     Unlink {id}
                   </DropdownMenuItem>
                 )}
                 {totalCount === 1 && !id && taskLinks[0] && (
                   <DropdownMenuItem
                     variant="destructive"
+                    icon={<Link2OffIcon size={13} />}
                     onClick={() => unlinkTask(taskLinks[0]!)}
                   >
-                    <Link2OffIcon size={13} />
                     <span className="max-w-44 truncate">
                       Unlink{' '}
                       {issues?.linkedTasks?.[
@@ -150,21 +152,22 @@ export function IssuePanel({thread}: {thread: ThreadSummary}): ReactNode {
                 )}
                 {totalCount > 1 && (
                   <DropdownMenuSub>
-                    <DropdownMenuSubTrigger>
-                      <Link2OffIcon size={13} />
+                    <DropdownMenuSubTrigger icon={<Link2OffIcon size={13} />}>
                       Unlink task
                     </DropdownMenuSubTrigger>
                     <DropdownMenuSubContent className="min-w-44">
                       {id && (
                         <DropdownMenuItem
                           variant="destructive"
+                          icon={
+                            <SourceIcon
+                              source="linear"
+                              size={12}
+                              className="shrink-0"
+                            />
+                          }
                           onClick={unlinkLinear}
                         >
-                          <SourceIcon
-                            source="linear"
-                            size={12}
-                            className="shrink-0"
-                          />
                           <span className="font-mono text-[11px]">{id}</span>
                         </DropdownMenuItem>
                       )}
@@ -184,13 +187,15 @@ export function IssuePanel({thread}: {thread: ThreadSummary}): ReactNode {
                           <DropdownMenuItem
                             key={`${link.source}:${link.id}`}
                             variant="destructive"
+                            icon={
+                              <SourceIcon
+                                source={link.source}
+                                size={12}
+                                className="shrink-0"
+                              />
+                            }
                             onClick={() => unlinkTask(link)}
                           >
-                            <SourceIcon
-                              source={link.source}
-                              size={12}
-                              className="shrink-0"
-                            />
                             <span className="max-w-40 truncate font-mono text-[11px]">
                               {key}
                             </span>

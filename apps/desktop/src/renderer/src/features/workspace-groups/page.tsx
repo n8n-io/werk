@@ -390,23 +390,26 @@ function Details({
                 <Ellipsis />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onClick={() => setAction('edit')}>
-                  <Pencil size={14} />
+                <DropdownMenuItem
+                  icon={<Pencil size={14} />}
+                  onClick={() => setAction('edit')}
+                >
                   Edit project
                 </DropdownMenuItem>
                 <DropdownMenuItem
+                  icon={<Copy size={14} />}
                   onClick={() =>
                     void navigator.clipboard.writeText(group.id).catch(failed)
                   }
                 >
-                  <Copy size={14} /> Copy project ID
+                  Copy project ID
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   variant="destructive"
+                  icon={<Trash2 size={14} />}
                   onClick={() => setAction('delete')}
                 >
-                  <Trash2 size={14} />
                   Delete project…
                 </DropdownMenuItem>
               </DropdownMenuContent>

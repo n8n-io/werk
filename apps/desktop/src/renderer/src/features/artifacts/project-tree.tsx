@@ -981,8 +981,10 @@ export function ProjectTree({
                 <TooltipContent>Explorer options</TooltipContent>
               </Tooltip>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onClick={reload}>
-                  <RotateCwIcon size={13} />
+                <DropdownMenuItem
+                  icon={<RotateCwIcon size={13} />}
+                  onClick={reload}
+                >
                   Reload files
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />

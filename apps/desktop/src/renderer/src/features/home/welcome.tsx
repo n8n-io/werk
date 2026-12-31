@@ -189,13 +189,17 @@ function WorkspacePanel({
               {sortedWsl.map(distro => (
                 <DropdownMenuItem
                   key={distro.name}
+                  icon={<TerminalIcon className="size-3.5 text-muted-soft" />}
+                  rightContent={
+                    distro.default && (
+                      <span className="text-[11px] text-muted-soft">
+                        Default
+                      </span>
+                    )
+                  }
                   onClick={() => onOpenFolder(distro.rootPath)}
                 >
-                  <TerminalIcon className="size-3.5 text-muted-soft" />
                   <span className="flex-1">WSL: {distro.name}…</span>
-                  {distro.default && (
-                    <span className="text-[11px] text-muted-soft">Default</span>
-                  )}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>

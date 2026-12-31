@@ -865,18 +865,20 @@ export function ProviderPage({
                   <EllipsisIcon size={15} />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="min-w-44">
-                  <DropdownMenuItem onClick={() => setEditing(m)}>
-                    <PencilIcon size={13} />
+                  <DropdownMenuItem
+                    icon={<PencilIcon size={13} />}
+                    onClick={() => setEditing(m)}
+                  >
                     Edit
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     variant="destructive"
+                    icon={<XIcon size={13} />}
                     onClick={() => {
                       if (confirm(`Remove "${m.name}"?`))
                         void run(() => onModels.remove(m.id));
                     }}
                   >
-                    <XIcon size={13} />
                     Remove
                   </DropdownMenuItem>
                 </DropdownMenuContent>

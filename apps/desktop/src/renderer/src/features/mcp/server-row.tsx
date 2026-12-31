@@ -330,35 +330,40 @@ export function ServerRow({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-44">
               {actions.toggle && (
-                <DropdownMenuItem onClick={actions.toggle}>
-                  <PowerIcon />
+                <DropdownMenuItem icon={<PowerIcon />} onClick={actions.toggle}>
                   {off ? 'Enable' : 'Disable'}
                 </DropdownMenuItem>
               )}
               {s.state === 'connected' && (
-                <DropdownMenuItem onClick={actions.restart}>
-                  <RotateCwIcon />
+                <DropdownMenuItem
+                  icon={<RotateCwIcon />}
+                  onClick={actions.restart}
+                >
                   Reconnect
                 </DropdownMenuItem>
               )}
               {s.signedIn && s.state !== 'authorizing' && (
-                <DropdownMenuItem onClick={actions.signOut}>
-                  <LogOutIcon />
+                <DropdownMenuItem
+                  icon={<LogOutIcon />}
+                  onClick={actions.signOut}
+                >
                   Sign out
                 </DropdownMenuItem>
               )}
               {actions.edit && (
-                <DropdownMenuItem onClick={actions.edit}>
-                  <PencilIcon size={13} />
+                <DropdownMenuItem
+                  icon={<PencilIcon size={13} />}
+                  onClick={actions.edit}
+                >
                   Edit
                 </DropdownMenuItem>
               )}
               {actions.remove && (
                 <DropdownMenuItem
                   variant="destructive"
+                  icon={<XIcon size={13} />}
                   onClick={actions.remove}
                 >
-                  <XIcon size={13} />
                   Remove
                 </DropdownMenuItem>
               )}

@@ -462,9 +462,9 @@ export function BoardPage({
             <DropdownMenuContent align="end" className="min-w-40">
               <DropdownMenuItem
                 variant="destructive"
+                icon={<Trash2Icon size={13} />}
                 onClick={() => setConfirmDeleteOpen(true)}
               >
-                <Trash2Icon size={13} />
                 Delete board
               </DropdownMenuItem>
             </DropdownMenuContent>
