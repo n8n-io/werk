@@ -142,6 +142,8 @@ export function CommandPalette({
   const [query, setQuery] = useState('');
   /** What an opening starts with. */
   const [startQuery, setStartQuery] = useState('');
+  /** Goes up each time it starts afresh: what was found before may be gone since. */
+  const [opening, setOpening] = useState(0);
   const lastFocused = useRef<HTMLElement | null>(null);
 
   const [stack, setStack] = useState<PaletteCommand[]>([]);
@@ -181,6 +183,7 @@ export function CommandPalette({
         chosenFinalFocus.current = null;
         setQuery(typed);
         setStack([]);
+        setOpening(n => n + 1);
       },
       close() {
         setOpen(false);
@@ -247,6 +250,7 @@ export function CommandPalette({
         ? commands().find(c => c.id === startAt && c.items)
         : undefined;
 
+      if (!wasOpen) setOpening(opening + 1);
       setQuery(startQuery);
       setStack(start ? [start] : []);
       setPicked(null);
@@ -293,6 +297,7 @@ export function CommandPalette({
   // The open list's own search, run a moment after typing stops.
   const [found, setFound] = useState<{
     for: string;
+    opening: number;
     items: PaletteCommand[] | {error: string};
   }>();
 
@@ -308,17 +313,18 @@ export function CommandPalette({
   const debounceMs = parent ? 200 : 120;
   const searchKey = hasSearch && term.length >= minLen ? term : '';
   useEffect(() => {
-    if (!searchKey || !hasSearch) return;
+    if (!open || !searchKey || !hasSearch) return;
     let live = true;
     const timer = setTimeout(() => {
       const fn = activeSearchRef.current;
       if (!fn) return;
       fn(searchKey).then(
-        items => live && setFound({for: searchKey, items}),
+        items => live && setFound({for: searchKey, opening, items}),
         (err: unknown) =>
           live &&
           setFound({
             for: searchKey,
+            opening,
             items: {
               error: err instanceof Error ? err.message : String(err),
             },
@@ -330,10 +336,12 @@ export function CommandPalette({
       live = false;
       clearTimeout(timer);
     };
-  }, [hasSearch, parent, debounceMs, searchKey]);
+  }, [open, opening, hasSearch, parent, debounceMs, searchKey]);
 
   const results =
-    searchKey && found?.for === searchKey ? found.items : undefined;
+    searchKey && found?.for === searchKey && found.opening === opening
+      ? found.items
+      : undefined;
 
   const searching = Boolean(searchKey) && !results;
 
