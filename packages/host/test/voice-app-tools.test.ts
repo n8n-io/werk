@@ -180,6 +180,12 @@ const NOTES_HOST = `export default {
       inputSchema: {type: 'object', properties: {text: {type: 'string'}}},
       run: input => { done.push([name, input.text]); return {done}; },
     });
+    ctx.tools.register({
+      name: 'list_all',
+      readOnly: true,
+      description: 'A long list',
+      run: () => ({all: Array.from({length: 900}, (_, n) => 'note ' + n)}),
+    });
     tool('list_releases', true);
     tool('save_note');
     tool('publish_note');
@@ -241,6 +247,7 @@ test("a mod's tools run in the open thread, by the same rules as the app's own",
     mods.view().mods[0]?.toolDetails?.map(x => [x.name, x.readOnly]),
     [
       ['delete_note', false],
+      ['list_all', true],
       ['list_releases', true],
       ['publish_note', false],
       ['save_note', false],
@@ -250,6 +257,10 @@ test("a mod's tools run in the open thread, by the same rules as the app's own",
   assert.equal((await run('list_releases', '')).status, 'done');
   assert.equal((await run('save_note', 'Hi')).status, 'done');
   assert.deepEqual(await done(), ['list_releases', 'save_note']);
+
+  const long = await run('list_all', '');
+  assert.ok('output' in long);
+  assert.equal(JSON.parse(long.output).all.length, 900, 'a script gets all');
 
   const asked = await run('publish_note', 'Hi');
   assert.deepEqual(asked, {

@@ -59,5 +59,15 @@ export function fitResult(value: unknown, max: number): unknown {
     if ((JSON.stringify(fitted) ?? '').length <= max) return fitted;
   }
 
-  return `${(JSON.stringify(value) ?? '').slice(0, max)}…`;
+  let text = JSON.stringify(value) ?? '';
+  // Quotes in it are written as two characters, so it is measured the way it is sent.
+  let keep = Math.min(text.length, max - 3);
+
+  while (keep > 0 && JSON.stringify(text.slice(0, keep)).length > max - 1) {
+    keep = Math.floor(keep * 0.9);
+  }
+
+  text = text.slice(0, keep);
+
+  return `${text}…`;
 }

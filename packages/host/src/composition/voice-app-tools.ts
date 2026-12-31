@@ -279,7 +279,10 @@ export async function runVoiceAppTool(
     return {
       status: result.ok ? 'done' : 'failed',
       summary: result.summary.slice(0, 300),
-      output: result.output.slice(0, 6000),
+      // What a mod answers is often data for a script to pick from, so that arrives whole. Mods have their own limit.
+      output: name.startsWith('mod:')
+        ? result.output
+        : result.output.slice(0, 6000),
     };
   } catch (err) {
     return {

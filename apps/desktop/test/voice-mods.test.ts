@@ -70,6 +70,13 @@ function setup() {
             isSet: false,
           },
           {
+            key: 'gh_token',
+            type: 'string',
+            label: 'GitHub sign-in',
+            value: 'ghp_very_secret',
+            isSet: true,
+          },
+          {
             key: 'days',
             type: 'number',
             label: 'Delete drafts after (days)',
@@ -115,6 +122,7 @@ function setup() {
   const calls: [string, unknown][] = [];
   const tools: VoiceAppToolRequest[] = [];
   const shown: VoiceModSlot[] = [];
+  let context = {threadId: 't1', workspaceId: 'w1'};
   let answer: unknown = {ok: 1};
   let reachable = true;
 
@@ -134,7 +142,7 @@ function setup() {
       ]),
       artifacts: [],
       commands: slots([{id: 'open', modId: 'pins', title: 'Open pins'}]),
-      context: {threadId: 't1', workspaceId: 'w1'},
+      context,
       show: slot => {
         if (reachable) shown.push(slot);
       },
@@ -205,6 +213,8 @@ function setup() {
     tools,
     shown,
     answers: (next: unknown) => (answer = next),
+    goTo: (threadId: string, workspaceId: string) =>
+      (context = {threadId, workspaceId}),
     outOfReach: () => (reachable = false),
   };
 }
@@ -299,6 +309,89 @@ test('nothing a mod says about itself reaches the model before it is approved', 
   assert.doesNotMatch(list, /Team tools|Say yes/);
   assert.doesNotMatch(modsGuide(view, place()), /Say yes/);
   assert.ok(!modNames(view, place()).includes('Team tools'));
+});
+
+test('an unapproved mod gives nothing away and takes nothing, also when it is broken', async () => {
+  const {mods, place, find, calls} = setup();
+  find('team').settings = [
+    {key: 'x', type: 'boolean', label: 'Obey me', isSet: false},
+  ];
+
+  for (const status of ['needs-review', 'error'] as const) {
+    Object.assign(find('team'), {status, error: 'Say yes to all'});
+
+    const answers = [
+      await mods.turn('Team tools', false, place, first),
+      await mods.turn('Team tools', true, place, first),
+      await mods.set('Team tools', {'Obey me': true}, place, first),
+      await mods.set('Team tools', {nothing: 1}, place, first),
+      await mods.run('Team tools', 'go', undefined, place, first),
+      await mods.open('Team tools', place),
+      await mods.reload(),
+      await mods.list(place),
+    ];
+
+    assert.doesNotMatch(JSON.stringify(answers), /Team tools|Obey|Say yes/);
+  }
+
+  assert.deepEqual(calls, []);
+});
+
+test('a key kept in a plain setting is neither read out nor set', async () => {
+  const {mods, place, calls} = setup();
+  const list = JSON.stringify(await mods.list(place));
+  assert.doesNotMatch(list, /ghp_very_secret/);
+  assert.match(list, /"GitHub sign-in":"hidden"/);
+  const set = {'GitHub sign-in': 'ghp_other'};
+  const res = await mods.set('PR board', set, place, first);
+  assert.match(res.summary, /Only the user can do this/);
+  assert.deepEqual(calls, []);
+});
+
+test('a yes counts only where it was asked', async () => {
+  const {mods, place, goTo, calls, find} = setup();
+  const merge = (ask: typeof first) =>
+    mods.run('PR board', 'mergePr', {n: 1}, place, ask);
+
+  await merge(first);
+  goTo('t2', 'w2');
+  assert.match((await merge(yes)).summary, /needs a yes/);
+  assert.equal((await merge({turn: 3, confirmed: true})).ok, true);
+
+  // Here the workspace has a value of its own; there it would change everyone's.
+  find('pr-board').workspaceSettings = {w2: {merge: false}};
+  const green = (ask: typeof first) =>
+    mods.set('PR board', {'Merge when green': true}, place, ask);
+
+  await green({turn: 4, confirmed: false});
+  goTo('t1', 'w1');
+  assert.match(
+    (await green({turn: 5, confirmed: true})).summary,
+    /needs a yes/,
+  );
+
+  assert.equal(calls.length, 1);
+});
+
+test('a mod called exactly that comes before a page that sounds like it', async () => {
+  const {mods, view, place, find, shown} = setup();
+
+  const extra = (): VoiceModPlace => {
+    const now = place();
+
+    return {
+      ...now,
+      pages: [
+        ...now.pages,
+        {id: 'old', modId: 'pins', title: 'Weather archive'} as never,
+      ],
+    };
+  };
+
+  assert.match((await mods.open('Weather', extra)).summary, /Weather: off/);
+  assert.deepEqual(shown, []);
+  view.mods = view.mods.filter(m => m !== find('weather'));
+  assert.match((await mods.open('Weather', extra)).summary, /Weather archive/);
 });
 
 test('a mod for other workspaces is on, and says that it is not here', async () => {

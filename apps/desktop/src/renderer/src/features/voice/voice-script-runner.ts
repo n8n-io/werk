@@ -18,8 +18,9 @@ import type {
 } from './voice-types';
 
 const DEFAULT_SCRIPT_TIMEOUT_MS = 10_000;
-/** With the steps around it, just under what a turn passes on to the model. */
-const MAX_SERIALIZED_RESULT_CHARS = 5000;
+/** A little under what a turn passes on to the model, counting everything around the result. */
+const MAX_ANSWER_CHARS = 5800;
+const MIN_RESULT_CHARS = 1500;
 
 const NAVIGATION_TOOLS = new Set([
   'switch_thread',
@@ -35,7 +36,7 @@ type ToolExecutor = (
   bridge: VoiceAppBridge,
 ) => Promise<VoiceToolResult>;
 
-function sanitizeResult(value: unknown): unknown {
+function sanitizeResult(value: unknown, max: number): unknown {
   if (value === undefined) return {ok: true};
 
   try {
@@ -43,20 +44,24 @@ function sanitizeResult(value: unknown): unknown {
 
     if (typeof text !== 'string') return {ok: true};
 
-    if (text.length <= MAX_SERIALIZED_RESULT_CHARS) {
+    if (text.length <= max) {
       return JSON.parse(text) as unknown;
     }
 
-    return {
+    const cut = {
       ok: true,
       truncated: true,
       hint: 'Too long to show whole. To see all of it, return only the fields you need.',
-      preview: fitResult(JSON.parse(text), MAX_SERIALIZED_RESULT_CHARS),
+    };
+
+    return {
+      ...cut,
+      preview: fitResult(JSON.parse(text), max - JSON.stringify(cut).length),
     };
   } catch {
     return {
       ok: true,
-      value: String(value).slice(0, MAX_SERIALIZED_RESULT_CHARS),
+      value: String(value).slice(0, max),
     };
   }
 }
@@ -806,12 +811,11 @@ export async function runVoiceAppScript(
 
     const output = await Promise.race([runPromise, timeoutPromise]);
     if (stopped()) throw new Error('Stopped');
-    const sanitized = sanitizeResult(output);
     const failedSub = subActions.filter(a => !a.ok);
     const allFailed =
       subActions.length > 0 && failedSub.length === subActions.length;
 
-    return {
+    const answer = {
       ok: !allFailed,
       summary: summarizeSubActions(title, subActions),
       ...(failedSub.length > 0
@@ -819,10 +823,21 @@ export async function runVoiceAppScript(
             detail: `Did not work: ${failedSub.map(a => a.summary).join('; ')}`,
           }
         : {}),
+    };
+
+    const around = {
+      steps: subActions,
+      ...(navigated ? {navigated: true} : {}),
+    };
+
+    const room =
+      MAX_ANSWER_CHARS - JSON.stringify({...answer, data: around}).length;
+
+    return {
+      ...answer,
       data: {
-        result: sanitized,
-        steps: subActions,
-        ...(navigated ? {navigated: true} : {}),
+        result: sanitizeResult(output, Math.max(room, MIN_RESULT_CHARS)),
+        ...around,
       },
     };
   } catch (err) {

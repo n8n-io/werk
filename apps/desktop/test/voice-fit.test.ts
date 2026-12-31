@@ -37,5 +37,11 @@ test('a long text is cut, and a value of any shape fits', () => {
     Array.from({length: 900}, (_, n) => [`field ${n}`, 'x'.repeat(50)]),
   );
 
-  assert.ok(size(fitResult(wide, 3000)) <= 3700);
+  assert.ok(size(fitResult(wide, 3000)) <= 3000);
+
+  const quotes = Object.fromEntries(
+    Array.from({length: 900}, (_, n) => [`"${n}"`, '"\\"'.repeat(20)]),
+  );
+
+  assert.ok(size(fitResult(quotes, 3000)) <= 3000);
 });

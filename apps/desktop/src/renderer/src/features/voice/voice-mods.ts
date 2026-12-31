@@ -123,21 +123,29 @@ function bare(name: string): string {
   );
 }
 
+/** Those called exactly that. */
+function exactly<T>(
+  items: readonly T[],
+  name: string,
+  label: (item: T) => string,
+): T[] {
+  for (const want of [norm(name), bare(name)]) {
+    const same = items.filter(item => norm(label(item)) === want);
+    if (same.length) return same;
+  }
+
+  return [];
+}
+
 /** Those the name means: the ones called exactly that, or else the closest. */
 function called<T>(
   items: readonly T[],
   name: string,
   label: (item: T) => string,
 ): T[] {
-  const exact = (want: string) =>
-    items.filter(item => norm(label(item)) === want);
+  const same = exactly(items, name, label);
 
-  for (const want of [norm(name), bare(name)]) {
-    const same = exact(want);
-    if (same.length) return same;
-  }
-
-  return bestOptions(items, bare(name), label);
+  return same.length ? same : bestOptions(items, bare(name), label);
 }
 
 const kindOf = (spec: ModSettingView): Kind => {
@@ -224,12 +232,25 @@ function inputOf(schema: Record<string, unknown>): string {
     .join(', ')}}`;
 }
 
+/** Mods can keep a key in a plain setting, which is as secret as one kept with the secrets. */
+const isPrivate = (spec: ModSettingView): boolean =>
+  isSecretField('text', spec.label) ||
+  isSecretField('text', modActionWords(spec.key));
+
+/**
+ * It came with a repository and nobody has read it yet, whether or not it could be loaded. None of its own words reach
+ * a model, and nothing of it changes.
+ */
+const isStranger = (mod: ModView): boolean => !mod.approved;
+
+const nameOf = (mod: ModView): string => (isStranger(mod) ? mod.id : mod.name);
+
 const whyOff = (
   mod: ModView,
   paused: boolean,
   workspaceId?: string,
 ): string | null => {
-  if (mod.status === 'needs-review') return 'waits for the user to approve it';
+  if (isStranger(mod)) return 'waits for the user to approve it';
   if (mod.status === 'error') return `failed: ${flat(mod.error ?? '', 160)}`;
   if (!mod.enabled) return 'off';
 
@@ -240,11 +261,6 @@ const whyOff = (
     ? 'not on for this workspace'
     : null;
 };
-
-/** It came with a repository and nobody has read it yet, so none of its own words reach a model. */
-const isStranger = (mod: ModView): boolean => mod.status === 'needs-review';
-
-const nameOf = (mod: ModView): string => (isStranger(mod) ? mod.id : mod.name);
 
 function describe(mod: ModView, paused: boolean, place: VoiceModPlace): string {
   const off = whyOff(mod, paused, place.context.workspaceId);
@@ -362,6 +378,12 @@ export function createVoiceMods({
   const isMod = (found: ModView | VoiceToolResult): found is ModView =>
     'id' in found;
 
+  const toApprove = (mod: ModView): VoiceToolResult =>
+    theirs(
+      `approve ${mod.id}`,
+      "It came with a workspace, so they review it first. Open it for them with app.view.navigate('settings', {settingsTab: 'mods'}).",
+    );
+
   const notRunning = (mod: ModView, why: string): VoiceToolResult => {
     return {
       ok: false,
@@ -415,7 +437,9 @@ export function createVoiceMods({
                   settings: Object.fromEntries(
                     mod.settings.map(s => [
                       s.label,
-                      spoken(mod, s, place().context.workspaceId),
+                      isPrivate(s)
+                        ? 'hidden'
+                        : spoken(mod, s, place().context.workspaceId),
                     ]),
                   ),
                 }
@@ -434,12 +458,17 @@ export function createVoiceMods({
       const modOf = (id: string) =>
         view.mods.find(m => m.id === id)?.name ?? id;
 
+      const [same] = exactly(view.mods, name, m => m.name);
+
       const look = (): VoiceModSlot[] => {
         const slots = slotsOf(place()).filter(s => running.has(s.modId));
-        const titled = called(slots, name, s => s.title);
+        const titled = exactly(slots, name, s => s.title);
         if (titled.length) return titled;
+        // A mod called exactly that is meant before a page that only sounds like it, also when it is off.
+        if (same) return slots.filter(s => s.modId === same.id);
+        const like = called(slots, name, s => s.title);
 
-        return called(slots, name, s => modOf(s.modId));
+        return like.length ? like : called(slots, name, s => modOf(s.modId));
       };
 
       let found = look();
@@ -505,11 +534,10 @@ export function createVoiceMods({
       const mod = findIn(view, name);
       if (!isMod(mod)) return mod;
 
-      if (isStranger(mod) && on) {
-        return theirs(
-          `approve ${mod.id}`,
-          "It came with a workspace, so they review it first. Open it for them with app.view.navigate('settings', {settingsTab: 'mods'}).",
-        );
+      if (isStranger(mod)) {
+        return on
+          ? toApprove(mod)
+          : {ok: true, summary: `${mod.id} was already off`};
       }
 
       if (mod.enabled === on) {
@@ -554,6 +582,7 @@ export function createVoiceMods({
     set: async (name, values, place, ask) => {
       const mod = findIn(await load(), name);
       if (!isMod(mod)) return mod;
+      if (isStranger(mod)) return toApprove(mod);
       const {workspaceId} = place().context;
       const entries = Object.entries(values ?? {});
       if (!entries.length) return {ok: false, summary: 'No setting was given'};
@@ -604,9 +633,7 @@ export function createVoiceMods({
       }
 
       const own = changes.filter(
-        ({spec}) =>
-          isSecretField('text', spec.label) ||
-          modActionNeeds(spec.label) === 'user',
+        ({spec}) => isPrivate(spec) || modActionNeeds(spec.label) === 'user',
       );
 
       if (own.length) {
@@ -616,6 +643,9 @@ export function createVoiceMods({
         );
       }
 
+      const isOwn = ({spec}: (typeof changes)[number]) =>
+        valueIn(mod, spec, workspaceId).own;
+
       const risky = changes.filter(c => modActionNeeds(c.spec.label) === 'ask');
 
       const wait = risky.length
@@ -624,13 +654,19 @@ export function createVoiceMods({
               .map(({spec, value}) => `${spec.label} ${String(value)}`)
               .join(', ')}`,
             ask,
-            [mod.id, changes.map(c => [c.spec.key, c.value])],
+            // For the workspace it was asked in, or for all of them.
+            [
+              mod.id,
+              changes.map(c => [
+                c.spec.key,
+                c.value,
+                isOwn(c) ? workspaceId : 'all',
+              ]),
+            ],
           )
         : null;
 
       if (wait) return wait;
-      const isOwn = ({spec}: (typeof changes)[number]) =>
-        valueIn(mod, spec, workspaceId).own;
 
       const save = (some: typeof changes, scope?: string) =>
         some.length
@@ -752,6 +788,9 @@ export function createVoiceMods({
               found.kind,
               found.id,
               input ?? null,
+              // Where the user is, as that is what it works on.
+              context.workspaceId ?? null,
+              context.threadId ?? null,
             ])
           : null;
 
@@ -799,8 +838,9 @@ export function createVoiceMods({
       return failed.length
         ? {
             ok: false,
-            summary: `Not working: ${failed.map(m => m.name).join(', ')}`,
+            summary: `Not working: ${failed.map(nameOf).join(', ')}`,
             detail: failed
+              .filter(m => !isStranger(m))
               .map(m => `${m.name}: ${flat(m.error ?? '', 200)}`)
               .join(' '),
           }
