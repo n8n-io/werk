@@ -67,6 +67,7 @@ export function riskyWord(name: string): string | null {
 /** Switches that let agents or voice do more, and the way they do. */
 const GRANTS: readonly {name: RegExp; turns: 'on' | 'off'}[] = [
   {name: /\bsandbox\b/, turns: 'off'},
+  {name: /\bother mac apps\b/, turns: 'on'},
 ];
 
 const FOR_GOOD = /\b(delete|erase|reset|discard|uninstall|revoke)\b/;

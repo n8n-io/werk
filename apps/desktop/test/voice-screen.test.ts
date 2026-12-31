@@ -129,6 +129,8 @@ test('the last press that removes something for good, or lets agents loose, is t
   assert.ok(byHand('Sandbox commands', {...page, turns: 'off'}));
   assert.equal(byHand('Sandbox commands', {...page, turns: 'on'}), null);
   assert.equal(byHand('Sandbox commands', page), null, 'it stays as it is');
+  assert.ok(byHand('Work in other Mac apps', {...page, turns: 'on'}));
+  assert.equal(byHand('Work in other Mac apps', {...page, turns: 'off'}), null);
 });
 
 test('keys and passwords count as secret', () => {
