@@ -1,0 +1,32 @@
+examples/mods/vim-code/window.js
+  h_8a472ace01776f 111-112
+examples/mods/vim/README.md
+  h_8a472ace01776f 56,87
+examples/mods/vim/src/config.ts
+  h_8a472ace01776f 478-481,509
+examples/mods/vim/src/cursor.ts
+  h_8a472ace01776f 371-380,494-506,508-512
+examples/mods/vim/src/engine.ts
+  h_8a472ace01776f 139,141-142,349,354,375-376,391-398,400-402,418,550-554,556-575,577-580,582-603,954-960,964-965,1156-1157
+examples/mods/vim/src/file.ts
+  h_8a472ace01776f 25-30,37-40,59-66,69
+examples/mods/vim/src/monaco.ts
+  h_8a472ace01776f 7,382-385,389,534-536,571-572,595,601-622,823-824,827-833,835,914,920-921,940-941
+examples/mods/vim/src/search.ts
+  h_8a472ace01776f 15-29
+examples/mods/vim/test/vim.test.ts
+  h_8a472ace01776f 10,261-284,348-349,398
+examples/mods/vim/window.js
+  h_8a472ace01776f 672,1590-1598,1706-1717,1719-1723,2363-2367,2381-2390,2393,2433-2444,2816-2820,2824,2966-2967,2999-3000,3023,3029-3050,3240,3244-3250,3252,3326,3331-3332,3349-3350,3453,3645,3650,3670-3671,3685-3691,3693-3694,3714,3832,3834-3853,3855-3858,3860-3878,4214-4219,4222-4223,4400-4401
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d8687593d8f99b29ef557ec46490d4ba9b0fd64b",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
