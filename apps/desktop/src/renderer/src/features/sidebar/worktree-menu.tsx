@@ -30,7 +30,6 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
 } from '@/components/ui/dropdown-menu';
-import {menuMetaClass} from '@/components/ui/menu-styles';
 import {TaskSubmenu} from '@/features/issues/task-submenu';
 import {defaultGroup, assignWorktree} from '@/features/workspace-groups/state';
 import {host, local as localApi} from '@/lib/host';
@@ -54,11 +53,11 @@ function actionItems(actions: PlaceAction[] | undefined): ReactNode {
       key={a.key}
       disabled={!!a.blocked}
       title={a.blocked}
+      icon={<a.icon size={13} />}
+      rightContent={a.hint}
       onClick={a.act}
     >
-      <a.icon size={13} />
       {a.label}
-      {a.hint && <span className={menuMetaClass}>{a.hint}</span>}
     </DropdownMenuItem>
   ));
 }
@@ -139,6 +138,7 @@ export function worktreeMenu({
   const move = placement === 'cloud' && isLocal && (
     <DropdownMenuItem
       disabled={!usable}
+      icon={<LaptopIcon size={13} />}
       onClick={() =>
         void run(() => host.openCloudWorktreeLocally(project.id, worktree.id), {
           activity: {
@@ -149,7 +149,6 @@ export function worktreeMenu({
         })
       }
     >
-      <LaptopIcon size={13} />
       Bring commits to this computer
     </DropdownMenuItem>
   );
@@ -157,6 +156,7 @@ export function worktreeMenu({
   const remove = (
     <DropdownMenuItem
       variant="destructive"
+      icon={<TrashIcon size={13} />}
       onClick={() => {
         const dirty = ws?.dirty ?? 0;
         const threads =
@@ -193,7 +193,6 @@ export function worktreeMenu({
         onRemove(force);
       }}
     >
-      <TrashIcon size={13} />
       {worktree.adopted ? 'Remove from n8n Werk…' : 'Remove worktree…'}
     </DropdownMenuItem>
   );
@@ -201,36 +200,37 @@ export function worktreeMenu({
   return sections(
     <>
       <DropdownMenuItem
+        icon={<ComposeIcon size={13} />}
         onClick={() =>
           void host.newThread(project.id, worktree.id).catch(() => {})
         }
         disabled={!!worktree.problem}
       >
-        <ComposeIcon size={13} />
         New thread
       </DropdownMenuItem>
       {onSwap && (
-        <DropdownMenuItem disabled={!usable} onClick={onSwap}>
-          <GitCompareIcon size={13} />
+        <DropdownMenuItem
+          disabled={!usable}
+          icon={<GitCompareIcon size={13} />}
+          onClick={onSwap}
+        >
           Swap with {placement === 'cloud' ? 'Cloud' : 'Local'}…
         </DropdownMenuItem>
       )}
       {mergedPr && (
         <DropdownMenuItem
           render={<a href={mergedPr.url} target="_blank" rel="noreferrer" />}
+          icon={<GitMergeIcon size={13} />}
         >
-          <GitMergeIcon size={13} />
           Open merged PR #{mergedPr.number}
         </DropdownMenuItem>
       )}
-      <DropdownMenuItem onClick={onRename}>
-        <PencilIcon size={13} />
+      <DropdownMenuItem icon={<PencilIcon size={13} />} onClick={onRename}>
         Rename
       </DropdownMenuItem>
       {destinations.length > 0 && (
         <DropdownMenuSub>
-          <DropdownMenuSubTrigger>
-            <FolderInputIcon size={13} />
+          <DropdownMenuSubTrigger icon={<FolderInputIcon size={13} />}>
             Move to project
           </DropdownMenuSubTrigger>
           <DropdownMenuSubContent className="max-w-72">
@@ -258,9 +258,9 @@ export function worktreeMenu({
       )}
       {branch && (
         <DropdownMenuItem
+          icon={<CopyIcon size={13} />}
           onClick={() => void navigator.clipboard.writeText(branch)}
         >
-          <CopyIcon size={13} />
           Copy branch name
         </DropdownMenuItem>
       )}
@@ -283,8 +283,7 @@ export function worktreeMenu({
     merged && (
       <>
         {onHide && (
-          <DropdownMenuItem onClick={onHide}>
-            <EyeOffIcon size={13} />
+          <DropdownMenuItem icon={<EyeOffIcon size={13} />} onClick={onHide}>
             Hide worktree
           </DropdownMenuItem>
         )}
@@ -296,16 +295,17 @@ export function worktreeMenu({
       openConflicts &&
       ws &&
       hasConflicts(ws) && (
-        <DropdownMenuItem onClick={openConflicts}>
-          <GitMergeIcon size={13} />
+        <DropdownMenuItem
+          icon={<GitMergeIcon size={13} />}
+          onClick={openConflicts}
+        >
           Resolve conflicts…
         </DropdownMenuItem>
       ),
     !merged && (
       <>
         {onHide && (
-          <DropdownMenuItem onClick={onHide}>
-            <EyeOffIcon size={13} />
+          <DropdownMenuItem icon={<EyeOffIcon size={13} />} onClick={onHide}>
             Hide worktree
           </DropdownMenuItem>
         )}
@@ -360,23 +360,27 @@ export function mainMenu({
     <>
       {sections(
         <>
-          <DropdownMenuItem onClick={onNewThread}>
-            <ComposeIcon size={13} />
+          <DropdownMenuItem
+            icon={<ComposeIcon size={13} />}
+            onClick={onNewThread}
+          >
             New thread
           </DropdownMenuItem>
           {onNewWorktree && (
-            <DropdownMenuItem onClick={onNewWorktree}>
-              <PlusIcon size={13} />
+            <DropdownMenuItem
+              icon={<PlusIcon size={13} />}
+              onClick={onNewWorktree}
+            >
               New worktree…
             </DropdownMenuItem>
           )}
           {status?.branch && (
             <DropdownMenuItem
+              icon={<CopyIcon size={13} />}
               onClick={() =>
                 void navigator.clipboard.writeText(status.branch ?? '')
               }
             >
-              <CopyIcon size={13} />
               Copy branch name
             </DropdownMenuItem>
           )}
@@ -391,8 +395,10 @@ export function mainMenu({
         hasConflicts(status.current) && (
           <>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={openConflicts}>
-              <GitMergeIcon size={13} />
+            <DropdownMenuItem
+              icon={<GitMergeIcon size={13} />}
+              onClick={openConflicts}
+            >
               Resolve conflicts…
             </DropdownMenuItem>
           </>
@@ -422,28 +428,31 @@ export function cloudMenuItems({
       <DropdownMenuSeparator />
       <DropdownMenuItem
         // A server the agent started on the machine, reached through the provider's forwarded URL.
+        icon={<GlobeIcon size={13} />}
         onClick={onOpenPreview}
       >
-        <GlobeIcon size={13} />
         Open preview…
       </DropdownMenuItem>
       {Boolean(localApi()) && (
-        <DropdownMenuItem onClick={onEditSecrets}>
-          <KeyRoundIcon size={13} />
+        <DropdownMenuItem
+          icon={<KeyRoundIcon size={13} />}
+          onClick={onEditSecrets}
+        >
           Secret files…
         </DropdownMenuItem>
       )}
       <DropdownMenuItem
         disabled={!onOpenCloudSettings}
+        icon={<CloudIcon size={13} />}
         onClick={() => onOpenCloudSettings?.()}
       >
-        <CloudIcon size={13} />
         Cloud settings
       </DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuItem
         variant="destructive"
         disabled={busy}
+        icon={<TrashIcon size={13} />}
         onClick={() => {
           if (
             !window.confirm(
@@ -456,7 +465,6 @@ export function cloudMenuItems({
             .catch(err => onError(ipcErrorMessage(err)));
         }}
       >
-        <TrashIcon size={13} />
         Reset cloud
       </DropdownMenuItem>
     </>
@@ -471,13 +479,13 @@ function reveal(workspaceId: string, worktreeId: string | null): ReactNode {
 
   return (
     <DropdownMenuItem
+      icon={<FolderOpenIcon size={13} />}
       onClick={() =>
         void local
           .openPlace({workspaceId, worktreeId}, 'reveal')
           .catch(err => alert(ipcErrorMessage(err)))
       }
     >
-      <FolderOpenIcon size={13} />
       Reveal in {files}
     </DropdownMenuItem>
   );

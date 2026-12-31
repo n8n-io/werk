@@ -74,21 +74,26 @@ export function ProjectMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={6} className="min-w-48">
         {onNewThread && (
-          <DropdownMenuItem onClick={onNewThread}>
-            <ComposeIcon size={13} />
+          <DropdownMenuItem
+            icon={<ComposeIcon size={13} />}
+            rightContent={<MenuShortcut id="new-thread" />}
+            onClick={onNewThread}
+          >
             New thread
-            <MenuShortcut id="new-thread" />
           </DropdownMenuItem>
         )}
         {extra}
-        <DropdownMenuItem onClick={onEdit}>
-          <SettingsIcon size={13} />
+        <DropdownMenuItem
+          icon={<SettingsIcon size={13} />}
+          rightContent={<MenuShortcut id="workspace-settings" />}
+          onClick={onEdit}
+        >
           Workspace settings
-          <MenuShortcut id="workspace-settings" />
         </DropdownMenuItem>
         {threadIds && (
           <DropdownMenuItem
             disabled={threadIds.length === 0}
+            icon={<ArchiveIcon size={13} />}
             onClick={() => {
               const n = threadIds.length;
               const what = n === 1 ? 'its thread' : `all ${n} threads`;
@@ -102,7 +107,6 @@ export function ProjectMenu({
               }
             }}
           >
-            <ArchiveIcon size={13} />
             Archive all threads
           </DropdownMenuItem>
         )}
@@ -125,6 +129,7 @@ export function ProjectMenu({
         <DropdownMenuSeparator />
         <DropdownMenuItem
           variant="destructive"
+          icon={<TrashIcon size={13} />}
           onClick={() => {
             if (
               confirm(
@@ -135,7 +140,6 @@ export function ProjectMenu({
             }
           }}
         >
-          <TrashIcon size={13} />
           Delete workspace
         </DropdownMenuItem>
       </DropdownMenuContent>

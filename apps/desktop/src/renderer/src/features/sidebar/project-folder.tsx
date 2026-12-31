@@ -258,14 +258,18 @@ function ProjectFolder({
   const newItems = (
     <>
       {newThread && (
-        <DropdownMenuItem onClick={newThread}>
-          <MessageSquarePlusIcon size={13} />
+        <DropdownMenuItem
+          icon={<MessageSquarePlusIcon size={13} />}
+          onClick={newThread}
+        >
           New thread
         </DropdownMenuItem>
       )}
       {worktrees && canCreate && (
-        <DropdownMenuItem onClick={newWorktree}>
-          <GitBranchPlusIcon size={13} />
+        <DropdownMenuItem
+          icon={<GitBranchPlusIcon size={13} />}
+          onClick={newWorktree}
+        >
           New worktree…
         </DropdownMenuItem>
       )}
@@ -303,11 +307,11 @@ function ProjectFolder({
 
   const actions = (
     <>
-      <DropdownMenuItem onClick={details}>
-        <InfoIcon size={13} />
+      <DropdownMenuItem icon={<InfoIcon size={13} />} onClick={details}>
         Project details
       </DropdownMenuItem>
       <DropdownMenuItem
+        icon={<CopyIcon size={13} />}
         onClick={() =>
           void navigator.clipboard
             .writeText(group.id)
@@ -316,28 +320,29 @@ function ProjectFolder({
             )
         }
       >
-        <CopyIcon size={13} /> Copy project ID
+        Copy project ID
       </DropdownMenuItem>
       {worktrees
         ? newItems
         : newThread && (
-            <DropdownMenuItem onClick={newThread}>
-              <PlusIcon size={13} />
+            <DropdownMenuItem icon={<PlusIcon size={13} />} onClick={newThread}>
               New thread
             </DropdownMenuItem>
           )}
       <DropdownMenuSeparator />
       <DropdownMenuItem
+        icon={<FolderPlusIcon size={13} />}
         onClick={() => {
           skipMenuFocus.current = true;
           onNewProject();
         }}
       >
-        <FolderPlusIcon size={13} />
         New project
       </DropdownMenuItem>
-      <DropdownMenuItem onClick={() => setDeleting(true)}>
-        <Trash2Icon size={13} />
+      <DropdownMenuItem
+        icon={<Trash2Icon size={13} />}
+        onClick={() => setDeleting(true)}
+      >
         Delete project
       </DropdownMenuItem>
     </>

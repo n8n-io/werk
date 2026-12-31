@@ -222,20 +222,23 @@ export const ThreadListRow = memo(function ThreadListRow({
       <>
         {canSubThread && (
           <>
-            <Item onClick={draftSubThread}>
-              <ComposeIcon size={13} />
+            <Item
+              icon={<ComposeIcon size={13} />}
+              rightContent={
+                <span className={cn(menuMetaClass, 'pl-4')}>
+                  {shortcutHint('new-sub-thread')}
+                </span>
+              }
+              onClick={draftSubThread}
+            >
               New sub-thread
-              <span className={cn(menuMetaClass, 'pl-4')}>
-                {shortcutHint('new-sub-thread')}
-              </span>
             </Item>
             <Separator />
           </>
         )}
         {moves && (
           <Sub>
-            <SubTrigger>
-              <FolderInputIcon size={13} />
+            <SubTrigger icon={<FolderInputIcon size={13} />}>
               Move to project
             </SubTrigger>
             <SubContent>
@@ -249,16 +252,21 @@ export const ThreadListRow = memo(function ThreadListRow({
             </SubContent>
           </Sub>
         )}
-        <Item onClick={togglePin}>
-          {thread.pinned ? <PinOffIcon size={13} /> : <PinIcon size={13} />}
+        <Item
+          icon={
+            thread.pinned ? <PinOffIcon size={13} /> : <PinIcon size={13} />
+          }
+          onClick={togglePin}
+        >
           {thread.pinned ? 'Unpin thread' : 'Pin thread'}
         </Item>
-        <Item onClick={() => setRenaming(true)}>
-          <PencilIcon size={13} />
+        <Item icon={<PencilIcon size={13} />} onClick={() => setRenaming(true)}>
           Rename
         </Item>
-        <Item onClick={() => void navigator.clipboard.writeText(thread.id)}>
-          <CopyIcon size={13} />
+        <Item
+          icon={<CopyIcon size={13} />}
+          onClick={() => void navigator.clipboard.writeText(thread.id)}
+        >
           Copy thread ID
         </Item>
         <TaskSubmenu
@@ -284,12 +292,16 @@ export const ThreadListRow = memo(function ThreadListRow({
           </>
         )}
         <Separator />
-        <Item onClick={() => void archiveThreads([thread.id])}>
-          <ArchiveIcon size={13} />
+        <Item
+          icon={<ArchiveIcon size={13} />}
+          rightContent={
+            <span className={cn(menuMetaClass, 'pl-4')}>
+              {shortcutHint('archive-thread')}
+            </span>
+          }
+          onClick={() => void archiveThreads([thread.id])}
+        >
           Archive
-          <span className={cn(menuMetaClass, 'pl-4')}>
-            {shortcutHint('archive-thread')}
-          </span>
         </Item>
       </>
     );
@@ -582,12 +594,12 @@ function ThreadPinButton({
         className="min-w-36"
       >
         <DropdownMenuItem
+          icon={<PinOffIcon size={13} />}
           onClick={() => {
             setMenuOpen(false);
             onToggle();
           }}
         >
-          <PinOffIcon size={13} />
           Unpin thread
         </DropdownMenuItem>
       </DropdownMenuContent>

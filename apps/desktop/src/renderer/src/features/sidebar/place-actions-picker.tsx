@@ -4,7 +4,6 @@ import {
   CommandFooter,
   CommandItem,
   CommandLabel,
-  CommandMeta,
   commandPanelClass,
 } from '@/components/ui/command';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
@@ -55,15 +54,20 @@ export function ActionRows({
           data-disabled={a.blocked ? '' : undefined}
           title={a.blocked ?? a.label}
           onMouseMove={() => i !== at && onHover(i)}
+          icon={
+            <a.icon
+              size={14}
+              className={cn(
+                'shrink-0',
+                a.tone === 'attention'
+                  ? 'text-attention-ink'
+                  : 'text-muted-ink',
+              )}
+            />
+          }
+          rightContent={a.hint}
           onClick={() => onRun(a)}
         >
-          <a.icon
-            size={14}
-            className={cn(
-              'shrink-0',
-              a.tone === 'attention' ? 'text-attention-ink' : 'text-muted-ink',
-            )}
-          />
           <span
             className={cn(
               'min-w-0 flex-1 truncate',
@@ -72,7 +76,6 @@ export function ActionRows({
           >
             {a.label}
           </span>
-          {a.hint && <CommandMeta>{a.hint}</CommandMeta>}
         </CommandItem>
       </div>
     );

@@ -1037,18 +1037,18 @@ export function BotMenuItems({
       disabled={Boolean(busyReason)}
       title={busyReason}
       className="h-auto items-start py-1.5"
+      icon={<ClockIcon className="mt-0.5 size-3" />}
+      description={
+        <span className="truncate text-[11px] leading-[15px] text-muted-soft/70">
+          {routineScheduleLabel(r)}
+        </span>
+      }
       onClick={() => {
         if (!busyReason) onRunBotRoutine(bot, r);
       }}
     >
-      <ClockIcon className="mt-0.5 size-3" />
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-[12px] leading-[16px]">
-          {routineLine(r)}
-        </span>
-        <span className="truncate text-[11px] leading-[15px] text-muted-soft/70">
-          {routineScheduleLabel(r)}
-        </span>
+      <span className="truncate text-[12px] leading-[16px]">
+        {routineLine(r)}
       </span>
     </Item>
   ));
@@ -1059,10 +1059,7 @@ export function BotMenuItems({
         <Label>{bot.name}</Label>
         {routines.length > 0 && (
           <Sub>
-            <SubTrigger>
-              <PlayIcon size={13} />
-              Run routine
-            </SubTrigger>
+            <SubTrigger icon={<PlayIcon size={13} />}>Run routine</SubTrigger>
             {kind === 'context' ? (
               <ContextMenuSubContent className="min-w-56 max-w-72">
                 {routineItems}
@@ -1081,32 +1078,35 @@ export function BotMenuItems({
         {targets &&
           (targets.canMoveToTopLevel || targets.parents.length > 0) && (
             <Sub>
-              <SubTrigger>
-                <FolderInputIcon size={13} />
+              <SubTrigger icon={<FolderInputIcon size={13} />}>
                 Move to
               </SubTrigger>
               {kind === 'context' ? (
                 <ContextMenuSubContent className="min-w-48">
                   {targets.canMoveToTopLevel && (
-                    <ContextMenuItem onClick={() => onMoveTo(null)}>
-                      <ArrowUpToLineIcon size={13} />
+                    <ContextMenuItem
+                      icon={<ArrowUpToLineIcon size={13} />}
+                      onClick={() => onMoveTo(null)}
+                    >
                       Top level
                     </ContextMenuItem>
                   )}
                   {targets.parents.map(({bot: parent, depth: level}) => (
                     <ContextMenuItem
                       key={parent.id}
+                      icon={
+                        <span style={{marginLeft: level * 12}}>
+                          <BotFace
+                            face={parent.face}
+                            shape={parent.shape}
+                            size={14}
+                            seed={parent.id}
+                            mood="idle"
+                          />
+                        </span>
+                      }
                       onClick={() => onMoveTo(parent.id)}
                     >
-                      <span style={{marginLeft: level * 12}}>
-                        <BotFace
-                          face={parent.face}
-                          shape={parent.shape}
-                          size={14}
-                          seed={parent.id}
-                          mood="idle"
-                        />
-                      </span>
                       <span className="truncate">{parent.name}</span>
                     </ContextMenuItem>
                   ))}
@@ -1118,25 +1118,29 @@ export function BotMenuItems({
                   className="min-w-48"
                 >
                   {targets.canMoveToTopLevel && (
-                    <DropdownMenuItem onClick={() => onMoveTo(null)}>
-                      <ArrowUpToLineIcon size={13} />
+                    <DropdownMenuItem
+                      icon={<ArrowUpToLineIcon size={13} />}
+                      onClick={() => onMoveTo(null)}
+                    >
                       Top level
                     </DropdownMenuItem>
                   )}
                   {targets.parents.map(({bot: parent, depth: level}) => (
                     <DropdownMenuItem
                       key={parent.id}
+                      icon={
+                        <span style={{marginLeft: level * 12}}>
+                          <BotFace
+                            face={parent.face}
+                            shape={parent.shape}
+                            size={14}
+                            seed={parent.id}
+                            mood="idle"
+                          />
+                        </span>
+                      }
                       onClick={() => onMoveTo(parent.id)}
                     >
-                      <span style={{marginLeft: level * 12}}>
-                        <BotFace
-                          face={parent.face}
-                          shape={parent.shape}
-                          size={14}
-                          seed={parent.id}
-                          mood="idle"
-                        />
-                      </span>
                       <span className="truncate">{parent.name}</span>
                     </DropdownMenuItem>
                   ))}
@@ -1144,18 +1148,25 @@ export function BotMenuItems({
               )}
             </Sub>
           )}
-        <Item onClick={() => onToggleBotMute(bot)}>
-          {bot.muted ? <BellIcon size={13} /> : <BellOffIcon size={13} />}
+        <Item
+          icon={bot.muted ? <BellIcon size={13} /> : <BellOffIcon size={13} />}
+          onClick={() => onToggleBotMute(bot)}
+        >
           {bot.muted ? 'Unmute notifications' : 'Mute notifications'}
         </Item>
-        <Item onClick={() => onBotSettings(bot)}>
-          <Settings2Icon size={13} />
+        <Item
+          icon={<Settings2Icon size={13} />}
+          onClick={() => onBotSettings(bot)}
+        >
           Bot settings
         </Item>
       </Group>
       <Separator />
-      <Item className={menuItemDangerClass} onClick={() => onDeleteBot(bot)}>
-        <TrashIcon size={13} />
+      <Item
+        className={menuItemDangerClass}
+        icon={<TrashIcon size={13} />}
+        onClick={() => onDeleteBot(bot)}
+      >
         Delete bot
       </Item>
     </>

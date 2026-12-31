@@ -67,11 +67,20 @@ export function MachineSwitch({
           const selected = value === id;
 
           return (
-            <DropdownMenuItem key={id} onClick={() => onChange(id)}>
-              <Icon size={13} />
+            <DropdownMenuItem
+              key={id}
+              icon={<Icon size={13} />}
+              rightContent={
+                <>
+                  {!selected && otherNeed && <span className={otherNeed.dot} />}
+                  {selected && (
+                    <CheckIcon size={12} className="text-muted-soft" />
+                  )}
+                </>
+              }
+              onClick={() => onChange(id)}
+            >
               <span className="flex-1">{name}</span>
-              {!selected && otherNeed && <span className={otherNeed.dot} />}
-              {selected && <CheckIcon size={12} className="text-muted-soft" />}
             </DropdownMenuItem>
           );
         })}

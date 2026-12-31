@@ -215,26 +215,38 @@ function GroupByAction({
 
   const items = (
     <>
-      <DropdownMenuItem onClick={() => onChange('place', source)}>
+      <DropdownMenuItem
+        rightContent={
+          effective === 'place' && (
+            <CheckIcon size={12} className="text-muted-soft" />
+          )
+        }
+        onClick={() => onChange('place', source)}
+      >
         <span className="flex-1">{isGit ? 'Worktree' : 'Threads'}</span>
-        {effective === 'place' && (
-          <CheckIcon size={12} className="text-muted-soft" />
-        )}
       </DropdownMenuItem>
       {issuesConnected && (
-        <DropdownMenuItem onClick={() => onChange('status', source)}>
+        <DropdownMenuItem
+          rightContent={
+            effective === 'status' && (
+              <CheckIcon size={12} className="text-muted-soft" />
+            )
+          }
+          onClick={() => onChange('status', source)}
+        >
           <span className="flex-1">Issue status</span>
-          {effective === 'status' && (
-            <CheckIcon size={12} className="text-muted-soft" />
-          )}
         </DropdownMenuItem>
       )}
       {isGit && (
-        <DropdownMenuItem onClick={() => onChange('pr', source)}>
+        <DropdownMenuItem
+          rightContent={
+            effective === 'pr' && (
+              <CheckIcon size={12} className="text-muted-soft" />
+            )
+          }
+          onClick={() => onChange('pr', source)}
+        >
           <span className="flex-1">PR status</span>
-          {effective === 'pr' && (
-            <CheckIcon size={12} className="text-muted-soft" />
-          )}
         </DropdownMenuItem>
       )}
     </>
@@ -243,8 +255,7 @@ function GroupByAction({
   if (submenu)
     return (
       <DropdownMenuSub>
-        <DropdownMenuSubTrigger>
-          <Rows3Icon size={13} />
+        <DropdownMenuSubTrigger icon={<Rows3Icon size={13} />}>
           Group threads by
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent>{items}</DropdownMenuSubContent>
@@ -760,11 +771,11 @@ export const ProjectColumn = memo(function ProjectColumn({
                       )}
                       {canManageWorktrees && (
                         <DropdownMenuItem
+                          icon={<FolderGit2Icon size={13} />}
+                          rightContent={<MenuShortcut id="manage-worktrees" />}
                           onClick={() => requestManageWorktrees(project.id)}
                         >
-                          <FolderGit2Icon size={13} />
                           Manage worktrees…
-                          <MenuShortcut id="manage-worktrees" />
                         </DropdownMenuItem>
                       )}
                     </>
@@ -773,6 +784,7 @@ export const ProjectColumn = memo(function ProjectColumn({
                   <>
                     {onOpenTerminal && (
                       <DropdownMenuItem
+                        icon={<TerminalIcon size={13} />}
                         onClick={() =>
                           onOpenTerminal({
                             workspaceId: project.id,
@@ -780,7 +792,6 @@ export const ProjectColumn = memo(function ProjectColumn({
                           })
                         }
                       >
-                        <TerminalIcon size={13} />
                         Open terminal
                       </DropdownMenuItem>
                     )}
@@ -873,27 +884,29 @@ export const ProjectColumn = memo(function ProjectColumn({
                     sideOffset={6}
                     className="min-w-48"
                   >
-                    <DropdownMenuItem onClick={newThread}>
-                      <ComposeIcon size={13} />
+                    <DropdownMenuItem
+                      icon={<ComposeIcon size={13} />}
+                      rightContent={<MenuShortcut id="new-thread" />}
+                      onClick={newThread}
+                    >
                       New thread
-                      <MenuShortcut id="new-thread" />
                     </DropdownMenuItem>
                     {canCreateWorktree && (
                       <DropdownMenuItem
+                        icon={<GitBranchPlusIcon size={13} />}
+                        rightContent={<MenuShortcut id="new-worktree" />}
                         onClick={() => requestNewWorktree(project.id)}
                       >
-                        <GitBranchPlusIcon size={13} />
                         New worktree…
-                        <MenuShortcut id="new-worktree" />
                       </DropdownMenuItem>
                     )}
                     {canManageWorktrees && (
                       <DropdownMenuItem
+                        icon={<FolderGit2Icon size={13} />}
+                        rightContent={<MenuShortcut id="manage-worktrees" />}
                         onClick={() => requestManageWorktrees(project.id)}
                       >
-                        <FolderGit2Icon size={13} />
                         Manage worktrees…
-                        <MenuShortcut id="manage-worktrees" />
                       </DropdownMenuItem>
                     )}
                   </DropdownMenuContent>

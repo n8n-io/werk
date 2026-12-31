@@ -1447,9 +1447,9 @@ export function PlaceTree({
                       )}
                       <DropdownMenuItem
                         variant="destructive"
+                        icon={<TrashIcon size={13} />}
                         onClick={cleanupAllFinished}
                       >
-                        <TrashIcon size={13} />
                         Delete all
                       </DropdownMenuItem>
                     </DropdownMenuContent>
@@ -1460,9 +1460,9 @@ export function PlaceTree({
                 <HideClosedItem workspaceId={project.id} />
                 <DropdownMenuItem
                   variant="destructive"
+                  icon={<TrashIcon size={13} />}
                   onClick={cleanupAllFinished}
                 >
-                  <TrashIcon size={13} />
                   Delete all
                 </DropdownMenuItem>
               </ContextMenuContent>
@@ -1557,9 +1557,9 @@ export function CloudSetupPlace({
         menu={
           <DropdownMenuItem
             disabled={!onOpenCloudSettings}
+            icon={<CloudIcon size={13} />}
             onClick={() => onOpenCloudSettings?.()}
           >
-            <CloudIcon size={13} />
             Cloud settings
           </DropdownMenuItem>
         }

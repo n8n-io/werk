@@ -18,9 +18,9 @@ export function HideClosedItem({
 
   return (
     <DropdownMenuItem
+      icon={<Icon size={13} />}
       onClick={() => setHideClosedThreads(workspaceId, !hidden)}
     >
-      <Icon size={13} />
       {hidden ? 'Show closed threads inline' : 'Hide closed threads'}
     </DropdownMenuItem>
   );
