@@ -67,10 +67,11 @@ if ((window.n8nWerk ?? window.n8nLoop)?.movingData) {
     '<div style="height:100vh;display:grid;place-items:center;font:13px system-ui;color:GrayText;background:Canvas;color-scheme:light dark;-webkit-app-region:drag">Moving your data into the new storage. This takes a few seconds, once.</div>';
 }
 
-// Unsaved file edits from before a reload or restart, read before the tabs that show them render.
+// Unsaved file edits from before a reload or restart, read before the tabs that show them render. Only in the desktop
+// app, whose profile is one person's and has one window: a browser's storage outlives signing out, and its tabs share it.
 try {
   const unreadable = await restoreDrafts(
-    localStore('n8n-werk-file-drafts'),
+    local() ? localStore('n8n-werk-file-drafts') : undefined,
     path =>
       showNotice({
         tone: 'error',

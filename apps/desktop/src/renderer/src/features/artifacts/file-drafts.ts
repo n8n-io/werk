@@ -122,15 +122,17 @@ const RESTORE_WITHIN = 3000;
 
 /**
  * Brings back the drafts kept in `from`, and keeps them there from now on; called before the app renders. `notify`
- * hears of a file whose edits won't be kept. Resolves to the paths whose kept edits couldn't be read.
+ * hears of a file whose edits won't be kept. Resolves to the paths whose kept edits couldn't be read. Without `from`,
+ * edits stay in memory only, and nobody is told.
  *
  * Rejects if the store can't be read in time. Nothing is written to it then, so what it holds isn't overwritten by
  * edits made without seeing it: it's there for the next reload, and until then new edits are in memory only.
  */
 export async function restoreDrafts(
-  from: LocalStore,
+  from: LocalStore | undefined,
   notify: (path: string) => void = () => {},
 ): Promise<string[]> {
+  if (!from) return [];
   onNotKept = notify;
   let timer: ReturnType<typeof setTimeout> | undefined;
 

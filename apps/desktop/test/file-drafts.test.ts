@@ -66,6 +66,17 @@ test('a store that never answers is given up on, and nothing in it is overwritte
   store.all = allEntries;
 });
 
+test('with no store, as in a browser, edits are only in memory and nobody is warned', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const told: string[] = [];
+  assert.deepEqual(await restoreDrafts(undefined, p => told.push(p)), []);
+  setDraft('t8', 'a.txt', edit('two'));
+  settle(t);
+  assert.equal(getDraft('t8', 'a.txt')?.text, 'two');
+  assert.deepEqual(told, []);
+  setDraft('t8', 'a.txt', null);
+});
+
 test('drafts kept before a reload come back, and one that cannot be read is named', async () => {
   saved.set('t0\na.txt', edit('two'));
   saved.set('t0\nnew.txt', {base: '', text: '', created: true});
