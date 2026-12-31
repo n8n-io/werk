@@ -1,0 +1,66 @@
+examples/mods/ask/build.mjs
+  h_8a472ace01776f 5,32-43,49-50
+examples/mods/vim-code/window.js
+  h_8a472ace01776f 111-112
+examples/mods/vim-jump/test/window.test.mjs
+  h_8a472ace01776f 45-46,58-59
+examples/mods/vim-jump/window.js
+  h_8a472ace01776f 10-11,27,37-49,52,271-275
+examples/mods/vim-marks/build.mjs
+  h_8a472ace01776f 5,34-45,51-52
+examples/mods/vim-marks/src/find.ts
+  h_8a472ace01776f 130,133,135,138-143,155
+examples/mods/vim-marks/src/main.ts
+  h_8a472ace01776f 80-81,86,110-111,208-209
+examples/mods/vim-marks/src/place.ts
+  h_8a472ace01776f 39-48,51-75,143-154
+examples/mods/vim-marks/test/place.test.ts
+  h_8a472ace01776f 4-5,26-76
+examples/mods/vim-marks/window.js
+  h_8a472ace01776f 22-37,97-109,224,226,228,231-235,246,322,327,350,449-450
+examples/mods/vim-objects/build.mjs
+  h_8a472ace01776f 4,23-40
+examples/mods/vim-objects/src/main.ts
+  h_8a472ace01776f 9,50-61,83-91,94-97
+examples/mods/vim-objects/src/objects.ts
+  h_8a472ace01776f 3,150
+examples/mods/vim-objects/src/pairs.ts
+  h_8a472ace01776f 40-90
+examples/mods/vim-objects/test/objects.test.ts
+  h_8a472ace01776f 7,26-64,82,84-91
+examples/mods/vim-objects/window.js
+  h_8a472ace01776f 31-61,120,122,144,146,186-187,284,378-388,407-415,418-421
+examples/mods/vim/README.md
+  h_8a472ace01776f 56,87
+examples/mods/vim/build.mjs
+  h_8a472ace01776f 4,26-43
+examples/mods/vim/src/config.ts
+  h_8a472ace01776f 478-481,509
+examples/mods/vim/src/cursor.ts
+  h_8a472ace01776f 371-380,494-506,508-512
+examples/mods/vim/src/engine.ts
+  h_8a472ace01776f 139,141-142,349,354,375-376,391-398,400-402,418,550-554,556-575,577-580,582-603,954-960,964-965,1156-1157
+examples/mods/vim/src/file.ts
+  h_8a472ace01776f 25-30,37-40,59-66,69
+examples/mods/vim/src/monaco.ts
+  h_8a472ace01776f 7,382-385,389,534-536,571-572,595,601-622,823-824,827-833,835,914,920-921,940-941
+examples/mods/vim/src/search.ts
+  h_8a472ace01776f 15-29
+examples/mods/vim/test/plugins.test.ts
+  h_8a472ace01776f 3,49-72
+examples/mods/vim/test/vim.test.ts
+  h_8a472ace01776f 10,261-284,348-349,398
+examples/mods/vim/window.js
+  h_8a472ace01776f 672,1590-1598,1706-1717,1719-1723,2363-2367,2381-2390,2393,2433-2444,2816-2820,2824,2966-2967,2999-3000,3023,3029-3050,3240,3244-3250,3252,3326,3331-3332,3349-3350,3453,3645,3650,3670-3671,3685-3691,3693-3694,3714,3832,3834-3853,3855-3858,3860-3878,4214-4219,4222-4223,4400-4401
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7cf18ffa36cd8ffe9da5452c6a15ce3e53bc4467",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
