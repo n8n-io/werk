@@ -42,7 +42,7 @@ A **mod** is a folder containing a `mod.json` manifest and a `host.ts` entrypoin
 
 - `id`: lowercase kebab-case (`/^[a-z0-9][a-z0-9-]{0,63}$/`).
 - `icon`, here and on every panel, rail page, command, menu item, badge, pill and banner: any Lucide icon's kebab-case name from lucide.dev/icons (e.g. `git-branch`, `chart-line`, `tree-palm`). A name Lucide doesn't have shows a generic blocks icon.
-- `permissions`: declare everything the mod uses — **enforced at runtime**. Valid values: `ui.slots`, `browser.open`, `workspace.read`, `mcp.read`, `mcp.write`, `agent.tools`, `threads.events`, `threads.deliver`, `threads.draft`, `threads.create`, `threads.prompt`, `threads.approvals`, `threads.attachments`, `bots.read`, `bots.events`, `bots.prompt`, `bots.triggers`, `tasks.read`, `tasks.write`, `network`.
+- `permissions`: declare everything the mod uses — **enforced at runtime**. Valid values: `ui.slots`, `app.control`, `browser.open`, `workspace.read`, `mcp.read`, `mcp.write`, `agent.tools`, `threads.events`, `threads.deliver`, `threads.draft`, `threads.create`, `threads.prompt`, `threads.approvals`, `threads.attachments`, `bots.read`, `bots.events`, `bots.prompt`, `bots.triggers`, `tasks.read`, `tasks.write`, `network`.
 - `settings`: optional array of declarative settings (`type: "string" | "number" | "boolean" | "select"`) rendered automatically in **Settings → Mods** and read via `ctx.settings.get(key)` / `ctx.settings.onChange(fn)`.
 - `mcp` / `mcpSlots` (optional, used with `mcp.read` and optional `mcp.write`):
   - Prefer portable `mcpSlots` (`[{id, label, match?: ["n8n"], required?, multiple?, tools?: ["*"], write?: true}]`) over hardcoded personal server names so the mod can be shared cleanly as a `.werkmod` bundle.
@@ -136,6 +136,7 @@ export default {
 
 ## Available `ctx` API
 
+- `ctx.app.run(id)` (needs `app.control`): run one of the app's own actions, see [Running the app's actions](#running-the-apps-actions)
 - `ctx.storage`: `get(key)`, `set(key, val)`, `delete(key)`, `all()`, `forWorkspace(workspaceId)` (isolated per-workspace storage bucket)
 - `ctx.secrets`: `get(key)`, `has(key)`
 - `ctx.settings`: `get(key, workspaceId?)` (workspace override → global value → manifest default), `all(workspaceId?)`, `forWorkspace(workspaceId)`, `onChange((changed, workspaceId?) => ...)` (fires live when the user edits global or per-workspace settings in Settings → Mods, without restarting the mod)
@@ -167,6 +168,48 @@ export default {
 - `ctx.threads`: `events(threadId)`, `running(threadId)`, `owner(threadId)`, `respondApproval(threadId, msg)`, `saveAttachment(threadId, input)`, `workspaceDirs(threadId)`, `create({title?, workspaceId?, groupKey?, modelId?, mcpServers?, systemPrompt?})` (needs `threads.create`), `listMine(groupKey?)`, `draft({prompt, workspaceId?, threadId?})` (defaults to the most recent workspace when `workspaceId`/`threadId` are omitted; legacy `projectId` also accepted) (needs `threads.draft`: opens a new thread's page with `prompt` in its box; the user reads, edits and sends it, so it runs with their usual model and access. Pass the command/menu `context.threadId` to open it where that thread works, or a `workspaceId` for that workspace's main checkout. Only works while handling a command, menu item or RPC call. It returns nothing, as no thread exists until the user sends. Does nothing in the CLI)
 - `ctx.tasks` (needs `tasks.read`, plus `tasks.write` for mutations; linked `thread.summary` requires `threads.events`): `list(filter?)`, `get(id)`, `forThread(threadId)`, `create(input)` (`runInLoop` is rejected; use `ctx.threads.create` + `ctx.tasks.linkThread`), `update(id, patch)`, `linkThread(taskId, threadId)`, `unlinkThread(taskId)`, `onChange(fn)`
 - `ctx.log`: `info(...)`, `warn(...)`, `error(...)`
+
+## Running the app's actions
+
+`ctx.app.run(id)` does what the command palette would, in the window the user pressed in. Declare `app.control` in `mod.json`.
+
+```ts
+ctx.ui.registerCommand({
+  id: 'side-by-side',
+  title: 'Side by side',
+  run: async () => {
+    const result = await ctx.app.run('split-right');
+    // {ok: true}, or {ok: false, reason: 'Open a thread first.'}
+    if (!result.ok) ctx.ui.notify({title: result.reason, tone: 'warn'});
+  },
+});
+```
+
+| `id`                 | Palette row        |
+| -------------------- | ------------------ |
+| `new-thread`         | New thread         |
+| `new-sub-thread`     | New sub-thread     |
+| `next-needy`         | Next unread thread |
+| `new-worktree`       | New worktree…      |
+| `manage-worktrees`   | Manage worktrees…  |
+| `workspace-settings` | Workspace settings |
+| `new-tab`            | New artefact tab   |
+| `new-browser`        | New browser tab    |
+| `next-tab`           | Next tab           |
+| `prev-tab`           | Previous tab       |
+| `toggle-terminal`    | Toggle terminal    |
+| `split-right`        | Split right        |
+| `split-down`         | Split down         |
+| `toggle-panel`       | Toggle side panel  |
+| `toggle-sidebar`     | Toggle sidebar     |
+| `nav-back`           | Back               |
+| `nav-forward`        | Forward            |
+| `settings`           | Settings           |
+
+- **Only while handling the user's press:** a command (palette or key), a menu item, a status pill, a banner, header, sidebar or notification button, a panel's `rpc` button, or a press in the mod's own HTML frame. A timer, an event handler, or an agent calling your method with `werk_mods` gets `{ok: false}`, as does anything left running after your handler returns. `await` it inside the handler.
+- **From your own frame,** call it as soon as the `rpc` arrives: the frame's press is only good for about 2 seconds, and one press is spent on either a link or actions.
+- **`archive-thread` and `close-tab` can't be run:** they can end running work, so only the user does that.
+- **It may not apply where the user is.** `reason` is the sentence the palette shows; show it or act on it rather than retrying.
 
 ## Choosing between ViewSpec and sandboxed HTML
 

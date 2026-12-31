@@ -4,6 +4,10 @@ import {
   parseConfirmAnswer,
   type ScratchpadLinkTarget,
 } from '@n8n-werk/protocol';
+import type {
+  AppActionResult,
+  ModAppActionId,
+} from '@n8n-werk/protocol/host-api/app-actions';
 import {workspaceBoardStages} from '@n8n-werk/protocol/host-api/board';
 import type {Bot, BotInput} from '@n8n-werk/protocol/host-api/bots';
 import type {Checkout} from '@n8n-werk/protocol/host-api/inputs';
@@ -350,7 +354,7 @@ import {cn} from '@/lib/utils';
 import {useVimMode} from '@/lib/vim-mode';
 import {WebLinkContext} from '@/lib/web-link-context';
 
-import {type AppActionId, appActions, runByKey} from './app-actions';
+import {type AppActionId, appActions, runByKey, runForMod} from './app-actions';
 import {AppLoading} from './app-loading';
 import {AppRail, type RailView} from './app-rail';
 import {buildStripItems} from './build-strip-items';
@@ -2199,6 +2203,7 @@ export function App() {
     newBrowser(held?: boolean): void;
     split(edge: 'right' | 'bottom', held?: boolean): void;
     settings(): void;
+    runForMod(action: ModAppActionId): AppActionResult;
     toggleSidebar(): void;
     history(direction: 'back' | 'forward'): void;
     cycleTab(step: 1 | -1, held?: boolean): void;
@@ -2228,6 +2233,7 @@ export function App() {
     newBrowser: () => {},
     split: () => {},
     settings: () => {},
+    runForMod: () => ({ok: false, reason: 'The app is still starting.'}),
     toggleSidebar: () => {},
     history: () => {},
     cycleTab: () => {},
@@ -2440,6 +2446,12 @@ export function App() {
   useModThreadDraft();
   const {activePrompt: modPrompt, respondPrompt: respondModPrompt} =
     useModUiEffects({
+      runAppAction: id => {
+        // As for a key: the pane with the focus is the one whose frame the press was in.
+        flushSync(followFrame);
+
+        return keys.current.runForMod(id);
+      },
       openThread: id => {
         dispatch({type: 'leave'});
         // Already in front: nothing will change to clear it.
@@ -4425,6 +4437,7 @@ export function App() {
     split: (edge, held) =>
       byKey(edge === 'right' ? 'split-right' : 'split-down')(held),
     settings: byKey('settings'),
+    runForMod: id => runForMod(id, actions),
     toggleSidebar: byKey('toggle-sidebar'),
     history: direction =>
       byKey(direction === 'back' ? 'nav-back' : 'nav-forward')(),

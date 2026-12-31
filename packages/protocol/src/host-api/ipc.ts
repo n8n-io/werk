@@ -151,6 +151,7 @@ import {
   ModOpenImportInput,
   type ModEventPayload,
   type ModPromptRequest,
+  ModAppActionResultInput,
   ModPromptResponseInput,
   type ModThreadDraft,
   type ModUiEffect,
@@ -1877,6 +1878,8 @@ export const invokes = {
   modsSetSettings: returns<ModsView>()(z.tuple([ModSetSettingsInput])),
   /** Delivers the user's answer to an interactive mod prompt (confirm, pick, or prompt). */
   modsPromptRespond: returns()(z.tuple([ModPromptResponseInput])),
+  /** The window's answer to a mod asking it to run an app action. */
+  modsAppActionResult: returns()(z.tuple([ModAppActionResultInput])),
   /** Deletes a mod's folder from disk and unloads it. */
   modsRemove: returns<ModsView>()(z.tuple([ModId])),
   /** Pauses or resumes all active mods without changing their individual switches. */

@@ -21,6 +21,7 @@ import {
   type LucideIcon,
   MessageSquareIcon,
   PaperclipIcon,
+  MousePointerClickIcon,
   PenLineIcon,
   PlugIcon,
   RefreshCwIcon,
@@ -132,6 +133,12 @@ const PERMISSION_META: Record<
     title: 'App interface',
     detail: 'Add panels, pages, badges, and commands to n8n Werk',
     shortLabel: 'add UI panels and commands',
+  },
+  'app.control': {
+    icon: MousePointerClickIcon,
+    title: 'App actions',
+    detail: 'Run app actions, such as splitting a pane, when you press it',
+    shortLabel: 'run app actions',
   },
   'browser.open': {
     icon: ExternalLinkIcon,

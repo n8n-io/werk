@@ -2,11 +2,17 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {
+  APP_ACTION_TITLES,
+  APP_ACTIONS,
+} from '@n8n-werk/protocol/host-api/app-actions';
+
+import {
   type AppActionFacts,
   type AppActionId,
   appActions,
   quietForKeys,
   runByKey,
+  runForMod,
   whyNot,
 } from '../src/renderer/src/app/app-actions';
 
@@ -137,6 +143,56 @@ describe('sidebar, history and settings', () => {
     assert.equal(runByKey(actions['nav-forward'], reason), true);
     assert.deepEqual(said, []);
     assert.deepEqual(ran, ['nav-forward']);
+  });
+});
+
+describe('running an action for a mod', () => {
+  it('runs it, or answers with the sentence the palette shows', () => {
+    const {ran, actions} = recorder(() => IN_THREAD);
+    assert.deepEqual(runForMod('split-right', actions), {ok: true});
+    assert.deepEqual(ran, ['split-right']);
+
+    const overview = recorder(() => ON_OVERVIEW);
+    assert.deepEqual(runForMod('split-right', overview.actions), {
+      ok: false,
+      reason: whyNot('split-right', ON_OVERVIEW),
+    });
+
+    assert.deepEqual(overview.ran, []);
+  });
+
+  it("says so when it could run and didn't go ahead", () => {
+    const actions = appActions(
+      () => IN_THREAD,
+      Object.fromEntries(ids.map(id => [id, () => false])) as unknown as Record<
+        AppActionId,
+        () => boolean
+      >,
+    );
+
+    assert.deepEqual(runForMod('split-down', actions), {
+      ok: false,
+      reason: "That didn't do anything here.",
+    });
+  });
+
+  it('never runs what can end running work', () => {
+    const {ran, actions} = recorder(() => IN_THREAD);
+
+    for (const id of ['archive-thread', 'close-tab'] as const)
+      assert.deepEqual(runForMod(id, actions), {
+        ok: false,
+        reason: `Mods can't run "${id}".`,
+      });
+
+    assert.deepEqual(ran, []);
+  });
+});
+
+describe('the actions the app and mods share', () => {
+  it('are the ones the app can say why not for, each with a title', () => {
+    assert.deepEqual([...APP_ACTIONS].sort(), [...ids].sort());
+    for (const id of APP_ACTIONS) assert.ok(APP_ACTION_TITLES[id], id);
   });
 });
 
