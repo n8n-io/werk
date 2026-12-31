@@ -169,6 +169,21 @@ function landingIn(region: NavRegion): HTMLElement | null | undefined {
   );
 }
 
+/**
+ * The transcript only takes the keyboard by itself with Vim-style navigation on, as a click would otherwise put it
+ * there too. When it's put there without that, it can hold it, and get it back from a dialog, until the next click.
+ */
+function takeFocusUntilClick(el: HTMLElement): void {
+  if (el.hasAttribute('tabindex')) return;
+  el.tabIndex = -1;
+
+  document.addEventListener(
+    'pointerdown',
+    () => el.removeAttribute('tabindex'),
+    {capture: true, once: true},
+  );
+}
+
 /** Puts the keyboard in a region; false when it isn't on screen or nothing there took the keyboard. */
 export function focusRegion(region: NavRegion): boolean {
   if (region === 'composer')
@@ -176,6 +191,7 @@ export function focusRegion(region: NavRegion): boolean {
 
   const el = landingIn(region);
   if (!el) return false;
+  if (region === 'transcript') takeFocusUntilClick(el);
   el.focus({preventScroll: region === 'transcript'});
 
   return el.contains(document.activeElement);

@@ -88,19 +88,23 @@ const BTW_COMMAND: SkillInfo = {
 let focusTakenDownAt = -Infinity;
 const CARRY_FOCUS_MS = 500;
 
-/** Puts text in as it is, without reading Markdown in it, at the selection. */
-function insertPlainText(ed: Editor, text: string, {focus = false} = {}): void {
-  const blocks = plainTextToDoc(text).content ?? [];
-  const chain = focus ? ed.chain().focus() : ed.chain();
+/**
+ * Writes text at the selection as it is, without reading Markdown in it: its first line goes on the line the cursor is
+ * in, as if typed. Leaves the focus where it is.
+ */
+function insertPlainText(ed: Editor, text: string): void {
+  const doc = ed.schema.nodeFromJSON(plainTextToDoc(text));
+  const {tr} = ed.state;
+  const from = tr.selection.$from.start();
+  // Open at both ends, so its first and last paragraph join the ones there.
+  tr.replaceSelection(doc.slice(1, doc.content.size - 1));
 
-  if (blocks.length === 1 && blocks[0]?.type === 'paragraph') {
-    chain.insertContent(blocks[0].content ?? []);
-    if (blocks[0].attrs?.literal)
-      chain.updateAttributes('paragraph', {literal: true});
-    chain.run();
-  } else if (blocks.length > 0) {
-    chain.insertContent(blocks).run();
-  }
+  tr.doc.nodesBetween(from, tr.selection.to, (node, pos) => {
+    if (node.type.name === 'paragraph')
+      tr.setNodeAttribute(pos, 'literal', true);
+  });
+
+  ed.view.dispatch(tr);
 }
 
 export interface ComposerInputHandle {
@@ -802,7 +806,26 @@ export const ComposerInput = forwardRef<
         if (plain && !html) {
           event.preventDefault();
           const ed = editorRef.current;
-          if (ed) insertPlainText(ed, plain, {focus: true});
+
+          if (ed) {
+            const doc = plainTextToDoc(plain);
+            const blocks = doc.content ?? [];
+
+            if (blocks.length === 1 && blocks[0]?.type === 'paragraph') {
+              const chain = ed
+                .chain()
+                .focus()
+                .insertContent(blocks[0].content ?? []);
+
+              if (blocks[0].attrs?.literal) {
+                chain.updateAttributes('paragraph', {literal: true});
+              }
+
+              chain.run();
+            } else if (blocks.length > 0) {
+              ed.chain().focus().insertContent(blocks).run();
+            }
+          }
 
           return true;
         }

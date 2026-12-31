@@ -103,6 +103,17 @@ function enterHint(c: PaletteCommand | undefined): [string, string][] {
   return [['↵', c?.expand ? 'Open' : 'Run']];
 }
 
+/**
+ * For the dialog, which puts the keyboard on the first control inside a part that only takes it when told to (the
+ * transcript): such a part gets it directly.
+ */
+function giveFocus(el: HTMLElement): HTMLElement | false {
+  if (el.tabIndex >= 0) return el;
+  queueMicrotask(() => el.focus({preventScroll: true}));
+
+  return false;
+}
+
 export interface PaletteHandle {
   /** Opens it, or what a mod put in its place; with `startAt`, always this one, on that row's list. */
   open(startAt?: string): void;
@@ -454,11 +465,12 @@ export function CommandPalette({
           const custom = chosenFinalFocus.current;
           chosenFinalFocus.current = null;
           const chosen = custom?.();
-          if (chosen !== undefined) return chosen;
+          if (chosen !== undefined)
+            return chosen instanceof HTMLElement ? giveFocus(chosen) : chosen;
 
           const prev = lastFocused.current;
           if (prev?.isConnected && !prev.closest('[inert], [hidden]'))
-            return prev;
+            return giveFocus(prev);
 
           return document.querySelector<HTMLElement>(COMPOSER_INPUT) ?? false;
         }}
