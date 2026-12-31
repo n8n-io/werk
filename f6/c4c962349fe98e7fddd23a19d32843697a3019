@@ -1,0 +1,18 @@
+apps/desktop/src/renderer/src/app/app.tsx
+  h_8a472ace01776f 2395-2396
+apps/desktop/src/renderer/src/app/use-nav-history.ts
+  h_8a472ace01776f 155-157,160-164,172,183,190,194-195
+apps/desktop/test/nav-history-blocked.test.ts
+  h_8a472ace01776f 1-80
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f6c4c962349fe98e7fddd23a19d32843697a3019",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
