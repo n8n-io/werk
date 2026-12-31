@@ -77,7 +77,8 @@ const FOR_GOOD =
 const AT_ONCE = /\b(delete|erase|uninstall)\b/;
 
 /**
- * What voice leaves to the user's own hand: the press that removes something for good, and letting agents loose. It gets them there, and a misheard word goes no further. Null when voice may do it.
+ * What voice leaves to the user's own hand: the press that removes something for good, and letting agents loose. It gets
+ * them there, and a misheard word goes no further. Null when voice may do it.
  */
 export function byHand(
   name: string,

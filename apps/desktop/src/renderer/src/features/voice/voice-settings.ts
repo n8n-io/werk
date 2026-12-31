@@ -77,7 +77,7 @@ export const SCREEN_ACCESS =
   'Read what n8n Werk shows and use its buttons. Your AI models get to see it';
 
 export const SCREEN_QUESTION =
-  'For that I have to read what n8n Werk shows, and your AI models get to see it. Is that OK?';
+  'For that I have to read what n8n Werk shows and use its buttons, until you switch that off in Settings. Your AI models get to see it too. Is that OK?';
 
 /** What someone agrees to before voice works in other Mac apps. */
 export const MAC_ACCESS =
