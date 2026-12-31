@@ -103,6 +103,11 @@ import {
   sanitizeBundleFilename,
 } from './mod-bundle';
 import {
+  isContentHash,
+  type ModContents,
+  ModContentsReader,
+} from './mod-contents';
+import {
   resolveModHeaderActionIcons,
   resolveModIcon,
   resolveModIconFromFiles,
@@ -289,6 +294,8 @@ interface DiscoveredMod {
   workspaceName?: string;
   folderPath: string;
   files: ModFile[];
+  /** All that is in its folder, read when first needed after a scan (`contentsOf`). */
+  contents?: ModContents;
   /** Its script for the window, as read by the last scan: what a person is shown is what runs. */
   window?: WindowScript;
   parseError?: string;
@@ -1114,6 +1121,9 @@ export class ModManager {
   private readonly allowedChanges = new Map<string, AllowedChanges>();
   /** How often a reload of a mod's window script was asked for, which starts it again with the same code. */
   private readonly windowReloads = new Map<string, number>();
+  private readonly contents: ModContentsReader;
+  /** Files this writes next to a mod's entry while it loads. */
+  private readonly loadingFiles = new Set<string>();
   private loadSeq = 0;
   // From the clock, so a window that outlives the host doesn't see an old number again.
   private uiVersion = Date.now();
@@ -1145,7 +1155,11 @@ export class ModManager {
   constructor(
     private readonly store: ModStore,
     private readonly deps: ModManagerDeps,
-  ) {}
+  ) {
+    this.contents = new ModContentsReader(
+      join(deps.userDir, '.cache', 'folders.json'),
+    );
+  }
 
   get userDir(): string {
     return this.deps.userDir;
@@ -1727,7 +1741,7 @@ export class ModManager {
     this.store.updateRecord(modId, {
       approved: true,
       approvedPath: item.folderPath,
-      approvedHash: this.modContentHash(item),
+      approvedHash: this.contentsOf(item).hash,
       approvedWindow: item.window?.hash,
       agreedAsks: modAsks(item.manifest),
       enabled: enable,
@@ -3912,9 +3926,49 @@ export class ModManager {
 
     this.discovered.clear();
     for (const [id, item] of next) this.discovered.set(id, item);
+    this.contents.keepOnly(new Set([...next.values()].map(i => i.folderPath)));
+    for (const item of next.values()) this.renewApproval(item);
   }
 
-  private modContentHash(item: DiscoveredMod): string {
+  private contentsOf(item: DiscoveredMod): ModContents {
+    if (!item.contents) {
+      const loading = [...this.loadingFiles].find(file =>
+        dirname(file).startsWith(item.folderPath),
+      );
+
+      // What a start that was cut off left behind is no part of the mod.
+      this.pruneCacheForMod(item.id, loading);
+      item.contents = this.contents.read(item.folderPath, path =>
+        this.loadingFiles.has(path),
+      );
+    }
+
+    return item.contents;
+  }
+
+  /** An approval from before every folder counted holds for what is there now, if what it did count is unchanged. */
+  private renewApproval(item: DiscoveredMod): void {
+    const rec = this.store.record(item.id);
+
+    if (
+      item.scope !== 'workspace' ||
+      item.parseError ||
+      !rec?.approved ||
+      !rec.approvedHash ||
+      isContentHash(rec.approvedHash) ||
+      rec.approvedPath !== item.folderPath ||
+      rec.approvedHash !== this.oldContentHash(item)
+    )
+      return;
+
+    this.store.updateRecord(item.id, {
+      approvedHash: this.contentsOf(item).hash,
+      agreedAsks: modAsks(item.manifest),
+    });
+  }
+
+  /** What an approval named before: without `node_modules`, `.cache`, and folders deeper than eight. */
+  private oldContentHash(item: DiscoveredMod): string {
     const hash = createHash('sha256');
     hash.update(item.folderPath);
     hash.update('\0');
@@ -4001,7 +4055,7 @@ export class ModManager {
     return Boolean(
       rec?.approved &&
       rec.approvedPath === item.folderPath &&
-      rec.approvedHash === this.modContentHash(item),
+      rec.approvedHash === this.contentsOf(item).hash,
     );
   }
 
@@ -4231,8 +4285,9 @@ export class ModManager {
         `${MOD_CACHE_PREFIX}${item.id}-${version}.mjs`,
       );
 
-      writeFileSync(importPath, stripped, 'utf8');
+      this.loadingFiles.add(importPath);
       tempCacheFile = importPath;
+      writeFileSync(importPath, stripped, 'utf8');
       this.pruneCacheForMod(item.id, importPath);
     }
 
@@ -4257,6 +4312,8 @@ export class ModManager {
         } catch {
           // Best-effort cleanup.
         }
+
+        this.loadingFiles.delete(tempCacheFile);
       }
     }
 
@@ -5626,6 +5683,15 @@ export class ModManager {
   private async startMod(item: DiscoveredMod): Promise<void> {
     await this.stopMod(item.id);
     if (!item.manifest.host) return;
+
+    // Its code is read from disk now, which may be long after the scan that found it approved.
+    item.contents = undefined;
+
+    if (!this.isApproved(item, this.store.record(item.id))) {
+      setImmediate(() => void this.refresh().catch(() => {}));
+
+      return;
+    }
 
     let loadedDef: HostModDefinition | undefined;
 

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import {randomBytes} from 'node:crypto';
+import {createHash, randomBytes} from 'node:crypto';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -13,6 +15,7 @@ import {type TestContext, test} from 'node:test';
 
 import {fileStorage} from '../src/data/file-storage.ts';
 import {KeyCipher} from '../src/key-cipher.ts';
+import {ModContentsReader} from '../src/mods/mod-contents.ts';
 import {ModManager} from '../src/mods/mod-manager.ts';
 import {ModStore} from '../src/mods/mod-store.ts';
 import {modAppTool} from '../src/mods/mod-tool.ts';
@@ -230,4 +233,129 @@ test('mods from before the app kept agreements go on with what they had, once', 
     JSON.parse(readFileSync(join(h.data, 'mods.json'), 'utf8')).mods.notes
       .agreedAsks,
   );
+});
+
+/** A shared mod that runs code from its packages, a hidden folder, and deep down. */
+const SHARED_HOST = `
+import {a} from './node_modules/a/index.mjs';
+export default {onStart(ctx) { ctx.rpc.handle('a', () => a); }};`;
+
+const DEEP = 'a/b/c/d/e/f/g/h/i/j/deep.mjs';
+
+test('an approval covers every folder', async t => {
+  const h = await harness(t);
+  const dir = writeMod(h.shared, 'shared', {}, SHARED_HOST);
+  const files = ['node_modules/a/index.mjs', '.cache/x.mjs', '.hidden', DEEP];
+  for (const file of files) put(join(dir, file), "export const a = 'one';");
+  const m = await h.open();
+
+  for (const file of files) {
+    await m.approve('shared', true);
+    assert.equal(viewOf(m, 'shared').status, 'active');
+    assert.equal(await m.callRpc('shared', 'a', undefined), 'one');
+
+    put(join(dir, file), "export const a = 'two';");
+    await m.refresh();
+    assert.equal(viewOf(m, 'shared').status, 'needs-review', file);
+
+    put(join(dir, file), "export const a = 'one';");
+    await m.refresh();
+    assert.equal(viewOf(m, 'shared').status, 'active', file);
+  }
+
+  // Named like what the app writes there itself.
+  put(join(dir, '.n8n-werk-mod-cache-mine.mjs'), 'export {}');
+  await m.refresh();
+  assert.equal(viewOf(m, 'shared').status, 'needs-review');
+});
+
+test('a mod changed since the last scan is not started', async t => {
+  const h = await harness(t);
+  const dir = writeMod(h.shared, 'shared', {}, HOST);
+  const m = await h.open();
+  await m.approve('shared', false);
+  assert.equal(viewOf(m, 'shared').status, 'disabled');
+
+  put(join(dir, 'host.mjs'), "throw new Error('ran');");
+  await m.setEnabled('shared', true);
+  assert.equal(viewOf(m, 'shared').status, 'needs-review');
+});
+
+test('approvals from before every folder counted hold, for what is there then', async t => {
+  const h = await harness(t);
+  const dir = writeMod(h.shared, 'shared', {}, SHARED_HOST);
+  put(join(dir, 'node_modules/a/index.mjs'), "export const a = 'one';");
+
+  // As it was made: the folder, then each entry in order, without node_modules.
+  const old = createHash('sha256').update(`${dir}\0`);
+  for (const file of ['host.mjs', 'mod.json'])
+    old
+      .update(`F:${file}\0`)
+      .update(readFileSync(join(dir, file)))
+      .update('\0');
+
+  const record = {
+    enabled: true,
+    approved: true,
+    approvedPath: dir,
+    approvedHash: old.digest('hex'),
+    groupId: 'general',
+  };
+
+  put(
+    join(h.data, 'mods.json'),
+    JSON.stringify({paused: false, groups: [], mods: {shared: record}}),
+  );
+
+  const m = await h.open();
+  assert.equal(viewOf(m, 'shared').status, 'active');
+  put(join(dir, 'node_modules/a/index.mjs'), "export const a = 'two';");
+  await m.refresh();
+  assert.equal(viewOf(m, 'shared').status, 'needs-review');
+});
+
+test('a .ts mod and what a cut off start left in its folder are not taken for changes', async t => {
+  const h = await harness(t);
+  const dir = writeMod(h.shared, 'shared', {host: 'host.ts'});
+  put(join(dir, 'host.ts'), 'export default {onStart(): void {}};');
+  const m = await h.open();
+  await m.approve('shared', true);
+  put(join(dir, '.n8n-werk-mod-cache-shared-7.mjs'), 'left behind');
+  await m.refresh();
+  assert.equal(viewOf(m, 'shared').status, 'active');
+  // Loading writes a file next to the entry, while other scans go on.
+  await Promise.all([
+    m.refresh({forceIds: ['shared']}),
+    m.refresh(),
+    m.refresh({forceIds: ['shared']}),
+  ]);
+
+  assert.equal(viewOf(m, 'shared').status, 'active');
+});
+
+test('a file is read again when it changed, however its times were set, also after a restart', async t => {
+  const h = await harness(t);
+  const memory = join(h.data, 'folders.json');
+  const dir = writeMod(h.shared, 'shared', {}, HOST);
+  const file = join(dir, 'host.mjs');
+  const long = new Date(Date.now() - 60_000);
+  const reader = new ModContentsReader(memory);
+  utimesSync(file, long, long);
+  const first = reader.read(dir).hash;
+  assert.equal(reader.read(dir).hash, first);
+  // Too new to go by how it looks: it may change again within the same moment.
+  assert.equal(existsSync(memory), false);
+  await new Promise(r => setTimeout(r, 2_100));
+  assert.equal(reader.read(dir).hash, first);
+  assert.equal(Object.keys(JSON.parse(readFileSync(memory, 'utf8'))).length, 1);
+
+  // The same size, and the same time of writing.
+  put(file, HOST.replace('onStart', 'onStarT'));
+  utimesSync(file, long, long);
+  assert.notEqual(reader.read(dir).hash, first);
+  assert.notEqual(new ModContentsReader(memory).read(dir).hash, first);
+
+  // What it remembers can be damaged without harm.
+  put(memory, '{"x": 1');
+  assert.notEqual(new ModContentsReader(memory).read(dir).hash, first);
 });
