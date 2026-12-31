@@ -1047,9 +1047,7 @@ export function BotMenuItems({
         if (!busyReason) onRunBotRoutine(bot, r);
       }}
     >
-      <span className="truncate text-[12px] leading-[16px]">
-        {routineLine(r)}
-      </span>
+      <span className="text-[12px] leading-[16px]">{routineLine(r)}</span>
     </Item>
   ));
 
@@ -1107,7 +1105,7 @@ export function BotMenuItems({
                       }
                       onClick={() => onMoveTo(parent.id)}
                     >
-                      <span className="truncate">{parent.name}</span>
+                      {parent.name}
                     </ContextMenuItem>
                   ))}
                 </ContextMenuSubContent>
@@ -1141,7 +1139,7 @@ export function BotMenuItems({
                       }
                       onClick={() => onMoveTo(parent.id)}
                     >
-                      <span className="truncate">{parent.name}</span>
+                      {parent.name}
                     </DropdownMenuItem>
                   ))}
                 </DropdownMenuSubContent>

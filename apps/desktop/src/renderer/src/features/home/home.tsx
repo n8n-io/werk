@@ -770,7 +770,7 @@ export function NewThread({
                     }
                     onClick={() => onProject(p.id)}
                   >
-                    <span className="flex-1 truncate">{p.name}</span>
+                    {p.name}
                   </DropdownMenuItem>
                 ))}
                 <DropdownMenuSeparator />
@@ -778,7 +778,7 @@ export function NewThread({
                   icon={<PlusIcon size={13} />}
                   onClick={onNewProject}
                 >
-                  <span className="flex-1">New workspace</span>
+                  New workspace
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>

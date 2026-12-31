@@ -131,7 +131,7 @@ function DefaultPlacementSub({
   return (
     <DropdownMenuSub>
       <DropdownMenuSubTrigger icon={<SlidersHorizontalIcon />}>
-        <span>Default placement</span>
+        Default placement
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="min-w-52">
         <DropdownMenuGroup>
@@ -147,7 +147,7 @@ function DefaultPlacementSub({
                   icon={item.icon}
                   rightContent={currentOption.label}
                 >
-                  <span className="truncate">{item.label}</span>
+                  {item.label}
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent className="min-w-44">
                   <DropdownMenuRadioGroup
@@ -165,7 +165,7 @@ function DefaultPlacementSub({
                         closeOnClick={false}
                         icon={option.icon}
                       >
-                        <span>{option.label}</span>
+                        {option.label}
                       </DropdownMenuRadioItem>
                     ))}
                   </DropdownMenuRadioGroup>
@@ -257,9 +257,7 @@ export function NewTabMenu({
           }
           onClick={() => onNewTerminal(i)}
         >
-          <span className="truncate">
-            {name ? `New terminal in ${name}` : 'New terminal'}
-          </span>
+          {name ? `New terminal in ${name}` : 'New terminal'}
         </DropdownMenuItem>,
       );
     }
@@ -285,7 +283,7 @@ export function NewTabMenu({
         }
         onClick={onNewBrowser}
       >
-        <span>New browser</span>
+        New browser
       </DropdownMenuItem>,
     );
   }
@@ -310,7 +308,7 @@ export function NewTabMenu({
         }
         onClick={onOpenExplorer}
       >
-        <span>File explorer</span>
+        File explorer
       </DropdownMenuItem>,
     );
   }
@@ -335,7 +333,7 @@ export function NewTabMenu({
         }
         onClick={onOpenNewArtifact}
       >
-        <span>New artefact</span>
+        New artefact
       </DropdownMenuItem>,
     );
   }
@@ -344,7 +342,7 @@ export function NewTabMenu({
     <DropdownMenuGroup key="split">
       <DropdownMenuSub>
         <DropdownMenuSubTrigger icon={<SquareSplitHorizontalIcon />}>
-          <span>Split pane</span>
+          Split pane
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent className="min-w-44">
           <DropdownMenuItem
@@ -356,7 +354,7 @@ export function NewTabMenu({
             }
             onClick={() => onSplit('right')}
           >
-            <span>Split right</span>
+            Split right
           </DropdownMenuItem>
           <DropdownMenuItem
             icon={<PanelBottomIcon />}
@@ -367,19 +365,19 @@ export function NewTabMenu({
             }
             onClick={() => onSplit('bottom')}
           >
-            <span>Split down</span>
+            Split down
           </DropdownMenuItem>
           <DropdownMenuItem
             icon={<PanelLeftIcon />}
             onClick={() => onSplit('left')}
           >
-            <span>Split left</span>
+            Split left
           </DropdownMenuItem>
           <DropdownMenuItem
             icon={<PanelTopIcon />}
             onClick={() => onSplit('top')}
           >
-            <span>Split up</span>
+            Split up
           </DropdownMenuItem>
         </DropdownMenuSubContent>
       </DropdownMenuSub>
@@ -409,7 +407,7 @@ export function NewTabMenu({
         }
         onClick={() => onOpenTab(t.id)}
       >
-        <span className="truncate">{t.title}</span>
+        {t.title}
       </DropdownMenuItem>
     )),
     ...artifacts.map(a => (
@@ -419,7 +417,7 @@ export function NewTabMenu({
         rightContent={artifactNote(a.kind, a.versions)}
         onClick={() => onOpenArtifact(a.group)}
       >
-        <span className="truncate">{a.title}</span>
+        {a.title}
       </DropdownMenuItem>
     )),
   ];
@@ -433,7 +431,7 @@ export function NewTabMenu({
             rightContent={a.modName}
             onClick={() => onOpenModArtifact(a.id)}
           >
-            <span className="truncate">{a.title}</span>
+            {a.title}
           </DropdownMenuItem>
         ))
       : []),
@@ -445,7 +443,7 @@ export function NewTabMenu({
             rightContent={p.modName}
             onClick={() => onOpenModPanel(p.id)}
           >
-            <span className="truncate">{p.title}</span>
+            {p.title}
           </DropdownMenuItem>
         ))
       : []),

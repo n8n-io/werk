@@ -1039,9 +1039,7 @@ function KeepAwakeButton({
                     </span>
                   }
                 >
-                  <span className="truncate font-medium text-ink">
-                    {m.label}
-                  </span>
+                  <span className="font-medium text-ink">{m.label}</span>
                 </DropdownMenuRadioItem>
               ))}
             </DropdownMenuRadioGroup>

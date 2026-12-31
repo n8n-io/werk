@@ -161,14 +161,13 @@ export function WithTabMenu({
                   {group.map(move => (
                     <ContextMenuItem
                       key={move.id ?? move.label}
-                      title={move.label}
                       icon={move.icon}
                       onClick={() => {
                         leaves.current = true;
                         move.run();
                       }}
                     >
-                      <span className="truncate">{move.label}</span>
+                      {move.label}
                     </ContextMenuItem>
                   ))}
                 </Fragment>

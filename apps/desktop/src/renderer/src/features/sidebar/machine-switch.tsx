@@ -80,7 +80,7 @@ export function MachineSwitch({
               }
               onClick={() => onChange(id)}
             >
-              <span className="flex-1">{name}</span>
+              {name}
             </DropdownMenuItem>
           );
         })}

@@ -147,7 +147,7 @@ export function BotHeader({
               rightContent={routineScheduleLabel(r)}
               onClick={() => onRunRoutine?.(r)}
             >
-              <span className="min-w-0 flex-1 truncate">{routineLine(r)}</span>
+              {routineLine(r)}
             </DropdownMenuItem>
           ))}
         </DropdownMenuGroup>

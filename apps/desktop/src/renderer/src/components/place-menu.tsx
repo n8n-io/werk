@@ -87,7 +87,7 @@ export function PlaceMenu({
         )
       }
     >
-      <span className="min-w-0 truncate">A new worktree</span>
+      A new worktree
     </DropdownMenuRadioItem>
   );
 
@@ -124,7 +124,7 @@ export function PlaceMenu({
               className={placeItemClass}
               icon={<GitBranchIcon />}
             >
-              <span className="min-w-0 truncate">{mainLabel}</span>
+              {mainLabel}
             </DropdownMenuRadioItem>
             {fresh && !fresh.first && freshItem}
             {worktrees.map(w => {
@@ -136,7 +136,7 @@ export function PlaceMenu({
                   value={w.id}
                   className={placeItemClass}
                   disabled={!!w.problem}
-                  title={w.problem ?? w.name}
+                  title={w.problem ?? undefined}
                   icon={<GitForkIcon />}
                   rightContent={
                     b &&
@@ -147,7 +147,7 @@ export function PlaceMenu({
                     )
                   }
                 >
-                  <span className="min-w-0 truncate">{w.name}</span>
+                  {w.name}
                 </DropdownMenuRadioItem>
               );
             })}

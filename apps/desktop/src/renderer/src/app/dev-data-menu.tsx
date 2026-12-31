@@ -209,7 +209,7 @@ export function DevDataMenu() {
                     (p.id !== state.active || state.onStable) && void use(p.id)
                   }
                 >
-                  <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                  {p.name}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuGroup>

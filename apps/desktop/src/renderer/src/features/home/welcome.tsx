@@ -199,7 +199,7 @@ function WorkspacePanel({
                   }
                   onClick={() => onOpenFolder(distro.rootPath)}
                 >
-                  <span className="flex-1">WSL: {distro.name}…</span>
+                  WSL: {distro.name}…
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>

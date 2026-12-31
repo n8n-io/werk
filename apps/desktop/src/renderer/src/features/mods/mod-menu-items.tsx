@@ -44,7 +44,6 @@ export function ModMenuItems({
         resetKey={item}
       >
         <Item
-          title={item.label}
           icon={icons && <Icon size={13} />}
           // Says whose item it is, next to the app's own.
           rightContent={
@@ -56,7 +55,7 @@ export function ModMenuItems({
             void runModAction(item, {kind, itemId: item.id, context})
           }
         >
-          <span className="min-w-0 truncate">{item.label}</span>
+          {item.label}
         </Item>
       </ModBoundary>
     );

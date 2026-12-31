@@ -250,7 +250,7 @@ export function worktreeMenu({
                     )
                 }
               >
-                <span className="truncate">{g.name}</span>
+                {g.name}
               </DropdownMenuItem>
             ))}
           </DropdownMenuSubContent>

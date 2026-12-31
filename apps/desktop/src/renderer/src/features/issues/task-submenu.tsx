@@ -66,9 +66,7 @@ export function TaskSubmenu({
               icon={<Link2OffIcon size={13} />}
               onClick={() => onUnlinkTask(unlinkableTasks[0]!)}
             >
-              <span className="max-w-44 truncate">
-                Unlink {unlinkableTasks[0].key ?? unlinkableTasks[0].id}
-              </span>
+              Unlink {unlinkableTasks[0].key ?? unlinkableTasks[0].id}
             </DropdownMenuItem>
           )}
         {unlinkCount > 1 && (
@@ -102,9 +100,7 @@ export function TaskSubmenu({
                     }
                     onClick={() => onUnlinkTask(link)}
                   >
-                    <span className="max-w-40 truncate font-mono text-[11px]">
-                      {key}
-                    </span>
+                    <span className="font-mono text-[11px]">{key}</span>
                   </DropdownMenuItem>
                 );
               })}

@@ -24,7 +24,7 @@ All desktop UI tokens live in `apps/desktop/src/renderer/src/styles/`:
 4. **UI primitives**
    - Prefer `apps/desktop/src/renderer/src/components/ui/` (`Button`, `Input`, `Textarea`, `Select`, `Switch`, `Tabs`, `Badge`, `Alert`, `Notice`, `Dialog`, `Kbd`, etc.) over hand-rolled controls.
    - Form controls (`Button`, `Input`, `Textarea`, `SelectTrigger`, `TabsList`) share `rounded-(--radius-control)` (8px).
-   - Menu rows (`DropdownMenuItem`, `ContextMenuItem` and their submenu, checkbox and radio rows): put the label in the children, and use `icon`, `rightContent` and `description` for everything else. Don't build your own layout inside a row.
+   - Menu rows (`DropdownMenuItem`, `ContextMenuItem` and their submenu, checkbox and radio rows): put the label in the children, and use `icon`, `rightContent` and `description` for everything else. Don't build your own layout inside a row. Labels truncate automatically and show in full on hover, so don't add `truncate` or a `title` that repeats the label.
 5. **Cross-surface parity**
    - Canvas pages (`packages/host/src/canvas/kit.css`) mirror `n8n-light.css` / `n8n-dark.css`.
    - Sandboxed mods receive computed tokens from `apps/desktop/src/renderer/src/features/mods/mod-slot-renderer.tsx` (including on `data-user-theme` changes).

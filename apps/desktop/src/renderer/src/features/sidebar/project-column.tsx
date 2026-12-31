@@ -223,7 +223,7 @@ function GroupByAction({
         }
         onClick={() => onChange('place', source)}
       >
-        <span className="flex-1">{isGit ? 'Worktree' : 'Threads'}</span>
+        {isGit ? 'Worktree' : 'Threads'}
       </DropdownMenuItem>
       {issuesConnected && (
         <DropdownMenuItem
@@ -234,7 +234,7 @@ function GroupByAction({
           }
           onClick={() => onChange('status', source)}
         >
-          <span className="flex-1">Issue status</span>
+          Issue status
         </DropdownMenuItem>
       )}
       {isGit && (
@@ -246,7 +246,7 @@ function GroupByAction({
           }
           onClick={() => onChange('pr', source)}
         >
-          <span className="flex-1">PR status</span>
+          PR status
         </DropdownMenuItem>
       )}
     </>

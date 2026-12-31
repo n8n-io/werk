@@ -289,7 +289,7 @@ function DropdownMenuShortcut({
     <span
       data-slot="dropdown-menu-shortcut"
       className={cn(
-        "ml-auto type-caption tracking-widest text-muted-soft group-focus/dropdown-menu-item:text-ink",
+        "ml-auto shrink-0 type-caption tracking-widest text-muted-soft group-focus/dropdown-menu-item:text-ink",
         className
       )}
       {...props}

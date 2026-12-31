@@ -140,14 +140,12 @@ export function IssuePanel({thread}: {thread: ThreadSummary}): ReactNode {
                     icon={<Link2OffIcon size={13} />}
                     onClick={() => unlinkTask(taskLinks[0]!)}
                   >
-                    <span className="max-w-44 truncate">
-                      Unlink{' '}
-                      {issues?.linkedTasks?.[
-                        linkedTaskKey(taskLinks[0].source, taskLinks[0].id)
-                      ]?.key ??
-                        taskLinks[0].key ??
-                        taskLinks[0].id}
-                    </span>
+                    Unlink{' '}
+                    {issues?.linkedTasks?.[
+                      linkedTaskKey(taskLinks[0].source, taskLinks[0].id)
+                    ]?.key ??
+                      taskLinks[0].key ??
+                      taskLinks[0].id}
                   </DropdownMenuItem>
                 )}
                 {totalCount > 1 && (
@@ -196,9 +194,7 @@ export function IssuePanel({thread}: {thread: ThreadSummary}): ReactNode {
                             }
                             onClick={() => unlinkTask(link)}
                           >
-                            <span className="max-w-40 truncate font-mono text-[11px]">
-                              {key}
-                            </span>
+                            <span className="font-mono text-[11px]">{key}</span>
                           </DropdownMenuItem>
                         );
                       })}

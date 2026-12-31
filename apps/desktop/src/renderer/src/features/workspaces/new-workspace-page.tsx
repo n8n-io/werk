@@ -1068,7 +1068,7 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
                           }
                           onClick={() => void openLocalFolders(distro.rootPath)}
                         >
-                          <span className="flex-1">WSL: {distro.name}…</span>
+                          WSL: {distro.name}…
                         </DropdownMenuItem>
                       ))}
                     </DropdownMenuContent>
@@ -1212,9 +1212,7 @@ export function NewWorkspacePage({onClose}: {onClose: () => void}) {
                                 void openLocalFolders(distro.rootPath)
                               }
                             >
-                              <span className="flex-1">
-                                WSL: {distro.name}…
-                              </span>
+                              WSL: {distro.name}…
                             </DropdownMenuItem>
                           ))}
                         </DropdownMenuContent>
