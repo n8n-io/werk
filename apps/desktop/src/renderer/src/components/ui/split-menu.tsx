@@ -50,22 +50,24 @@ export function SplitMenu({
           <DropdownMenuItem
             key={item.label}
             className="h-auto cursor-pointer items-start gap-2 rounded-lg px-2.5 py-1.5"
-            onClick={item.onClick}
-          >
-            {item.icon && (
-              <span className="mt-0.5 flex shrink-0 items-center text-muted-ink group-data-highlighted/dropdown-menu-item:text-ink [&_svg]:size-3">
-                {item.icon}
-              </span>
-            )}
-            <span className="flex min-w-0 flex-col">
-              <span className="text-[11.5px] font-medium leading-tight text-ink">
-                {item.label}
-              </span>
-              {item.detail && (
+            icon={
+              item.icon && (
+                <span className="mt-0.5 flex shrink-0 items-center text-muted-ink group-data-highlighted/dropdown-menu-item:text-ink [&_svg]:size-3">
+                  {item.icon}
+                </span>
+              )
+            }
+            description={
+              item.detail && (
                 <span className="mt-0.5 whitespace-normal text-[11px] leading-[1.35] text-muted-soft">
                   {item.detail}
                 </span>
-              )}
+              )
+            }
+            onClick={item.onClick}
+          >
+            <span className="text-[11.5px] font-medium leading-tight text-ink">
+              {item.label}
             </span>
           </DropdownMenuItem>
         ))}

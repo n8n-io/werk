@@ -5,6 +5,7 @@ import { Menu as MenuPrimitive } from "@base-ui/react/menu"
 import { cn } from "cn"
 import { ChevronRightIcon, CheckIcon } from "lucide-react"
 
+import { MenuRowContent, type MenuRowProps } from "./menu-row"
 import {
   menuCheckClass,
   menuCheckableClass,
@@ -94,8 +95,12 @@ function DropdownMenuItem({
   className,
   inset,
   variant = "default",
+  icon,
+  rightContent,
+  description,
+  children,
   ...props
-}: MenuPrimitive.Item.Props & {
+}: MenuPrimitive.Item.Props & MenuRowProps & {
   inset?: boolean
   variant?: "default" | "destructive"
 }) {
@@ -111,7 +116,11 @@ function DropdownMenuItem({
         className
       )}
       {...props}
-    />
+    >
+      <MenuRowContent icon={icon} rightContent={rightContent} description={description}>
+        {children}
+      </MenuRowContent>
+    </MenuPrimitive.Item>
   )
 }
 
@@ -122,9 +131,12 @@ function DropdownMenuSub({ ...props }: MenuPrimitive.SubmenuRoot.Props) {
 function DropdownMenuSubTrigger({
   className,
   inset,
+  icon,
+  rightContent,
+  description,
   children,
   ...props
-}: MenuPrimitive.SubmenuTrigger.Props & {
+}: MenuPrimitive.SubmenuTrigger.Props & MenuRowProps & {
   inset?: boolean
 }) {
   return (
@@ -138,7 +150,9 @@ function DropdownMenuSubTrigger({
       )}
       {...props}
     >
-      {children}
+      <MenuRowContent icon={icon} rightContent={rightContent} description={description}>
+        {children}
+      </MenuRowContent>
       <ChevronRightIcon className="ml-auto" />
     </MenuPrimitive.SubmenuTrigger>
   )
@@ -167,11 +181,14 @@ function DropdownMenuSubContent({
 
 function DropdownMenuCheckboxItem({
   className,
+  icon,
+  rightContent,
+  description,
   children,
   checked,
   inset,
   ...props
-}: MenuPrimitive.CheckboxItem.Props & {
+}: MenuPrimitive.CheckboxItem.Props & MenuRowProps & {
   inset?: boolean
 }) {
   return (
@@ -196,7 +213,9 @@ function DropdownMenuCheckboxItem({
           />
         </MenuPrimitive.CheckboxItemIndicator>
       </span>
-      {children}
+      <MenuRowContent icon={icon} rightContent={rightContent} description={description}>
+        {children}
+      </MenuRowContent>
     </MenuPrimitive.CheckboxItem>
   )
 }
@@ -212,10 +231,13 @@ function DropdownMenuRadioGroup({ ...props }: MenuPrimitive.RadioGroup.Props) {
 
 function DropdownMenuRadioItem({
   className,
+  icon,
+  rightContent,
+  description,
   children,
   inset,
   ...props
-}: MenuPrimitive.RadioItem.Props & {
+}: MenuPrimitive.RadioItem.Props & MenuRowProps & {
   inset?: boolean
 }) {
   return (
@@ -239,7 +261,9 @@ function DropdownMenuRadioItem({
           />
         </MenuPrimitive.RadioItemIndicator>
       </span>
-      {children}
+      <MenuRowContent icon={icon} rightContent={rightContent} description={description}>
+        {children}
+      </MenuRowContent>
     </MenuPrimitive.RadioItem>
   )
 }

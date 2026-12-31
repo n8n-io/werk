@@ -4,6 +4,7 @@ import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu
 import { cn } from "cn"
 import { ChevronRightIcon } from "lucide-react"
 
+import { MenuRowContent, type MenuRowProps } from "./menu-row"
 import { menuItemClass, menuLabelClass, menuPopupClass, menuSeparatorClass } from "./menu-styles"
 
 /** A menu that opens where the user right-clicks its trigger, in the look of the app's other menus. */
@@ -29,13 +30,24 @@ function ContextMenuContent({ className, ...props }: ContextMenuPrimitive.Popup.
   )
 }
 
-function ContextMenuItem({ className, ...props }: ContextMenuPrimitive.Item.Props) {
+function ContextMenuItem({
+  className,
+  icon,
+  rightContent,
+  description,
+  children,
+  ...props
+}: ContextMenuPrimitive.Item.Props & MenuRowProps) {
   return (
     <ContextMenuPrimitive.Item
       data-slot="context-menu-item"
       className={cn(menuItemClass, className)}
       {...props}
-    />
+    >
+      <MenuRowContent icon={icon} rightContent={rightContent} description={description}>
+        {children}
+      </MenuRowContent>
+    </ContextMenuPrimitive.Item>
   )
 }
 
@@ -76,16 +88,21 @@ function ContextMenuSub({ ...props }: ContextMenuPrimitive.SubmenuRoot.Props) {
 /** A row that opens a menu beside it. */
 function ContextMenuSubTrigger({
   className,
+  icon,
+  rightContent,
+  description,
   children,
   ...props
-}: ContextMenuPrimitive.SubmenuTrigger.Props) {
+}: ContextMenuPrimitive.SubmenuTrigger.Props & MenuRowProps) {
   return (
     <ContextMenuPrimitive.SubmenuTrigger
       data-slot="context-menu-sub-trigger"
       className={cn(menuItemClass, "data-popup-open:bg-selected", className)}
       {...props}
     >
-      {children}
+      <MenuRowContent icon={icon} rightContent={rightContent} description={description}>
+        {children}
+      </MenuRowContent>
       <ChevronRightIcon className="ml-auto" />
     </ContextMenuPrimitive.SubmenuTrigger>
   )

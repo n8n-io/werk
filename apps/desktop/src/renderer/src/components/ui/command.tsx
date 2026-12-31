@@ -3,6 +3,7 @@ import type {ComponentProps, ReactNode} from 'react';
 
 import {cn} from '@/lib/utils';
 
+import {MenuRowContent, type MenuRowProps} from './menu-row';
 import {
   floatShadowClass,
   menuFooterClass,
@@ -26,10 +27,7 @@ export const commandPanelClass = cn(
   floatShadowClass,
 );
 
-export function CommandSearch({
-  className,
-  ...props
-}: ComponentProps<'input'>) {
+export function CommandSearch({className, ...props}: ComponentProps<'input'>) {
   return (
     <div className={menuSearchClass}>
       <SearchIcon />
@@ -56,15 +54,23 @@ export function CommandNote({className, ...props}: ComponentProps<'p'>) {
 export function CommandItem({
   active,
   className,
+  icon,
+  rightContent,
+  children,
   ...props
-}: ComponentProps<'button'> & {active?: boolean}) {
+}: ComponentProps<'button'> &
+  Pick<MenuRowProps, 'icon' | 'rightContent'> & {active?: boolean}) {
   return (
     <button
       type="button"
       data-active={active ? '' : undefined}
       className={cn(menuItemClass, 'cursor-pointer', className)}
       {...props}
-    />
+    >
+      <MenuRowContent icon={icon} rightContent={rightContent}>
+        {children}
+      </MenuRowContent>
+    </button>
   );
 }
 
