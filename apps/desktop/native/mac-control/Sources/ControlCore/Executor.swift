@@ -349,10 +349,12 @@ public final class Executor {
       try key("esc", snapshot)
       await pause(40)
     }
+    // A cell can say it is selected while the keyboard is still in another table. A click brings it over.
+    func hasKeyboard() -> Bool? { cell.table.flatMap { AX.copy($0, kAXFocusedAttribute) as? Bool } }
     if !clicking { try select(cell, snapshot) }
     await pause(30)
     var state = typing()
-    if clicking || (state.field && !state.here) {
+    if clicking || (state.field && !state.here) || (!state.field && hasKeyboard() != true) {
       try click(CGPoint(x: frame.midX, y: frame.midY), snapshot)
       await pause(90)
       state = typing()
@@ -362,6 +364,13 @@ public final class Executor {
       try key("esc", snapshot)
       await pause(40)
     }
+    for _ in 0..<5 where hasKeyboard() == false { await pause(40) }
+    if hasKeyboard() == false { throw ControlError("Cell \(cell.label) would not take the cursor, so nothing was typed.") }
+  }
+
+  static func same(_ a: AXUIElement?, _ b: AXUIElement?) -> Bool {
+    guard let a, let b else { return a == nil && b == nil }
+    return CFEqual(a, b)
   }
 
   func enter(_ cell: Node, _ clicking: Bool, _ snapshot: Snapshot, touching: () -> Void) async throws {
@@ -378,7 +387,6 @@ public final class Executor {
       let letter = start.label.utf8.first
     else { throw ControlError("The sheet is no longer open.") }
     var sheet = snapshot
-    var table = String((start.id ?? "").dropLast(start.label.count))
     var values: [(place: String, value: String)] = []
     for (down, line) in text.components(separatedBy: "\n").enumerated() {
       for (across, value) in line.components(separatedBy: "\t").enumerated() where !value.isEmpty {
@@ -386,23 +394,19 @@ public final class Executor {
         values.append((String(UnicodeScalar(letter + UInt8(across))) + String(first + down), value))
       }
     }
-    func find(_ place: String) -> Node? { sheet.nodes.first { $0.id == table + place } }
-    // Tables are numbered in reading order, so another one can have this number by now. The cells tell them apart.
+    func find(_ place: String) -> Node? {
+      sheet.nodes.first { $0.gridRow != nil && $0.label == place && Executor.same($0.table, start.table) }
+    }
+    // Someone may add a table or a row meanwhile. The first cell has to be the same one, in the same place and table.
     func refresh() throws {
-      let cells = Set(sheet.nodes.filter { $0.id == table + $0.label }.compactMap(\.element))
-      let fresh = try reader.read(app)
-      guard let same = fresh.nodes.first(where: { $0.gridRow != nil && $0.element.map(cells.contains) == true }) else {
-        throw ControlError("The table is no longer where it was, so it stopped there.")
+      sheet = try reader.read(app)
+      guard Executor.same(find(start.label)?.element, start.element) else {
+        throw ControlError("The table changed in the meantime, so it stopped there. Look at it again.")
       }
-      table = String((same.id ?? "").dropLast(same.label.count))
-      sheet = fresh
     }
     if asks {
       // The sheet may have changed since the step was planned.
       try refresh()
-      guard let cell = find(start.label)?.element, let meant = start.element, CFEqual(cell, meant) else {
-        throw ControlError("The sheet changed in the meantime. Look at it again.")
-      }
       let lost = values.map { Cell($0.place, find($0.place)?.value) }.filter { cell in
         !cell.was.isEmpty && !values.contains { $0.place == cell.place && matches(cell.was, $0.value) && !$0.value.hasPrefix("=") }
       }

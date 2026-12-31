@@ -73,6 +73,7 @@ public final class Reader {
   private var announced: Set<pid_t> = []
   private var hidden = false
   private var cellIds: Set<String> = []
+  private var tables: [AXUIElement: String] = [:]
   public init() {}
 
   public func read(_ app: NSRunningApplication) throws -> Snapshot {
@@ -119,6 +120,7 @@ public final class Reader {
     var truncated = false
     hidden = false
     cellIds = []
+    tables = [:]
     if let window {
       visit(window, 0, false, started + 1.2, &nodes, &visited, &next, &truncated)
     }
@@ -149,13 +151,17 @@ public final class Reader {
       node.label = String(UnicodeScalar(UInt8(65 + column))) + String(number)
       nodes.append(node)
     }
-    var table = ""
-    var count = 2
+    // Counted per table, not per row: rows only one of two tables has would otherwise all seem to be the first one's.
+    let owner = AX.element(AX.copy(row, kAXParentAttribute))
+    var table = owner.flatMap { tables[$0] } ?? (tables.isEmpty ? "" : "t\(tables.count + 1).")
+    var count = tables.count + 1
     while cellIds.contains(table + nodes[0].label) {
-      table = "t\(count)."
       count += 1
+      table = "t\(count)."
     }
+    if let owner, tables[owner] == nil { tables[owner] = table }
     for index in nodes.indices {
+      nodes[index].table = owner
       nodes[index].id = table + nodes[index].label
       cellIds.insert(table + nodes[index].label)
     }

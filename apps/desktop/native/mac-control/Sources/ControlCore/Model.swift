@@ -11,6 +11,8 @@ public struct Node {
   public var secure: Bool
   public var depth: Int
   public var element: AXUIElement?
+  /// The table a cell belongs to. The number in its id is only for reading: that changes when tables are added or moved.
+  public var table: AXUIElement?
 
   public init(
     id: String?, role: String, label: String, value: String? = nil, states: [String] = [],
@@ -100,7 +102,10 @@ public struct Snapshot {
   }
 
   public func node(_ id: String) -> Node? {
-    nodes.first { $0.id == id } ?? nodes.first { $0.gridRow != nil && $0.label == id }
+    if let node = nodes.first(where: { $0.id == id }) { return node }
+    // A cell named without its table counts only when no other table has one there.
+    let cells = nodes.filter { $0.gridRow != nil && $0.label == id }
+    return cells.count == 1 ? cells[0] : nil
   }
 
   /// How much of one text area is shown, and of all in a window: a plan is made from a limited amount of text.

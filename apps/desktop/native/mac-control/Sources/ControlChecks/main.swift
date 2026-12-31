@@ -90,6 +90,10 @@ if case .ask(let what) = Policy.decide(Step(op: "set_text", target: "#4", text: 
 check("return in an app nobody knows asks", asks(Policy.decide(Step(op: "key", text: "return"), in: window("com.example.beeper"), focused: field)))
 check("return in Notes is a new line", Policy.decide(Step(op: "type", target: "#4", text: long), in: window("com.apple.Notes", [field])) == .allow)
 
+let sheets = window("com.apple.Numbers", ["B2", "t2.B2", "t2.B9", "t3.C4", "t4.C4"].map { Node(id: $0, role: "cell", label: String($0.split(separator: ".").last!)) })
+check("a cell is found in its own table", sheets.node("t2.B2")?.id == "t2.B2" && sheets.node("B2")?.id == "B2")
+check("a cell only one table has needs no table", sheets.node("B9")?.id == "t2.B9")
+check("a cell two tables have is not guessed", sheets.node("C4") == nil)
 check("cells are named with what they held", Cell.list([Cell("B2", "500"), Cell("B3", nil)]) == "B2 (“500”), B3 (was empty)")
 check("a long list of cells is cut short", Cell.list((1...10).map { Cell("A\($0)", "x") }).hasSuffix("and 2 more"))
 
