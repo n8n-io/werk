@@ -1,0 +1,18 @@
+apps/desktop/src/renderer/src/features/command-palette/command-palette.tsx
+  h_8a472ace01776f 145-146,186,253,300,316,322,327,339,342-344
+apps/desktop/test/fixtures/palette-entry.js
+  h_8a472ace01776f 1-23
+apps/desktop/test/palette-browser.test.ts
+  h_8a472ace01776f 1-68
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3d6faf5722affe297a5e17530a4af6fb352f1f6c",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
