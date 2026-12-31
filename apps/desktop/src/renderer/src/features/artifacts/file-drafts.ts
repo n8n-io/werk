@@ -19,6 +19,9 @@ export interface FileDraft {
  * them. Each is also written to this computer as it's edited, so a reload or a restart of the app brings it back.
  */
 const drafts = new Map<string, FileDraft>();
+
+/** Keys kept on this computer whose value couldn't be read: they're never opened, but go with their thread. */
+const unread = new Set<string>();
 const listeners = new Set<() => void>();
 let version = 0;
 
@@ -149,8 +152,10 @@ export async function restoreDrafts(
   const unreadable: string[] = [];
 
   for (const [key, draft] of kept)
-    if (!isDraft(draft)) unreadable.push(key.slice(key.indexOf('\n') + 1));
-    else if (!drafts.has(key)) drafts.set(key, draft);
+    if (!isDraft(draft)) {
+      unread.add(key);
+      unreadable.push(key.slice(key.indexOf('\n') + 1));
+    } else if (!drafts.has(key)) drafts.set(key, draft);
 
   emit();
 
@@ -214,14 +219,26 @@ export function adoptDrafts(from: string, to: string): void {
   emit();
 }
 
+/** The threads and new thread pages that edits are kept for. */
+export function draftScopes(): string[] {
+  const keys = [...drafts.keys(), ...unread];
+
+  return [...new Set(keys.map(k => k.slice(0, k.indexOf('\n'))))];
+}
+
 /** Forgets a deleted thread's drafts. */
 export function dropDrafts(scope: string): void {
   const prefix = `${scope}\n`;
-  const going = [...drafts.keys()].filter(k => k.startsWith(prefix));
+
+  const going = [...new Set([...drafts.keys(), ...unread])].filter(k =>
+    k.startsWith(prefix),
+  );
+
   if (going.length === 0) return;
 
   for (const key of going) {
     drafts.delete(key);
+    unread.delete(key);
     write(key);
   }
 

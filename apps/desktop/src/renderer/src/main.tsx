@@ -5,6 +5,7 @@ import {createRoot} from 'react-dom/client';
 import {Toaster} from '@/components/ui/sonner';
 import {TooltipProvider} from '@/components/ui/tooltip';
 import {dropDrafts, restoreDrafts} from '@/features/artifacts/file-drafts';
+import {dropOrphanDrafts} from '@/features/artifacts/orphan-drafts';
 import {applyAccessibility} from '@/lib/accessibility';
 import {host, local, onThreadDeleted} from '@/lib/host';
 import {applyIconTheme} from '@/lib/icon-theme';
@@ -110,6 +111,11 @@ try {
   telemetry.captureError(err, {error_source: 'startup', handled: true});
   startupError = err instanceof Error ? err : new Error(String(err));
 }
+
+// Edits of what was deleted some other way than from this window: cleaned up from the archive, with its project or
+// bot, on another device. Only on the desktop: in a browser the edits outlive a sign-in, and the next account's host
+// doesn't have the last one's threads.
+if (local()) dropOrphanDrafts(host);
 
 root.replaceChildren();
 
