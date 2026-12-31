@@ -1,0 +1,56 @@
+examples/mods/README.md
+  h_8a472ace01776f 9-17
+examples/mods/vim-code/README.md
+  h_8a472ace01776f 8-13
+examples/mods/vim-code/window.js
+  h_8a472ace01776f 140-146
+examples/mods/vim-jump/README.md
+  h_8a472ace01776f 12
+examples/mods/vim-jump/test/window.test.mjs
+  h_8a472ace01776f 12
+examples/mods/vim-jump/window.js
+  h_8a472ace01776f 321-323
+examples/mods/vim-marks/README.md
+  h_8a472ace01776f 11-12
+examples/mods/vim-marks/src/main.ts
+  h_8a472ace01776f 251-257
+examples/mods/vim-marks/test/window.test.mjs
+  h_8a472ace01776f 1,26
+examples/mods/vim-marks/window.js
+  h_8a472ace01776f 483-488
+examples/mods/vim-objects/README.md
+  h_8a472ace01776f 12-19
+examples/mods/vim-objects/src/main.ts
+  h_8a472ace01776f 111-142
+examples/mods/vim-objects/test/objects.test.ts
+  h_8a472ace01776f 5,36-48,50-51,53-56,75-77,80-81
+examples/mods/vim-objects/window.js
+  h_8a472ace01776f 416-445
+examples/mods/vim/README.md
+  h_8a472ace01776f 48-49,51-53,55-58
+examples/mods/vim/mod.json
+  h_8a472ace01776f 27
+examples/mods/vim/src/config.ts
+  h_8a472ace01776f 149-213,265-269,352-355,478,483-487,500-512,519,522-523
+examples/mods/vim/src/keys.ts
+  h_8a472ace01776f 63-64,74,80-81
+examples/mods/vim/src/main.ts
+  h_8a472ace01776f 4,22-37,40,191,194-203,206-208
+examples/mods/vim/test/plugins.test.ts
+  h_8a472ace01776f 1-48
+examples/mods/vim/test/vim.test.ts
+  h_8a472ace01776f 290,339-389
+examples/mods/vim/window.js
+  h_8a472ace01776f 355-405,452,530-532,645-653,666-676,683,686-687,2237,2243-2244,4351-4360,4363,4512,4515-4522,4525-4526
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "08e8ded3a14e23569ed102c9867b534da98ebe3c",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
