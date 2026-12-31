@@ -478,7 +478,7 @@ test('voice reads the screen only after it was allowed, and that yes is for noth
   assert.match(asked.summary, /needs a yes/);
   assert.match(
     asked.detail ?? '',
-    /Say exactly this[^]*read what n8n Werk shows/,
+    /Say exactly this[^]*read what n8n Werk shows and use its buttons, until/,
   );
 
   assert.equal((await work(true)).ok, false, 'not in the same breath');
