@@ -1,0 +1,28 @@
+examples/mods/README.md
+  h_8a472ace01776f 9-16
+examples/mods/vim-code/mod.json
+  h_8a472ace01776f 1-8
+examples/mods/vim-code/window.js
+  h_8a472ace01776f 1-78
+examples/mods/vim/README.md
+  h_8a472ace01776f 46-65
+examples/mods/vim/src/cursor.ts
+  h_8a472ace01776f 112-161,586-592
+examples/mods/vim/src/engine.ts
+  h_8a472ace01776f 779-797,808,1048-1057
+examples/mods/vim/test/vim.test.ts
+  h_8a472ace01776f 220-236
+examples/mods/vim/window.js
+  h_8a472ace01776f 1276-1324,1728-1734,3490-3504,3515,3737-3745
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "65bce4bd39e64c86c2787b1851e9af50bb0d3d31",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
