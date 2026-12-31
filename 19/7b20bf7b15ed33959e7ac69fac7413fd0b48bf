@@ -1,0 +1,18 @@
+apps/desktop/src/renderer/src/features/mods/mod-right-sidebar.tsx
+  h_8a472ace01776f 53,150-151,457-463,470-476,638-639,680,706,712
+apps/desktop/src/renderer/src/features/mods/mod-window-review.tsx
+  h_8a472ace01776f 26,32-33,86,91,100-108
+apps/desktop/src/renderer/src/features/mods/use-mods.ts
+  h_8a472ace01776f 11,27,33,186-194,196-200
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "197b20bf7b15ed33959e7ac69fac7413fd0b48bf",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
