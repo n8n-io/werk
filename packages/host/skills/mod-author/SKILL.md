@@ -207,7 +207,7 @@ ctx.ui.registerCommand({
 | `settings`           | Settings           |
 
 - **Only while handling the user's press:** a command (palette or key), a menu item, a status pill, a banner, header, sidebar or notification button, a panel's `rpc` button, or a press in the mod's own HTML frame. A timer, an event handler, or an agent calling your method with `werk_mods` gets `{ok: false}`, as does anything left running after your handler returns. `await` it inside the handler.
-- **From your own frame,** call it as soon as the `rpc` arrives: the frame's press is only good for about 2 seconds, and one press is spent on either a link or actions.
+- **From your own frame,** call it as soon as the `rpc` arrives: the frame's press is only good for about 2 seconds, and one press is spent on either a link or actions. A press only counts for calls the frame makes after it. In a browser, the next press for an action counts from 5 seconds after the last.
 - **`archive-thread` and `close-tab` can't be run:** they can end running work, so only the user does that.
 - **It may not apply where the user is.** `reason` is the sentence the palette shows; show it or act on it rather than retrying.
 
