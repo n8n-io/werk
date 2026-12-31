@@ -1,0 +1,58 @@
+examples/mods/ask/src/flow.ts
+  h_8a472ace01776f 2-6
+examples/mods/ask/src/main.ts
+  h_8a472ace01776f 5-8
+examples/mods/ask/src/view.ts
+  h_8a472ace01776f 1-4
+examples/mods/ask/test/flow.test.ts
+  h_8a472ace01776f 4-7
+examples/mods/palette/README.md
+  h_8a472ace01776f 17-27,40
+examples/mods/palette/src/main.ts
+  h_8a472ace01776f 13,16
+examples/mods/palette/src/view.ts
+  h_8a472ace01776f 23-24,33-34,96-101,189-191,494,508
+examples/mods/palette/test/window.test.mjs
+  h_8a472ace01776f 15
+examples/mods/palette/window.js
+  h_8a472ace01776f 308-312,390-391,681,694,708,710
+examples/mods/themes/src/main.ts
+  h_8a472ace01776f 19,22,51,55,57
+examples/mods/themes/src/picker.ts
+  h_8a472ace01776f 15-17,85,134
+examples/mods/themes/test/themes.test.mjs
+  h_8a472ace01776f 79-80,95,115,131,172,175-176
+examples/mods/themes/window.js
+  h_8a472ace01776f 301,338,556,578,582,584
+examples/mods/vim/README.md
+  h_8a472ace01776f 30-31,34-42,44
+examples/mods/vim/build.mjs
+  h_8a472ace01776f 16-21
+examples/mods/vim/mod.json
+  h_8a472ace01776f 7-54
+examples/mods/vim/src/config.ts
+  h_8a472ace01776f 74-138
+examples/mods/vim/src/engine.ts
+  h_8a472ace01776f 4-5,72-73,762,813,971-976,983,1074
+examples/mods/vim/src/keymap.ts
+  h_8a472ace01776f 1-2
+examples/mods/vim/src/main.ts
+  h_8a472ace01776f 4,22,24-25,27,30-31,84,141,176-180
+examples/mods/vim/src/page.ts
+  h_8a472ace01776f 123
+examples/mods/vim/test/vim.test.ts
+  h_8a472ace01776f 5,150-191
+examples/mods/vim/window.js
+  h_8a472ace01776f 2,295-352,927,1298,1308-1309,1727,1730-1731,2289,2291-2292,2486,2491,2496,2529-2531,3465,3610-3615,3622,3709,3753-3754,3756,3759-3760,3813,3869,3903-3907
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "67901e47a467ab0976f440ca9f240122557cea9e",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
