@@ -592,6 +592,8 @@ export async function runVoiceAppScript(
       ) => record('tasks.update', r => r.updateTask(title, changes)),
       delete: (title: string, confirmed?: boolean) =>
         record('tasks.delete', r => r.deleteTask(title, asking(confirmed))),
+      restore: (title: string) =>
+        record('tasks.restore', r => r.restoreTask(title)),
       list: () => record('tasks.list', r => r.listTasks()),
     },
     undo: () => record('undo', r => r.undo()),

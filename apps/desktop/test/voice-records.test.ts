@@ -16,9 +16,8 @@ function setup() {
   const tools: VoiceAppToolRequest[] = [];
   const removed: string[] = [];
 
-  const linked: unknown[] = [];
   /** What fails right now. */
-  const broken = new Set<'update' | 'link'>();
+  const broken = new Set<'update'>();
 
   const tasks: {
     id: string;
@@ -108,13 +107,6 @@ function setup() {
 
         return {title: 'Book the train', ...input};
       },
-      todosDelete: async (id: string) => {
-        removed.push(id);
-      },
-      linkThreadTask: async (...args: unknown[]) => {
-        if (broken.has('link')) throw new Error('Thread not found');
-        linked.push(args);
-      },
       todosSnapshot: async () => ({tasks}),
       memoryApply: async (
         scope: unknown,
@@ -136,7 +128,7 @@ function setup() {
     } as unknown as Parameters<typeof createVoiceRecords>[0]['host'],
   });
 
-  return {records, saved, tools, removed, tasks, linked, broken};
+  return {records, saved, tools, removed, tasks, broken};
 }
 
 test('a task keeps its day apart from its title, and a day it cannot read is refused', async () => {
@@ -316,107 +308,97 @@ test('a bot is changed by name, with the ids that keep its routines', async () =
 });
 
 test('deleting waits until the user spoke again and said yes', async () => {
-  const {records, removed} = setup();
+  const {records, saved} = setup();
 
   // The model says yes for them in the same breath.
   const rushed = await records.deleteTask('train', {turn: 1, confirmed: true});
   assert.equal(rushed.ok, false);
   assert.match(rushed.summary, /needs a yes/);
-  assert.deepEqual(removed, []);
+  assert.deepEqual(saved, []);
 
   assert.equal((await records.deleteTask('train', yes)).ok, true);
   assert.equal((await records.forget('short answers', first)).ok, false);
 
   // A yes to one thing is not a yes to another.
   assert.equal((await records.deleteTask('Priya', yes)).ok, false);
-  assert.deepEqual(removed, ['b']);
+  assert.deepEqual(saved, [{id: 'b', dismissed: true}]);
 });
 
-test('what voice deletes can be brought back, latest first', async () => {
-  const {records, saved, linked} = setup();
-  await records.deleteTask('train', first);
-  await records.deleteTask('train', yes);
-  await records.forget('short answers', {turn: 2, confirmed: false});
-  await records.forget('short answers', {turn: 3, confirmed: true});
-
-  assert.deepEqual(saved.at(-1)?.change, {
-    kind: 'update',
-    entryId: 'm1',
-    fields: {},
-    status: 'stale',
-  });
-
-  assert.match((await records.undo()).summary, /Likes short answers/);
-  assert.deepEqual(saved.at(-1)?.change, {
-    kind: 'update',
-    entryId: 'm1',
-    fields: {},
-    status: 'active',
-  });
-
-  assert.match((await records.undo()).summary, /Book the train/);
-  assert.deepEqual(saved.slice(-2), [
-    {
-      title: 'Book the train',
-      source: 'local',
-      plannedFor: 'today',
-      workspaceId: null,
-      notes: 'Window seat',
-    },
-    {id: 'made', checklist: [{id: 'c1', text: 'Seat', done: true}]},
-  ]);
-
-  assert.deepEqual(linked, [['th1', {source: 'local', ref: 'made'}]]);
-  assert.equal((await records.undo()).ok, false, 'nothing is left');
-});
-
-test('a failed undo goes on where it stopped, and a deleted thread does not hold it up', async () => {
+test('what voice deletes can be brought back whole, latest first', async () => {
   const {records, saved, broken} = setup();
   await records.deleteTask('train', first);
   await records.deleteTask('train', yes);
+  assert.deepEqual(saved, [{id: 'b', dismissed: true}], 'the same task');
+  await records.forget('short answers', {turn: 2, confirmed: false});
+  await records.forget('short answers', {turn: 3, confirmed: true});
 
+  assert.deepEqual(saved.at(-1), {
+    scope: {kind: 'user'},
+    change: {kind: 'update', entryId: 'm1', fields: {}, status: 'stale'},
+  });
+
+  assert.match((await records.undo()).summary, /Likes short answers/);
+
+  assert.deepEqual(saved.at(-1), {
+    scope: {kind: 'user'},
+    change: {kind: 'update', entryId: 'm1', fields: {}, status: 'active'},
+  });
+
+  // A failed try can be repeated.
   broken.add('update');
   await assert.rejects(records.undo());
   broken.delete('update');
-  broken.add('link');
+  assert.match((await records.undo()).summary, /Book the train/);
+  assert.deepEqual(saved.at(-1), {id: 'b', dismissed: false});
+  assert.equal((await records.undo()).ok, false, 'nothing is left');
+});
 
-  const back = await records.undo();
-  assert.equal(back.ok, true);
-  assert.match(back.detail ?? '', /no longer linked/);
+test('a task removed long ago comes back by name, and is out of reach until then', async () => {
+  const {records, saved, tasks} = setup();
+  tasks[1]!.dismissed = true;
+  assert.doesNotMatch(JSON.stringify(await records.listTasks()), /train/);
+  assert.equal((await records.completeTask('train')).ok, false);
+  assert.equal((await records.restoreTask('Priya')).ok, false, 'still there');
+  assert.equal((await records.restoreTask('train')).ok, true);
+  assert.deepEqual(saved, [{id: 'b', dismissed: false}]);
+});
 
-  assert.equal(
-    saved.filter(s => 'title' in s && 'source' in s).length,
-    1,
-    'one task, however often it was tried',
-  );
+test('undo remembers the last twenty, and older ones still come back by name', async () => {
+  const {records, tasks} = setup();
 
-  assert.equal((await records.undo()).ok, false);
+  for (let i = 0; i < 21; i++) {
+    tasks.push({...tasks[0]!, id: `n${i}`, title: `Errand number ${i}`});
+    const about = `Errand number ${i}`;
+    await records.deleteTask(about, {turn: i * 2, confirmed: false});
+    await records.deleteTask(about, {turn: i * 2 + 1, confirmed: true});
+    tasks.at(-1)!.dismissed = true;
+  }
+
+  for (let i = 20; i > 0; i--) {
+    assert.match(
+      (await records.undo()).summary,
+      new RegExp(`Errand number ${i}"`),
+    );
+  }
+
+  assert.match((await records.undo()).detail ?? '', /tasks\.restore/);
+  assert.equal((await records.restoreTask('Errand number 0')).ok, true);
 });
 
 test('a task from another service is hidden here, never deleted there', async () => {
-  const {records, saved, removed, tasks} = setup();
+  const {records, saved, tasks} = setup();
 
   tasks.push({
+    ...tasks[0]!,
     id: 'linear:ENG-1',
     source: 'linear',
     title: 'Fix the export',
-    completed: false,
-    plannedFor: null,
-    checklist: [],
   });
 
-  const hidden = await records.deleteTask('export', first);
-  assert.equal(hidden.ok, true);
+  await records.deleteTask('export', first);
+  const hidden = await records.deleteTask('export', yes);
   assert.match(hidden.detail ?? '', /still in the service/);
   assert.deepEqual(saved, [{id: 'linear:ENG-1', dismissed: true}]);
-  assert.deepEqual(removed, []);
-
-  tasks.at(-1)!.dismissed = true;
-  assert.doesNotMatch(JSON.stringify(await records.listTasks()), /export/);
-  assert.equal((await records.completeTask('export')).ok, false);
-
-  await records.undo();
-  assert.deepEqual(saved.at(-1), {id: 'linear:ENG-1', dismissed: false});
 });
 
 test('a bot is never deleted by voice, whatever was said', async () => {

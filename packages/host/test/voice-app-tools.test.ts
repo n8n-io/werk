@@ -60,15 +60,27 @@ test('a bot with a trigger is made in one call, the way an agent would make it',
   assert.equal(twice.status, 'failed');
 });
 
-test('a bot that may act without asking waits for a yes, and nothing is saved before it', async t => {
+test('a bot that may do more waits for a yes, and nothing is saved before it', async t => {
   const {host, run} = await world(t);
-  const free = {...watchdog, policy: 'yolo'};
-  const asked = await run('werk_bots', free);
+  const more = {...watchdog, policy: 'auto'};
+  const asked = await run('werk_bots', more);
   assert.equal(asked.status, 'ask');
   assert.ok('what' in asked && asked.what.includes('Watchdog'));
   assert.equal((await host.handlers.listBots()).bots.length, 0);
-  assert.equal((await run('werk_bots', free, true)).status, 'done');
-  assert.equal((await host.handlers.listBots()).bots[0]?.policy, 'yolo');
+  assert.equal((await run('werk_bots', more, true)).status, 'done');
+  assert.equal((await host.handlers.listBots()).bots[0]?.policy, 'auto');
+});
+
+test('acting without ever asking is for the user to switch on, whatever they say', async t => {
+  const {host, run} = await world(t);
+  const free = {...watchdog, policy: 'yolo'};
+  assert.equal((await run('werk_bots', free, true)).status, 'user');
+  assert.equal((await host.handlers.listBots()).bots.length, 0);
+
+  await run('werk_bots', watchdog);
+  const loose = {action: 'update', bot: 'Watchdog', policy: 'yolo'};
+  assert.equal((await run('werk_bots', loose, true)).status, 'user');
+  assert.equal((await host.handlers.listBots()).bots[0]?.policy, 'ask');
 });
 
 test('connections: an unknown command waits for a yes, switching one off does not', async t => {

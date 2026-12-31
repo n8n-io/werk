@@ -33,6 +33,8 @@ interface LocalTodoRecord {
   workspaceId?: string | null;
   checklist: TodoChecklistItem[];
   linkedThreadId?: string | null;
+  /** Out of every list until it is restored. */
+  dismissed?: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -580,6 +582,7 @@ export class TodoService {
       title: rec.title,
       notes: rec.notes,
       completed: rec.completed,
+      dismissed: Boolean(rec.dismissed),
       plannedFor: rec.plannedFor,
       workspaceId: thread
         ? thread.workspaceId
@@ -1031,6 +1034,7 @@ export class TodoService {
       }
 
       if (input.completed !== undefined) rec.completed = input.completed;
+      if (input.dismissed !== undefined) rec.dismissed = input.dismissed;
       if (input.checklist !== undefined) rec.checklist = input.checklist;
       rec.updatedAt = Date.now();
 

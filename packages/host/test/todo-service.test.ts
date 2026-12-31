@@ -311,6 +311,27 @@ describe('TodoService', () => {
     assert.ok(pushes.some(p => p.name === 'todosChanged'));
   });
 
+  it('dismisses a local task and restores the same one, also after a restart', async () => {
+    const {ctx} = makeMockCtx();
+    const svc = new TodoService(ctx);
+    await svc.open();
+    const {id} = await svc.create({title: 'Book the train', notes: 'Window'});
+    const checklist = [{id: 'c1', text: 'Seat', done: true}];
+    await svc.update({id, checklist});
+    await svc.update({id, dismissed: true});
+    assert.equal(svc.snapshot().tasks[0]?.dismissed, true);
+
+    const later = new TodoService(ctx);
+    await later.open();
+    assert.equal(later.snapshot().tasks[0]?.dismissed, true);
+
+    const back = await later.update({id, dismissed: false});
+    assert.equal(back.id, id);
+    assert.equal(back.dismissed, false);
+    assert.equal(back.notes, 'Window');
+    assert.deepEqual(back.checklist, checklist);
+  });
+
   it('syncs Linear issues, preserves local overlays, and enforces tracker capability rules', async () => {
     const {ctx, mcpCalls} = makeMockCtx();
     const svc = new TodoService(ctx);
