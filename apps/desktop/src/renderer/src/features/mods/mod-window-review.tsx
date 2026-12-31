@@ -94,28 +94,23 @@ export function ModWindowReview({
   );
 }
 
-/** How an approved mod's script is doing in this window, and whether its changes run without asking. */
-export function ModWindowStatus({
+/** What happens when an approved mod changes, which the user can put off while working on it. */
+export function ModChanges({
   mod,
-  script,
-  paused,
   onAllowChanges,
 }: {
   mod: ModView;
-  script: ModWindowView;
-  paused: boolean;
   onAllowChanges: (allow: boolean) => Promise<void>;
 }) {
-  const state = useWindowModsState();
-  const own = state.mods.get(mod.id);
-  const on = mod.enabled && !paused;
-  const idle = on ? whyWindowModIdle(mod, state) : null;
+  const running = mod.window
+    ? `saving ${mod.window.file} runs it at once`
+    : 'changes to it run when it is reloaded';
 
   return (
     <div className="flex flex-col gap-2 type-caption">
       <p className="text-pretty text-muted-ink">
-        {script.allowsChanges
-          ? `Until you quit, saving ${script.file} runs it at once, whoever changed it.`
+        {mod.allowsChanges
+          ? `Until you quit, ${running}, whoever made them.`
           : 'After a change it stops and asks you again. While you work on it, you can let changes run.'}
       </p>
       {/* A button rather than a switch, whose press reaches here as a script's. */}
@@ -123,18 +118,40 @@ export function ModWindowStatus({
         size="sm"
         variant="outline"
         className="self-start"
-        onClick={byHand(() => onAllowChanges(!script.allowsChanges))}
+        onClick={byHand(() => onAllowChanges(!mod.allowsChanges))}
       >
-        {script.allowsChanges
+        {mod.allowsChanges
           ? 'Ask me after changes again'
           : 'Allow changes until I quit'}
       </Button>
+    </div>
+  );
+}
+
+/** How an approved mod's script is doing in this window. */
+export function ModWindowStatus({
+  mod,
+  paused,
+}: {
+  mod: ModView;
+  paused: boolean;
+}) {
+  const state = useWindowModsState();
+  const own = state.mods.get(mod.id);
+  const on = mod.enabled && !paused;
+  const idle = on ? whyWindowModIdle(mod, state) : null;
+  const errors = on ? (own?.errors ?? []) : [];
+  const stuck = on && own?.phase === 'stuck';
+  if (!idle && !stuck && errors.length === 0) return null;
+
+  return (
+    <div className="flex flex-col gap-2 type-caption">
       {idle && (
         <p role="status" className="text-pretty text-ink">
           {idle}
         </p>
       )}
-      {on && own?.phase === 'stuck' && (
+      {stuck && (
         <Button
           size="sm"
           variant="outline"
@@ -144,7 +161,7 @@ export function ModWindowStatus({
           Reload window
         </Button>
       )}
-      {on && own && own.errors.length > 0 && <Errors errors={own.errors} />}
+      {errors.length > 0 && <Errors errors={errors} />}
     </div>
   );
 }

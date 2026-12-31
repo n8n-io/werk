@@ -67,11 +67,29 @@ export function reviewWords(mod: ModView): {
       detail: 'It stopped until you agree. It now also wants to:',
     };
 
+  const shared = mod.scope === 'workspace';
   const place = mod.workspaceName ?? 'this workspace';
 
+  if (mod.review?.changed)
+    return {
+      row: 'Changed since you approved it. Review it to run it again.',
+      title: 'It changed since you approved it',
+      detail: shared
+        ? `It stopped until you approve what it is now. It is shared in ${place}.`
+        : 'It stopped until you approve what it is now. You, an agent or another mod may have changed it.',
+    };
+
+  if (shared)
+    return {
+      row: `Shared in ${place}. Review it to turn it on.`,
+      title: `Shared in ${place}`,
+      detail: 'It stays off until you approve it. Check what it can do first.',
+    };
+
   return {
-    row: `Shared in ${place}. Review it to turn it on.`,
-    title: `Shared in ${place}`,
-    detail: 'It stays off until you approve it. Check what it can do first.',
+    row: 'New in your mods folder. Review it to turn it on.',
+    title: 'New in your mods folder',
+    detail:
+      'It stays off until you approve it. You, an agent or another mod may have put it there.',
   };
 }

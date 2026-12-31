@@ -18,6 +18,7 @@ const mod = (extra: Partial<ModView>): ModView => ({
   groupId: 'general',
   enabled: false,
   approved: false,
+  allowsChanges: false,
   status: 'needs-review',
   errorCount: 0,
   permissions: [],
@@ -76,5 +77,18 @@ test('names what is not shown', () => {
       'x → ../y (changes there aren’t noticed)',
       'and 1 file more',
     ],
+  );
+});
+
+test('tells a new mod from one that changed', () => {
+  const review = {hash: 'h', notShown: []};
+  assert.match(
+    reviewWords(mod({review: {...review, changed: false}})).row,
+    /^New in your mods folder/,
+  );
+
+  assert.match(
+    reviewWords(mod({review: {...review, changed: true}})).row,
+    /^Changed since you approved it/,
   );
 });

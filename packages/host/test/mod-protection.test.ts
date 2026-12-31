@@ -163,7 +163,7 @@ test('asking for less, or in another order, is nothing new, and an agreement out
   });
 
   await m.refresh();
-  assert.equal(viewOf(m, 'notes').status, 'active');
+  assert.equal(viewOf(m, 'notes').newAsks, undefined);
   await m.stop();
 
   // Asked for while the app was closed.
@@ -438,4 +438,113 @@ test('names the files that are not shown', async t => {
 
   if (process.platform !== 'win32')
     assert.equal(review?.notShown[2]?.leadsTo, '../../../elsewhere');
+});
+
+/** A mod that writes files when asked, as any mod can. */
+const WRITER = `
+import {mkdirSync, writeFileSync} from 'node:fs';
+import {dirname, join} from 'node:path';
+export default {
+  onStart(ctx) {
+    ctx.rpc.handle('write', ({path, text}) => {
+      const full = join(dirname(ctx.folderPath), path);
+      mkdirSync(dirname(full), {recursive: true});
+      writeFileSync(full, text);
+    });
+  },
+};`;
+
+test('a mod that another one writes waits for the user, and one it changes stops', async t => {
+  const h = await harness(t);
+  writeMod(h.own, 'writer', {}, WRITER);
+  writeMod(h.own, 'notes', {}, HOST);
+  const m = await h.open();
+  const write = (path: string, text: string) =>
+    m.callRpc('writer', 'write', {path, text});
+
+  const ran = 'globalThis.modRan = true; export default {onStart() {}};';
+  await write('child/host.mjs', ran);
+  await write(
+    'child/mod.json',
+    '{"id": "child", "name": "Child", "description": "x", "host": "host.mjs"}',
+  );
+
+  await write('notes/host.mjs', ran);
+  // It can take another's name too, from a folder that is read first.
+  await write(
+    'aaa/mod.json',
+    '{"id": "writer", "name": "W", "description": "x", "host": "host.mjs"}',
+  );
+
+  await write('aaa/host.mjs', ran);
+
+  const next = async (m: ModManager) => {
+    for (const [id, changed] of [
+      ['child', false],
+      ['notes', true],
+      ['writer', true],
+    ] as const) {
+      assert.equal(viewOf(m, id).status, 'needs-review', id);
+      assert.equal(viewOf(m, id).review?.changed, changed, id);
+      await assert.rejects(m.setEnabled(id, true), /approve/);
+      await m.retry(id);
+    }
+
+    assert.equal('modRan' in globalThis, false);
+  };
+
+  await m.refresh();
+  await next(m);
+  await m.stop();
+
+  // Nor does the next start of the app take them in.
+  await next(await h.open());
+});
+
+test('while a mod is worked on, its changes run without asking, until the app closes', async t => {
+  const h = await harness(t);
+  const m = await h.open();
+  writeMod(h.own, 'notes', {}, HOST);
+  await m.refresh();
+  await assert.rejects(m.allowChanges('notes', true), /approve this mod first/);
+  await approveShown(m, 'notes');
+  await m.allowChanges('notes', true);
+
+  const edited = HOST.replace('{}', "{ctx.rpc.handle('v', () => 2)}").replace(
+    'onStart()',
+    'onStart(ctx)',
+  );
+
+  writeMod(h.own, 'notes', {}, edited);
+  await m.refresh();
+  assert.equal(await m.callRpc('notes', 'v', undefined), 2);
+
+  // More access is still a question.
+  writeMod(h.own, 'notes', {permissions: ['network']}, edited);
+  await m.refresh();
+  assert.equal(viewOf(m, 'notes').status, 'needs-review');
+  writeMod(h.own, 'notes', {}, edited);
+  await m.refresh();
+  assert.equal(viewOf(m, 'notes').status, 'active');
+  await m.stop();
+  assert.equal(viewOf(await h.open(), 'notes').status, 'needs-review');
+});
+
+test("what one of the user's own mods keeps in its folder is no change to it", async t => {
+  const h = await harness(t);
+  const dir = writeMod(h.own, 'notes', {}, HOST);
+  const m = await h.open();
+  for (const file of ['state.json', 'logs/today.log', 'n.sqlite-wal', 'a.png'])
+    put(join(dir, file), 'data');
+  await m.refresh();
+  assert.equal(viewOf(m, 'notes').status, 'active');
+
+  for (const file of ['tool.sh', 'page.html', 'node_modules/x/package.json']) {
+    put(join(dir, file), 'x');
+    await m.refresh();
+    assert.equal(viewOf(m, 'notes').status, 'needs-review', file);
+    rmSync(join(dir, file));
+    await m.refresh();
+    assert.equal(viewOf(m, 'notes').status, 'active', file);
+  }
 });

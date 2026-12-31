@@ -41,6 +41,16 @@ interface Remembered {
 export const isContentHash = (hash: string | undefined): hash is string =>
   Boolean(hash?.startsWith(VERSION));
 
+const DATA_FILES =
+  /(^|\/)(\.ds_store|thumbs\.db|desktop\.ini)$|\.(json|jsonl|log|txt|md|csv|(db|sqlite3?)(-wal|-shm|-journal)?|png|jpe?g|gif|webp|ico|mp3|wav|ogg)$/i;
+
+/**
+ * Whether a file only holds data, which the user's own mods may keep in their folder as they run. Nothing here runs
+ * unless code that was approved makes it; `mod.json` and `package.json` say what runs.
+ */
+export const isDataFile = (path: string): boolean =>
+  DATA_FILES.test(path) && !/(^|\/)(mod|package)\.json$/i.test(path);
+
 const sha256 = (text: string): string =>
   createHash('sha256').update(text).digest('hex');
 
@@ -63,15 +73,21 @@ export class ModContentsReader {
     this.folders = this.recall();
   }
 
-  /** `skip` is for what the app itself is writing into the folder right now. */
+  /**
+   * `skip` is for what the app itself is writing into the folder right now, by its whole path. `counts` says which
+   * files, by their path in the folder, the hash is of; all are listed.
+   */
   read(
     folder: string,
     skip: (path: string) => boolean = () => false,
+    counts: (path: string) => boolean = () => true,
   ): ModContents {
-    const {entries, settled} = look(folder, skip);
+    const all = look(folder, skip);
+    const entries = new Map([...all].filter(([path]) => counts(path)));
+    const settled = [...entries.values()].every(isSettled);
     const seen = VERSION + sha256(JSON.stringify([...entries]));
     const before = this.folders.get(folder);
-    if (before?.look === seen) return {hash: before.hash, entries};
+    if (before?.look === seen) return {hash: before.hash, entries: all};
 
     const hash = this.hashOf(folder, entries);
 
@@ -80,7 +96,7 @@ export class ModContentsReader {
       this.remember();
     }
 
-    return {hash, entries};
+    return {hash, entries: all};
   }
 
   /** Forgets the folders that aren't mods any more. */
@@ -185,7 +201,10 @@ const isSettled = (entry: ModEntry): boolean =>
   Date.now() - Number(entry.look.split(':').at(-1)) > SETTLED_MS;
 
 /** Lists all that is in a folder, without opening files or following links. */
-function look(folder: string, skip: (path: string) => boolean) {
+function look(
+  folder: string,
+  skip: (path: string) => boolean,
+): Map<string, ModEntry> {
   const found: Array<[string, ModEntry]> = [];
 
   const entryOf = (path: string): ModEntry => {
@@ -237,8 +256,5 @@ function look(folder: string, skip: (path: string) => boolean) {
   walk(folder, '');
   found.sort(([a], [b]) => (a < b ? -1 : 1));
 
-  return {
-    entries: new Map(found),
-    settled: found.every(([, entry]) => isSettled(entry)),
-  };
+  return new Map(found);
 }

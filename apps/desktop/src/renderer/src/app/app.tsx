@@ -8956,8 +8956,8 @@ export function App() {
                             mods.setWorkspaces(selectedMod.id, workspaceIds)
                           }
                           onRetry={() => mods.retry(selectedMod.id)}
-                          onApprove={shown =>
-                            mods.approve(selectedMod.id, true, shown)
+                          onApprove={(shown, allowChanges) =>
+                            mods.approve(selectedMod.id, shown, allowChanges)
                           }
                           onAllowChanges={allow =>
                             mods.allowChanges(selectedMod.id, allow)

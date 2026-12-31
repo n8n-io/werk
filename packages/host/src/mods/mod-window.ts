@@ -20,7 +20,7 @@ export interface WindowScript {
 const TOO_LARGE = `is larger than ${MAX_WINDOW_BYTES / 1024 / 1024} MB`;
 
 /** What a mod asks for, however its manifest orders it. */
-export const permissionsKey = (manifest: ModManifest): string =>
+const permissionsKey = (manifest: ModManifest): string =>
   JSON.stringify([...new Set(manifest.permissions)].sort());
 
 /** Reads a mod's window script from inside its folder; throws, saying why, when it can't be used. */

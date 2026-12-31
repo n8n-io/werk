@@ -189,7 +189,7 @@ test('allowed changes run without asking, until the app closes', async t => {
   await assert.rejects(m.allowChanges('vim', true), /approve this mod first/);
   await approveShown(m);
   await m.allowChanges('vim', true);
-  assert.equal(viewOf(m).window?.allowsChanges, true);
+  assert.equal(viewOf(m).allowsChanges, true);
 
   // Saving is enough.
   const before = m.windowRuns()[0]?.run;
@@ -212,7 +212,7 @@ test('allowed changes run without asking, until the app closes', async t => {
   const next = await h.open();
   assert.equal(viewOf(next).status, 'needs-review');
   assert.equal(viewOf(next).window?.changed, true);
-  assert.equal(viewOf(next).window?.allowsChanges, false);
+  assert.equal(viewOf(next).allowsChanges, false);
 });
 
 test('a save right after changes are allowed runs too, however busy the computer is', async t => {

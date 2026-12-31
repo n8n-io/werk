@@ -495,6 +495,9 @@ test('refresh hot-reloads edited mods, recovers fixed errored mods, and prunes .
   await h.manager.start();
   assert.equal(h.manager.view().mods[0]!.status, 'error');
 
+  // The user is working on it, so its changes run without a question each time.
+  await h.manager.allowChanges('reload-mod', true);
+
   // Wait a tick so mtime changes, fix host.ts, and call refresh().
   await new Promise(r => setTimeout(r, 20));
   writeFileSync(
@@ -675,6 +678,9 @@ test('workspace mod does not inherit user mod approval and cache pruning avoids 
     readdirSync(userFooBar).some(f => f.startsWith('.n8n-werk-mod-cache-')),
     false,
   );
+
+  // The user is working on it, so its changes run without a question each time.
+  await h.manager.allowChanges('foo-bar', true);
 
   // Relative imports from a .ts entrypoint resolve against the mod's own folder.
   writeFileSync(
@@ -960,6 +966,7 @@ test('only active mods with browser.open get browser access in panel and rail HT
   );
 
   await manager.start();
+  await manager.allowChanges('local-tools', true);
   assert.deepEqual(manager.uiSnapshot().browserOpenModIds, ['local-tools']);
 
   const render = async (kind: 'panel' | 'rail') => {
@@ -1067,6 +1074,18 @@ test('werk_mods tool lists, reloads on demand, guards workspace enable, and call
       },
     };`,
   );
+
+  // It's new, so it waits for the user, whatever the agent asks for.
+  const waiting = await tool.run({action: 'reload', id: 'on-demand-mod'}, ctx);
+  assert.match(waiting.output, /on-demand-mod.*\[user, needs-review\]/);
+  assert.match(waiting.output, /new, waiting for user approval/);
+  const enableNew = await tool.run(
+    {action: 'enable', id: 'on-demand-mod'},
+    ctx,
+  );
+
+  assert.equal(enableNew.ok, false);
+  await approveShown(h.manager, 'on-demand-mod');
 
   const reloaded = await tool.run({action: 'reload', id: 'on-demand-mod'}, ctx);
   assert.equal(reloaded.ok, true);
@@ -1380,6 +1399,8 @@ test('retry starts a failed mod once, asks for approval after an edit, and leave
   await h.manager.start();
   await h.manager.setEnabled('flaky', true);
   assert.equal(get('flaky').status, 'error');
+  // The user is working on it, so its changes run without a question each time.
+  await h.manager.allowChanges('flaky', true);
 
   // A second, running mod whose folder is then deleted: retrying the first must stop it.
   const goneDir = join(h.userDir, 'gone');
@@ -1400,7 +1421,7 @@ test('retry starts a failed mod once, asks for approval after an edit, and leave
   );
 
   await h.manager.refresh();
-  await h.manager.setEnabled('gone', true);
+  await approveShown(h.manager, 'gone');
   assert.equal(get('gone').status, 'active');
   rmSync(goneDir, {recursive: true, force: true});
 
@@ -2612,7 +2633,7 @@ test('keeps the order of what mods show when one restarts', async () => {
   );
 
   await h.manager.refresh();
-  await h.manager.setEnabled('another', true);
+  await approveShown(h.manager, 'another');
   const labels = () => h.manager.uiSnapshot().statusPills.map(p => p.label);
   assert.deepEqual(labels(), ['Another', 'Probe']);
 
@@ -3964,6 +3985,9 @@ test('a page or panel the mod stops adding, or adds late, keeps its name and ico
     slotId: 'state',
     hidden: true,
   });
+
+  // The user is working on it, so its changes run without a question each time.
+  await h.manager.allowChanges('demo', true);
 
   // An update drops the rail page and the old panel, and registers its main panel only after onStart has finished.
   host(

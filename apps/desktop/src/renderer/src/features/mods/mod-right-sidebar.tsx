@@ -46,7 +46,11 @@ import {NewAsks} from './mod-new-asks';
 import {NotShown} from './mod-not-shown';
 import {PERMISSION_LABELS, reviewWords} from './mod-permissions';
 import {NameAndIconDialog} from './mod-slot-label';
-import {ModWindowReview, ModWindowStatus} from './mod-window-review';
+import {
+  ModChanges,
+  ModWindowReview,
+  ModWindowStatus,
+} from './mod-window-review';
 import {modIcon} from './use-mod-ui';
 
 /**
@@ -143,7 +147,7 @@ export function ModRightSidebar({
   /** Resolves to whether the mod works now. */
   onRetry: () => Promise<boolean>;
   /** `shown` names what the user was shown (`ModReview.hash`). */
-  onApprove: (shown?: string) => Promise<void>;
+  onApprove: (shown?: string, allowChanges?: boolean) => Promise<void>;
   onAllowChanges: (allow: boolean) => Promise<void>;
   onChangeGroup: (groupId: string) => Promise<void>;
   /** Null goes back to the manifest's icon. */
@@ -690,6 +694,13 @@ export function ModRightSidebar({
                   </Button>
                   <Button
                     size="sm"
+                    variant="outline"
+                    onClick={byHand(() => onApprove(mod.review?.hash, true))}
+                  >
+                    Approve and allow changes until I quit
+                  </Button>
+                  <Button
+                    size="sm"
                     variant="ghost"
                     onClick={() => setTab('files')}
                   >
@@ -772,14 +783,8 @@ export function ModRightSidebar({
                       onCheckedChange={(v: boolean) => void onToggle(v)}
                     />
                   </div>
-                  {mod.window && (
-                    <ModWindowStatus
-                      mod={mod}
-                      script={mod.window}
-                      paused={paused}
-                      onAllowChanges={onAllowChanges}
-                    />
-                  )}
+                  <ModChanges mod={mod} onAllowChanges={onAllowChanges} />
+                  {mod.window && <ModWindowStatus mod={mod} paused={paused} />}
                   <div
                     className="flex flex-col gap-2"
                     data-mod-workspaces-section={mod.id}

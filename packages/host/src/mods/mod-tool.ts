@@ -150,7 +150,10 @@ const waitsForUser = (mod: ModView): string => {
   if (mod.window)
     return `Mod "${mod.id}" runs code in the window${mod.window.changed ? ', which changed since the user approved it' : ''}, so it waits for the user's approval. Ask the user to review it in Settings → Mods.`;
 
-  return `Mod "${mod.id}" is a workspace mod waiting for user approval. Ask the user to review and approve it in Settings → Mods.`;
+  if (mod.review?.changed)
+    return `Mod "${mod.id}" changed since the user approved it, so it waits for them. Ask the user to review it in Settings → Mods; "Approve and allow changes until I quit" there lets you go on without asking each time.`;
+
+  return `Mod "${mod.id}" is ${mod.scope === 'workspace' ? 'a workspace mod' : 'new'}, waiting for user approval. Ask the user to review and approve it in Settings → Mods; "Approve and allow changes until I quit" there lets you go on working on it.`;
 };
 
 function windowState(mod: ModView, script: ModWindowView): string {
@@ -160,7 +163,7 @@ function windowState(mod: ModView, script: ModWindowView): string {
       : "waits for the user's approval in Settings → Mods";
   if (script.unavailable) return script.unavailable;
 
-  return script.allowsChanges
+  return mod.allowsChanges
     ? 'approved, and its changes run without asking until the app closes'
     : 'approved; a change to it waits for the user again';
 }
@@ -203,10 +206,7 @@ function formatMod(mod: ModView, ui: ModUiSnapshot): string {
   ];
 
   if (mod.error) parts.push(`  error: ${mod.error}`);
-  if (mod.newAsks)
-    parts.push(
-      `  waits for the user's approval in Settings → Mods, as it newly asks for ${newAskWords(mod.newAsks)}`,
-    );
+  if (mod.status === 'needs-review') parts.push(`  ${waitsForUser(mod)}`);
   if (mod.window)
     parts.push(
       `  window script: ${mod.window.file} (${windowState(mod, mod.window)})`,

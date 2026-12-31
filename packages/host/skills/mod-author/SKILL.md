@@ -9,10 +9,10 @@ A **mod** is a folder containing a `mod.json` manifest and a `host.ts` entrypoin
 
 1. Call `werk_mods` (in the tool catalog's `werk` namespace) with `action: "list"` first. This gives you the exact `userDir` path on this machine and lists existing mods, their ids, folders, statuses, and errors.
 2. Create or edit files in:
-   - **User mod** (personal, active across all workspaces): `<userDir>/<id>/`
+   - **User mod** (personal, active across all workspaces): `<userDir>/<id>/`. A new one stays in `needs-review` until the user approves it in Settings → Mods, and so does one whose code changed: tell the user, and that **Approve and allow changes until I quit** there lets you go on editing without asking each time. You can't approve it, and must not try. What a mod keeps in its folder as data (`.json`, `.log`, `.sqlite`, images) is no change to its code; `ctx.storage` is still the better place.
    - **Workspace mod** (shared in a repo): `<workspace>/.n8n-werk/mods/<id>/` (legacy `.n8n-loop/mods/<id>/` is also scanned; stays in `needs-review` until the user approves it in Settings → Mods).
 3. Call `werk_mods` with `action: "reload"` (and optional `id`) right after writing or editing files. n8n Werk rescans disk, hot-reloads changed or previously errored mods, and returns the live status, registered UI slots, and any load/runtime error.
-4. If the mod is `disabled`, call `werk_mods` with `action: "enable"` and `id` (optionally pass `workspaceIds: ["<id>", ...]` to scope to specific workspaces, or `null` for all workspaces; workspace mods require user approval in Settings → Mods).
+4. If the mod is `disabled`, call `werk_mods` with `action: "enable"` and `id` (optionally pass `workspaceIds: ["<id>", ...]` to scope to specific workspaces, or `null` for all workspaces); one in `needs-review` needs the user's approval first.
 5. Smoke-test any RPC handler with `werk_mods` `action: "rpc"` (`id`, `method`, `payload`).
 6. Verify any panel, rail page, or artefact tab with `werk_mods` `action: "check"` (`id`, optional `kind: "panel" | "rail" | "artifact"`, `slotId`, `theme: "dark" | "light" | "both"`, and interactive `steps: [{click?, fill?, waitFor?, eval?}]`). It wires a live RPC bridge to your mod's real `ctx.rpc` handlers, waits for initial RPCs to settle, runs any interactive steps, checks for JS/asset errors and unknown `<werk-icon>` fallbacks, and captures dark/light PNG screenshots — inspect the screenshots to verify native visual fit in both themes, and never spin up a throwaway localhost server.
 7. Read runtime logs and HTML iframe errors with `werk_mods` `action: "logs"` (`id`, optional `limit`, `clear`) instead of adding temporary debug RPC methods.
@@ -340,4 +340,4 @@ werk.onStop(() => clearInterval(timer));
 - Labels, titles, details and tooltips must be plain text, and `rpcPayload` and `ctx.emit` data plain data (no functions). Long text is shortened. An item that can't be shown is left out, and `werk_mods` `action: "list"` shows why under `error`.
 - Per mod: 3 status pills per slot, 20 composer banners, 3 badges per thread, 10 panels, 5 rail pages, 10 items per menu, 50 commands.
 - When running local CLIs (e.g. `rig`, `git`, `docker`), prefer `execFile` over `exec` with shell interpolation.
-- After editing a mod, always call `werk_mods` `action: "reload"` and verify `status === "active"` before reporting back to the user.
+- After editing a mod, always call `werk_mods` `action: "reload"` and verify `status === "active"` before reporting back to the user. On `needs-review`, say what they have to approve and where.

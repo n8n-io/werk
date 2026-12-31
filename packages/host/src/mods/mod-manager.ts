@@ -105,6 +105,7 @@ import {
 } from './mod-bundle';
 import {
   isContentHash,
+  isDataFile,
   type ModContents,
   ModContentsReader,
 } from './mod-contents';
@@ -142,11 +143,7 @@ import {
   MOD_UI_KIT_CSS,
   MOD_UI_KIT_FONT_CSS,
 } from './mod-ui-kit';
-import {
-  permissionsKey,
-  readWindowScript,
-  type WindowScript,
-} from './mod-window';
+import {readWindowScript, type WindowScript} from './mod-window';
 import type {
   BotModEvent,
   BotPromptAddition,
@@ -308,9 +305,7 @@ interface DiscoveredMod {
 /** What a person allowed to change without asking. Never saved, so it ends with the app. */
 interface AllowedChanges {
   folderPath: string;
-  /** Other permissions are another question. */
-  permissions: string;
-  /** Stops watching the script's file. */
+  /** Stops watching the window script's file. */
   unwatch(): void;
 }
 
@@ -891,6 +886,8 @@ function ensureModResolveHook(): void {
     },
   });
 }
+
+const countsInOwn = (path: string): boolean => !isDataFile(path);
 
 const MAX_MOD_LOGS = 100;
 const MAX_MOD_LOG_MESSAGE_CHARS = 2_000;
@@ -1530,6 +1527,7 @@ export class ModManager {
         rpcMethods: active ? [...active.rpcHandlers.keys()].sort() : [],
         tools: active ? [...active.tools.keys()].sort() : [],
         triggerEvents: active ? [...active.triggerEvents.values()] : [],
+        allowsChanges: this.changesAllowed(item),
         ...(status === 'needs-review' ? {review: this.reviewOf(item)} : {}),
         // After "review", which reads them again to be sure that they are what its hash names.
         files: item.files,
@@ -1742,11 +1740,15 @@ export class ModManager {
       // The window's script has a place of its own in the question, however large it is.
       const shown = item.window ? [{name: item.window.file}] : [];
       item.files = files;
-      item.review = {hash, notShown: notShown(paths, [...files, ...shown])};
+      item.review = {
+        hash,
+        changed: Boolean(this.store.record(item.id)?.approvedHash),
+        notShown: notShown(paths, [...files, ...shown]),
+      };
     }
 
     // Written to without a pause, so there's nothing to approve yet.
-    return item.review ?? {hash: '', notShown: []};
+    return item.review ?? {hash: '', changed: true, notShown: []};
   }
 
   /**
@@ -1801,25 +1803,13 @@ export class ModManager {
     this.forgetAllowance(modId);
 
     if (allow) {
-      if (!item.window)
-        throw new Error('Only for a mod that runs code in the window.');
       if (!this.isApproved(item, this.store.record(modId)))
         throw new Error('Review and approve this mod first.');
 
-      const {path} = item.window;
-      const onSaved = () => void this.refresh().catch(() => {});
-      watchFile(path, {interval: WINDOW_WATCH_MS, persistent: false}, onSaved);
-      // Watching starts from a first look at the file a moment from now, so a save before that needs a look of its own.
-      const first = setTimeout(onSaved, WINDOW_WATCH_MS);
-      first.unref();
-
       this.allowedChanges.set(modId, {
         folderPath: item.folderPath,
-        permissions: permissionsKey(item.manifest),
-        unwatch: () => {
-          clearTimeout(first);
-          unwatchFile(path, onSaved);
-        },
+        // A host's code runs again when the mod is reloaded, a window's as soon as it's saved.
+        unwatch: item.window ? this.watchWindow(item.window.path) : () => {},
       });
     } else if (this.started) {
       // What ran only because changes were allowed waits for approval again.
@@ -1831,18 +1821,26 @@ export class ModManager {
     return this.view();
   }
 
+  private watchWindow(path: string): () => void {
+    const onSaved = () => void this.refresh().catch(() => {});
+    watchFile(path, {interval: WINDOW_WATCH_MS, persistent: false}, onSaved);
+    // Watching starts from a first look at the file a moment from now, so a save before that needs a look of its own.
+    const first = setTimeout(onSaved, WINDOW_WATCH_MS);
+    first.unref();
+
+    return () => {
+      clearTimeout(first);
+      unwatchFile(path, onSaved);
+    };
+  }
+
   private forgetAllowance(modId: string): void {
     this.allowedChanges.get(modId)?.unwatch();
     this.allowedChanges.delete(modId);
   }
 
   private changesAllowed(item: DiscoveredMod): boolean {
-    const allowed = this.allowedChanges.get(item.id);
-
-    return (
-      allowed?.folderPath === item.folderPath &&
-      allowed.permissions === permissionsKey(item.manifest)
-    );
+    return this.allowedChanges.get(item.id)?.folderPath === item.folderPath;
   }
 
   private reloadWindow(modId: string): void {
@@ -1860,7 +1858,6 @@ export class ModManager {
       changed: Boolean(
         rec?.approvedWindow && rec.approvedWindow !== script.hash,
       ),
-      allowsChanges: this.changesAllowed(item),
       ...(this.deps.hasWindow
         ? {}
         : {
@@ -2860,8 +2857,11 @@ export class ModManager {
       this.runtimeErrors.delete(entry.id);
       this.store.updateRecord(entry.id, {
         approved: true,
-        // The import dialog listed them, and what's new among them.
+        // The import dialog showed all of this, and what it newly asks for.
         agreedAsks: modAsks(entry.manifest),
+        approvedPath: step.targetDir,
+        approvedHash: this.contents.read(step.targetDir, undefined, countsInOwn)
+          .hash,
         enabled: shouldEnable,
         groupId,
       });
@@ -3895,18 +3895,16 @@ export class ModManager {
             ? this.store.ensureGroup(manifest.group)
             : DEFAULT_GROUP_ID;
 
-          const rec = this.store.ensureRecord(manifest.id, {
+          // Anything can write into the user's folder, also another mod, so what appears in it waits for them.
+          const takenIn = scope === 'user' && !this.store.asksAboutOwn;
+
+          this.store.ensureRecord(manifest.id, {
             enabled: scope === 'user',
-            approved: scope === 'user',
-            ...(scope === 'user' ? {agreedAsks: modAsks(manifest)} : {}),
+            approved: takenIn,
             groupId,
           });
 
-          // One from before this was kept may go on with what it had.
-          if (scope === 'user' && rec.approved && !rec.agreedAsks)
-            this.store.updateRecord(manifest.id, {
-              agreedAsks: modAsks(manifest),
-            });
+          if (takenIn) this.takeIn(manifest, folderPath);
 
           let script: WindowScript | undefined;
           let problem: string | undefined;
@@ -3974,8 +3972,21 @@ export class ModManager {
 
     this.discovered.clear();
     for (const [id, item] of next) this.discovered.set(id, item);
+    this.store.askAboutOwn();
     this.contents.keepOnly(new Set([...next.values()].map(i => i.folderPath)));
     for (const item of next.values()) this.renewApproval(item);
+  }
+
+  /** One of the user's own mods from before the app asked about them goes on with what it is and has now. */
+  private takeIn(manifest: ModManifest, folderPath: string): void {
+    const rec = this.store.record(manifest.id);
+    if (!rec?.approved || isContentHash(rec.approvedHash)) return;
+
+    this.store.updateRecord(manifest.id, {
+      approvedPath: folderPath,
+      approvedHash: this.contents.read(folderPath, undefined, countsInOwn).hash,
+      agreedAsks: modAsks(manifest),
+    });
   }
 
   private contentsOf(item: DiscoveredMod): ModContents {
@@ -3986,8 +3997,11 @@ export class ModManager {
 
       // What a start that was cut off left behind is no part of the mod.
       this.pruneCacheForMod(item.id, loading);
-      item.contents = this.contents.read(item.folderPath, path =>
-        this.loadingFiles.has(path),
+      item.contents = this.contents.read(
+        item.folderPath,
+        path => this.loadingFiles.has(path),
+        // One that is shared changes only when someone in the team changes it.
+        item.scope === 'user' ? countsInOwn : undefined,
       );
     }
 
@@ -4092,17 +4106,13 @@ export class ModManager {
     // Before anything that lets changes run: more access is another question.
     if (this.newAsks(item, rec).length > 0) return false;
 
-    if (item.window) {
-      if (this.changesAllowed(item)) return true;
-      // Also for the user's own mods, which otherwise start on.
-      if (rec?.approvedWindow !== item.window.hash) return false;
-    }
-
-    if (item.scope === 'user') return rec?.approved ?? true;
+    if (this.changesAllowed(item)) return true;
+    if (item.window && rec?.approvedWindow !== item.window.hash) return false;
 
     return Boolean(
       rec?.approved &&
-      rec.approvedPath === item.folderPath &&
+      // The user's own folder may move with the app's data.
+      (item.scope === 'user' || rec.approvedPath === item.folderPath) &&
       rec.approvedHash === this.contentsOf(item).hash,
     );
   }

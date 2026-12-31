@@ -235,8 +235,6 @@ export interface ModWindowView {
   hash: string;
   /** A person approved it before, and since then its code or its permissions changed. */
   changed: boolean;
-  /** Its changes run without asking until the app closes. */
-  allowsChanges: boolean;
   /** Why this host has no window for it to run in; absent when it does. */
   unavailable?: string;
 }
@@ -254,6 +252,8 @@ export interface ModNotShown {
 export interface ModReview {
   /** Names all that is in the mod's folder. An approval says it back, and is for exactly that. */
   hash: string;
+  /** A person approved it before, and since then it changed. */
+  changed: boolean;
   notShown: ModNotShown[];
 }
 
@@ -292,6 +292,8 @@ export interface ModView {
   permissions: ModPermission[];
   /** Present when it asks for more than a person agreed to, which stops it. */
   newAsks?: ModNewAsks;
+  /** Its changes run without asking until the app closes. */
+  allowsChanges: boolean;
   /** Present while it waits for a person; `files` is what was read together with it. */
   review?: ModReview;
   mcp?: Record<string, string[]>;

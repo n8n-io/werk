@@ -23,7 +23,12 @@ export interface ModsState {
   /** Re-reads the mod from disk and starts it again; resolves to whether it works now. */
   retry: (id: string) => Promise<boolean>;
   /** `shown` names what the user was shown (`ModReview.hash`). */
-  approve: (id: string, enable?: boolean, shown?: string) => Promise<void>;
+  approve: (
+    id: string,
+    shown: string | undefined,
+    /** Also lets its changes run without asking until the app closes. */
+    allowChanges?: boolean,
+  ) => Promise<void>;
   /** Lets a mod's changes run without asking until the app closes. */
   allowChanges: (id: string, allow: boolean) => Promise<void>;
   setGroup: (id: string, groupId: string) => Promise<void>;
@@ -176,8 +181,12 @@ export function useMods(active: boolean): ModsState {
     setWorkspaces: (id, workspaceIds) =>
       run(() => host.modsSetWorkspaces({id, workspaceIds})),
     retry,
-    approve: (id, enable = true, shown) =>
-      run(() => host.modsApprove(id, enable, shown)),
+    approve: (id, shown, allowChanges = false) =>
+      run(async () => {
+        const view = await host.modsApprove(id, true, shown);
+
+        return allowChanges ? host.modsAllowChanges({id, allow: true}) : view;
+      }),
     allowChanges: (id, allow) => run(() => host.modsAllowChanges({id, allow})),
     setGroup: (id, groupId) => run(() => host.modsSetGroup({id, groupId})),
     setIcon: (id, icon) => run(() => host.modsSetIcon({id, icon})),

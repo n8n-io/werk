@@ -51,6 +51,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {cn} from '@/lib/utils';
 
+import {byHand} from './by-hand';
 import {ModCodeViewer} from './mod-code-viewer';
 import {NotShown} from './mod-not-shown';
 import {WINDOW_CONTROL_LABEL} from './window/status';
@@ -1032,11 +1033,11 @@ export function ImportModsDialog({
                     size="sm"
                     disabled={pickedCount === 0 || busy}
                     className={cn(remainingNewCount > 0 && 'rounded-r-none')}
-                    onClick={() =>
-                      void submitImport(
+                    onClick={byHand(() =>
+                      submitImport(
                         pickedMods.map(m => ({id: m.id, enable: true})),
-                      )
-                    }
+                      ),
+                    )}
                   >
                     {busy
                       ? 'Adding…'
