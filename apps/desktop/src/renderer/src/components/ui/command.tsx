@@ -3,7 +3,7 @@ import type {ComponentProps, ReactNode} from 'react';
 
 import {cn} from '@/lib/utils';
 
-import {MenuRowContent, type MenuRowProps} from './menu-row';
+import {MenuRowRightContent, type MenuRowProps} from './menu-row';
 import {
   floatShadowClass,
   menuFooterClass,
@@ -64,12 +64,12 @@ export function CommandItem({
     <button
       type="button"
       data-active={active ? '' : undefined}
-      className={cn(menuItemClass, 'cursor-pointer', className)}
+      className={cn(menuItemClass, 'cursor-pointer data-disabled:cursor-default', className)}
       {...props}
     >
-      <MenuRowContent icon={icon} rightContent={rightContent}>
-        {children}
-      </MenuRowContent>
+      {icon}
+      {children}
+      <MenuRowRightContent>{rightContent}</MenuRowRightContent>
     </button>
   );
 }
