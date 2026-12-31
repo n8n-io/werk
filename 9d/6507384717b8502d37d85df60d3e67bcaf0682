@@ -1,0 +1,116 @@
+examples/mods/ask/README.md
+  h_8a472ace01776f 1-50
+examples/mods/ask/build.mjs
+  h_8a472ace01776f 1-41
+examples/mods/ask/mod.json
+  h_8a472ace01776f 1-8
+examples/mods/ask/src/flow.ts
+  h_8a472ace01776f 1-210
+examples/mods/ask/src/main.ts
+  h_8a472ace01776f 1-537
+examples/mods/ask/src/style.ts
+  h_8a472ace01776f 1-45
+examples/mods/ask/src/view.ts
+  h_8a472ace01776f 1-318
+examples/mods/ask/src/werk.d.ts
+  h_8a472ace01776f 1-54
+examples/mods/ask/test/flow.test.ts
+  h_8a472ace01776f 1-134
+examples/mods/ask/test/window.test.mjs
+  h_8a472ace01776f 1-107
+examples/mods/ask/window.js
+  h_8a472ace01776f 1-922
+examples/mods/palette/README.md
+  h_8a472ace01776f 1-48
+examples/mods/palette/build.mjs
+  h_8a472ace01776f 1-37
+examples/mods/palette/mod.json
+  h_8a472ace01776f 1-8
+examples/mods/palette/src/main.ts
+  h_8a472ace01776f 1-25
+examples/mods/palette/src/rank.ts
+  h_8a472ace01776f 1-239
+examples/mods/palette/src/style.ts
+  h_8a472ace01776f 1-59
+examples/mods/palette/src/view.ts
+  h_8a472ace01776f 1-526
+examples/mods/palette/test/rank.test.ts
+  h_8a472ace01776f 1-146
+examples/mods/palette/test/window.test.mjs
+  h_8a472ace01776f 1-47
+examples/mods/palette/window.js
+  h_8a472ace01776f 1-734
+examples/mods/themes/README.md
+  h_8a472ace01776f 1-58
+examples/mods/themes/build.mjs
+  h_8a472ace01776f 1-33
+examples/mods/themes/mod.json
+  h_8a472ace01776f 1-8
+examples/mods/themes/src/color.ts
+  h_8a472ace01776f 1-76
+examples/mods/themes/src/main.ts
+  h_8a472ace01776f 1-120
+examples/mods/themes/src/picker.ts
+  h_8a472ace01776f 1-200
+examples/mods/themes/src/themes.ts
+  h_8a472ace01776f 1-205
+examples/mods/themes/src/variables.ts
+  h_8a472ace01776f 1-232
+examples/mods/themes/test/contrast.mjs
+  h_8a472ace01776f 1-167
+examples/mods/themes/test/themes.test.mjs
+  h_8a472ace01776f 1-190
+examples/mods/themes/window.js
+  h_8a472ace01776f 1-643
+examples/mods/vim/LICENSE
+  h_8a472ace01776f 1-21
+examples/mods/vim/README.md
+  h_8a472ace01776f 1-53
+examples/mods/vim/build.mjs
+  h_8a472ace01776f 1-33
+examples/mods/vim/mod.json
+  h_8a472ace01776f 1-8
+examples/mods/vim/src/block.ts
+  h_8a472ace01776f 1-144
+examples/mods/vim/src/clipboard.ts
+  h_8a472ace01776f 1-18
+examples/mods/vim/src/config.ts
+  h_8a472ace01776f 1-435
+examples/mods/vim/src/cursor.ts
+  h_8a472ace01776f 1-931
+examples/mods/vim/src/engine.ts
+  h_8a472ace01776f 1-1082
+examples/mods/vim/src/hints.ts
+  h_8a472ace01776f 1-50
+examples/mods/vim/src/keymap.ts
+  h_8a472ace01776f 1-293
+examples/mods/vim/src/keys.ts
+  h_8a472ace01776f 1-142
+examples/mods/vim/src/main.ts
+  h_8a472ace01776f 1-194
+examples/mods/vim/src/monaco.ts
+  h_8a472ace01776f 1-628
+examples/mods/vim/src/page.ts
+  h_8a472ace01776f 1-424
+examples/mods/vim/src/search.ts
+  h_8a472ace01776f 1-63
+examples/mods/vim/src/settings.js
+  h_8a472ace01776f 1-19
+examples/mods/vim/src/style.ts
+  h_8a472ace01776f 1-20
+examples/mods/vim/test/vim.test.ts
+  h_8a472ace01776f 1-161
+examples/mods/vim/window.js
+  h_8a472ace01776f 1-3882
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9d6507384717b8502d37d85df60d3e67bcaf0682",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
