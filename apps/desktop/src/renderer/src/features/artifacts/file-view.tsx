@@ -51,7 +51,13 @@ import {focusPaneElement} from '@/lib/focus';
 import {host, local as localApi, previewSrc} from '@/lib/host';
 import {shortcutHint} from '@/lib/shortcuts';
 
-import {changedLines, getDraft, setDraft, useDraft} from './file-drafts';
+import {
+  changedLines,
+  getDraft,
+  setDraft,
+  useDraft,
+  withDisk,
+} from './file-drafts';
 import {ArtifactIcon, IconButton} from './parts';
 import {tabDiffKey, tabDiffs} from './tab-diffs';
 import type {FileTab} from './use-file-tabs';
@@ -283,20 +289,19 @@ export function FileView({
             return;
           }
 
-          if (f.type !== 'text' || !quiet || was?.type !== 'text') {
+          // Unsaved edits are compared with what's on disk at every read, a tab's first one too: edits kept from
+          // before a reload may be older than the file.
+          if (d && f.type === 'text') {
             setFile(f);
+
+            const next = withDisk(d, f.text);
+            if (next !== d) setDraft(scope, tab.path, next);
 
             return;
           }
 
-          if (d) {
-            // The agent made the same change as the user: nothing is left to pick.
-            if (f.text === d.text) {
-              setFile(f);
-              setDraft(scope, tab.path, null);
-            } else if (f.text !== d.base && f.text !== d.theirs) {
-              setDraft(scope, tab.path, {...d, theirs: f.text});
-            }
+          if (f.type !== 'text' || !quiet || was?.type !== 'text') {
+            setFile(f);
 
             return;
           }
@@ -311,18 +316,24 @@ export function FileView({
           if (!current()) return;
           onDone?.();
           const d = latest.current.draft;
+          const gone = /ENOENT|isn't in this project/.test(err.message);
 
-          if (!d?.created) {
+          if (!d || (!d.created && !gone)) {
             setError(err.message);
 
             return;
           }
 
-          // A new file not on disk (yet, or again: one the agent made and removed leaves nothing to pick).
+          // A new file not on disk (yet, or again: one the agent made and removed leaves nothing to pick), or a
+          // file deleted under unsaved edits: the text stays in the editor, and saving creates the file.
           setError(null);
           setFile(blankFile(tab.path));
-          if (d.theirs !== undefined)
-            setDraft(scope, tab.path, {...d, theirs: undefined});
+          if (!d.created || d.theirs !== undefined)
+            setDraft(scope, tab.path, {
+              base: '',
+              text: d.text,
+              created: true,
+            });
         },
       );
 

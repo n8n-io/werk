@@ -1,5 +1,7 @@
 import {useMemo, useSyncExternalStore} from 'react';
 
+import type {LocalStore} from '../../lib/local-store';
+
 /** Unsaved edits to a file open in a tab. A file with none has no draft: its tab shows what was read. */
 export interface FileDraft {
   /** What the edits started from: the file as it was read, or last saved. */
@@ -14,13 +16,121 @@ export interface FileDraft {
 
 /**
  * Drafts by thread and path, kept outside the tabs so switching threads (which unmounts their tabs) doesn't lose
- * them. Kept in memory only, until the app quits.
+ * them. Each is also written to this computer as it's edited, so a reload or a restart of the app brings it back.
  */
 const drafts = new Map<string, FileDraft>();
 const listeners = new Set<() => void>();
 let version = 0;
 
 const keyOf = (scope: string, path: string) => `${scope}\n${path}`;
+
+/** The least time between writes of drafts being typed in; a page that freezes loses no more than this. */
+const WRITE_EVERY = 250;
+
+/**
+ * The most a draft (its text and the versions it's compared with) may hold to be kept: well past the largest file
+ * the editor opens (5 MB). A larger one stays in memory only, and the user is told.
+ */
+export const MAX_KEPT_CHARS = 20_000_000;
+
+let store: LocalStore | undefined;
+
+let onNotKept: (path: string) => void = () => {};
+
+/** Drafts changed since they were last written. */
+const unwritten = new Set<string>();
+
+/** Drafts the user was told aren't kept, so it's said once. */
+const notKept = new Set<string>();
+let cooling: ReturnType<typeof setTimeout> | undefined;
+
+function lose(key: string, error?: unknown) {
+  if (error) console.error("Couldn't keep unsaved edits:", error);
+  if (notKept.has(key)) return;
+  notKept.add(key);
+  onNotKept(key.slice(key.indexOf('\n') + 1));
+}
+
+/** Brings what's stored for a key in line with what's in memory. */
+function write(key: string) {
+  unwritten.delete(key);
+  if (!store) return;
+  const draft = drafts.get(key);
+  const size = draft
+    ? draft.base.length + draft.text.length + (draft.theirs?.length ?? 0)
+    : 0;
+
+  if (draft && size <= MAX_KEPT_CHARS) {
+    store.put(key, draft).then(
+      () => notKept.delete(key),
+      (error: unknown) => lose(key, error),
+    );
+
+    return;
+  }
+
+  // An older, smaller version mustn't come back in this one's place.
+  store.delete(key).catch((error: unknown) => console.error(error));
+  if (draft) lose(key);
+  else notKept.delete(key);
+}
+
+function writeAll() {
+  for (const key of unwritten) write(key);
+}
+
+function cool() {
+  cooling = setTimeout(() => {
+    cooling = undefined;
+    if (unwritten.size === 0) return;
+    writeAll();
+    cool();
+  }, WRITE_EVERY);
+}
+
+/** Writes a changed draft at once, then at most every `WRITE_EVERY` while it keeps changing. */
+function keepSoon(key: string) {
+  unwritten.add(key);
+
+  // A draft that's gone is forgotten at once: saved or discarded edits mustn't come back.
+  if (!drafts.has(key)) write(key);
+  else if (!cooling) {
+    write(key);
+    cool();
+  }
+}
+
+// What's still waiting is written as the page goes: a reload right after typing loses nothing.
+globalThis.window?.addEventListener('pagehide', writeAll);
+
+const isDraft = (v: unknown): v is FileDraft =>
+  typeof v === 'object' &&
+  v !== null &&
+  typeof (v as FileDraft).base === 'string' &&
+  typeof (v as FileDraft).text === 'string' &&
+  ['string', 'undefined'].includes(typeof (v as FileDraft).theirs);
+
+/**
+ * Brings back the drafts kept in `from`, and keeps them there from now on; called before the app renders.
+ * `notify` hears of a file whose edits couldn't be kept.
+ */
+export async function restoreDrafts(
+  from: LocalStore,
+  notify: (path: string) => void = () => {},
+): Promise<void> {
+  store = from;
+  onNotKept = notify;
+
+  for (const [key, draft] of await from.all())
+    if (isDraft(draft) && !drafts.has(key)) drafts.set(key, draft);
+
+  emit();
+}
+
+function emit() {
+  version++;
+  for (const l of listeners) l();
+}
 
 export function getDraft(scope: string, path: string): FileDraft | undefined {
   return drafts.get(keyOf(scope, path));
@@ -45,8 +155,8 @@ export function setDraft(
   if (!keep && !drafts.has(key)) return;
   if (keep) drafts.set(key, draft);
   else drafts.delete(key);
-  version++;
-  for (const l of listeners) l();
+  keepSoon(key);
+  emit();
 }
 
 /** Starts a new file the user named: an empty draft, with nothing on disk until it's saved. A draft it has is kept. */
@@ -65,11 +175,27 @@ export function adoptDrafts(from: string, to: string): void {
   for (const key of moving) {
     const draft = drafts.get(key)!;
     drafts.delete(key);
-    drafts.set(keyOf(to, key.slice(prefix.length)), draft);
+    const moved = keyOf(to, key.slice(prefix.length));
+    drafts.set(moved, draft);
+    write(moved);
+    write(key);
   }
 
-  version++;
-  for (const l of listeners) l();
+  emit();
+}
+
+/** Forgets a deleted thread's drafts. */
+export function dropDrafts(scope: string): void {
+  const prefix = `${scope}\n`;
+  const going = [...drafts.keys()].filter(k => k.startsWith(prefix));
+  if (going.length === 0) return;
+
+  for (const key of going) {
+    drafts.delete(key);
+    write(key);
+  }
+
+  emit();
 }
 
 function subscribe(fn: () => void) {
@@ -119,6 +245,17 @@ export function useCreatedPaths(scope: string | null): ReadonlySet<string> {
         .map(([k]) => k.slice(prefix.length)),
     );
   }, [scope, v]);
+}
+
+/**
+ * A draft of a file that's on disk, set against what the disk holds now: null when the disk has the user's text, with
+ * `theirs` when it changed to something else and one of the two has to be picked.
+ */
+export function withDisk(draft: FileDraft, disk: string): FileDraft | null {
+  if (disk === draft.text) return null;
+  const theirs = disk === draft.base ? undefined : disk;
+
+  return theirs === draft.theirs ? draft : {...draft, theirs};
 }
 
 /** The lines of `after` that differ from `before`, as one range from the first change to the last; null if none. */

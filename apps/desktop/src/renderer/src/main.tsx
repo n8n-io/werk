@@ -4,9 +4,12 @@ import {createRoot} from 'react-dom/client';
 
 import {Toaster} from '@/components/ui/sonner';
 import {TooltipProvider} from '@/components/ui/tooltip';
+import {dropDrafts, restoreDrafts} from '@/features/artifacts/file-drafts';
 import {applyAccessibility} from '@/lib/accessibility';
-import {host, local} from '@/lib/host';
+import {host, local, onThreadDeleted} from '@/lib/host';
 import {applyIconTheme} from '@/lib/icon-theme';
+import {localStore} from '@/lib/local-store';
+import {showNotice} from '@/lib/notify';
 import {showScrollbarsWhileScrolling} from '@/lib/scrollbars';
 import {telemetry, TelemetrySync} from '@/lib/telemetry';
 import {loadTerminalDefaults} from '@/lib/terminal-defaults';
@@ -63,6 +66,24 @@ if ((window.n8nWerk ?? window.n8nLoop)?.movingData) {
   root.innerHTML =
     '<div style="height:100vh;display:grid;place-items:center;font:13px system-ui;color:GrayText;background:Canvas;color-scheme:light dark;-webkit-app-region:drag">Moving your data into the new storage. This takes a few seconds, once.</div>';
 }
+
+// Unsaved file edits from before a reload or restart, read before the tabs that show them render. A store that
+// doesn't answer must not hold the window back.
+await Promise.race([
+  restoreDrafts(localStore('n8n-werk-file-drafts'), path => {
+    showNotice({
+      tone: 'error',
+      title: "Unsaved edits won't survive a reload",
+      lines: [`Save ${path} to keep them.`],
+    });
+  }).catch((err: unknown) => {
+    console.error("Couldn't restore unsaved file edits:", err);
+    telemetry.captureError(err, {error_source: 'startup', handled: true});
+  }),
+  new Promise(resolve => setTimeout(resolve, 3000)),
+]);
+
+onThreadDeleted(dropDrafts);
 
 let startupError: Error | null = null;
 
