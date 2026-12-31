@@ -84,7 +84,7 @@ export const MAC_ACCESS =
   'Read and use the windows of your other Mac apps. Your AI models get to see them';
 
 export const MAC_QUESTION =
-  'For that I have to read and use the windows of your other Mac apps, and your AI models get to see them. Is that OK?';
+  'For that I have to read and use the windows of your other Mac apps, until you switch that off in Settings. Your AI models get to see them too. Is that OK?';
 
 interface VoiceSetting {
   /** As the Settings page calls it. */
