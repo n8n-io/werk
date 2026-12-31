@@ -30,6 +30,8 @@ export interface StoredModRecord {
   approvedPath?: string;
   /** SHA-256 content hash of the workspace mod when approved; changes to manifest or code trigger re-review. */
   approvedHash?: string;
+  /** What a person agreed the mod may ask for (`modAsks`). Absent from before this was kept. */
+  agreedAsks?: string[];
   /** The window script a person approved (`WindowScript.hash`). */
   approvedWindow?: string;
   groupId?: string;
@@ -314,7 +316,10 @@ export class ModStore {
 
   ensureRecord(
     modId: string,
-    defaults: {enabled: boolean; approved: boolean; groupId: string},
+    defaults: Pick<
+      StoredModRecord,
+      'enabled' | 'approved' | 'agreedAsks' | 'groupId'
+    >,
   ): StoredModRecord {
     const existing = this.doc.mods[modId];
     if (existing) return existing;
@@ -322,6 +327,7 @@ export class ModStore {
     const created: StoredModRecord = {
       enabled: defaults.enabled,
       approved: defaults.approved,
+      ...(defaults.agreedAsks ? {agreedAsks: defaults.agreedAsks} : {}),
       groupId: defaults.groupId,
     };
 

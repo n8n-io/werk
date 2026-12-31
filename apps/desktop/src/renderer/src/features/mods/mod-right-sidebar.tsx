@@ -39,39 +39,14 @@ import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
 import {cn} from '@/lib/utils';
 
+import {byHand} from './by-hand';
 import {ModCodeViewer} from './mod-code-viewer';
 import {type ModAccessLine, ModContributions} from './mod-contributions';
+import {NewAsks} from './mod-new-asks';
+import {PERMISSION_LABELS, reviewWords} from './mod-permissions';
 import {NameAndIconDialog} from './mod-slot-label';
 import {ModWindowReview, ModWindowStatus} from './mod-window-review';
 import {modIcon} from './use-mod-ui';
-
-const PERMISSION_LABELS: Record<ModPermission, string> = {
-  'threads.events': 'Watch thread activity',
-  'threads.deliver': 'Send messages into bot threads',
-  'threads.draft': 'Open a new thread with a prompt filled in',
-  'threads.create': 'Create and embed native Werk threads owned by this mod',
-  'threads.prompt': 'Add dynamic context to threads',
-  'threads.approvals': 'Answer approval prompts',
-  'threads.attachments': 'Save and read thread attachments',
-  'agent.tools': 'Register tools that agents can call in threads and bots',
-  'bots.read': 'See your bots',
-  'bots.events': 'React when bots change',
-  'bots.prompt': 'Add instructions to bots',
-  'bots.triggers': 'Emit custom events that bots can subscribe to',
-  'ui.slots': 'Add panels, pages, badges, and commands to n8n Werk',
-  'app.control':
-    'Run app actions when you press its controls, such as opening a thread or splitting a pane',
-  'browser.open':
-    'Open local URLs in your signed-in Werk browser without another prompt',
-  'workspace.read': 'Read workspace and thread metadata',
-  'mcp.read': 'Read data from connected MCP apps',
-  'mcp.write': 'Run write actions on connected MCP apps (with your approval)',
-  'tasks.read': 'Read your tasks across connected sources',
-  'tasks.write': 'Create, update, and link tasks to threads',
-  network: 'Connect to the internet',
-  'window.control':
-    'See and control the whole window, including approving what the agent asks',
-};
 
 /**
  * What a mod can do behind the scenes, each line with the tools, events or apps it covers. Adding to the app is left
@@ -646,9 +621,7 @@ export function ModRightSidebar({
         {(broken || (needsReview && !mod.window)) && (
           <div className="mx-4 mt-1 mb-2 rounded-(--radius-control) border border-hairline-soft bg-surface p-3">
             <p className="type-small font-medium text-ink">
-              {broken
-                ? 'This mod isn’t working'
-                : `Shared in ${mod.workspaceName ?? 'this workspace'}`}
+              {broken ? 'This mod isn’t working' : reviewWords(mod).title}
             </p>
             <p
               role="status"
@@ -656,8 +629,9 @@ export function ModRightSidebar({
             >
               {broken
                 ? `${retry === 'failed' ? 'Tried again, but it still fails. ' : ''}n8n Werk can find out why and repair it.`
-                : 'It stays off until you approve it. Check what it can do first.'}
+                : reviewWords(mod).detail}
             </p>
+            {!broken && <NewAsks mod={mod} />}
             {broken && mod.error && (
               <details key={mod.id} className="group/error mt-1.5 type-caption">
                 <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-(--radius-xs) text-muted-ink hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring">
@@ -698,7 +672,7 @@ export function ModRightSidebar({
                 </>
               ) : (
                 <>
-                  <Button size="sm" onClick={() => void onApprove()}>
+                  <Button size="sm" onClick={byHand(() => onApprove())}>
                     Approve and turn on
                   </Button>
                   <Button

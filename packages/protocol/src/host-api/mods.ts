@@ -241,6 +241,13 @@ export interface ModWindowView {
   unavailable?: string;
 }
 
+/** What a mod asks for that nobody agreed to yet. */
+export interface ModNewAsks {
+  permissions: ModPermission[];
+  /** Tools of connected apps; `*` is any app, or all its tools. */
+  apps: Array<{server: string; tools: string[]}>;
+}
+
 export interface ModView {
   id: string;
   /** The name to show: the user's when they renamed the mod, else the manifest's. */
@@ -267,6 +274,8 @@ export interface ModView {
   error?: string;
   errorCount: number;
   permissions: ModPermission[];
+  /** Present when it asks for more than a person agreed to, which stops it. */
+  newAsks?: ModNewAsks;
   mcp?: Record<string, string[]>;
   mcpSlots?: ModMcpSlotBindingView[];
   settings: ModSettingView[];

@@ -92,6 +92,7 @@ import type {
 import type {ShowViewInput} from '@n8n-werk/protocol/host-api/views';
 
 import {ModAppActions} from './mod-app-actions';
+import {describeAsks, modAsks, newAsks} from './mod-asks';
 import {
   collectModFiles,
   countChangedFiles,
@@ -1474,6 +1475,11 @@ export class ModManager {
         ...(error ? {error} : {}),
         errorCount,
         permissions: item.manifest.permissions ?? [],
+        ...(() => {
+          const asks = this.newAsks(item, rec);
+
+          return asks.length > 0 ? {newAsks: describeAsks(asks)} : {};
+        })(),
         ...(item.manifest.mcp ? {mcp: item.manifest.mcp} : {}),
         ...(item.manifest.mcpSlots?.length
           ? {
@@ -1723,6 +1729,7 @@ export class ModManager {
       approvedPath: item.folderPath,
       approvedHash: this.modContentHash(item),
       approvedWindow: item.window?.hash,
+      agreedAsks: modAsks(item.manifest),
       enabled: enable,
     });
 
@@ -2791,6 +2798,8 @@ export class ModManager {
       this.runtimeErrors.delete(entry.id);
       this.store.updateRecord(entry.id, {
         approved: true,
+        // The import dialog listed them, and what's new among them.
+        agreedAsks: modAsks(entry.manifest),
         enabled: shouldEnable,
         groupId,
       });
@@ -3824,11 +3833,18 @@ export class ModManager {
             ? this.store.ensureGroup(manifest.group)
             : DEFAULT_GROUP_ID;
 
-          this.store.ensureRecord(manifest.id, {
+          const rec = this.store.ensureRecord(manifest.id, {
             enabled: scope === 'user',
             approved: scope === 'user',
+            ...(scope === 'user' ? {agreedAsks: modAsks(manifest)} : {}),
             groupId,
           });
+
+          // One from before this was kept may go on with what it had.
+          if (scope === 'user' && rec.approved && !rec.agreedAsks)
+            this.store.updateRecord(manifest.id, {
+              agreedAsks: modAsks(manifest),
+            });
 
           let script: WindowScript | undefined;
           let problem: string | undefined;
@@ -3957,10 +3973,23 @@ export class ModManager {
     return hash.digest('hex');
   }
 
+  /** What it asks for that nobody agreed to; none for a mod that was never approved, as all of it is asked then. */
+  private newAsks(
+    item: DiscoveredMod,
+    rec: ReturnType<ModStore['record']>,
+  ): string[] {
+    if (item.parseError || !rec?.approved || !rec.agreedAsks) return [];
+
+    return newAsks(item.manifest, rec.agreedAsks);
+  }
+
   private isApproved(
     item: DiscoveredMod,
     rec: ReturnType<ModStore['record']>,
   ): boolean {
+    // Before anything that lets changes run: more access is another question.
+    if (this.newAsks(item, rec).length > 0) return false;
+
     if (item.window) {
       if (this.changesAllowed(item)) return true;
       // Also for the user's own mods, which otherwise start on.

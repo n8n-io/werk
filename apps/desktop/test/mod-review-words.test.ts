@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+import type {ModView} from '@n8n-werk/protocol/host-api/mods';
+
+import {
+  newAskLines,
+  reviewWords,
+} from '../src/renderer/src/features/mods/mod-permissions.ts';
+
+const mod = (extra: Partial<ModView>): ModView => ({
+  id: 'notes',
+  name: 'Notes',
+  description: 'Notes.',
+  scope: 'user',
+  folderPath: '/mods/notes',
+  groupId: 'general',
+  enabled: false,
+  approved: false,
+  status: 'needs-review',
+  errorCount: 0,
+  permissions: [],
+  settings: [],
+  secrets: [],
+  hasHost: true,
+  rpcMethods: [],
+  tools: [],
+  triggerEvents: [],
+  files: [],
+  ...extra,
+});
+
+test('says what a mod newly asks for as things it does', () => {
+  assert.deepEqual(
+    newAskLines({
+      permissions: ['network'],
+      apps: [
+        {server: 'github', tools: ['get_file', 'list_issues']},
+        {server: '*', tools: ['*']},
+      ],
+    }),
+    [
+      'Connect to the internet',
+      'github: get_file, list_issues',
+      'Any connected app: all tools',
+    ],
+  );
+});
+
+test("the user's own mod that asks for more isn't called a shared one", () => {
+  const words = reviewWords(
+    mod({newAsks: {permissions: ['network'], apps: []}}),
+  );
+
+  assert.match(words.row, /something new/);
+  assert.match(words.detail, /stopped until you agree/);
+
+  assert.match(
+    reviewWords(mod({scope: 'workspace', workspaceName: 'Web'})).title,
+    /Shared in Web/,
+  );
+});

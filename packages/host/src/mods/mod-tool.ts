@@ -1,5 +1,6 @@
 import {fail, ok, toolFromDef, type Tool, type ToolImage} from '@n8n-werk/core';
 import {
+  type ModNewAsks,
   ModRenderContext,
   type ModUiSnapshot,
   type ModsView,
@@ -135,11 +136,22 @@ export interface ModAppToolOptions {
   inspect?: PageInspector;
 }
 
+const newAskWords = ({permissions, apps}: ModNewAsks): string =>
+  [
+    ...permissions,
+    ...apps.map(({server, tools}) => `${server}: ${tools.join(', ')}`),
+  ].join('; ');
+
 /** What a mod that isn't approved waits for, which only the user can give. */
-const waitsForUser = (mod: ModView): string =>
-  mod.window
-    ? `Mod "${mod.id}" runs code in the window${mod.window.changed ? ', which changed since the user approved it' : ''}, so it waits for the user's approval. Ask the user to review it in Settings → Mods.`
-    : `Mod "${mod.id}" is a workspace mod waiting for user approval. Ask the user to review and approve it in Settings → Mods.`;
+const waitsForUser = (mod: ModView): string => {
+  if (mod.newAsks)
+    return `Mod "${mod.id}" asks for more than the user agreed to (${newAskWords(mod.newAsks)}), so it waits for their approval. Ask the user to review it in Settings → Mods.`;
+
+  if (mod.window)
+    return `Mod "${mod.id}" runs code in the window${mod.window.changed ? ', which changed since the user approved it' : ''}, so it waits for the user's approval. Ask the user to review it in Settings → Mods.`;
+
+  return `Mod "${mod.id}" is a workspace mod waiting for user approval. Ask the user to review and approve it in Settings → Mods.`;
+};
 
 function windowState(mod: ModView, script: ModWindowView): string {
   if (!mod.approved)
@@ -191,6 +203,10 @@ function formatMod(mod: ModView, ui: ModUiSnapshot): string {
   ];
 
   if (mod.error) parts.push(`  error: ${mod.error}`);
+  if (mod.newAsks)
+    parts.push(
+      `  waits for the user's approval in Settings → Mods, as it newly asks for ${newAskWords(mod.newAsks)}`,
+    );
   if (mod.window)
     parts.push(
       `  window script: ${mod.window.file} (${windowState(mod, mod.window)})`,

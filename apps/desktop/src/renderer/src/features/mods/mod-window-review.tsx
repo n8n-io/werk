@@ -3,20 +3,17 @@ import type {
   ModWindowCode,
   ModWindowView,
 } from '@n8n-werk/protocol/host-api/mods';
-import {type MouseEvent, useEffect, useState} from 'react';
+import {useEffect, useState} from 'react';
 
 import {Button} from '@/components/ui/button';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
+import {byHand} from './by-hand';
 import {ModCodeViewer} from './mod-code-viewer';
+import {NewAsks} from './mod-new-asks';
 import {useWindowModsState, type WindowModState} from './window/loader';
 import {WINDOW_CONTROL_LABEL, whyWindowModIdle} from './window/status';
-
-/** Only the user's own press counts: a script in the window can click too, and must not approve one. */
-const byHand = (fn: () => unknown) => (e: MouseEvent) => {
-  if (e.nativeEvent.isTrusted) void fn();
-};
 
 /**
  * The question before a mod's script runs in the window: what it can do, and exactly the code that would run, which is
@@ -68,6 +65,7 @@ export function ModWindowReview({
         {mod.scope === 'workspace' &&
           ` It is shared in ${mod.workspaceName ?? 'this workspace'}.`}
       </p>
+      <NewAsks mod={mod} intro="It now also wants to:" />
       {current && 'error' in current ? (
         <p className="mt-3 type-caption text-error-ink">{current.error}</p>
       ) : (
