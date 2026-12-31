@@ -4,7 +4,7 @@ import {pickOption} from './screen-rules';
 import {needsYes} from './voice-consent';
 import {norm, scoreMatch} from './voice-match';
 import {runVoiceAppScript} from './voice-script-runner';
-import {SCREEN_ACCESS} from './voice-settings';
+import {SCREEN_ACCESS, SCREEN_QUESTION} from './voice-settings';
 import type {
   VoiceAppBridge,
   VoiceApprovalPolicy,
@@ -1774,7 +1774,15 @@ export async function executeVoiceTool(
 
       if (!voiceScreenAccess.get()) {
         const wait = askFirst(bridge, SCREEN_ACCESS, confirmed, 'screen');
-        if (wait) return wait;
+
+        // The yes is for this and nothing else, so they have to hear this and nothing else.
+        if (wait) {
+          return {
+            ...wait,
+            detail: `Nothing was done yet. Say exactly this and stop: "${SCREEN_QUESTION}" It is not a yes to what they asked for. After they say yes, call this again with confirmed: true.`,
+          };
+        }
+
         voiceScreenAccess.set(true);
         // That yes was for looking, not for whatever risky step comes up.
         confirmed = false;

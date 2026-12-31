@@ -474,7 +474,13 @@ test('voice reads the screen only after it was allowed, and that yes is for noth
       bridge,
     );
 
-  assert.match((await work(false)).summary, /needs a yes/);
+  const asked = await work(false);
+  assert.match(asked.summary, /needs a yes/);
+  assert.match(
+    asked.detail ?? '',
+    /Say exactly this[^]*read what n8n Werk shows/,
+  );
+
   assert.equal((await work(true)).ok, false, 'not in the same breath');
   assert.deepEqual(seen, []);
 

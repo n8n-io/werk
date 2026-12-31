@@ -72,6 +72,9 @@ type Kind =
 export const SCREEN_ACCESS =
   'Read what n8n Werk shows and use its buttons. Your AI models get to see it';
 
+export const SCREEN_QUESTION =
+  'For that I have to read what n8n Werk shows, and your AI models get to see it. Is that OK?';
+
 interface VoiceSetting {
   /** As the Settings page calls it. */
   title: string;
