@@ -1,0 +1,62 @@
+apps/desktop/src/main/index.ts
+  h_8a472ace01776f 102,262-263
+apps/desktop/src/main/window-mods.ts
+  h_8a472ace01776f 1-74
+apps/desktop/src/preload/index.ts
+  h_8a472ace01776f 35,279
+apps/desktop/src/preload/window-mod-kit.ts
+  h_8a472ace01776f 1-421
+apps/desktop/src/preload/window-mods.ts
+  h_8a472ace01776f 1-76
+apps/desktop/src/renderer/src/app/app.tsx
+  h_8a472ace01776f 189-195,277,560,2579-2586,4925,4992-5000,8949-8954
+apps/desktop/src/renderer/src/env.d.ts
+  h_8a472ace01776f 3-4,10-11
+apps/desktop/src/renderer/src/features/command-palette/app-commands.tsx
+  h_8a472ace01776f 46-50,138-139,255,271,575-587,624,750,834
+apps/desktop/src/renderer/src/features/command-palette/command-palette.tsx
+  h_8a472ace01776f 24,40-41,56,58,107-108,129-131,138,143,161-163,456-457
+apps/desktop/src/renderer/src/features/command-palette/explorer-commands.tsx
+  h_8a472ace01776f 172,185,216
+apps/desktop/src/renderer/src/features/composer/composer-access.ts
+  h_8a472ace01776f 1-40
+apps/desktop/src/renderer/src/features/composer/composer-input.tsx
+  h_8a472ace01776f 47,91-105,805,1181-1191
+apps/desktop/src/renderer/src/features/mods/mod-right-sidebar.tsx
+  h_8a472ace01776f 45,47,71,148,167-169,637-644,786-793
+apps/desktop/src/renderer/src/features/mods/mod-share-dialogs.tsx
+  h_8a472ace01776f 10,54,174-179
+apps/desktop/src/renderer/src/features/mods/mod-window-review.tsx
+  h_8a472ace01776f 1-167
+apps/desktop/src/renderer/src/features/mods/mods-tab.tsx
+  h_8a472ace01776f 78-79,111-115,284,773-775
+apps/desktop/src/renderer/src/features/mods/use-mods.ts
+  h_8a472ace01776f 25-28,179-181
+apps/desktop/src/renderer/src/features/mods/window/app-side.ts
+  h_8a472ace01776f 1-232
+apps/desktop/src/renderer/src/features/mods/window/loader.ts
+  h_8a472ace01776f 1-333
+apps/desktop/src/renderer/src/features/mods/window/press.ts
+  h_8a472ace01776f 1-31
+apps/desktop/src/renderer/src/features/mods/window/questions.ts
+  h_8a472ace01776f 1-112
+apps/desktop/src/renderer/src/features/mods/window/status.ts
+  h_8a472ace01776f 1-42
+apps/desktop/src/renderer/src/features/mods/window/use-window-mods.ts
+  h_8a472ace01776f 1-23
+apps/desktop/src/renderer/src/features/vim/use-vim-navigation.ts
+  h_8a472ace01776f 173
+apps/desktop/src/shared/window-mods.ts
+  h_8a472ace01776f 1-60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a4f1c494958a17aa4bf7725dc5d846419f63d11c",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
