@@ -289,7 +289,7 @@ export function FileView({
           }
 
           // Something that can't be edited is simply taken in a new file's place.
-          if (d?.created && !d.base) {
+          if (d?.isNew) {
             setFile(f);
             setDraft(scope, tab.path, null);
 
@@ -388,6 +388,8 @@ export function FileView({
   const dirty = !!draft && (draft.text !== draft.base || !!draft.created);
   const created = !!draft?.created;
   const conflict = draft?.theirs !== undefined;
+  // The file changed back, or a version was picked: there's nothing to compare, now or when the next conflict comes.
+  if (comparing && !conflict) setComparing(false);
   const richMarkdown = file?.type === 'text' && isRichMarkdown(file.relative);
   const markdown = file?.type === 'text' && isMarkdown(file.relative);
   const fileFolder = file?.type === 'text' ? file.folder : undefined;

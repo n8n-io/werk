@@ -12,6 +12,8 @@ export interface FileDraft {
   theirs?: string;
   /** A file the user is creating: nothing is on disk until it's first saved, so it's unsaved even when empty. */
   created?: boolean;
+  /** `created` by the user as a new file, not a file they were editing that went away: only with `created`. */
+  isNew?: boolean;
 }
 
 /**
@@ -204,7 +206,7 @@ export function setDraft(
 /** Starts a new file the user named: an empty draft, with nothing on disk until it's saved. A draft it has is kept. */
 export function startNewFile(scope: string, path: string): void {
   if (getDraft(scope, path)) return;
-  setDraft(scope, path, {base: '', text: '', created: true});
+  setDraft(scope, path, {base: '', text: '', created: true, isNew: true});
 }
 
 /** Moves one key's drafts to another, with the tabs: a new thread's page to the thread it started. */
@@ -302,12 +304,12 @@ export function withDisk(
 ): FileDraft | null {
   if (disk === draft.text) return null;
   const theirs = disk === null || disk === draft.base ? undefined : disk;
-  const created =
-    disk === null || (!!draft.created && !draft.base && theirs !== undefined);
+  const isNew = !!draft.isNew && (disk === null || theirs !== undefined);
+  const created = disk === null || isNew;
 
   return theirs === draft.theirs && created === !!draft.created
     ? draft
-    : {base: draft.base, text: draft.text, theirs, created};
+    : {base: draft.base, text: draft.text, theirs, created, isNew};
 }
 
 /** The lines of `after` that differ from `before`, as one range from the first change to the last; null if none. */

@@ -229,8 +229,27 @@ test('a file that goes away under unsaved edits and comes back is the same file'
   assert.ok(!changed?.created);
 });
 
+test('an empty file that goes away under unsaved edits is not taken for a new one', () => {
+  const gone = withDisk({base: '', text: 'mine'}, null);
+  assert.equal(gone?.created, true);
+  assert.ok(!gone.isNew);
+  assert.ok(!withDisk(gone, 'other')?.created);
+
+  startNewFile('t7', 'n.txt');
+  const made = getDraft('t7', 'n.txt');
+  assert.ok(made?.isNew);
+  assert.ok(withDisk({...made, text: 'mine'}, 'other')?.isNew);
+  setDraft('t7', 'n.txt', null);
+});
+
 test('a new file the agent made too asks which to keep, as one it created', () => {
-  const made: FileDraft = {base: '', text: 'mine', created: true};
+  const made: FileDraft = {
+    base: '',
+    text: 'mine',
+    created: true,
+    isNew: true,
+  };
+
   const conflict = withDisk(made, 'theirs');
   assert.equal(conflict?.theirs, 'theirs');
   assert.equal(conflict?.created, true);
