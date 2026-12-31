@@ -9,6 +9,8 @@ import {
   askToComment,
   commentGithubIssue,
   githubBlocked,
+  githubDraftNotice,
+  githubPostedNotice,
   newComment,
   type ReviewComment,
   unrecordedAsks,
@@ -169,4 +171,51 @@ test('a question saved before views were recorded stays readable in its own list
     githubBlocked(7, true, head, [made]) ?? '',
     /^1 comment is on uncommitted changes/,
   );
+});
+
+test("the user's draft review on GitHub is named with its comments, and joined only on the reviewed commit", () => {
+  const draft = {
+    id: 'PRR_x',
+    comments: 2,
+    url: 'https://github.com/o/r/pull/7#pullrequestreview-9',
+    commit: head,
+  };
+
+  assert.deepEqual(githubDraftNotice(draft, head), {
+    notice: 'You have a draft review on GitHub with 2 comments.',
+    detail:
+      "GitHub won't take another review from you until it's submitted or discarded.",
+    canMerge: true,
+  });
+
+  assert.equal(
+    githubDraftNotice({...draft, comments: 1}, head).notice,
+    'You have a draft review on GitHub with 1 comment.',
+  );
+
+  assert.equal(
+    githubDraftNotice({...draft, comments: 0}, head).notice,
+    'You have a draft review on GitHub with no comments.',
+  );
+
+  const older = githubDraftNotice({...draft, commit: 'b'.repeat(40)}, head);
+  assert.equal(older.canMerge, false);
+  assert.match(
+    older.detail,
+    /earlier commit, so these comments can't be added/,
+  );
+
+  assert.equal(githubDraftNotice(draft, null).canMerge, false);
+});
+
+test('a posted review is said to include the draft only when the host sent them together', () => {
+  const url = 'https://github.com/o/r/pull/7#pullrequestreview-9';
+
+  assert.equal(
+    githubPostedNotice(7, {url, withDraft: true}),
+    'Posted review with your draft to PR #7',
+  );
+
+  assert.equal(githubPostedNotice(7, {url}), 'Posted review to PR #7');
+  assert.equal(githubPostedNotice(7, {}), 'Submitted review on PR #7');
 });
