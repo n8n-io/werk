@@ -267,7 +267,8 @@ export function useAppShortcuts({
     if ((e.target as Element | null)?.closest?.('.xterm')) return;
     e.preventDefault();
     e.stopPropagation();
-    palette.current?.toggle();
+    // Held down, it stays as the first press left it. That press may have been in a frame, which main took.
+    if (!e.repeat) palette.current?.toggle();
   });
 
   // Cmd+Shift+B (Ctrl+Shift+B elsewhere) opens a new built-in browser tab in the focused pane.
