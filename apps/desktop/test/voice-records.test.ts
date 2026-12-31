@@ -17,6 +17,8 @@ function setup() {
   const removed: string[] = [];
 
   const linked: unknown[] = [];
+  /** What fails right now. */
+  const broken = new Set<'update' | 'link'>();
 
   const tasks: {
     id: string;
@@ -101,6 +103,7 @@ function setup() {
         return {id: 'made', plannedFor: null, ...input};
       },
       todosUpdate: async (input: Record<string, unknown>) => {
+        if (broken.has('update')) throw new Error('Could not save');
         saved.push(input);
 
         return {title: 'Book the train', ...input};
@@ -109,6 +112,7 @@ function setup() {
         removed.push(id);
       },
       linkThreadTask: async (...args: unknown[]) => {
+        if (broken.has('link')) throw new Error('Thread not found');
         linked.push(args);
       },
       todosSnapshot: async () => ({tasks}),
@@ -132,7 +136,7 @@ function setup() {
     } as unknown as Parameters<typeof createVoiceRecords>[0]['host'],
   });
 
-  return {records, saved, tools, removed, tasks, linked};
+  return {records, saved, tools, removed, tasks, linked, broken};
 }
 
 test('a task keeps its day apart from its title, and a day it cannot read is refused', async () => {
@@ -364,6 +368,29 @@ test('what voice deletes can be brought back, latest first', async () => {
 
   assert.deepEqual(linked, [['th1', {source: 'local', ref: 'made'}]]);
   assert.equal((await records.undo()).ok, false, 'nothing is left');
+});
+
+test('a failed undo goes on where it stopped, and a deleted thread does not hold it up', async () => {
+  const {records, saved, broken} = setup();
+  await records.deleteTask('train', first);
+  await records.deleteTask('train', yes);
+
+  broken.add('update');
+  await assert.rejects(records.undo());
+  broken.delete('update');
+  broken.add('link');
+
+  const back = await records.undo();
+  assert.equal(back.ok, true);
+  assert.match(back.detail ?? '', /no longer linked/);
+
+  assert.equal(
+    saved.filter(s => 'title' in s && 'source' in s).length,
+    1,
+    'one task, however often it was tried',
+  );
+
+  assert.equal((await records.undo()).ok, false);
 });
 
 test('a task from another service is hidden here, never deleted there', async () => {

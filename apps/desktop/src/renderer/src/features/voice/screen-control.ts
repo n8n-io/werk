@@ -395,6 +395,17 @@ function scrollPage(direction: string): ScreenStepResult {
     : {ok: true, note: 'scrolled', changed: true};
 }
 
+const wantsOn = (text: string): boolean =>
+  !/^(off|false|no)$/i.test(text.trim());
+
+/** The way a step moves a switch, or nothing when it is no switch or stays as it is. */
+function turning(el: HTMLElement, step: ScreenStep): {turns?: 'on' | 'off'} {
+  const now = isOn(el);
+  const next = step.op === 'toggle' ? wantsOn(step.text) : !now;
+
+  return now === null || next === now ? {} : {turns: next ? 'on' : 'off'};
+}
+
 /** Voice's hands on n8n Werk's own window. */
 export function createVoiceScreen(): VoiceScreen {
   const allowed = createConfirmGate();
@@ -636,7 +647,7 @@ export function createVoiceScreen(): VoiceScreen {
           : byHand(item.name, {
               inDialog,
               ...(step.op === 'choose' ? {choice: step.text} : {}),
-              turnsOff: isOn(item.el) === true,
+              ...turning(item.el, step),
             });
 
       if (theirs) return fail(theirs);
@@ -667,7 +678,7 @@ export function createVoiceScreen(): VoiceScreen {
       if (step.op === 'choose') return choose(item, step.text);
 
       if (step.op === 'toggle') {
-        const on = !/^(off|false|no)$/i.test(step.text.trim());
+        const on = wantsOn(step.text);
         if (isOn(item.el) === null) return fail('it is not a switch');
 
         if (isOn(item.el) === on) {

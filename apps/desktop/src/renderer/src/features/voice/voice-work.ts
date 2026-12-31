@@ -35,6 +35,10 @@ export interface VoiceWorkDeps {
 const PLAIN_YES =
   /^(?:(?:yes|yeah|yep|sure|ok|okay|please|go ahead|do it|do that|confirm|confirmed)\s*)+$/;
 
+/** Text without a single word, such as an emoji, is compared as it is. */
+const sameWords = (a: string, b: string): boolean =>
+  norm(a) === norm(b) && (norm(a) !== '' || a.trim() === b.trim());
+
 const sleep = (ms: number): Promise<void> =>
   new Promise(resolve => {
     setTimeout(resolve, ms);
@@ -110,7 +114,7 @@ export function createVoiceWork(
     const wants =
       resumed && PLAIN_YES.test(norm(outcome))
         ? resumed.outcome
-        : resumed && norm(resumed.outcome) !== norm(outcome)
+        : resumed && !sameWords(resumed.outcome, outcome)
           ? `${resumed.outcome}\nWhen they were asked about it, they said: ${outcome}`
           : outcome;
 
