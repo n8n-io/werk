@@ -51,7 +51,13 @@ import {focusPaneElement} from '@/lib/focus';
 import {host, local as localApi, previewSrc} from '@/lib/host';
 import {shortcutHint} from '@/lib/shortcuts';
 
-import {changedLines, getDraft, setDraft, useDraft} from './file-drafts';
+import {
+  changedLines,
+  getDraft,
+  setDraft,
+  useDraft,
+  withDisk,
+} from './file-drafts';
 import {ArtifactIcon, IconButton} from './parts';
 import {tabDiffKey, tabDiffs} from './tab-diffs';
 import type {FileTab} from './use-file-tabs';
@@ -271,32 +277,27 @@ export function FileView({
 
           const {file: was, draft: d} = latest.current;
 
-          // A new file is on disk before the user saved it: the agent made it too. The same text, or something that
-          // can't be edited, is simply taken; otherwise the user picks which to keep.
-          if (d?.created) {
+          // Unsaved edits are compared with what's on disk at every read, a tab's first one too: edits kept from
+          // before a reload may be older than the file. A new file may be there before the user saved it: the agent
+          // made it too, and the user picks which to keep.
+          if (d && f.type === 'text') {
             setFile(f);
-            if (f.type !== 'text' || f.text === d.text)
-              setDraft(scope, tab.path, null);
-            else if (f.text !== d.theirs)
-              setDraft(scope, tab.path, {...d, theirs: f.text});
+            const next = withDisk(d, f.text);
+            if (next !== d) setDraft(scope, tab.path, next);
+
+            return;
+          }
+
+          // Something that can't be edited is simply taken in a new file's place.
+          if (d?.isNew) {
+            setFile(f);
+            setDraft(scope, tab.path, null);
 
             return;
           }
 
           if (f.type !== 'text' || !quiet || was?.type !== 'text') {
             setFile(f);
-
-            return;
-          }
-
-          if (d) {
-            // The agent made the same change as the user: nothing is left to pick.
-            if (f.text === d.text) {
-              setFile(f);
-              setDraft(scope, tab.path, null);
-            } else if (f.text !== d.base && f.text !== d.theirs) {
-              setDraft(scope, tab.path, {...d, theirs: f.text});
-            }
 
             return;
           }
@@ -311,18 +312,20 @@ export function FileView({
           if (!current()) return;
           onDone?.();
           const d = latest.current.draft;
+          const gone = /ENOENT|isn't in this project/.test(err.message);
 
-          if (!d?.created) {
+          if (!d || (!d.created && !gone)) {
             setError(err.message);
 
             return;
           }
 
-          // A new file not on disk (yet, or again: one the agent made and removed leaves nothing to pick).
+          // A new file not on disk (yet, or again: one the agent made and removed leaves nothing to pick), or a
+          // file deleted under unsaved edits: the text stays in the editor, and saving creates the file.
           setError(null);
           setFile(blankFile(tab.path));
-          if (d.theirs !== undefined)
-            setDraft(scope, tab.path, {...d, theirs: undefined});
+          const next = withDisk(d, null);
+          if (next !== d) setDraft(scope, tab.path, next);
         },
       );
 
@@ -385,6 +388,8 @@ export function FileView({
   const dirty = !!draft && (draft.text !== draft.base || !!draft.created);
   const created = !!draft?.created;
   const conflict = draft?.theirs !== undefined;
+  // The file changed back, or a version was picked: there's nothing to compare, now or when the next conflict comes.
+  if (comparing && !conflict) setComparing(false);
   const richMarkdown = file?.type === 'text' && isRichMarkdown(file.relative);
   const markdown = file?.type === 'text' && isMarkdown(file.relative);
   const fileFolder = file?.type === 'text' ? file.folder : undefined;
