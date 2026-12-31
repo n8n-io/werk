@@ -56,3 +56,6 @@ export const voiceRecordings = localSwitch('rokura:voice-recordings');
 
 /** Whether voice may read what n8n Werk shows, which goes to the models that plan its steps, and use the controls. */
 export const voiceScreenAccess = localSwitch('rokura:voice-screen');
+
+/** The same for the windows of other Mac apps, which is a choice of its own. */
+export const voiceMacAccess = localSwitch('rokura:voice-mac');

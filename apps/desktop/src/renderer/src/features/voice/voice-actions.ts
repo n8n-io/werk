@@ -1,10 +1,10 @@
-import {voiceScreenAccess} from '../../lib/voice-choices';
+import {voiceMacAccess, voiceScreenAccess} from '../../lib/voice-choices';
 import {SETTINGS_INDEX} from '../settings/settings-search-index';
 import {pickOption} from './screen-rules';
 import {needsYes} from './voice-consent';
 import {norm, scoreMatch} from './voice-match';
 import {runVoiceAppScript} from './voice-script-runner';
-import {SCREEN_ACCESS} from './voice-settings';
+import {MAC_ACCESS, SCREEN_ACCESS} from './voice-settings';
 import type {
   VoiceAppBridge,
   VoiceApprovalPolicy,
@@ -1778,10 +1778,15 @@ export async function executeVoiceTool(
 
       let confirmed = parseBoolArg(rawArgs.confirmed);
 
-      if (!voiceScreenAccess.get()) {
-        const wait = askFirst(bridge, SCREEN_ACCESS, confirmed, 'screen');
+      const [access, what] =
+        name === 'do_on_mac'
+          ? ([voiceMacAccess, MAC_ACCESS] as const)
+          : ([voiceScreenAccess, SCREEN_ACCESS] as const);
+
+      if (!access.get()) {
+        const wait = askFirst(bridge, what, confirmed, name);
         if (wait) return wait;
-        voiceScreenAccess.set(true);
+        access.set(true);
         // That yes was for looking, not for whatever risky step comes up.
         confirmed = false;
       }

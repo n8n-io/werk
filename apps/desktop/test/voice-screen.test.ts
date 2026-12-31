@@ -313,6 +313,7 @@ test('a yes picks up only the question before it, with what was added to it', as
   const outcomes: string[] = [];
 
   const run = createVoiceWork({
+    surface: 'werk',
     screen: {
       look: () => '#1 button "Send"',
       act: async (_step, {confirmed}) =>

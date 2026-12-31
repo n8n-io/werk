@@ -43,7 +43,11 @@ import {
   setThemePreference,
 } from '../../lib/theme';
 import {getVimMode, setVimMode} from '../../lib/vim-mode';
-import {voiceRecordings, voiceScreenAccess} from '../../lib/voice-choices';
+import {
+  voiceMacAccess,
+  voiceRecordings,
+  voiceScreenAccess,
+} from '../../lib/voice-choices';
 import {linkTarget, setLinkTarget} from '../../lib/web-links';
 import {getWords, setWorkingWords} from '../../lib/working-words';
 import type {VoiceAsk, VoiceConsent} from './voice-consent';
@@ -71,6 +75,10 @@ type Kind =
 /** What someone agrees to before voice works on screen. */
 export const SCREEN_ACCESS =
   'Read what n8n Werk shows and use its buttons. Your AI models get to see it';
+
+/** What someone agrees to before voice works in other Mac apps. */
+export const MAC_ACCESS =
+  'Read and use the windows of your other Mac apps. Your AI models get to see them';
 
 interface VoiceSetting {
   /** As the Settings page calls it. */
@@ -546,6 +554,15 @@ function settingsFor(save: VoiceSettingsDeps['save']): readonly VoiceSetting[] {
       read: voiceScreenAccess.get,
       write: voiceScreenAccess.set,
       risk: value => (value === true ? SCREEN_ACCESS : null),
+    },
+    {
+      title: 'Work in other Mac apps',
+      note: 'lets voice read the window in front and use its controls',
+      shown: () => onDesktop() && IS_MAC,
+      kind: SWITCH,
+      read: voiceMacAccess.get,
+      write: voiceMacAccess.set,
+      risk: value => (value === true ? MAC_ACCESS : null),
     },
     {
       title: 'Record voice requests',
