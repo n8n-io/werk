@@ -19,6 +19,11 @@ const MAX_CHECKS = 3;
 /** The quick model plans this many rounds before the thread's own model takes over. */
 const QUICK_ROUNDS = 5;
 const PAGE_MS = 350;
+/** What the host takes (`VoiceWorkInput`). Past it the whole request would be refused. */
+const MAX_SCREEN = 20_000;
+const MAX_OUTCOME = 2000;
+const MAX_PLACE = 120;
+const MAX_PLACES = 200;
 
 export interface VoiceWorkDeps {
   surface: 'werk' | 'mac';
@@ -31,6 +36,25 @@ const sleep = (ms: number): Promise<void> =>
   new Promise(resolve => {
     setTimeout(resolve, ms);
   });
+
+/** As much of a screen as fits, in whole lines, and says so when some are missing. */
+export function fitScreen(screen: string, max = MAX_SCREEN): string {
+  if (screen.length <= max) return screen;
+  const lines = screen.split('\n');
+  const kept: string[] = [];
+  // Room for the last line, which says how much is missing.
+  let left = max - 40;
+
+  for (const line of lines) {
+    if (line.length + 1 > left) continue;
+    left -= line.length + 1;
+    kept.push(line);
+  }
+
+  return [...kept, `[${lines.length - kept.length} lines not shown]`].join(
+    '\n',
+  );
+}
 
 /** The control's own words from the screen the step was planned on, so the history reads without ids. */
 function nameOf(target: string, screen: string): string {
@@ -89,10 +113,12 @@ export function createVoiceWork(
 
     const context = (screen: string) => ({
       surface: deps.surface,
-      outcome: wants,
-      screen,
+      outcome: wants.slice(0, MAX_OUTCOME),
+      screen: fitScreen(screen),
       history: history.slice(-60).map(line => line.slice(0, 600)),
-      places: request.places,
+      places: request.places
+        .filter(place => place.length <= MAX_PLACE)
+        .slice(0, MAX_PLACES),
       threadId: request.threadId,
     });
 
