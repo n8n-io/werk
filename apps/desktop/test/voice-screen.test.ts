@@ -285,6 +285,38 @@ test('a very full screen is cut in whole lines, and says so', () => {
   );
 });
 
+test('a request that is too long is refused whole, not cut', async () => {
+  let planned = 0;
+
+  const run = createVoiceWork({
+    screen: {
+      look: () => '',
+      act: async () => ({ok: true, note: '', changed: false}),
+    },
+    plan: async () => {
+      planned++;
+
+      return {steps: [], finished: true, say: 'Sent'};
+    },
+    check: async () => ({status: 'done', say: 'Sent'}),
+  });
+
+  const result = await run({
+    outcome: `Write ${'a long story '.repeat(200)} but leave it as a draft`,
+    confirmed: false,
+    turn: 1,
+    threadId: null,
+    places: [],
+    go: async () => ({ok: true, summary: ''}),
+    active: () => true,
+    onStep: () => {},
+  });
+
+  assert.equal(result.ok, false);
+  assert.match(result.summary, /too much/);
+  assert.equal(planned, 0);
+});
+
 test('a step that repeats with the same result goes to the careful model', async () => {
   const same = {steps: [step('press', '#1')]};
 

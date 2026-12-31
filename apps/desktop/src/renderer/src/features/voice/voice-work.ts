@@ -100,6 +100,16 @@ export function createVoiceWork(
     const stopped = () => run !== latest || !active();
     const resumed = confirmed ? paused : null;
     const wants = resumed?.outcome ?? outcome;
+
+    // Cutting it could drop the part that matters most, such as "but don't send it", and nobody would notice.
+    if (wants.length > MAX_OUTCOME) {
+      return {
+        ok: false,
+        summary: 'That is too much for one request',
+        detail: 'Nothing was done. Ask the user to say it in shorter parts.',
+      };
+    }
+
     const history = resumed
       ? [...resumed.history, '- The user said yes to that.']
       : [];
@@ -111,7 +121,7 @@ export function createVoiceWork(
     let found = '';
 
     const context = (screen: string) => ({
-      outcome: wants.slice(0, MAX_OUTCOME),
+      outcome: wants,
       screen: fitScreen(screen),
       history: history.slice(-60).map(line => line.slice(0, 600)),
       places: request.places
