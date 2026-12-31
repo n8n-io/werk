@@ -1,0 +1,30 @@
+apps/desktop/src/main/window-mods.ts
+  h_8a472ace01776f 7,9,57-66,72-82
+apps/desktop/src/main/window.ts
+  h_8a472ace01776f 24,248,250
+apps/desktop/src/preload/window-mod-kit.ts
+  h_8a472ace01776f 19-22
+apps/desktop/src/preload/window-mods.ts
+  h_8a472ace01776f 4,6,33,54-56,58
+apps/desktop/src/renderer/src/features/mods/mod-contributions.tsx
+  h_8a472ace01776f 176,183-184,207-209
+apps/desktop/src/renderer/src/features/mods/mod-right-sidebar.tsx
+  h_8a472ace01776f 70-71,823-828,917
+apps/desktop/src/renderer/src/features/mods/window/loader.ts
+  h_8a472ace01776f 30,320
+apps/desktop/src/renderer/src/features/mods/window/outside.ts
+  h_8a472ace01776f 1-30
+apps/desktop/src/shared/window-mods.ts
+  h_8a472ace01776f 11-15,62-63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c111ecffaa96e4831a3e9b54c56467d636d2d8a4",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
