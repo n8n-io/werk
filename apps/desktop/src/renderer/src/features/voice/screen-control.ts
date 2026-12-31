@@ -7,6 +7,7 @@ import {
   type NamedControl,
   pickOption,
   riskyWord,
+  startsCode,
 } from './screen-rules';
 import {norm} from './voice-match';
 import type {ScreenStep, ScreenStepResult, VoiceScreen} from './voice-types';
@@ -656,6 +657,8 @@ export function createVoiceScreen(): VoiceScreen {
         item.el.closest('[role="dialog"],[role="alertdialog"]'),
       );
 
+      const {turns} = turning(item.el, step);
+
       const theirs =
         step.op === 'menu'
           ? null
@@ -663,7 +666,7 @@ export function createVoiceScreen(): VoiceScreen {
               inDialog,
               ...(step.op === 'choose' ? {choice: step.text} : {}),
               ...pickedFor(item.el),
-              ...turning(item.el, step),
+              ...(turns ? {turns} : {}),
             });
 
       if (theirs) return fail(theirs);
@@ -672,7 +675,7 @@ export function createVoiceScreen(): VoiceScreen {
         step.op === 'menu'
           ? null
           : (riskyWord(step.op === 'choose' ? step.text : item.name) ??
-            (step.risky ? 'risky' : null));
+            (step.risky || startsCode(item.name, turns) ? 'risky' : null));
 
       if (
         word &&

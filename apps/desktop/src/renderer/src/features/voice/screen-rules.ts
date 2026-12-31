@@ -69,6 +69,13 @@ const GRANTS: readonly {name: RegExp; turns: 'on' | 'off'}[] = [
   {name: /\bsandbox\b/, turns: 'off'},
 ];
 
+/** Buttons that let code of a repository run on this computer: a mod that came with it, or its MCP servers. */
+const LETS_RUN = /^(approve and turn on|allow servers)$/;
+
+/** Turning on a mod or a plugin starts code that may never have run here, so that waits for a yes. */
+export const startsCode = (name: string, turns?: 'on' | 'off'): boolean =>
+  turns === 'on' && /^toggle\b/.test(norm(name));
+
 const FOR_GOOD =
   /\b(delete|remove|erase|reset|discard|uninstall|revoke|disconnect)\b/;
 
@@ -107,6 +114,7 @@ export function byHand(
   }
 
   if (
+    LETS_RUN.test(norm(name)) ||
     /\bfull access\b/.test(norm(opts.choice ?? name)) ||
     GRANTS.some(g => g.turns === opts.turns && g.name.test(norm(name)))
   ) {
