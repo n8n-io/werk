@@ -20,7 +20,12 @@ import {
 import {FrameGestures} from './frame-gestures';
 import {rememberWindowBounds, savedWindowBounds} from './window-bounds';
 import {syncTitleBarOverlay, windowChromeOptions} from './window-chrome';
-import {windowKeyPush, windowMouseNav, windowTabKey} from './window-keys';
+import {
+  framePaletteKey,
+  windowKeyPush,
+  windowMouseNav,
+  windowTabKey,
+} from './window-keys';
 
 /**
  * The mascot app icon, rendered from resources/icon.svg. Resolved from the built main folder:
@@ -277,7 +282,17 @@ export class MainWindow {
         inPdfViewer(win.webContents.focusedFrame)
       )
         this.push('frameEscape', null);
-      this.takeWindowKeys(e, input);
+      if (this.takeWindowKeys(e, input)) return;
+      // Only here: a browser tab's page keeps its own Cmd+K.
+      const palette = framePaletteKey(
+        input,
+        process.platform,
+        Boolean(win.webContents.focusedFrame?.parent),
+      );
+
+      if (!palette) return;
+      e.preventDefault();
+      if (!input.isAutoRepeat) this.push('tabKey', palette);
     });
 
     // Mouse Back and Forward step through Loop's visit history like the title-bar arrows. Attached only to the app's

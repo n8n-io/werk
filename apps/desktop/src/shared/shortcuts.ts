@@ -904,7 +904,10 @@ export function matchesShortcut(
  * tab, Cmd+1…9 the workspace in the rail, and on desktop Cmd+[ / ] (Alt+Left / Right elsewhere) back or forward
  * through visit history. Main takes these on desktop, the page on the web.
  */
-export function tabSwitch(e: KeyPress, env: ShortcutEnv): TabKeyAction | null {
+export function tabSwitch(
+  e: KeyPress,
+  env: ShortcutEnv,
+): Exclude<TabKeyAction, {kind: 'palette'}> | null {
   // Previous/back before next/forward: on a JIS keyboard the key that types [ sends code BracketRight,
   // so it would match next-tab / nav-forward by its code before prev-tab / nav-back by its character.
   if (matchesShortcut('prev-tab', e, env)) return {kind: 'cycle', step: -1};
