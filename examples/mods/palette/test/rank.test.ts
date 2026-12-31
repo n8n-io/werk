@@ -2,93 +2,65 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {
+  frecency,
   HALF_LIFE,
   keyLabel,
+  marks,
+  match,
   type Prefs,
   readPrefs,
   recordUse,
-  sections,
   setAlias,
-  toggleHidden,
-  togglePin,
 } from '../src/rank';
 
-const commands = [
-  {id: 'prev-tab', title: 'Previous tab'},
-  {id: 'mod:inbox/open', title: 'PR inbox', keywords: 'mod pull requests'},
-  {id: 'sidebar', title: 'Toggle sidebar', shortcut: '⌘B'},
-  {id: 'toggle-terminal', title: 'Toggle terminal'},
-  {id: 'split-right', title: 'Split right', unavailable: 'Open a thread.'},
-];
-
 const empty = (): Prefs => readPrefs(() => undefined);
-const list = (prefs: Prefs, query = '', showHidden = false, now = 0) =>
-  Object.fromEntries(
-    sections(commands, prefs, query, {showHidden, now}).map(s => [
-      s.name,
-      s.rows.map(r => r.command.id),
-    ]),
-  );
 
-const first = (prefs: Prefs, query: string, now = 0) =>
-  list(prefs, query, false, now).Matches?.[0];
-
-describe('the list', () => {
-  it('keeps the app’s order, with what can’t run last', () => {
-    assert.deepEqual(list(empty()), {
-      All: [
-        'prev-tab',
-        'mod:inbox/open',
-        'sidebar',
-        'toggle-terminal',
-        'split-right',
+describe('what fits', () => {
+  it('puts a whole word before the start of a longer one', () => {
+    const whole = match('pr', 'PR inbox');
+    const start = match('pr', 'Previous tab');
+    assert.deepEqual(
+      [whole, start],
+      [
+        [4, 4],
+        [4, 3],
       ],
-    });
+    );
   });
 
-  it('shows pinned, then recent, then the rest, each command once', () => {
-    let prefs = togglePin(empty(), 'sidebar');
-    prefs = recordUse(prefs, 'sidebar', 0);
-    prefs = recordUse(prefs, 'toggle-terminal', 0);
-    assert.deepEqual(list(prefs), {
-      Pinned: ['sidebar'],
-      Recent: ['toggle-terminal'],
-      All: ['prev-tab', 'mod:inbox/open', 'split-right'],
-    });
+  it('finds by keywords, and by letters in order only where that is asked for', () => {
+    assert.deepEqual(
+      match('pull', 'PR inbox', {keywords: 'pull requests'}),
+      [2, 0],
+    );
+
+    assert.deepEqual(match('tgsb', 'Toggle sidebar', {loose: true}), [1, 0]);
+    assert.equal(match('tgsb', 'Toggle sidebar'), null);
   });
 
-  it('keeps hidden commands away until asked, also from a search', () => {
-    const prefs = toggleHidden(togglePin(empty(), 'sidebar'), 'sidebar');
-    assert.deepEqual(prefs.pinned, []);
-    assert.equal(list(prefs, 'sidebar').Matches, undefined);
-    assert.deepEqual(list(prefs, 'sidebar', true), {Hidden: ['sidebar']});
-    assert.deepEqual(togglePin(prefs, 'sidebar').hidden, []);
-    assert.deepEqual(toggleHidden(prefs, 'sidebar').hidden, []);
+  it('marks the words, else the letters', () => {
+    assert.deepEqual(marks('side', 'Toggle sidebar'), [[7, 11]]);
+    assert.deepEqual(marks('bar tog', 'Toggle sidebar'), [
+      [0, 3],
+      [11, 14],
+    ]);
+
+    assert.deepEqual(marks('tgsb', 'Toggle sidebar'), [
+      [0, 1],
+      [2, 3],
+      [7, 8],
+      [11, 12],
+    ]);
+
+    assert.deepEqual(marks('zz', 'Toggle sidebar'), []);
+    assert.deepEqual(marks('', 'Toggle sidebar'), []);
   });
 });
 
-describe('ranking', () => {
-  it('puts a whole word before the start of a longer one', () => {
-    assert.equal(first(empty(), 'pr'), 'mod:inbox/open');
-  });
-
-  it('puts what is used often and lately first', () => {
-    assert.equal(first(empty(), 'toggle'), 'sidebar');
-    const prefs = recordUse(empty(), 'toggle-terminal', 0);
-    assert.equal(first(prefs, 'toggle'), 'toggle-terminal');
-  });
-
-  it('lets old use fade behind new', () => {
-    let prefs = recordUse(empty(), 'sidebar', 0);
-    prefs = recordUse(prefs, 'sidebar', 0);
-    prefs = recordUse(prefs, 'toggle-terminal', 2 * HALF_LIFE);
-    assert.equal(first(prefs, 'toggle', 2 * HALF_LIFE), 'toggle-terminal');
-  });
-
-  it('puts an alias before everything, however much the rest is used', () => {
-    let prefs = setAlias(empty(), 'sidebar', ' PR ');
-    prefs = recordUse(prefs, 'mod:inbox/open', 0);
-    assert.equal(first(prefs, 'pr'), 'sidebar');
+describe('aliases and use', () => {
+  it('lets use fade', () => {
+    const prefs = recordUse(empty(), 'sidebar', 0);
+    assert.equal(frecency(prefs, 'sidebar', HALF_LIFE), 0.5);
   });
 
   it('gives an alias to one command, and removes an empty one', () => {
@@ -100,12 +72,6 @@ describe('ranking', () => {
       setAlias(prefs, 'sidebar', ' My   Side ').aliases.sidebar,
       'my side',
     );
-  });
-
-  it('finds by keywords and by letters in order', () => {
-    assert.equal(first(empty(), 'pull'), 'mod:inbox/open');
-    assert.equal(first(empty(), 'tgsb'), 'sidebar');
-    assert.equal(list(empty(), 'zzz').Matches, undefined);
   });
 });
 

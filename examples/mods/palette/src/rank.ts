@@ -1,8 +1,7 @@
-/** What the palette remembers and how it orders commands. Nothing here touches the page. */
-import type {WerkCommand} from '../../../../packages/protocol/src/host-api/window-mods';
+/** What the palette remembers, and how well something fits what's typed. Nothing here touches the page. */
 
 export interface Prefs {
-  /** Command ids, in the order they were pinned. */
+  /** Ids of commands and threads (`thread:<id>`), in the order they were pinned. */
   pinned: string[];
   hidden: string[];
   /** Alias by command id. */
@@ -11,20 +10,7 @@ export interface Prefs {
   usage: Record<string, {score: number; at: number}>;
 }
 
-export interface Row {
-  command: WerkCommand;
-  alias?: string;
-  pinned: boolean;
-  hidden: boolean;
-}
-
-export interface Section {
-  name: string;
-  rows: Row[];
-}
-
 export const HALF_LIFE = 5 * 24 * 60 * 60 * 1000;
-export const RECENT = 5;
 export const MAX_ALIAS = 24;
 const MAX_REMEMBERED = 300;
 
@@ -136,104 +122,81 @@ function inOrder(q: string, text: string): boolean {
   return i === q.length;
 }
 
-/** How well a command fits what's typed: the kind of match, then its place among those. Null for no match. */
+export interface Beside {
+  keywords?: string;
+  alias?: string | undefined;
+  /** Letters in order are enough, wherever they are. */
+  loose?: boolean;
+}
+
+/** How well a title fits what's typed: the kind of match, then its place among those. Null for no match. */
 export function match(
   q: string,
-  command: WerkCommand,
-  alias: string | undefined,
+  title: string,
+  {keywords = '', alias, loose = false}: Beside = {},
 ): [kind: number, place: number] | null {
   if (alias === q) return [6, 0];
   if (alias?.startsWith(q)) return [5, 0];
-  const title = command.title.toLowerCase();
-  const word = wordMatch(q, title);
+  const lower = title.toLowerCase();
+  const word = wordMatch(q, lower);
   if (word) return [4, word];
-  if (title.includes(q)) return [3, 0];
-  const all = `${title} ${command.keywords?.toLowerCase() ?? ''}`;
+  if (lower.includes(q)) return [3, 0];
+  const all = `${lower} ${keywords.toLowerCase()}`;
   if (q.split(' ').every(term => all.includes(term))) return [2, 0];
-  if (q.length > 1 && inOrder(q.replaceAll(' ', ''), title)) return [1, 0];
+  if (loose && q.length > 1 && inOrder(q.replaceAll(' ', ''), lower))
+    return [1, 0];
 
   return null;
 }
 
-/**
- * The palette's list. With nothing typed: pinned (in pinning order), recent (by use), all the rest (in the app's order,
- * those that can't run last). Typed: one list, the best match first, and use deciding among equal kinds of match.
- * Hidden commands are only in a section of their own, and only with `showHidden`.
- */
-export function sections(
-  commands: readonly WerkCommand[],
-  prefs: Prefs,
-  query: string,
-  {showHidden = false, now = Date.now()} = {},
-): Section[] {
-  const q = normalize(query);
-  const hidden = new Set(prefs.hidden);
-  const pinned = new Set(prefs.pinned);
+/** Which parts of a title to mark for what's typed, as `[from, to]`, in order and apart from each other. */
+export function marks(typed: string, title: string): [number, number][] {
+  const q = normalize(typed);
+  const lower = title.toLowerCase();
+  // A few letters change length in lower case, and then nothing would be where it seems.
+  if (!q || lower.length !== title.length) return [];
 
-  const row = (command: WerkCommand): Row => ({
-    command,
-    ...(prefs.aliases[command.id] ? {alias: prefs.aliases[command.id]} : {}),
-    pinned: pinned.has(command.id),
-    hidden: hidden.has(command.id),
-  });
+  const starts = (part: string) => {
+    let first = -1;
 
-  const ranked = (rows: Row[]): Row[] =>
-    rows
-      .map((r, index) => ({
-        r,
-        index,
-        fit: match(q, r.command, r.alias),
-        used: frecency(prefs, r.command.id, now),
-      }))
-      .flatMap(x => (x.fit ? [{...x, fit: x.fit}] : []))
-      .sort(
-        (a, b) =>
-          Number(Boolean(a.r.command.unavailable)) -
-            Number(Boolean(b.r.command.unavailable)) ||
-          b.fit[0] - a.fit[0] ||
-          b.used - a.used ||
-          Number(b.r.pinned) - Number(a.r.pinned) ||
-          b.fit[1] - a.fit[1] ||
-          a.index - b.index,
-      )
-      .map(x => x.r);
+    for (
+      let at = lower.indexOf(part);
+      at >= 0;
+      at = lower.indexOf(part, at + 1)
+    ) {
+      if (first < 0) first = at;
+      if (at === 0 || /[\s/:(\-_.“"]/.test(lower[at - 1] ?? '')) return at;
+    }
 
-  const all = commands.map(row);
-  const shown = all.filter(r => !r.hidden);
-  const out: Section[] = [];
+    return first;
+  };
 
-  if (q) out.push({name: 'Matches', rows: ranked(shown)});
-  else {
-    const byId = new Map(shown.map(r => [r.command.id, r]));
-    const top = prefs.pinned.flatMap(id => byId.get(id) ?? []);
-    const recent = shown
-      .filter(r => !r.pinned && !r.command.unavailable)
-      .map(r => ({r, used: frecency(prefs, r.command.id, now)}))
-      .filter(x => x.used > 0.05)
-      .sort((a, b) => b.used - a.used)
-      .slice(0, RECENT)
-      .map(x => x.r);
+  const whole = starts(q);
+  if (whole >= 0) return [[whole, whole + q.length]];
 
-    const taken = new Set([...top, ...recent]);
-    const rest = shown.filter(r => !taken.has(r));
+  const terms = q
+    .split(' ')
+    .map((term): [number, number] => [starts(term), starts(term) + term.length])
+    .filter(([from]) => from >= 0)
+    .sort((x, y) => x[0] - y[0]);
 
-    out.push(
-      {name: 'Pinned', rows: top},
-      {name: 'Recent', rows: recent},
-      {
-        name: 'All',
-        rows: [
-          ...rest.filter(r => !r.command.unavailable),
-          ...rest.filter(r => r.command.unavailable),
-        ],
-      },
+  if (terms.length)
+    return terms.filter(
+      ([from], i) => i === 0 || from >= (terms[i - 1]?.[1] ?? 0),
     );
+
+  const letters = q.replaceAll(' ', '');
+  if (!inOrder(letters, lower)) return [];
+  const out: [number, number][] = [];
+  let from = 0;
+
+  for (const letter of letters) {
+    const at = lower.indexOf(letter, from);
+    const last = out.at(-1);
+    if (last?.[1] === at) last[1] = at + 1;
+    else out.push([at, at + 1]);
+    from = at + 1;
   }
 
-  if (showHidden) {
-    const rows = all.filter(r => r.hidden);
-    out.push({name: 'Hidden', rows: q ? ranked(rows) : rows});
-  }
-
-  return out.filter(s => s.rows.length);
+  return out;
 }

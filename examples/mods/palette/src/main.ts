@@ -7,13 +7,10 @@ declare const werk: WerkWindow;
 const palette = createPalette(werk);
 werk.ui.style(STYLE);
 
-// Cmd+K. Pressed again while this one is open, it gives way to Werk's own, for threads, files and models.
+// Cmd+K. Pressed again while this one is open, it gives way to Werk's own, with what was typed.
 werk.palette.replace(() => {
   if (!palette.isOpen()) return palette.open();
-  const typed = palette.typed();
-  // The keyboard goes back first, so Werk's palette returns it there too.
-  palette.close();
-  werk.palette.open(typed);
+  palette.toWerk();
 });
 
 // A terminal keeps Cmd+K for clearing it, so this one opens it from there.
