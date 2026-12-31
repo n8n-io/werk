@@ -1,0 +1,14 @@
+packages/host/test/no-fs.test.ts
+  h_8a472ace01776f 45-48
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f75c96b9942f5d84f79073509a52c2ce18a1eb8c",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
