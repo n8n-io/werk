@@ -255,6 +255,15 @@ test('Enter and Space count, other keys, repeats and old presses do not', () => 
   assert.equal(gestures.take('one'), false);
 });
 
+test('a press made after the frame asked is not used for it, and stays for what it is for', () => {
+  const {gestures, mod, click, wait} = contents();
+  wait(1_000);
+  click(mod);
+  wait(100);
+  assert.equal(gestures.take('one', 500), false);
+  assert.equal(gestures.take('one', 50), true);
+});
+
 test('typing, a held button and a used press leave no room for an activation', () => {
   const {gestures, mod, key, click, mouseDown, wait} = contents();
   key(mod, {key: 'a'});
@@ -278,7 +287,7 @@ test('input that is no activation leaves touch and screen readers their link', (
 /** A desktop window whose activation is on and whose frame has the focus: only the clocks can refuse. */
 function activation() {
   let now = 0;
-  let usedAt = -Infinity;
+  let usedUntil = -Infinity;
   const own = {at: -Infinity};
 
   return {
@@ -289,8 +298,8 @@ function activation() {
       active: () => true,
       focused: () => true,
       sinceOwnPress: () => now - own.at,
-      sinceUse: () => now - usedAt,
-      use: () => void (usedAt = now),
+      used: () => now < usedUntil,
+      use: (ms: number) => void (usedUntil = now + ms),
     },
   };
 }
@@ -333,4 +342,15 @@ test("in a browser a press right after one in Werk's page counts, but not a burs
   assert.equal(await userGesture(web), true, 'if it is still active');
   at(1_000);
   assert.equal(await userGesture({...web, active: () => false}), false);
+});
+
+test('in a browser a press used for something that opens no window is used up while it is still active', async () => {
+  const {at, checks} = activation();
+  const {take: _, ...web} = checks;
+  assert.equal(await userGesture(web, false), true);
+  at(4_999);
+  assert.equal(await userGesture(web, false), false);
+  assert.equal(await userGesture(web), false, 'nor for a link');
+  at(5_000);
+  assert.equal(await userGesture(web, false), true);
 });

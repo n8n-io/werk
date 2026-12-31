@@ -298,7 +298,11 @@ interface AllowedChanges {
   folderPath: string;
   /** Other permissions are another question. */
   permissions: string;
-  /** Stops watching the script's file. */
+  /** The rest of the mod, as it was then (`otherFilesHash`): only the script may change. */
+  others: string;
+  /** The script's file, which is watched. */
+  path: string;
+  /** Stops watching it. */
   unwatch(): void;
 }
 
@@ -1726,6 +1730,9 @@ export class ModManager {
       enabled: enable,
     });
 
+    const allowed = this.allowedChanges.get(modId);
+    if (allowed) allowed.others = this.otherFilesHash(item);
+
     if (this.started && enable && !this.store.paused) {
       await this.startMod(item);
     }
@@ -1747,14 +1754,11 @@ export class ModManager {
       if (!this.isApproved(item, this.store.record(modId)))
         throw new Error('Review and approve this mod first.');
 
-      const {path} = item.window;
-      const onSaved = () => void this.refresh().catch(() => {});
-      watchFile(path, {interval: WINDOW_WATCH_MS, persistent: false}, onSaved);
-
       this.allowedChanges.set(modId, {
         folderPath: item.folderPath,
         permissions: permissionsKey(item.manifest),
-        unwatch: () => unwatchFile(path, onSaved),
+        others: this.otherFilesHash(item),
+        ...this.watchWindow(item.window.path),
       });
     } else if (this.started) {
       // What ran only because changes were allowed waits for approval again.
@@ -1764,6 +1768,23 @@ export class ModManager {
     this.deps.changed();
 
     return this.view();
+  }
+
+  private watchWindow(path: string): Pick<AllowedChanges, 'path' | 'unwatch'> {
+    const onSaved = () => void this.refresh().catch(() => {});
+    watchFile(path, {interval: WINDOW_WATCH_MS, persistent: false}, onSaved);
+
+    return {path, unwatch: () => unwatchFile(path, onSaved)};
+  }
+
+  /** Watches the scripts that may change where they are now: `mod.json` can name another file. */
+  private followWindows(): void {
+    for (const [id, allowed] of this.allowedChanges) {
+      const path = this.discovered.get(id)?.window?.path;
+      if (!path || path === allowed.path) continue;
+      allowed.unwatch();
+      Object.assign(allowed, this.watchWindow(path));
+    }
   }
 
   private forgetAllowance(modId: string): void {
@@ -1776,7 +1797,8 @@ export class ModManager {
 
     return (
       allowed?.folderPath === item.folderPath &&
-      allowed.permissions === permissionsKey(item.manifest)
+      allowed.permissions === permissionsKey(item.manifest) &&
+      allowed.others === this.otherFilesHash(item)
     );
   }
 
@@ -3904,9 +3926,18 @@ export class ModManager {
 
     this.discovered.clear();
     for (const [id, item] of next) this.discovered.set(id, item);
+    this.followWindows();
   }
 
-  private modContentHash(item: DiscoveredMod): string {
+  /** What a mod shared in a workspace holds beside its window script. The user's own may change that without asking. */
+  private otherFilesHash(item: DiscoveredMod): string {
+    if (item.scope === 'user' || !item.window) return '';
+
+    return this.modContentHash(item, item.window.within);
+  }
+
+  /** `except` is a file ("folder/name") whose content doesn't count. */
+  private modContentHash(item: DiscoveredMod, except?: string): string {
     const hash = createHash('sha256');
     hash.update(item.folderPath);
     hash.update('\0');
@@ -3951,7 +3982,7 @@ export class ModManager {
             walk(full, rel, depth + 1);
           } else if (st.isFile()) {
             hash.update('F:' + rel + '\0');
-            hash.update(readFileSync(full));
+            if (rel !== except) hash.update(readFileSync(full));
             hash.update('\0');
           }
         } catch {

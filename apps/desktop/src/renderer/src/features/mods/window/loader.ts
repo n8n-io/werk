@@ -11,7 +11,7 @@ import {
 } from '@/features/composer/composer-access';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
-import {dismissNotice, showNotice} from '@/lib/notify';
+import {showNotice} from '@/lib/notify';
 import {IS_MAC} from '@/lib/platform';
 import {colorsChanged, getColorMode, watchColorMode} from '@/lib/theme';
 
@@ -243,8 +243,6 @@ function startOne(item: ModWindowRun, code: string, storage: object): void {
   changed();
 }
 
-const noticeId = (id: string) => `window-mod-stuck:${id}`;
-
 /** Ends a mod's script. Without `phase` nothing is left of it to show, unless it didn't end cleanly. */
 function finish(id: string, mod: Running, phase?: 'failed'): void {
   const problems = mod.stop?.() ?? [];
@@ -254,7 +252,8 @@ function finish(id: string, mod: Running, phase?: 'failed'): void {
     mod.phase = 'stuck';
     for (const problem of problems) addError(id, mod, problem);
     showNotice({
-      id: noticeId(id),
+      // Stays until then, also when mods in the window are turned off.
+      id: `window-mod-stuck:${id}`,
       sticky: true,
       tone: 'warning',
       title: `${mod.name} didn't stop cleanly`,
@@ -356,9 +355,7 @@ function sync(): void {
 
 function stopAll(): void {
   for (const [id, mod] of running) {
-    if (isStuck(id)) continue;
-    finish(id, mod);
-    dismissNotice(noticeId(id));
+    if (!isStuck(id)) finish(id, mod);
   }
 }
 

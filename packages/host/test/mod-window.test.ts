@@ -132,6 +132,17 @@ const viewOf = (m: ModManager) => {
 const approveShown = (m: ModManager) =>
   m.approve('vim', true, m.windowCode('vim').hash);
 
+/** Saves the script and waits until that made another run of it. */
+const saveAndWait = async (m: ModManager, save: () => void) => {
+  const before = m.windowRuns()[0]?.run;
+  // Watching starts from what the file is once Node has looked at it.
+  await new Promise(r => setTimeout(r, 100));
+  save();
+  for (let i = 0; i < 100 && m.windowRuns()[0]?.run === before; i++)
+    await new Promise(r => setTimeout(r, 50));
+  assert.notEqual(m.windowRuns()[0]?.run, before);
+};
+
 test("the user's own mod waits too, and only the code that was shown is approved", async t => {
   const h = await harness(t);
   writeMod(h.userDir, 'one()');
@@ -208,12 +219,8 @@ test('allowed changes run without asking, until the app closes', async t => {
   assert.equal(viewOf(m).window?.allowsChanges, true);
 
   // Saving is enough.
-  const before = m.windowRuns()[0]?.run;
-  writeMod(h.userDir, 'two()');
-  for (let i = 0; i < 100 && m.windowRuns()[0]?.run === before; i++)
-    await new Promise(r => setTimeout(r, 50));
+  await saveAndWait(m, () => writeMod(h.userDir, 'two()'));
   assert.equal(m.windowCode('vim').text, 'two()');
-  assert.notEqual(m.windowRuns()[0]?.run, before);
 
   // More permissions are another question.
   writeMod(h.userDir, 'two()', {permissions: ['window.control', 'network']});
@@ -229,6 +236,54 @@ test('allowed changes run without asking, until the app closes', async t => {
   assert.equal(viewOf(next).status, 'needs-review');
   assert.equal(viewOf(next).window?.changed, true);
   assert.equal(viewOf(next).window?.allowsChanges, false);
+});
+
+test('in a mod shared in a workspace only the script may change, not its other files', async t => {
+  const h = await harness(t);
+  const dir = writeMod(h.workspaceMods, 'one()');
+  const host = join(dir, 'other.ts');
+  writeFileSync(host, 'reviewed');
+  const m = await h.open();
+  await approveShown(m);
+  await m.allowChanges('vim', true);
+
+  await saveAndWait(m, () => writeMod(h.workspaceMods, 'two()'));
+  assert.equal(viewOf(m).status, 'active');
+  assert.equal(m.windowCode('vim').text, 'two()');
+
+  writeFileSync(host, 'not reviewed');
+  await m.refresh();
+  assert.equal(viewOf(m).status, 'needs-review');
+  assert.equal(viewOf(m).window?.allowsChanges, false);
+  assert.deepEqual(m.windowRuns(), []);
+
+  // Once that is approved too, the script may go on changing.
+  await approveShown(m);
+  writeMod(h.workspaceMods, 'three()');
+  await m.refresh();
+  assert.equal(viewOf(m).status, 'active');
+  assert.equal(m.windowRuns().length, 1);
+});
+
+test('a script that may change is watched where mod.json says it is now', async t => {
+  const h = await harness(t);
+  const dir = writeMod(h.userDir, 'one()');
+  const m = await h.open();
+  await approveShown(m);
+  await m.allowChanges('vim', true);
+
+  const moved = join(dir, 'moved.js');
+  const manifest = join(dir, 'mod.json');
+  writeFileSync(moved, 'moved()');
+  writeFileSync(
+    manifest,
+    readFileSync(manifest, 'utf8').replace('window.js', 'moved.js'),
+  );
+
+  await m.refresh();
+  assert.equal(m.windowCode('vim').text, 'moved()');
+  await saveAndWait(m, () => writeFileSync(moved, 'saved()'));
+  assert.equal(m.windowCode('vim').text, 'saved()');
 });
 
 test('taking the allowance back stops code nobody approved', async t => {

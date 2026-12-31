@@ -46,6 +46,8 @@ const ALLOWED: Record<string, string> = {
     'writes the types for mod authors beside the mods in those folders',
   'mods/mod-bundle.ts':
     "the user's mod folders on disk: packs and inspects .werkmod archives",
+  'mods/mod-window.ts':
+    "the user's and workspace's mod folders on disk: reads the script a mod runs in the window",
   'mods/mod-icon.ts':
     "the user's mod folders on disk: reads and validates custom SVG/PNG/WebP mod icon assets",
   'handlers/mod-handlers.ts':
