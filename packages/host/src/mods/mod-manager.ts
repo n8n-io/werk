@@ -354,8 +354,6 @@ interface ActiveMod {
   statusPills: Map<string, ModStatusPillInput>;
   composerBanners: Map<string, ModComposerBannerInput>;
   starting: boolean;
-  /** Commands, menu items and RPC calls being handled now: what a user's click runs. */
-  handling: number;
   /** Interactive user prompts currently open for this mod (pauses the 30s action timeout). */
   prompting: number;
   /** Changes when the mod starts or is reloaded, so its open panels draw again. */
@@ -3542,7 +3540,6 @@ export class ModManager {
     });
 
     active.running.add(end);
-    active.handling += 1;
     const handled = this.appActions.handling(modId, press);
 
     try {
@@ -3642,7 +3639,6 @@ export class ModManager {
       throw err;
     } finally {
       handled.done();
-      active.handling -= 1;
       active.running.delete(end);
     }
   }
@@ -4404,6 +4400,14 @@ export class ModManager {
       }
     };
 
+    // What takes over the window, only in answer to something: not from a timer or a finished turn.
+    const onlyAnswering = (what: string) => {
+      if (!this.appActions.isAnswering(modId))
+        throw new Error(
+          `${what} only works while the mod handles a command, menu item or RPC call.`,
+        );
+    };
+
     const notifyUi = () => {
       if (!active.starting) this.pushUi();
     };
@@ -4795,11 +4799,7 @@ export class ModManager {
         draft: async input => {
           requirePerm('threads.draft');
 
-          // It takes over the window, so only in answer to something: not from a timer or a finished turn.
-          if (!active.handling)
-            throw new Error(
-              'threads.draft only works while the mod handles a command, menu item or RPC call.',
-            );
+          onlyAnswering('threads.draft');
 
           this.deps.draftThread(
             parseDraftInput(input),
@@ -5066,11 +5066,7 @@ export class ModManager {
         openThread: async threadId => {
           requirePerm('ui.slots');
 
-          if (!active.handling) {
-            throw new Error(
-              'ui.openThread only works while the mod handles a command, menu item or RPC call.',
-            );
-          }
+          onlyAnswering('ui.openThread');
 
           const cleanId = cleanPlainText(
             threadId,
@@ -5093,11 +5089,7 @@ export class ModManager {
         openFile: async (path, options) => {
           requirePerm('ui.slots');
 
-          if (!active.handling) {
-            throw new Error(
-              'ui.openFile only works while the mod handles a command, menu item or RPC call.',
-            );
-          }
+          onlyAnswering('ui.openFile');
 
           const clean = parseOpenFileInput(path, options);
           this.deps.uiEffect?.({
@@ -5110,11 +5102,7 @@ export class ModManager {
         openPanel: async panelId => {
           requirePerm('ui.slots');
 
-          if (!active.handling) {
-            throw new Error(
-              'ui.openPanel only works while the mod handles a command, menu item or RPC call.',
-            );
-          }
+          onlyAnswering('ui.openPanel');
 
           const cleanId = cleanPlainText(
             panelId,
@@ -5139,11 +5127,7 @@ export class ModManager {
         closePanel: async () => {
           requirePerm('ui.slots');
 
-          if (!active.handling) {
-            throw new Error(
-              'ui.closePanel only works while the mod handles a command, menu item or RPC call.',
-            );
-          }
+          onlyAnswering('ui.closePanel');
 
           this.deps.uiEffect?.({
             kind: 'close-panel',
@@ -5201,11 +5185,7 @@ export class ModManager {
         openRailPage: async pageId => {
           requirePerm('ui.slots');
 
-          if (!active.handling) {
-            throw new Error(
-              'ui.openRailPage only works while the mod handles a command, menu item or RPC call.',
-            );
-          }
+          onlyAnswering('ui.openRailPage');
 
           const cleanId = cleanPlainText(
             pageId,
@@ -5230,11 +5210,7 @@ export class ModManager {
         openExternal: async rawUrl => {
           requirePerm('ui.slots');
 
-          if (!active.handling) {
-            throw new Error(
-              'ui.openExternal only works while the mod handles a command, menu item or RPC call.',
-            );
-          }
+          onlyAnswering('ui.openExternal');
 
           if (
             typeof rawUrl !== 'string' ||
@@ -5274,11 +5250,7 @@ export class ModManager {
         confirm: async input => {
           requirePerm('ui.slots');
 
-          if (!active.handling) {
-            throw new Error(
-              'ui.confirm only works while the mod handles a command, menu item or RPC call.',
-            );
-          }
+          onlyAnswering('ui.confirm');
 
           if (!input || typeof input !== 'object') {
             throw new Error('ui.confirm: expected an object with a title.');
@@ -5335,11 +5307,7 @@ export class ModManager {
         pick: async input => {
           requirePerm('ui.slots');
 
-          if (!active.handling) {
-            throw new Error(
-              'ui.pick only works while the mod handles a command, menu item or RPC call.',
-            );
-          }
+          onlyAnswering('ui.pick');
 
           if (!input || typeof input !== 'object') {
             throw new Error(
@@ -5418,11 +5386,7 @@ export class ModManager {
         prompt: async input => {
           requirePerm('ui.slots');
 
-          if (!active.handling) {
-            throw new Error(
-              'ui.prompt only works while the mod handles a command, menu item or RPC call.',
-            );
-          }
+          onlyAnswering('ui.prompt');
 
           if (!input || typeof input !== 'object') {
             throw new Error('ui.prompt: expected an object with a title.');
@@ -5790,7 +5754,6 @@ export class ModManager {
         statusPills: new Map(),
         composerBanners: new Map(),
         starting: true,
-        handling: 0,
         prompting: 0,
         version: ++this.uiVersion,
         failures: new Map(),

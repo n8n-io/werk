@@ -17,7 +17,7 @@ import {type TestContext, test} from 'node:test';
 import {fileStorage} from '../src/data/file-storage.ts';
 import {KeyCipher} from '../src/key-cipher.ts';
 import {ModContentsReader} from '../src/mods/mod-contents.ts';
-import {ModManager} from '../src/mods/mod-manager.ts';
+import {ModManager, type ModManagerDeps} from '../src/mods/mod-manager.ts';
 import {ModStore} from '../src/mods/mod-store.ts';
 import {modAppTool} from '../src/mods/mod-tool.ts';
 
@@ -32,7 +32,7 @@ async function harness(t: TestContext) {
   const managers: ModManager[] = [];
 
   /** The app starting on the same data. */
-  const open = async () => {
+  const open = async (extra: Partial<ModManagerDeps> = {}) => {
     const m = new ModManager(
       await ModStore.open(fileStorage(data).documents, cipher),
       {
@@ -54,6 +54,7 @@ async function harness(t: TestContext) {
         },
         workspaceDirs: () => [],
         draftThread: () => {},
+        ...extra,
       },
     );
 
@@ -547,4 +548,85 @@ test("what one of the user's own mods keeps in its folder is no change to it", a
     await m.refresh();
     assert.equal(viewOf(m, 'notes').status, 'active', file);
   }
+});
+
+test('what takes over the window is for the call being handled, not for any at that time', async t => {
+  const h = await harness(t);
+  writeMod(
+    h.own,
+    'nav',
+    {permissions: ['ui.slots', 'threads.draft']},
+    `export default {
+      onStart(ctx) {
+        ctx.ui.registerPanel({id: 'p', title: 'P', renderHtml: () => ''});
+        ctx.ui.registerRailPage({id: 'r', title: 'R', renderHtml: () => ''});
+        const asks = {
+          thread: () => ctx.ui.openThread('t1'),
+          file: () => ctx.ui.openFile('a.ts'),
+          panel: () => ctx.ui.openPanel('p'),
+          close: () => ctx.ui.closePanel(),
+          page: () => ctx.ui.openRailPage('r'),
+          external: () => ctx.ui.openExternal('https://example.com'),
+          confirm: () => ctx.ui.confirm({title: 'Sure?'}),
+          pick: () => ctx.ui.pick({title: 'Which?', options: [{value: 'a', label: 'A'}]}),
+          prompt: () => ctx.ui.prompt({title: 'Name?'}),
+          draft: () => ctx.threads.draft({workspaceId: 'w1', prompt: 'x'}),
+        };
+        const outcome = name => asks[name]().then(() => 'did', e => e.message);
+        let timer = Promise.resolve('');
+        // As a poll that has been going on since the mod started.
+        globalThis.modTick = name => { globalThis.modAsked = name; };
+        const poll = setInterval(async () => {
+          const name = globalThis.modAsked;
+          if (!name) return;
+          globalThis.modAsked = '';
+          globalThis.modTold(await outcome(name));
+        }, 5);
+        ctx.rpc.handle('names', () => Object.keys(asks));
+        ctx.rpc.handle('do', async name => {
+          await new Promise(r => setTimeout(r, 1));
+          return outcome(name);
+        });
+        ctx.rpc.handle('slow', () => new Promise(r => { globalThis.modEnd = r; }));
+        ctx.rpc.handle('leave', name => {
+          timer = new Promise(r => setTimeout(() => r(outcome(name)), 20));
+        });
+        ctx.rpc.handle('left', () => timer);
+        ctx.rpc.handle('end', () => clearInterval(poll));
+      },
+    };`,
+  );
+
+  const m = await h.open({
+    uiEffect: () => {},
+    promptRequest: ({requestId}) =>
+      queueMicrotask(() => m.respondPrompt({requestId, cancelled: true})),
+  });
+
+  const call = (method: string, payload?: unknown) =>
+    m.callRpc('nav', method, payload);
+
+  const world = globalThis as unknown as {
+    modTick(name: string): void;
+    modTold(outcome: string): void;
+    modEnd(): void;
+  };
+
+  for (const name of (await call('names')) as string[]) {
+    assert.equal(await call('do', name), 'did', name);
+
+    // A timer of the mod's, while it handles another call.
+    const slow = call('slow');
+    const told = new Promise<string>(resolve => (world.modTold = resolve));
+    world.modTick(name);
+    assert.match(await told, /only works while the mod handles/, name);
+    world.modEnd();
+    await slow;
+
+    // What a call left running after it was answered, while the next is handled.
+    await call('leave', name);
+    assert.match(String(await call('left')), /only works while/, name);
+  }
+
+  await call('end');
 });
