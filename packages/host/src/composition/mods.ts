@@ -144,6 +144,7 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
 
   return new ModManager(store, {
     userDir,
+    hasWindow: Boolean(ctx.env.desktop),
     ...(ctx.env.appSkillsDir
       ? {typesFile: join(ctx.env.appSkillsDir, 'mod-author', 'werk.d.ts')}
       : {}),

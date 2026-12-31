@@ -42,7 +42,8 @@ A **mod** is a folder containing a `mod.json` manifest and a `host.ts` entrypoin
 
 - `id`: lowercase kebab-case (`/^[a-z0-9][a-z0-9-]{0,63}$/`).
 - `icon`, here and on every panel, rail page, command, menu item, badge, pill and banner: any Lucide icon's kebab-case name from lucide.dev/icons (e.g. `git-branch`, `chart-line`, `tree-palm`). A name Lucide doesn't have shows a generic blocks icon.
-- `permissions`: declare everything the mod uses — **enforced at runtime**. Valid values: `ui.slots`, `browser.open`, `workspace.read`, `mcp.read`, `mcp.write`, `agent.tools`, `threads.events`, `threads.deliver`, `threads.draft`, `threads.create`, `threads.prompt`, `threads.approvals`, `threads.attachments`, `bots.read`, `bots.events`, `bots.prompt`, `bots.triggers`, `tasks.read`, `tasks.write`, `network`.
+- `permissions`: declare everything the mod uses — **enforced at runtime**. Valid values: `ui.slots`, `browser.open`, `workspace.read`, `mcp.read`, `mcp.write`, `agent.tools`, `threads.events`, `threads.deliver`, `threads.draft`, `threads.create`, `threads.prompt`, `threads.approvals`, `threads.attachments`, `bots.read`, `bots.events`, `bots.prompt`, `bots.triggers`, `tasks.read`, `tasks.write`, `network`, `window.control` (only for `window`, below).
+- `window`: optional script that runs in the app's own window; see "A script in the window".
 - `settings`: optional array of declarative settings (`type: "string" | "number" | "boolean" | "select"`) rendered automatically in **Settings → Mods** and read via `ctx.settings.get(key)` / `ctx.settings.onChange(fn)`.
 - `mcp` / `mcpSlots` (optional, used with `mcp.read` and optional `mcp.write`):
   - Prefer portable `mcpSlots` (`[{id, label, match?: ["n8n"], required?, multiple?, tools?: ["*"], write?: true}]`) over hardcoded personal server names so the mod can be shared cleanly as a `.werkmod` bundle.
@@ -235,6 +236,57 @@ Mods should look indistinguishable from built-in n8n Werk panels — quiet, mini
 - **Keyboard shortcuts**: Keys work inside a focused HTML iframe as normal DOM events. Global app shortcuts require `ctx.ui.registerCommand` (and optional user bindings in `keymap.json`).
 - **Writing files to `userDir`**: The personal mods folder (`<userDir>`, e.g. `~/Library/Application Support/n8n Werk/mods/`) is outside the workspace shell sandbox, so shell commands like `cp` or `mkdir` into it may be blocked or prompt for approval. Prefer `fs.write` / `fs.edit` to create and update files in `<userDir>/<id>/`.
 - **Multi-file reloads**: `werk_mods` `action: "reload"` tracks sibling `.ts`/`.js`/`.json` files in the mod folder and force-restarts the mod when `id` is passed.
+
+## A script in the window (`window.js`)
+
+For what no slot can do: keys anywhere in the app, moving the keyboard, a theme, a command palette or question card of your own. **Prefer the slots above** when one fits: they need no approval and also work in the web version. A script in the window can see and press everything, so it runs only in the desktop app, for mods on the same computer, and only once the user approved it.
+
+```json
+{
+  "id": "tab-keys",
+  "name": "Tab keys",
+  "description": "g t goes to the next tab.",
+  "window": "window.js",
+  "permissions": ["window.control"]
+}
+```
+
+```js
+// @ts-check
+/// <reference path="../.types/werk.d.ts" />
+
+let count = Number(werk.storage.get('count') ?? 0);
+
+const badge = document.createElement('div');
+badge.className = 'tab-keys-badge';
+werk.ui.root().append(badge);
+werk.ui.style(`.tab-keys-badge {
+  position: absolute; right: 12px; bottom: 12px;
+  color: var(--color-muted-ink); font: 12px var(--font-sans);
+}`);
+
+function nextTab() {
+  const result = werk.commands.run('next-tab');
+  badge.textContent = result.ok ? `Tab ${++count}` : result.reason;
+  werk.storage.set('count', count);
+}
+
+werk.keys.on('g t', nextTab);
+werk.commands.register({id: 'next', title: 'Next tab, counted', run: nextTab});
+
+// What you add to the page yourself, you also remove.
+const timer = setInterval(() => (badge.textContent = ''), 10_000);
+werk.onStop(() => clearInterval(timer));
+```
+
+- **One plain script,** at most 2 MB: no `import`, no TypeScript. Join several files yourself. With or without a `host.ts`.
+- **`werk` is all in `.types/werk.d.ts`** (`WerkWindow`): `commands`, `keys`, `focus`, `composer`, `ui`, `palette`, `questions`, `storage`, `host`, `onStop`. `werk.commands.list()` says what there is to run.
+- **It has a context of its own:** the page's elements, but not the app's code or `window.n8nWerk`. No network, no `eval`, no remote images or fonts. Put that in `host.ts` and use `werk.host.call(method, payload)` and `werk.host.on(event, fn)`.
+- **Find parts of the page** by `[data-nav-region="transcript"]`, `[data-nav-region="panel"]`, `[data-chrome="sidebar"]`, `[data-composer-input]`, `[data-nav-row]` and `[data-nav-card]`. Class names and everything else change without notice.
+- **Only the user can approve it,** in Settings → Mods, and again after every change to its code or permissions. You can't, and must not try. After writing it, `reload`, then tell the user it waits there. While you work on it together they can turn on "Allow changes until I quit"; then a save starts it again.
+- **A reload stops the old copy first.** What you registered through `werk` goes by itself; `onStop` is for listeners, timers and observers you added. When `onStop` throws, the window has to be reloaded.
+- **Never block:** an endless loop freezes the whole window. Errors are caught, and shown on the mod's page and by `werk_mods` `action: "logs"`.
+- **Locked out?** Holding Shift while the app opens, or `--no-window-mods`, starts none of these scripts.
 
 ## Good practices
 

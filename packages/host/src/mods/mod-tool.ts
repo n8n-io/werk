@@ -4,6 +4,7 @@ import {
   type ModUiSnapshot,
   type ModsView,
   type ModView,
+  type ModWindowView,
 } from '@n8n-werk/protocol/host-api/mods';
 import {checkView} from '@n8n-werk/protocol/host-api/views';
 import {z} from 'zod';
@@ -134,6 +135,24 @@ export interface ModAppToolOptions {
   inspect?: PageInspector;
 }
 
+/** What a mod that isn't approved waits for, which only the user can give. */
+const waitsForUser = (mod: ModView): string =>
+  mod.window
+    ? `Mod "${mod.id}" runs code in the window${mod.window.changed ? ', which changed since the user approved it' : ''}, so it waits for the user's approval. Ask the user to review it in Settings → Mods.`
+    : `Mod "${mod.id}" is a workspace mod waiting for user approval. Ask the user to review and approve it in Settings → Mods.`;
+
+function windowState(mod: ModView, script: ModWindowView): string {
+  if (!mod.approved)
+    return script.changed
+      ? 'changed since the user approved it, waits for their approval in Settings → Mods'
+      : "waits for the user's approval in Settings → Mods";
+  if (script.unavailable) return script.unavailable;
+
+  return script.allowsChanges
+    ? 'approved, and its changes run without asking until the app closes'
+    : 'approved; a change to it waits for the user again';
+}
+
 function formatMod(mod: ModView, ui: ModUiSnapshot): string {
   const panels = ui.panels
     .filter(p => p.modId === mod.id)
@@ -172,6 +191,10 @@ function formatMod(mod: ModView, ui: ModUiSnapshot): string {
   ];
 
   if (mod.error) parts.push(`  error: ${mod.error}`);
+  if (mod.window)
+    parts.push(
+      `  window script: ${mod.window.file} (${windowState(mod, mod.window)})`,
+    );
   if (mod.rpcMethods.length) parts.push(`  rpc: ${mod.rpcMethods.join(', ')}`);
   if (mod.tools.length)
     parts.push(`  tools (namespace mod:${mod.id}): ${mod.tools.join(', ')}`);
@@ -418,9 +441,7 @@ export function modAppTool(mods: ModManager, opts?: ModAppToolOptions): Tool {
             );
 
           if (input.action === 'enable' && !before.approved) {
-            return fail(
-              `Mod "${input.id}" is a workspace mod waiting for user approval. Ask the user to review and approve it in Settings → Mods.`,
-            );
+            return fail(waitsForUser(before));
           }
 
           let view: ModsView;
@@ -716,9 +737,7 @@ export function modAppTool(mods: ModManager, opts?: ModAppToolOptions): Tool {
             }
 
             if (target.status === 'needs-review') {
-              return fail(
-                `Mod "${input.id}" is a workspace mod waiting for user approval in Settings → Mods.`,
-              );
+              return fail(waitsForUser(target));
             }
 
             return fail(

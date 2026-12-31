@@ -11,6 +11,8 @@ import {
   renameSync,
   rmSync,
   statSync,
+  unwatchFile,
+  watchFile,
   writeFileSync,
 } from 'node:fs';
 import * as nodeModule from 'node:module';
@@ -72,6 +74,9 @@ import {
   type ModUiSnapshot,
   type ModsView,
   type ModView,
+  type ModWindowCode,
+  type ModWindowRun,
+  type ModWindowView,
   type ModWorkspaceOption,
 } from '@n8n-werk/protocol/host-api/mods';
 import {
@@ -127,6 +132,11 @@ import {
   MOD_UI_KIT_CSS,
   MOD_UI_KIT_FONT_CSS,
 } from './mod-ui-kit';
+import {
+  permissionsKey,
+  readWindowScript,
+  type WindowScript,
+} from './mod-window';
 import type {
   BotModEvent,
   BotPromptAddition,
@@ -170,6 +180,8 @@ const RENDER_TIMEOUT_MS = 5_000;
 const ACTION_TIMEOUT_MS = 30_000;
 /** However often mods update their UI, the window hears about it at most this often. */
 const UI_PUSH_MS = 100;
+/** How often the script of a mod whose changes are allowed is looked at. */
+const WINDOW_WATCH_MS = 500;
 const MAX_VIEW_FILES = 12;
 const MAX_FILE_BYTES = 64 * 1024;
 const VIEWABLE_EXTS = new Set([
@@ -260,6 +272,8 @@ export interface ModManagerDeps {
     linkThread(taskId: string, threadId: string): Promise<TodoItem>;
     unlinkThread(taskId: string): Promise<TodoItem>;
   };
+  /** Whether this host has a window on its own computer, for the scripts mods run there. */
+  hasWindow?: boolean;
   /** Shorter waits for tests. */
   timeouts?: {renderMs?: number; actionMs?: number};
 }
@@ -272,7 +286,18 @@ interface DiscoveredMod {
   workspaceName?: string;
   folderPath: string;
   files: ModFile[];
+  /** Its script for the window, as read by the last scan: what a person is shown is what runs. */
+  window?: WindowScript;
   parseError?: string;
+}
+
+/** What a person allowed to change without asking. Never saved, so it ends with the app. */
+interface AllowedChanges {
+  folderPath: string;
+  /** Other permissions are another question. */
+  permissions: string;
+  /** Stops watching the script's file. */
+  unwatch(): void;
 }
 
 interface ActiveMod {
@@ -1083,6 +1108,9 @@ export class ModManager {
       wasAutoDisabled?: boolean;
     }
   >();
+  private readonly allowedChanges = new Map<string, AllowedChanges>();
+  /** How often a reload of a mod's window script was asked for, which starts it again with the same code. */
+  private readonly windowReloads = new Map<string, number>();
   private loadSeq = 0;
   // From the clock, so a window that outlives the host doesn't see an old number again.
   private uiVersion = Date.now();
@@ -1134,6 +1162,7 @@ export class ModManager {
     this.started = false;
     const ids = [...this.active.keys()];
     await Promise.allSettled(ids.map(id => this.stopMod(id)));
+    for (const id of this.allowedChanges.keys()) this.forgetAllowance(id);
     await this.store.flush();
     this.deps.changed();
     if (this.uiPushTimer) clearTimeout(this.uiPushTimer);
@@ -1164,6 +1193,7 @@ export class ModManager {
   /** Rescans disk and reconciles active mods. Pass `forceIds` to force-restart specific mods even if mtimes match. */
   async refresh(opts?: {forceIds?: string[]}): Promise<ModsView> {
     this.scan();
+    for (const id of opts?.forceIds ?? []) this.reloadWindow(id);
 
     if (this.started) {
       const force = opts?.forceIds?.length ? new Set(opts.forceIds) : undefined;
@@ -1464,6 +1494,9 @@ export class ModManager {
           isSet: this.store.hasSecret(item.id, s.key),
         })),
         hasHost: Boolean(item.manifest.host),
+        ...(item.window
+          ? {window: this.windowView(item, item.window, rec)}
+          : {}),
         rpcMethods: active ? [...active.rpcHandlers.keys()].sort() : [],
         tools: active ? [...active.tools.keys()].sort() : [],
         triggerEvents: active ? [...active.triggerEvents.values()] : [],
@@ -1522,9 +1555,7 @@ export class ModManager {
     const approved = this.isApproved(item, rec);
 
     if (enabled && !approved) {
-      throw new Error(
-        'Review and approve this workspace mod before enabling it.',
-      );
+      throw new Error('Review and approve this mod before enabling it.');
     }
 
     if (enabled) this.runtimeErrors.delete(modId);
@@ -1642,6 +1673,7 @@ export class ModManager {
   /** Re-reads a broken mod from disk and starts it at most once. A mod the user turned off stays off. */
   async retry(modId: string): Promise<ModsView> {
     this.scan();
+    this.reloadWindow(modId);
     // The rescan covers every mod, so stop ones that were removed or changed; this one is started below.
     if (this.started) await this.syncAllActive(modId);
 
@@ -1660,16 +1692,31 @@ export class ModManager {
     return this.view();
   }
 
-  async approve(modId: string, enable = true): Promise<ModsView> {
+  /**
+   * Approves a mod. One with a script for the window also needs `windowHash`, the code the person was shown: when
+   * that isn't what would run any more, nothing is approved.
+   */
+  async approve(
+    modId: string,
+    enable = true,
+    windowHash?: string,
+  ): Promise<ModsView> {
     const item = this.discovered.get(modId);
     if (!item) throw new Error(`Mod "${modId}" not found.`);
     if (item.parseError) throw new Error(item.parseError);
+
+    if (item.window && item.window.hash !== windowHash) {
+      throw new Error(
+        'This mod changed since its code was shown. Look at it again before you approve it.',
+      );
+    }
 
     this.runtimeErrors.delete(modId);
     this.store.updateRecord(modId, {
       approved: true,
       approvedPath: item.folderPath,
       approvedHash: this.modContentHash(item),
+      approvedWindow: item.window?.hash,
       enabled: enable,
     });
 
@@ -1680,6 +1727,130 @@ export class ModManager {
     this.deps.changed();
 
     return this.view();
+  }
+
+  /** Lets an approved mod's code change without asking until the app closes, and starts it again when it's saved. */
+  async allowChanges(modId: string, allow: boolean): Promise<ModsView> {
+    const item = this.discovered.get(modId);
+    if (!item) throw new Error(`Mod "${modId}" not found.`);
+    this.forgetAllowance(modId);
+
+    if (allow) {
+      if (!item.window)
+        throw new Error('Only for a mod that runs code in the window.');
+      if (!this.isApproved(item, this.store.record(modId)))
+        throw new Error('Review and approve this mod first.');
+
+      const {path} = item.window;
+      const onSaved = () => void this.refresh().catch(() => {});
+      watchFile(path, {interval: WINDOW_WATCH_MS, persistent: false}, onSaved);
+
+      this.allowedChanges.set(modId, {
+        folderPath: item.folderPath,
+        permissions: permissionsKey(item.manifest),
+        unwatch: () => unwatchFile(path, onSaved),
+      });
+    } else if (this.started) {
+      // What ran only because changes were allowed waits for approval again.
+      await this.syncAllActive();
+    }
+
+    this.deps.changed();
+
+    return this.view();
+  }
+
+  private forgetAllowance(modId: string): void {
+    this.allowedChanges.get(modId)?.unwatch();
+    this.allowedChanges.delete(modId);
+  }
+
+  private changesAllowed(item: DiscoveredMod): boolean {
+    const allowed = this.allowedChanges.get(item.id);
+
+    return (
+      allowed?.folderPath === item.folderPath &&
+      allowed.permissions === permissionsKey(item.manifest)
+    );
+  }
+
+  private reloadWindow(modId: string): void {
+    this.windowReloads.set(modId, (this.windowReloads.get(modId) ?? 0) + 1);
+  }
+
+  private windowView(
+    item: DiscoveredMod,
+    script: WindowScript,
+    rec: ReturnType<ModStore['record']>,
+  ): ModWindowView {
+    return {
+      file: script.file,
+      hash: script.hash,
+      changed: Boolean(
+        rec?.approvedWindow && rec.approvedWindow !== script.hash,
+      ),
+      allowsChanges: this.changesAllowed(item),
+      ...(this.deps.hasWindow
+        ? {}
+        : {
+            unavailable:
+              'It runs only in the desktop app, for mods on the same computer.',
+          }),
+    };
+  }
+
+  /** The start of a mod's window script that should be under way now, or null when there should be none. */
+  private windowRun(item: DiscoveredMod): string | null {
+    const rec = this.store.record(item.id);
+
+    if (
+      !this.deps.hasWindow ||
+      !this.started ||
+      !item.window ||
+      item.parseError ||
+      this.store.paused ||
+      this.runtimeErrors.has(item.id) ||
+      !rec?.enabled ||
+      !this.isApproved(item, rec)
+    )
+      return null;
+
+    return `${item.window.hash}.${this.windowReloads.get(item.id) ?? 0}`;
+  }
+
+  /** The window scripts that should be running now. */
+  windowRuns(): ModWindowRun[] {
+    return [...this.discovered.values()].flatMap(item => {
+      const run = this.windowRun(item);
+
+      return run
+        ? [
+            {
+              id: item.id,
+              name: this.displayName(item.id),
+              run,
+              hasHost: Boolean(item.manifest.host),
+            },
+          ]
+        : [];
+    });
+  }
+
+  /** The text of a mod's window script as last read, to show it for approval and to run it. */
+  windowCode(modId: string): ModWindowCode {
+    const item = this.discovered.get(modId);
+    if (!item?.window) throw new Error(`Mod "${modId}" has no window script.`);
+
+    return {
+      hash: item.window.hash,
+      text: item.window.text,
+      run: this.windowRun(item),
+      storage: this.store.windowStorage(modId),
+    };
+  }
+
+  setWindowStorage(modId: string, key: string, value: unknown): void {
+    this.store.setWindowStorage(modId, key, value);
   }
 
   setGroup(modId: string, groupId: string): ModsView {
@@ -2658,6 +2829,7 @@ export class ModManager {
     await this.stopMod(modId);
     this.pruneCacheForMod(modId);
     this.runtimeErrors.delete(modId);
+    this.forgetAllowance(modId);
     this.store.removeMod(modId);
 
     if (item) {
@@ -3635,6 +3807,15 @@ export class ModManager {
             groupId,
           });
 
+          let script: WindowScript | undefined;
+          let problem: string | undefined;
+
+          try {
+            script = readWindowScript(folderPath, manifest);
+          } catch (err) {
+            problem = `Can't use this mod's window script: ${errorMessage(err)}.`;
+          }
+
           next.set(manifest.id, {
             id: manifest.id,
             manifest,
@@ -3644,6 +3825,8 @@ export class ModManager {
               : {}),
             folderPath,
             files,
+            ...(script ? {window: script} : {}),
+            ...(problem ? {parseError: problem} : {}),
           });
         } catch (err) {
           const fallbackId = entry.name
@@ -3755,6 +3938,12 @@ export class ModManager {
     item: DiscoveredMod,
     rec: ReturnType<ModStore['record']>,
   ): boolean {
+    if (item.window) {
+      if (this.changesAllowed(item)) return true;
+      // Also for the user's own mods, which otherwise start on.
+      if (rec?.approvedWindow !== item.window.hash) return false;
+    }
+
     if (item.scope === 'user') return rec?.approved ?? true;
 
     return Boolean(
