@@ -40,6 +40,9 @@ let onNotKept: (path: string) => void = () => {};
 /** Drafts changed since they were last written. */
 const unwritten = new Set<string>();
 
+/** Dropped drafts the store failed to delete, which would come back with a reload. */
+const undeleted = new Set<string>();
+
 /** Drafts the user was told aren't kept, so it's said once. */
 const notKept = new Set<string>();
 let cooling: ReturnType<typeof setTimeout> | undefined;
@@ -54,6 +57,7 @@ function lose(key: string, error?: unknown) {
 /** Brings what's stored for a key in line with what's in memory. */
 function write(key: string) {
   unwritten.delete(key);
+  const retried = undeleted.delete(key);
   const draft = drafts.get(key);
 
   if (!store) {
@@ -76,21 +80,27 @@ function write(key: string) {
   }
 
   // An older, smaller version mustn't come back in this one's place.
-  store.delete(key).catch((error: unknown) => console.error(error));
+  store.delete(key).catch((error: unknown) => {
+    console.error("Couldn't drop unsaved edits:", error);
+    undeleted.add(key);
+    // Once by itself, as a store that lost its connection opens a new one; then with the next write or as the page goes.
+    if (!retried && !cooling) cool();
+  });
+
   if (draft) lose(key);
   else notKept.delete(key);
 }
 
 function writeAll() {
-  for (const key of unwritten) write(key);
+  for (const key of [...unwritten, ...undeleted]) write(key);
 }
 
 function cool() {
   cooling = setTimeout(() => {
     cooling = undefined;
-    if (unwritten.size === 0) return;
+    const typing = unwritten.size > 0;
     writeAll();
-    cool();
+    if (typing) cool();
   }, WRITE_EVERY);
 }
 
