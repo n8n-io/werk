@@ -299,43 +299,45 @@
       text(key)
         .split('\n')
         .forEach((line, at) => {
-          if (line.trim() !== '' && !read(line.trim()))
-            problems.push(
-              `${name}, line ${at + 1}: "${line.trim()}" isn't one`,
-            );
+          const why = line.trim() === '' ? void 0 : read(line.trim());
+          if (why !== void 0)
+            problems.push(`${name}, line ${at + 1}: "${line.trim()}" ${why}`);
         });
 
-    const map = {};
-    const unmap2 = {};
-    const groups = {};
+    const bare = () => /* @__PURE__ */ Object.create(null);
+    const map = bare();
+    const unmap2 = bare();
+    const groups = bare();
     lines('map', 'Your own keys', line => {
       const [, when, keys, runs, label] =
         /^(\w+)\s+(.+?)\s+=\s+([^()]+?)(?:\s+\((.+)\))?$/.exec(line) ?? [];
 
-      if (!when || !keys || !runs) return false;
+      if (!when || !keys || !runs) return "isn't one";
+      const own = (map[when] ??= bare());
+      if (keys in own) return 'is mapped already, further up';
       const run = runs.split(/\s*\|\s*/);
-      (map[when] ??= {})[keys] = {
+      own[keys] = {
         run: run.length > 1 ? run : runs,
         ...(label ? {label} : {}),
       };
 
-      return true;
+      return void 0;
     });
 
     lines('unmap', 'Keys to leave out', line => {
       const [, when, keys] = /^(\w+)\s+(.+)$/.exec(line) ?? [];
-      if (!when || !keys) return false;
+      if (!when || !keys) return "isn't one";
       (unmap2[when] ??= []).push(keys);
 
-      return true;
+      return void 0;
     });
 
     lines('groups', 'Menu names', line => {
       const [, keys, name] = /^(.+?)\s+=\s+(.+)$/.exec(line) ?? [];
-      if (!keys || !name) return false;
+      if (!keys || !name) return "isn't one";
       groups[keys] = name;
 
-      return true;
+      return void 0;
     });
 
     const raw = {

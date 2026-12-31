@@ -184,6 +184,28 @@ test('the settings are read line by line, and a line that is no key is said', ()
     'Your own keys, line 4: "normal H" isn\'t one',
   ]);
 
+  // Keys mapped twice: the first counts.
+  const twice = read({
+    map: 'normal H = werk:close-tab\nnormal H = werk:settings',
+  });
+
+  assert.equal(run(['normal'], 'H', twice.raw), 'werk:close-tab');
+  assert.deepEqual(twice.problems, [
+    'Your own keys, line 2: "normal H = werk:settings" is mapped already, further up',
+  ]);
+
+  // Names every object has are no contexts or keys, and change nothing.
+  const odd = read({
+    map: '__proto__ f = werk:settings\nnormal __proto__ = werk:settings',
+    unmap: 'constructor f\n__proto__ f',
+    groups: '__proto__ = mine',
+  });
+
+  assert.equal(Object.hasOwn(Object.prototype, 'f'), false);
+  assert.equal(odd.problems.length, 5, odd.problems.join('\n'));
+  for (const problem of odd.problems)
+    assert.match(problem, /isn't a (context|key)/);
+
   // The mod's own keys can be turned off.
   assert.equal(run(['normal'], 'f', read({defaults: false}).raw), 'none');
 });

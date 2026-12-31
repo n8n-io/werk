@@ -73,7 +73,8 @@ const NAMED: Readonly<Record<string, string>> = Object.fromEntries(
 
 /**
  * The mod's settings (`mod.json`) as `configOf` reads them. The three with several lines hold one thing each:
- * `normal Leader z = werk:settings (Settings)`, `normal C-e` and `Leader g = go`.
+ * `normal Leader z = werk:settings (Settings)`, `normal C-e` and `Leader g = go`. What a line begins with is anything
+ * the user wrote, so these objects inherit nothing it could name; `configOf` says which of it is wrong.
  */
 export function settingsOf(get: (key: string) => unknown): {
   raw: Record<string, unknown>;
@@ -82,46 +83,55 @@ export function settingsOf(get: (key: string) => unknown): {
   const problems: string[] = [];
   const text = (key: string) => String(get(key) ?? '').trim();
 
-  const lines = (key: string, name: string, read: (line: string) => boolean) =>
+  /** `read` takes a line in, or says why it can't. */
+  const lines = (
+    key: string,
+    name: string,
+    read: (line: string) => string | undefined,
+  ) =>
     text(key)
       .split('\n')
       .forEach((line, at) => {
-        if (line.trim() !== '' && !read(line.trim()))
-          problems.push(`${name}, line ${at + 1}: "${line.trim()}" isn't one`);
+        const why = line.trim() === '' ? undefined : read(line.trim());
+        if (why !== undefined)
+          problems.push(`${name}, line ${at + 1}: "${line.trim()}" ${why}`);
       });
 
-  const map: Record<string, Record<string, unknown>> = {};
-  const unmap: Record<string, string[]> = {};
-  const groups: Record<string, string> = {};
+  const bare = <T>() => Object.create(null) as Record<string, T>;
+  const map = bare<Record<string, unknown>>();
+  const unmap = bare<string[]>();
+  const groups = bare<string>();
 
   lines('map', 'Your own keys', line => {
     const [, when, keys, runs, label] =
       /^(\w+)\s+(.+?)\s+=\s+([^()]+?)(?:\s+\((.+)\))?$/.exec(line) ?? [];
 
-    if (!when || !keys || !runs) return false;
+    if (!when || !keys || !runs) return "isn't one";
+    const own = (map[when] ??= bare());
+    if (keys in own) return 'is mapped already, further up';
     const run = runs.split(/\s*\|\s*/);
-    (map[when] ??= {})[keys] = {
+    own[keys] = {
       run: run.length > 1 ? run : runs,
       ...(label ? {label} : {}),
     };
 
-    return true;
+    return undefined;
   });
 
   lines('unmap', 'Keys to leave out', line => {
     const [, when, keys] = /^(\w+)\s+(.+)$/.exec(line) ?? [];
-    if (!when || !keys) return false;
+    if (!when || !keys) return "isn't one";
     (unmap[when] ??= []).push(keys);
 
-    return true;
+    return undefined;
   });
 
   lines('groups', 'Menu names', line => {
     const [, keys, name] = /^(.+?)\s+=\s+(.+)$/.exec(line) ?? [];
-    if (!keys || !name) return false;
+    if (!keys || !name) return "isn't one";
     groups[keys] = name;
 
-    return true;
+    return undefined;
   });
 
   const raw = {
