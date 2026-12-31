@@ -1,0 +1,46 @@
+apps/desktop/src/renderer/src/app/app.tsx
+  h_8a472ace01776f 8959-8960
+apps/desktop/src/renderer/src/features/mods/mod-not-shown.tsx
+  h_8a472ace01776f 1-44
+apps/desktop/src/renderer/src/features/mods/mod-permissions.ts
+  h_8a472ace01776f 3,48-56
+apps/desktop/src/renderer/src/features/mods/mod-right-sidebar.tsx
+  h_8a472ace01776f 46,145-146,620,636-644,685-688
+apps/desktop/src/renderer/src/features/mods/mod-share-dialogs.tsx
+  h_8a472ace01776f 55,1191-1194
+apps/desktop/src/renderer/src/features/mods/mod-window-review.tsx
+  h_8a472ace01776f 15,27,31-32,77-80,83,88
+apps/desktop/src/renderer/src/features/mods/use-mods.ts
+  h_8a472ace01776f 25-26,179-180
+apps/desktop/test/mod-review-words.test.ts
+  h_8a472ace01776f 8,64-80
+packages/host/src/handlers/mod-handlers.ts
+  h_8a472ace01776f 119,122
+packages/host/src/mods/mod-manager.ts
+  h_8a472ace01776f 60,123,301-302,1533-1534,1727-1751,1753-1754,1759,1765-1772,2680-2683
+packages/host/src/mods/mod-not-shown.ts
+  h_8a472ace01776f 1-42
+packages/host/test/mod-protection.test.ts
+  h_8a472ace01776f 9,115-118,145,173,258,281,327,367-441
+packages/host/test/mod-types.test.ts
+  h_8a472ace01776f 134-137,262
+packages/host/test/mod-window.test.ts
+  h_8a472ace01776f 116,130,137,149,151
+packages/host/test/mods.test.ts
+  h_8a472ace01776f 56-59,405,1236,1251,1263,1442,1449,2916
+packages/protocol/src/host-api/ipc.ts
+  h_8a472ace01776f 1870-1871,1874
+packages/protocol/src/host-api/mods.ts
+  h_8a472ace01776f 244-259,295-296,946
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c9b48d6ea2be2742d23160729ee05115743f04e7",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
