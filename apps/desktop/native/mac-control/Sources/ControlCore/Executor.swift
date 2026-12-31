@@ -364,8 +364,9 @@ public final class Executor {
     }
   }
 
-  func enter(_ cell: Node, _ clicking: Bool, _ snapshot: Snapshot) async throws {
+  func enter(_ cell: Node, _ clicking: Bool, _ snapshot: Snapshot, touching: () -> Void) async throws {
     try await settle(cell, clicking, snapshot)
+    touching()
     if !(cell.value ?? "").isEmpty || Reader.cellText(cell.element!, Reader.attributes(cell.element!)) != nil {
       try key("delete", snapshot)
       await pause(40)
@@ -377,7 +378,7 @@ public final class Executor {
       let letter = start.label.utf8.first
     else { throw ControlError("The sheet is no longer open.") }
     var sheet = snapshot
-    let table = String((start.id ?? "").dropLast(start.label.count))
+    var table = String((start.id ?? "").dropLast(start.label.count))
     var values: [(place: String, value: String)] = []
     for (down, line) in text.components(separatedBy: "\n").enumerated() {
       for (across, value) in line.components(separatedBy: "\t").enumerated() where !value.isEmpty {
@@ -386,9 +387,22 @@ public final class Executor {
       }
     }
     func find(_ place: String) -> Node? { sheet.nodes.first { $0.id == table + place } }
+    // Tables are numbered in reading order, so another one can have this number by now. The cells tell them apart.
+    func refresh() throws {
+      let cells = Set(sheet.nodes.filter { $0.id == table + $0.label }.compactMap(\.element))
+      let fresh = try reader.read(app)
+      guard let same = fresh.nodes.first(where: { $0.gridRow != nil && $0.element.map(cells.contains) == true }) else {
+        throw ControlError("The table is no longer where it was, so it stopped there.")
+      }
+      table = String((same.id ?? "").dropLast(same.label.count))
+      sheet = fresh
+    }
     if asks {
       // The sheet may have changed since the step was planned.
-      sheet = try reader.read(app)
+      try refresh()
+      guard let cell = find(start.label)?.element, let meant = start.element, CFEqual(cell, meant) else {
+        throw ControlError("The sheet changed in the meantime. Look at it again.")
+      }
       let lost = values.map { Cell($0.place, find($0.place)?.value) }.filter { cell in
         !cell.was.isEmpty && !values.contains { $0.place == cell.place && matches(cell.was, $0.value) && !$0.value.hasPrefix("=") }
       }
@@ -398,12 +412,13 @@ public final class Executor {
     func write(_ place: String, _ value: String, _ clicking: Bool) async throws {
       var node = find(place)
       if node.flatMap({ AX.string($0.element!, kAXRoleAttribute) }) == nil {
-        sheet = try reader.read(app)
+        try refresh()
         node = find(place)
       }
       guard let node else { throw ControlError("The sheet has no cell \(place) yet.") }
-      if !touched.contains(where: { $0.place == place }) { touched.append(Cell(place, node.value)) }
-      try await enter(node, clicking, sheet)
+      try await enter(node, clicking, sheet) {
+        if !touched.contains(where: { $0.place == place }) { touched.append(Cell(place, node.value)) }
+      }
       try await insert(value, snapshot)
       await pause(value.hasPrefix("=") ? 120 : 15)
       try key("return", snapshot)
@@ -412,12 +427,12 @@ public final class Executor {
     do {
       for (place, value) in values { try await write(place, value, false) }
       await pause(150)
-      sheet = try reader.read(app)
+      try refresh()
       let again = values.filter { !matches(find($0.place)?.value ?? "", $0.value) }
       if !again.isEmpty {
         for (place, value) in again { try await write(place, value, true) }
         await pause(200)
-        sheet = try reader.read(app)
+        try refresh()
       }
     } catch {
       // It stays the way it is: stopped means nothing more is typed. What was there is said, so it can be put back.
