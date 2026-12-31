@@ -1,0 +1,24 @@
+packages/host/skills/mod-author/SKILL.md
+  h_8a472ace01776f 166
+packages/host/skills/mod-author/werk.d.ts
+  h_8a472ace01776f 1393,1395-1396
+packages/host/src/composition/mods.ts
+  h_8a472ace01776f 214
+packages/host/src/mods/types.ts
+  h_8a472ace01776f 251,253-254
+packages/host/test/mod-workspace-scoping.test.ts
+  h_8a472ace01776f 75
+packages/host/test/mods.test.ts
+  h_8a472ace01776f 741
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "13c34400a015d46b9e874e931ba7504eb0f6935c",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
