@@ -352,7 +352,7 @@ test('updateSettings tracks voice_mode_toggled (enable/disable) and voice_model_
   assert.deepEqual(tracked.find(e => e.event === 'voice_mode_toggled')?.props, {
     enabled: true,
     provider: 'openai',
-    model: 'gpt-realtime-2.1',
+    model: 'gpt-6-sol',
     is_default_model: true,
     input_mode: 'live',
     spoken_replies: false,
@@ -368,7 +368,7 @@ test('updateSettings tracks voice_mode_toggled (enable/disable) and voice_model_
         provider: 'google',
         model: 'gemini-live-1',
         previous_provider: 'openai',
-        previous_model: 'gpt-realtime-2.1',
+        previous_model: 'gpt-6-sol',
       },
     },
   ]);

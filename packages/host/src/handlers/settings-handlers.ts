@@ -173,7 +173,7 @@ export function settingsHandlers(
     'openai' | 'google' | 'xai',
     string
   > = {
-    openai: 'gpt-realtime-2.1',
+    openai: 'gpt-6-sol',
     google: 'gemini-live-1',
     xai: 'grok-voice-2.0',
   };

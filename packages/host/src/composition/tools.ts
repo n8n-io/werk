@@ -16,7 +16,10 @@ import type {AppContext} from '../app-context';
 import {boardToolProvider} from '../board/board-tool';
 import {botGuidance} from '../bots/bot-guidance';
 import {botHandoffTools} from '../bots/bot-handoff';
-import {botSettingsTools} from '../bots/bot-settings-tool';
+import {
+  type BotSettingsDeps,
+  botSettingsTools,
+} from '../bots/bot-settings-tool';
 import {browserTools} from '../browser';
 import {codeGuideTools} from '../canvas/code-guide';
 import {commentTools} from '../canvas/comment-tools';
@@ -99,6 +102,67 @@ export function typedTurn(
     started.text.trim()
     ? turns.length
     : undefined;
+}
+
+/** What the bots tool reads and changes, in a thread or, with `self` off, for the user themself. */
+export function botSettingsDeps(
+  ctx: AppContext,
+  threadId: string | null,
+  {self = true}: {self?: boolean} = {},
+): BotSettingsDeps {
+  const {store, settings} = ctx;
+  const thread = () => (threadId ? store.thread(threadId) : undefined);
+  const own = () =>
+    self && threadId ? ctx.bots.ofThread(threadId) : undefined;
+
+  return {
+    maxDepth: () => settings.botTeamMaxDepth,
+    self: () => {
+      const bot = own();
+
+      if (bot) {
+        ctx.botEvents?.describe([bot]);
+        ctx.mods?.describeTriggers([bot]);
+      }
+
+      return bot;
+    },
+    bots: () => {
+      const bots = ctx.bots.all();
+      ctx.botEvents?.describe(bots);
+      ctx.mods?.describeTriggers(bots);
+
+      return bots;
+    },
+    events: id => ctx.threads.cachedEvents(id),
+    save: (id, input) => saveBot(ctx, id, input),
+    apps: () => usableApps(ctx),
+    appEvents: async () => ctx.botEvents?.list(thread()?.mcpServers),
+    modEvents: () => {
+      if (!settings.featureFlag('mods')) return [];
+      const selfBot = own();
+
+      if (selfBot) {
+        return ctx.mods.listTriggerEvents({bot: selfBot});
+      }
+
+      const workspaceId = thread()?.workspaceId;
+
+      return ctx.mods.listTriggerEvents(
+        workspaceId ? {workspaceId} : undefined,
+      );
+    },
+    modEventDisplay: (modId, event) =>
+      ctx.mods.resolveTriggerDisplay(modId, event),
+    knownModel: id => !!settings.model(id),
+    rebuild: id => ctx.threads.invalidate(id),
+    boardEnabled: settings.featureFlag('board'),
+    // Bots' own places aren't projects a trigger can watch.
+    projects: () =>
+      store.workspaces
+        .filter(p => !ctx.bots.ofWorkspace(p.id))
+        .map(({id, name}) => ({id, name})),
+  };
 }
 
 /**
@@ -313,55 +377,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     const isBot = Boolean(ctx.bots.ofThread(threadId));
     const boardOn = settings.featureFlag('board');
     const boardTool = boardOn ? boardToolProvider(ctx, threadId) : undefined;
-    const botSettings = botSettingsTools({
-      maxDepth: () => settings.botTeamMaxDepth,
-      self: () => {
-        const bot = ctx.bots.ofThread(threadId);
-
-        if (bot) {
-          ctx.botEvents?.describe([bot]);
-          ctx.mods?.describeTriggers([bot]);
-        }
-
-        return bot;
-      },
-      bots: () => {
-        const bots = ctx.bots.all();
-        ctx.botEvents?.describe(bots);
-        ctx.mods?.describeTriggers(bots);
-
-        return bots;
-      },
-      events: id => ctx.threads.cachedEvents(id),
-      save: (id, input) => saveBot(ctx, id, input),
-      apps: () => usableApps(ctx),
-      appEvents: async () =>
-        ctx.botEvents?.list(store.thread(threadId)?.mcpServers),
-      modEvents: () => {
-        if (!settings.featureFlag('mods')) return [];
-        const selfBot = ctx.bots.ofThread(threadId);
-
-        if (selfBot) {
-          return ctx.mods.listTriggerEvents({bot: selfBot});
-        }
-
-        const workspaceId = store.thread(threadId)?.workspaceId;
-
-        return ctx.mods.listTriggerEvents(
-          workspaceId ? {workspaceId} : undefined,
-        );
-      },
-      modEventDisplay: (modId, event) =>
-        ctx.mods.resolveTriggerDisplay(modId, event),
-      knownModel: id => !!settings.model(id),
-      rebuild: id => ctx.threads.invalidate(id),
-      boardEnabled: boardOn,
-      // Bots' own places aren't projects a trigger can watch.
-      projects: () =>
-        store.workspaces
-          .filter(p => !ctx.bots.ofWorkspace(p.id))
-          .map(({id, name}) => ({id, name})),
-    });
+    const botSettings = botSettingsTools(botSettingsDeps(ctx, threadId));
 
     const orgMemorySqlOpts =
       !headless && memory && isPgStorage(ctx.storage)

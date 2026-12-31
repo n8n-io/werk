@@ -362,8 +362,17 @@ const GroupLinks = {
 };
 
 export const VoiceRealtimeSessionInput = z.object({
-  provider: z.enum(['google', 'xai']),
+  provider: z.enum(['openai', 'google', 'xai']),
   model: z.string().min(1).max(120).optional(),
+  /** Names speech recognition should expect, such as thread titles. */
+  vocabulary: z.array(z.string().min(1).max(80)).max(100).optional(),
+  /** Languages the user may speak, as ISO 639-1 codes. */
+  languages: z
+    .array(z.string().regex(/^[a-z]{2}$/))
+    .max(4)
+    .optional(),
+  /** False when the user holds a key to talk, so silence doesn't end what they say. */
+  detectTurns: z.boolean().optional(),
 });
 
 export type VoiceRealtimeSessionInput = z.infer<
@@ -371,10 +380,190 @@ export type VoiceRealtimeSessionInput = z.infer<
 >;
 
 export interface VoiceRealtimeSessionResult {
-  provider: 'google' | 'xai';
+  provider: 'openai' | 'google' | 'xai';
   model: string;
   wsUrl: string;
   protocols?: string[];
+}
+
+const VoiceThinkCall = z.object({
+  id: z.string().max(200),
+  name: z.string().max(100),
+  args: z.record(z.string(), z.unknown()),
+});
+
+export const VoiceThinkMessage = z.discriminatedUnion('role', [
+  z.object({role: z.literal('user'), text: z.string().max(60_000)}),
+  z.object({
+    role: z.literal('assistant'),
+    text: z.string().max(8000),
+    calls: z.array(VoiceThinkCall).max(20),
+  }),
+  z.object({
+    role: z.literal('tool'),
+    results: z
+      .array(
+        z.object({
+          id: z.string().max(200),
+          name: z.string().max(100),
+          output: z.string().max(8000),
+        }),
+      )
+      .max(20),
+  }),
+]);
+
+export type VoiceThinkMessage = z.infer<typeof VoiceThinkMessage>;
+
+const VoiceThinkTool = z.object({
+  name: z.string().max(100),
+  description: z.string().max(4000),
+  parameters: z.record(z.string(), z.unknown()),
+});
+
+export type VoiceThinkTool = z.infer<typeof VoiceThinkTool>;
+
+/** What was said and what the app shows, for a model to decide what to do. */
+export const VoiceThinkInput = z.object({
+  /** An OpenAI model id, such as gpt-6-sol. */
+  model: z.string().min(1).max(120),
+  instructions: z.string().max(60_000),
+  messages: z.array(VoiceThinkMessage).min(1).max(200),
+  tools: z.array(VoiceThinkTool).max(40),
+  threadId: z.string().min(1).max(200).nullable(),
+});
+
+export type VoiceThinkInput = z.infer<typeof VoiceThinkInput>;
+
+export interface VoiceThinkResult {
+  text: string;
+  calls: z.infer<typeof VoiceThinkCall>[];
+}
+
+export const VoiceSpeakInput = z.object({
+  text: z.string().trim().min(1).max(600),
+  voice: z.string().min(1).max(60).optional(),
+});
+
+export type VoiceSpeakInput = z.infer<typeof VoiceSpeakInput>;
+
+/** The next piece of a reply, or `stop` when nobody listens to the rest. */
+export const VoiceSpeakMoreInput = z.object({
+  id: z.string().min(1).max(80),
+  stop: z.boolean().optional(),
+});
+
+export type VoiceSpeakMoreInput = z.infer<typeof VoiceSpeakMoreInput>;
+
+export interface VoiceSpeakResult {
+  /** 24 kHz mono PCM16, base64: what was made since the last piece. */
+  audio: string;
+  /** Gets the next piece with `voiceSpeakMore`. Null when this was the last. */
+  id: string | null;
+}
+
+/** One of the tools agents change n8n Werk with (`APP_TOOLS`), run because the user asked for it out loud. */
+export const VoiceAppToolInput = z.object({
+  tool: z.string().min(1).max(60),
+  input: z.record(z.string(), z.unknown()),
+  /** The thread the user is in, whose place, workspace and settings the tool works on. */
+  threadId: z.string().min(1).max(200).nullable(),
+  /** The user was asked about this change and said yes. */
+  confirmed: z.boolean(),
+});
+
+export type VoiceAppToolInput = z.infer<typeof VoiceAppToolInput>;
+
+export type VoiceAppToolResult =
+  | {status: 'done' | 'failed'; summary: string; output: string}
+  /** Nothing changed: it needs a yes first, or something only the user can give, such as a key. */
+  | {status: 'ask' | 'user'; what: string};
+
+/** What voice asks a model while it works toward an outcome on screen. */
+export const VoiceWorkInput = z.object({
+  outcome: z.string().trim().min(1).max(2000),
+  /** The screen as text: its controls by id and what the page says. */
+  screen: z.string().max(20_000),
+  /** What was done so far, oldest first. */
+  history: z.array(z.string().max(600)).max(60),
+  /** Pages it can open directly. */
+  places: z.array(z.string().max(120)).max(200),
+  threadId: z.string().min(1).max(200).nullable(),
+});
+
+export type VoiceWorkInput = z.infer<typeof VoiceWorkInput>;
+
+export const VoiceWorkPlanInput = VoiceWorkInput.extend({
+  /** Use the thread's own model, once the quick one got something wrong. */
+  careful: z.boolean(),
+});
+
+export type VoiceWorkPlanInput = z.infer<typeof VoiceWorkPlanInput>;
+
+export const VoiceWorkCheckInput = VoiceWorkInput.extend({
+  /** What the planner says it did. */
+  claim: z.string().max(600),
+});
+
+export type VoiceWorkCheckInput = z.infer<typeof VoiceWorkCheckInput>;
+
+export const VOICE_WORK_OPS = [
+  'go',
+  'press',
+  'menu',
+  'fill',
+  'choose',
+  'toggle',
+  'close',
+  'scroll',
+  'wait',
+] as const;
+
+export interface VoiceWorkStep {
+  op: (typeof VOICE_WORK_OPS)[number];
+  /** The control's id on the screen the plan was made from. */
+  target: string;
+  /** The control's own words, which must belong to `target`. */
+  name: string;
+  text: string;
+  risky: boolean;
+}
+
+export interface VoiceWorkPlan {
+  steps: VoiceWorkStep[];
+  finished: boolean;
+  say: string;
+}
+
+export interface VoiceWorkVerdict {
+  status: 'done' | 'not_done' | 'cannot';
+  say: string;
+}
+
+/** One spoken request to keep on this computer. Longer than any request's sound, which stops at 90 seconds. */
+export const VoiceRecordingInput = z.object({
+  /** 24 kHz mono PCM16, base64. */
+  audio: z.string().max(8_000_000),
+  /** What was heard and done and the app's state, as JSON. */
+  record: z.string().max(2_000_000),
+});
+
+export type VoiceRecordingInput = z.infer<typeof VoiceRecordingInput>;
+
+export const VoiceRecordingsInput = z.discriminatedUnion('action', [
+  z.object({action: z.enum(['status', 'show', 'delete'])}),
+  z.object({
+    action: z.literal('wrong'),
+    id: z.string().max(80),
+    why: z.enum(['marked', 'said again']),
+  }),
+]);
+
+export type VoiceRecordingsInput = z.infer<typeof VoiceRecordingsInput>;
+
+export interface VoiceRecordingsState {
+  count: number;
+  bytes: number;
 }
 
 export interface ContextMenuRequest {
@@ -1843,9 +2032,26 @@ export const invokes = {
   voiceRealtimeConnect: returns<VoiceRealtimeConnectResult>()(
     z.tuple([VoiceRealtimeConnectInput]),
   ),
-  /** Returns WebSocket connection details (or an ephemeral client secret) for Google Gemini Live or xAI Grok Voice. */
+  /** Returns WebSocket connection details (or an ephemeral client secret) for OpenAI speech recognition, Google Gemini Live or xAI Grok Voice. */
   voiceRealtimeSession: returns<VoiceRealtimeSessionResult>()(
     z.tuple([VoiceRealtimeSessionInput]),
+  ),
+  /** Decides what to do about what was said: which tools to call, or what to answer. */
+  voiceThink: returns<VoiceThinkResult>()(z.tuple([VoiceThinkInput])),
+  /** Says a short reply out loud. Answers with its first moments, so it can play while the rest is still being made. */
+  voiceSpeak: returns<VoiceSpeakResult>()(z.tuple([VoiceSpeakInput])),
+  voiceSpeakMore: returns<VoiceSpeakResult>()(z.tuple([VoiceSpeakMoreInput])),
+  /** Changes or reads the app the way an agent's tool does, for the user. */
+  voiceAppTool: returns<VoiceAppToolResult>()(z.tuple([VoiceAppToolInput])),
+  /** The next steps toward a spoken outcome, from what is on screen. */
+  voiceWorkPlan: returns<VoiceWorkPlan>()(z.tuple([VoiceWorkPlanInput])),
+  /** Whether the screen shows the outcome the user asked for. */
+  voiceWorkCheck: returns<VoiceWorkVerdict>()(z.tuple([VoiceWorkCheckInput])),
+  /** Keeps a spoken request on this computer, when the user turned that on. */
+  voiceRecordingSave: returns<{id: string}>()(z.tuple([VoiceRecordingInput])),
+  /** The kept requests: how many, show the folder, delete them all, or mark one as gone wrong. */
+  voiceRecordings: returns<VoiceRecordingsState>()(
+    z.tuple([VoiceRecordingsInput]),
   ),
   /** Checks macOS microphone permission status without prompting. */
   voiceMicStatus: returns<VoiceMicStatus>()(none),

@@ -1,4 +1,10 @@
+import {voiceScreenAccess} from '../../lib/voice-choices';
+import {SETTINGS_INDEX} from '../settings/settings-search-index';
+import {pickOption} from './screen-rules';
+import {needsYes} from './voice-consent';
+import {norm, scoreMatch} from './voice-match';
 import {runVoiceAppScript} from './voice-script-runner';
+import {SCREEN_ACCESS, SCREEN_QUESTION} from './voice-settings';
 import type {
   VoiceAppBridge,
   VoiceApprovalPolicy,
@@ -18,31 +24,29 @@ import type {
   VoiceView,
 } from './voice-types';
 
-function norm(s: string): string {
-  return s
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
-}
+/** Everything a name fits equally well, and better than the rest. */
+function allBestByName<T>(
+  items: readonly T[],
+  query: string,
+  getId: (item: T) => string,
+  getLabel: (item: T) => string,
+): T[] {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+  const exactId = items.find(i => getId(i) === trimmed);
+  if (exactId) return [exactId];
 
-function scoreMatch(candidate: string, query: string): number {
-  const c = norm(candidate);
-  const q = norm(query);
-  if (!q || !c) return 0;
-  if (c === q) return 100;
-  if (c.startsWith(q)) return 85;
-  if (c.includes(q)) return 70;
-  const qTokens = q.split(' ').filter(Boolean);
-  if (qTokens.length === 0) return 0;
-  let hits = 0;
+  const scored = items.map(item => ({
+    item,
+    score: Math.max(
+      scoreMatch(getLabel(item), trimmed),
+      scoreMatch(getId(item), trimmed),
+    ),
+  }));
 
-  for (const tok of qTokens) {
-    if (c.includes(tok)) hits++;
-  }
+  const best = Math.max(30, ...scored.map(s => s.score));
 
-  if (hits === 0) return 0;
-
-  return Math.round((hits / qTokens.length) * 60);
+  return scored.filter(s => s.score === best).map(s => s.item);
 }
 
 export function findBestByName<T>(
@@ -51,27 +55,7 @@ export function findBestByName<T>(
   getId: (item: T) => string,
   getLabel: (item: T) => string,
 ): T | undefined {
-  const trimmed = query.trim();
-  if (!trimmed) return undefined;
-  const exactId = items.find(i => getId(i) === trimmed);
-  if (exactId) return exactId;
-
-  let best: T | undefined;
-  let bestScore = 0;
-
-  for (const item of items) {
-    const score = Math.max(
-      scoreMatch(getLabel(item), trimmed),
-      scoreMatch(getId(item), trimmed),
-    );
-
-    if (score > bestScore) {
-      bestScore = score;
-      best = item;
-    }
-  }
-
-  return bestScore >= 30 ? best : undefined;
+  return allBestByName(items, query, getId, getLabel)[0];
 }
 
 function suggestNames<T>(
@@ -201,6 +185,32 @@ function findThread(
   return undefined;
 }
 
+/**
+ * The answer when a name fits several threads, otherwise null. Opening the wrong one is harmless. Changing it or writing
+ * to it is not.
+ */
+function severalThreads(
+  threads: readonly VoiceThreadInfo[],
+  ref: string,
+): VoiceToolResult | null {
+  const fits = allBestByName(
+    threads,
+    ref,
+    t => t.id,
+    t => t.title,
+  );
+
+  if (fits.length < 2) return null;
+  const titles = fits.slice(0, 6).map(t => t.title);
+
+  return {
+    ok: false,
+    summary: `Several threads fit "${ref}"`,
+    detail: `Nothing was done. Ask which one they mean: ${titles.join('; ')}.`,
+    data: {suggestions: titles},
+  };
+}
+
 function findProject(
   projects: readonly VoiceProjectInfo[],
   query?: string,
@@ -267,6 +277,25 @@ export const VIEW_LABELS: Record<VoiceView, string> = {
   usage: 'Usage',
   new_artifact: 'New tab picker',
 };
+
+/** Null when the user agreed to `what`, otherwise the answer that has them asked. */
+function askFirst(
+  bridge: VoiceAppBridge,
+  what: string,
+  confirmed: unknown,
+  exactly: unknown,
+): VoiceToolResult | null {
+  return bridge.consent
+    ? bridge.consent(
+        what,
+        {
+          turn: bridge.spokenTurn?.() ?? 0,
+          confirmed: parseBoolArg(confirmed) === true,
+        },
+        exactly,
+      )
+    : needsYes(what);
+}
 
 export async function executeVoiceTool(
   name: string,
@@ -709,6 +738,8 @@ export async function executeVoiceTool(
           };
         }
       } else if (threadRef) {
+        const several = severalThreads(snap.threads, threadRef);
+        if (several) return several;
         const found = findThread(snap.threads, threadRef, threadRef);
 
         if (!found) {
@@ -748,11 +779,12 @@ export async function executeVoiceTool(
         };
       }
 
-      if (action === 'delete' && parseBoolArg(rawArgs.confirmed) !== true) {
+      if (action === 'delete') {
         return {
           ok: false,
-          summary: `Confirm deleting "${targetTitle}"`,
-          detail: `Permanent deletion requires confirmation. Ask the user to confirm deleting "${targetTitle}", then call manage_thread again with confirmed: true.`,
+          summary: `"${targetTitle}" was not deleted`,
+          detail:
+            'A deleted thread is gone for good, so the user does that from its menu. Say so in a few words, and offer to archive it instead.',
         };
       }
 
@@ -772,6 +804,8 @@ export async function executeVoiceTool(
         fork: `Forked "${targetTitle}"`,
         export: `Opened export for "${targetTitle}"`,
         import: 'Opened thread import',
+        pin: `Pinned "${targetTitle}"`,
+        unpin: `Unpinned "${targetTitle}"`,
       };
 
       return {ok: true, summary: labels[action] ?? 'Updated thread'};
@@ -925,6 +959,8 @@ export async function executeVoiceTool(
       let anchoredFromSpeech = false;
 
       if (threadRef) {
+        const several = severalThreads(snap.threads, threadRef);
+        if (several) return several;
         const target = findThread(snap.threads, threadRef, threadRef);
 
         if (!target) {
@@ -1666,6 +1702,16 @@ export async function executeVoiceTool(
         };
       }
 
+      if (policy === 'yolo') {
+        return {
+          ok: false,
+          summary:
+            'Only the user can do this: let the agent do everything without asking',
+          detail:
+            'Nothing was changed. Say that they switch it themselves, in the approval menu under the message box.',
+        };
+      }
+
       const res = await bridge.updateSettings({
         policy,
         network,
@@ -1709,6 +1755,88 @@ export async function executeVoiceTool(
         code,
         bridge,
         executeTool: executeVoiceTool,
+      });
+    }
+
+    case 'do_on_screen': {
+      const outcome =
+        typeof rawArgs.outcome === 'string' ? rawArgs.outcome.trim() : '';
+
+      if (!outcome) return {ok: false, summary: 'Nothing to do was given'};
+
+      const work = bridge.workOnScreen;
+
+      if (!work) {
+        return {ok: false, summary: 'The screen is not available here'};
+      }
+
+      let confirmed = parseBoolArg(rawArgs.confirmed);
+
+      if (!voiceScreenAccess.get()) {
+        const wait = askFirst(bridge, SCREEN_ACCESS, confirmed, 'screen');
+
+        // The yes is for this and nothing else, so they have to hear this and nothing else.
+        if (wait) {
+          return {
+            ...wait,
+            detail: `Nothing was done yet. Say exactly this and stop: "${SCREEN_QUESTION}" It is not a yes to what they asked for. After they say yes, call this again with confirmed: true.`,
+          };
+        }
+
+        voiceScreenAccess.set(true);
+        // That yes was for looking, not for whatever risky step comes up.
+        confirmed = false;
+      }
+
+      return work({
+        outcome,
+        confirmed,
+        turn: bridge.spokenTurn?.() ?? 0,
+        threadId: snap.activeThreadId,
+        places: [
+          ...Object.keys(VIEW_LABELS).filter(
+            view => view !== 'settings' && view !== 'new_artifact',
+          ),
+          ...(snap.availableSettingsTabs ?? []).map(tab => `settings:${tab}`),
+          ...SETTINGS_INDEX.filter(entry =>
+            snap.availableSettingsTabs?.includes(entry.tab),
+          ).map(entry => `setting:${entry.title}`),
+        ],
+        go: async place => {
+          const setting = place.startsWith('setting:')
+            ? pickOption(
+                SETTINGS_INDEX,
+                place.slice('setting:'.length),
+                entry => entry.title,
+              )
+            : undefined;
+
+          if (setting) {
+            return executeVoiceTool(
+              'navigate_view',
+              {
+                view: 'settings',
+                settings_tab: setting.tab,
+                section: setting.section,
+              },
+              bridge,
+            );
+          }
+
+          const [view, tab] = place.split(':');
+
+          if (!view || !(view in VIEW_LABELS)) {
+            return {ok: false, summary: `There is no page "${place}"`};
+          }
+
+          return executeVoiceTool(
+            'navigate_view',
+            {view, ...(tab ? {settings_tab: tab} : {})},
+            bridge,
+          );
+        },
+        active: () => bridge.sessionActive?.() ?? true,
+        onStep: text => bridge.showStep?.(text),
       });
     }
 

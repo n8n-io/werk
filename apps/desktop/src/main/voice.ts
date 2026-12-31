@@ -1,8 +1,11 @@
+import {join} from 'node:path';
+
 import type {Handlers} from '@n8n-werk/host';
 import type {VoiceMicStatus} from '@n8n-werk/protocol/host-api/ipc';
-import {globalShortcut, shell, systemPreferences} from 'electron';
+import {app, globalShortcut, shell, systemPreferences} from 'electron';
 
 import {type ShortcutModifier, shortcutChords} from '../shared/shortcuts';
+import {createVoiceRecordings} from './voice-recordings';
 
 export const MICROPHONE_SETTINGS_URL =
   'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone';
@@ -29,13 +32,22 @@ export function voiceAccelerator(platform: string = process.platform): string {
   return [...chord.mods.map(mod => names[mod]), key].join('+');
 }
 
+/** Recordings go after 30 days, also when recording was turned off or the app stays open for weeks. */
+const TIDY_EVERY_MS = 6 * 60 * 60 * 1000;
+
 type VoiceMainHandlers = Pick<
   Handlers,
-  'voiceMicStatus' | 'voiceRequestMicPermission'
+  | 'voiceMicStatus'
+  | 'voiceRequestMicPermission'
+  | 'voiceRecordingSave'
+  | 'voiceRecordings'
 >;
 
 function getMicStatus(): VoiceMicStatus {
   if (process.platform !== 'darwin') return 'granted';
+  // Tests play recorded speech through Chromium's fake device, which never opens the real microphone.
+  if (app.commandLine.hasSwitch('use-fake-device-for-media-stream'))
+    return 'granted';
   const status = systemPreferences.getMediaAccessStatus('microphone');
   if (
     status === 'granted' ||
@@ -49,7 +61,23 @@ function getMicStatus(): VoiceMicStatus {
 }
 
 export function voiceHandlers(): VoiceMainHandlers {
+  const recordings = createVoiceRecordings({
+    dir: join(app.getPath('userData'), 'voice-recordings'),
+    reveal: dir => shell.openPath(dir),
+  });
+
+  const tidy = () => {
+    recordings.tidy().catch((err: unknown) => {
+      console.warn('Old voice recordings could not be removed.', err);
+    });
+  };
+
+  tidy();
+  setInterval(tidy, TIDY_EVERY_MS).unref();
+
   return {
+    voiceRecordingSave: input => recordings.save(input),
+    voiceRecordings: input => recordings.manage(input),
     voiceMicStatus: () => getMicStatus(),
     voiceRequestMicPermission: async () => {
       if (process.platform !== 'darwin') return 'granted';

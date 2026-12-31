@@ -22,9 +22,11 @@ import {
   type VoiceProviderId,
 } from '@/features/voice/voice-models';
 import {local} from '@/lib/host';
+import {voiceScreenAccess} from '@/lib/voice-choices';
 
 import type {Save} from './agent-tab';
 import {ProviderAvatar} from './provider-avatar';
+import {VoiceRecordingsRow} from './voice-recordings-row';
 
 const INPUT_MODES = [
   {
@@ -52,6 +54,8 @@ export function VoiceSettingsSection({
   const voiceControlOn =
     useFeatureFlag('voiceControl') ||
     Boolean(settings.featureFlags.voiceControl);
+
+  const screenAccess = voiceScreenAccess.use();
 
   if (!voiceControlOn) return null;
 
@@ -256,6 +260,21 @@ export function VoiceSettingsSection({
             options={INPUT_MODES.map(m => ({...m}))}
           />
         </SettingsRow>
+
+        <SettingsRow
+          title="Work on screen"
+          description="For what voice can't do directly, it reads what n8n Werk shows and uses the buttons. Your small model and voice model get to see that. Keys and passwords stay hidden."
+        >
+          <Switch
+            checked={screenAccess}
+            onCheckedChange={voiceScreenAccess.set}
+            aria-label="Work on screen"
+          />
+        </SettingsRow>
+
+        {isDesktop && activeModel.kind === 'turns' ? (
+          <VoiceRecordingsRow />
+        ) : null}
       </SettingsCard>
     </SettingsSection>
   );

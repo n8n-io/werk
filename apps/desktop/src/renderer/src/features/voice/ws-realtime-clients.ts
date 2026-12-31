@@ -16,6 +16,8 @@ export interface VoiceRealtimeConnectOpts {
   spokenReplies: boolean;
   model?: string;
   voice?: string;
+  /** The app as it is at this moment, also in the middle of a request. */
+  liveSnapshot?: () => VoiceAppSnapshot;
 }
 
 export interface VoiceRealtimeClient {
@@ -26,11 +28,13 @@ export interface VoiceRealtimeClient {
   setSpokenReplies: (enabled: boolean, snapshot: VoiceAppSnapshot) => void;
   pttStart: () => void;
   pttEnd: () => void;
+  /** Marks the last recorded request as gone wrong, for clients that record. */
+  markWrong?: () => void;
   disconnectAfterResponse: (fallbackMs?: number) => void;
   disconnect: (keepError?: boolean) => void;
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
+export function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
   const chunkSize = 0x8000;
 
@@ -41,7 +45,7 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-function base64ToBytes(b64: string): Uint8Array {
+export function base64ToBytes(b64: string): Uint8Array {
   const binary = atob(b64);
   const bytes = new Uint8Array(binary.length);
 
@@ -187,7 +191,8 @@ class PcmAudioBridge {
     if (!enabled) this.clearPlayback();
   }
 
-  playPcm16(bytes: Uint8Array, sampleRate = 24000): void {
+  /** `leadMs` is kept in hand when it starts or ran dry, for audio that arrives while it plays. */
+  playPcm16(bytes: Uint8Array, sampleRate = 24000, leadMs = 10): void {
     if (!this.playbackEnabled || this.stopped || bytes.byteLength < 2) return;
 
     if (!this.playbackCtx) {
@@ -211,7 +216,11 @@ class PcmAudioBridge {
     src.buffer = buffer;
     src.connect(ctx.destination);
 
-    const startAt = Math.max(ctx.currentTime + 0.01, this.nextPlayTime);
+    const startAt =
+      this.nextPlayTime > ctx.currentTime
+        ? this.nextPlayTime
+        : ctx.currentTime + leadMs / 1000;
+
     this.nextPlayTime = startAt + buffer.duration;
     this.activeSources.add(src);
 
@@ -289,8 +298,8 @@ class PcmAudioBridge {
   }
 }
 
-/** Shared WebSocket + PCM audio lifecycle for Gemini Live and xAI Grok Voice clients. */
-abstract class BaseWsRealtimeClient implements VoiceRealtimeClient {
+/** Shared WebSocket + PCM audio lifecycle for the voice clients that send their own audio. */
+export abstract class BaseWsRealtimeClient implements VoiceRealtimeClient {
   protected ws: WebSocket | null = null;
   protected audio = new PcmAudioBridge();
   protected mode: VoiceMode = 'vad';

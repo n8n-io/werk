@@ -1,3 +1,9 @@
+import type {VoiceWorkStep} from '@n8n-werk/protocol/host-api/ipc';
+
+import type {VoiceAppTool} from './voice-app-tool';
+import type {VoiceAsk, VoiceConsent} from './voice-consent';
+import type {VoiceSettings} from './voice-settings';
+
 export type VoicePanelTab =
   | 'pulls'
   | 'changes'
@@ -77,7 +83,9 @@ export type VoiceThreadAction =
   | 'delete'
   | 'fork'
   | 'export'
-  | 'import';
+  | 'import'
+  | 'pin'
+  | 'unpin';
 
 export type VoiceApprovalPolicy = 'read-only' | 'ask' | 'auto' | 'yolo';
 export type VoiceNetworkAccess = 'off' | 'git' | 'full';
@@ -210,6 +218,8 @@ export interface VoiceSessionTurn {
 }
 
 export interface VoiceAppSnapshot {
+  /** The settings voice can change directly, with what each takes. */
+  settingsGuide?: string;
   activeWorkspaceId: string | null;
   activeProjectName: string | null;
   /** Stable identifier for the active checkout/worktree folder when local. */
@@ -219,6 +229,8 @@ export interface VoiceAppSnapshot {
   activeThreadRunning: boolean;
   activeView: string;
   activeViewDetail?: string | null;
+  /** The task open on the Tasks page. Several can have its title. */
+  openTaskId?: string | null;
   activeTab?: VoiceTabInfo | null;
   /** All front tabs currently visible across split panes (present when split view is active). */
   visibleTabs?: VoiceTabInfo[];
@@ -257,7 +269,132 @@ export interface VoiceToolResult {
   data?: Record<string, unknown>;
 }
 
+export type ScreenStep = VoiceWorkStep;
+
+export interface ScreenStepResult {
+  ok: boolean;
+  /** What happened, for the model that plans the next step. */
+  note: string;
+  /** The screen is no longer the one the steps were planned from. */
+  changed: boolean;
+  /** The control that needs the user's yes first. */
+  needsYes?: string;
+}
+
+/** Reads and uses whatever n8n Werk shows, so voice reaches features nobody wired up for it. */
+export interface VoiceScreen {
+  /** The screen as text. Its ids work in `act` until the next look. */
+  look: () => string | Promise<string>;
+  act: (
+    step: ScreenStep,
+    opts: {
+      /** Counts the user's spoken turns: a risky step runs only after they spoke again. */
+      turn: number;
+      confirmed: boolean;
+    },
+  ) => Promise<ScreenStepResult>;
+}
+
+export interface VoiceWorkRequest {
+  /** What the user wants to be true. */
+  outcome: string;
+  /** They said yes to the risky step it stopped at. */
+  confirmed: boolean;
+  /** Counts the user's spoken turns. */
+  turn: number;
+  threadId: string | null;
+  places: string[];
+  /** Opens one of `places`, or says why it can't. */
+  go: (place: string) => Promise<VoiceToolResult>;
+  /** False once the voice session ended, which stops the work. */
+  active: () => boolean;
+  onStep: (text: string) => void;
+}
+
+/** Things people keep in n8n Werk that voice adds directly, without going through their forms. */
+export interface VoiceRecords {
+  addTask: (input: {
+    title: string;
+    day?: string;
+    notes?: string;
+  }) => Promise<VoiceToolResult>;
+  /** For these, `openId` is the task they are looking at: a title it shares with others means that one. */
+  completeTask: (
+    title: string,
+    done?: boolean,
+    openId?: string | null,
+  ) => Promise<VoiceToolResult>;
+  listTasks: () => Promise<VoiceToolResult>;
+  remember: (text: string) => Promise<VoiceToolResult>;
+  listMemories: () => Promise<VoiceToolResult>;
+  updateTask: (
+    title: string,
+    changes: {title?: string; day?: string; notes?: string},
+    openId?: string | null,
+  ) => Promise<VoiceToolResult>;
+  /** Takes it out of every list. It stays the same task, so it can come back whole. */
+  deleteTask: (
+    title: string,
+    ask: VoiceAsk,
+    openId?: string | null,
+  ) => Promise<VoiceToolResult>;
+  restoreTask: (
+    title: string,
+    openId?: string | null,
+  ) => Promise<VoiceToolResult>;
+  forget: (about: string, ask: VoiceAsk) => Promise<VoiceToolResult>;
+  listBots: () => Promise<VoiceToolResult>;
+  getBot: (name: string) => Promise<VoiceToolResult>;
+  createBot: (
+    bot: VoiceBotChanges & {name: string; job: string},
+    ask: VoiceAsk,
+  ) => Promise<VoiceToolResult>;
+  updateBot: (
+    name: string,
+    changes: VoiceBotChanges,
+    ask: VoiceAsk,
+  ) => Promise<VoiceToolResult>;
+  /** Never deletes it: that can't be taken back. */
+  deleteBot: (name: string) => Promise<VoiceToolResult>;
+  /** Brings back the last task or memory that was removed. */
+  undo: () => Promise<VoiceToolResult>;
+  /** One of the tools agents change n8n Werk with. */
+  appTool: VoiceAppTool;
+}
+
+export interface VoiceBotTrigger {
+  id?: string;
+  /** An event of n8n Werk, such as thread.finished. */
+  event?: string;
+  match?: Record<string, string[]>;
+  /** A trigger of a connected app or a mod, as the bot has it. */
+  when?: unknown;
+  prompt: string;
+  enabled?: boolean;
+}
+
+export interface VoiceBotChanges {
+  name?: string;
+  job?: string;
+  /** Every app the job needs, connected or not. Empty when it needs none. */
+  apps?: string[];
+  /** The full lists; what is left out goes. */
+  routines?: {
+    id?: string;
+    prompt: string;
+    schedule: unknown;
+    enabled?: boolean;
+  }[];
+  triggers?: VoiceBotTrigger[];
+  model?: string;
+  muted?: boolean;
+}
+
 export interface VoiceAppBridge {
+  records?: VoiceRecords;
+  settings?: VoiceSettings;
+  /** Without it, what needs a yes is never done. */
+  consent?: VoiceConsent;
   getSnapshot: () => VoiceAppSnapshot;
   /** Snapshot captured when the user started speaking for the current voice turn, if active. */
   getTurnSnapshot?: () => VoiceAppSnapshot | null;
@@ -372,6 +509,12 @@ export interface VoiceAppBridge {
     voiceSpokenReplies?: boolean;
     featureFlag?: {id: string; enabled: boolean};
   }) => Promise<VoiceToolResult | void> | VoiceToolResult | void;
+  /** Works on n8n Werk's own window until the outcome is there and checked. */
+  workOnScreen?: (request: VoiceWorkRequest) => Promise<VoiceToolResult>;
+  /** How many times the user has started speaking in this session. */
+  spokenTurn?: () => number;
+  sessionActive?: () => boolean;
+  showStep?: (text: string) => void;
   endVoiceSession: () => void;
   /** Wait for React to commit and sync the updated bridge after a navigation action. */
   waitForSync?: () => Promise<void>;

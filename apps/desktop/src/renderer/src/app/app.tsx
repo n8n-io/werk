@@ -270,14 +270,20 @@ import {TRANSCRIPT_TARGET} from '@/features/vim/nav-targets';
 import {useVimNavigation} from '@/features/vim/use-vim-navigation';
 import {VimIndicator, VimModeSlot} from '@/features/vim/vim-indicator';
 import {useActiveEditorSelection} from '@/features/voice/active-selection';
+import {createVoiceScreen} from '@/features/voice/screen-control';
 import {useVoiceControl} from '@/features/voice/use-voice-control';
 import {findBestByName} from '@/features/voice/voice-actions';
+import {createVoiceAppTool} from '@/features/voice/voice-app-tool';
+import {createConsent} from '@/features/voice/voice-consent';
 import {VoiceHud} from '@/features/voice/voice-hud';
+import {createVoiceRecords} from '@/features/voice/voice-records';
+import {createVoiceSettings} from '@/features/voice/voice-settings';
 import type {
   VoiceAppBridge,
   VoiceAppSnapshot,
   VoicePendingApproval,
 } from '@/features/voice/voice-types';
+import {createVoiceWork} from '@/features/voice/voice-work';
 import {newGroupThread} from '@/features/workspace-groups/new-thread';
 import {SHOW_PROJECT_PRS} from '@/features/workspace-groups/project-prs';
 import {
@@ -444,6 +450,26 @@ const MobileShell = deferred(() =>
 );
 
 const EMPTY_WORKTREES: {id: string; name: string}[] = [];
+
+const voiceConsent = createConsent();
+
+const voiceRecords = createVoiceRecords({
+  host,
+  consent: voiceConsent,
+  appTool: createVoiceAppTool(host, voiceConsent),
+});
+
+const voiceSettings = createVoiceSettings({
+  host,
+  consent: voiceConsent,
+  save: patch => host.updateSettings(patch),
+});
+
+const workOnScreen = createVoiceWork({
+  screen: createVoiceScreen(),
+  plan: input => host.voiceWorkPlan(input),
+  check: input => host.voiceWorkCheck(input),
+});
 
 /** How often the frame with the keyboard is looked for, while one has it: a press from one to the next isn't heard. */
 const FRAME_WATCH_MS = 150;
@@ -3334,6 +3360,8 @@ export function App() {
       : null;
 
   const todoPanelAllowed = showingTodos && Boolean(selectedTodo);
+  /** The one on screen: closing its details keeps it selected. */
+  const openTodo = todos.inspectorOpen ? selectedTodo : null;
 
   const selectedMod =
     showingMods && mods.selectedId
@@ -5277,7 +5305,7 @@ export function App() {
         : mainKind === 'project'
           ? `project:${projectTab}`
           : mainKind === 'hub' && hubPage
-            ? `hub:${hubPage}`
+            ? `hub:${hubPage.page}`
             : mainKind === 'transcript'
               ? 'conversation'
               : mainKind;
@@ -5296,8 +5324,8 @@ export function App() {
           : memoryView.replace(/^scope:/, '')
         : showingScratchpad
           ? scratchpad.selectedPad.title
-          : showingTodos && selectedTodo
-            ? `selected task: "${selectedTodo.title}"`
+          : openTodo
+            ? `selected task: "${openTodo.title}"`
             : showingConflicts
               ? `${conflicts.count} unresolved conflict${conflicts.count === 1 ? '' : 's'}`
               : showingModPage && activeModRailPage
@@ -5469,6 +5497,7 @@ export function App() {
         : null;
 
     const snapshot: VoiceAppSnapshot = {
+      settingsGuide: voiceSettings.guide(),
       activeWorkspaceId: project?.id ?? null,
       activeProjectName: project?.name ?? null,
       activeCheckoutKey: explorerKey ?? null,
@@ -5477,6 +5506,7 @@ export function App() {
       activeThreadRunning: transcript.running || sending,
       activeView: activeViewName,
       activeViewDetail,
+      openTaskId: openTodo?.id ?? null,
       activeTab,
       visibleTabs,
       composerState,
@@ -5736,6 +5766,16 @@ export function App() {
             summary: `Restored "${match.title || 'New thread'}"`,
           };
         }
+
+        case 'pin':
+        case 'unpin':
+          if (!targetId) return {ok: false, summary: 'No thread to pin'};
+          await host.pinThread(targetId, action === 'pin');
+
+          return {
+            ok: true,
+            summary: action === 'pin' ? 'Pinned thread' : 'Unpinned thread',
+          };
 
         case 'delete':
           if (!targetId) return {ok: false, summary: 'No thread to delete'};
@@ -6742,6 +6782,14 @@ export function App() {
           break;
 
         case 'board': {
+          if (!boardOn) {
+            return {
+              ok: false,
+              summary: 'The board is turned off',
+              detail: 'It can be turned on in Settings → Feature flags.',
+            };
+          }
+
           const pid = workspaceId ?? project?.id;
 
           if (!pid) throw new Error('No workspace is selected.');
@@ -6895,7 +6943,16 @@ export function App() {
             await openInBrowserTab(fullUrl);
           } else {
             const id = await openBrowserTab();
-            if (id) selectTab(id);
+
+            if (!id) {
+              return {
+                ok: false,
+                summary: 'The browser needs an open thread',
+                detail: 'Open or start a thread first.',
+              };
+            }
+
+            selectTab(id);
           }
 
           break;
@@ -7518,6 +7575,10 @@ export function App() {
         },
       };
     },
+    workOnScreen,
+    records: voiceRecords,
+    settings: voiceSettings,
+    consent: voiceConsent,
     endVoiceSession: () => {
       // Handled inside useVoiceControl wrapper.
     },

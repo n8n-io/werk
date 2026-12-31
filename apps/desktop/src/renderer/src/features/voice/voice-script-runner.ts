@@ -1,10 +1,13 @@
 import {evalIsolatedVoiceScript} from './voice-script-interpreter';
+import type {VoiceSettings} from './voice-settings';
 import type {
   VoiceAppBridge,
   VoiceApprovalPolicy,
+  VoiceBotChanges,
   VoiceInputModePreference,
   VoiceNetworkAccess,
   VoicePanelTab,
+  VoiceRecords,
   VoiceSettingsTab,
   VoiceThemePreference,
   VoiceToolResult,
@@ -68,6 +71,29 @@ function summarizeSubActions(
     : `Ran ${subActions.length} app actions`;
 }
 
+/** The same functions, each asking first whether it may still run. */
+function guarded<T extends object>(api: T, proceed: () => void): T {
+  return Object.fromEntries(
+    Object.entries(api).map(([name, part]: [string, unknown]) => {
+      if (typeof part === 'function') {
+        return [
+          name,
+          (...args: unknown[]) => {
+            proceed();
+
+            return (part as (...a: unknown[]) => unknown)(...args);
+          },
+        ];
+      }
+
+      return [
+        name,
+        part && typeof part === 'object' ? guarded(part, proceed) : part,
+      ];
+    }),
+  ) as T;
+}
+
 export interface RunVoiceAppScriptOptions {
   title?: string;
   code: string;
@@ -92,6 +118,29 @@ export async function runVoiceAppScript(
 
   const subActions: Array<{tool: string; summary: string; ok: boolean}> = [];
   let navigated = false;
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_SCRIPT_TIMEOUT_MS;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  let timedOut = () => {};
+
+  let ended = false;
+  const stopped = () => opts.bridge.sessionActive?.() === false;
+
+  /** A script can't be interrupted in the middle of an action, but it gets no further one. */
+  const proceed = () => {
+    if (stopped()) throw new Error('Stopped');
+    if (ended) throw new Error('The script is over');
+  };
+
+  const stopTimer = () => {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  };
+
+  const startTimer = () => {
+    stopTimer();
+    if (!ended) timer = setTimeout(() => timedOut(), timeoutMs);
+  };
 
   const unwrapToolResult = (
     res: VoiceToolResult,
@@ -148,7 +197,52 @@ export async function runVoiceAppScript(
     return unwrapToolResult(res);
   };
 
+  const openTaskId = () => opts.bridge.getSnapshot().openTaskId;
+
+  const record = async (
+    tool: string,
+    act: (
+      records: VoiceRecords,
+      settings: VoiceSettings,
+    ) => Promise<VoiceToolResult>,
+  ): Promise<VoiceToolResult & Record<string, unknown>> => {
+    const {records, settings} = opts.bridge;
+
+    // The host has its own limits, and some of its work takes longer than a script may.
+    stopTimer();
+
+    const res =
+      records && settings
+        ? await act(records, settings).catch(
+            (err: unknown): VoiceToolResult => ({
+              ok: false,
+              summary: err instanceof Error ? err.message : 'It was not saved',
+            }),
+          )
+        : {ok: false, summary: 'Not available here'};
+
+    startTimer();
+
+    subActions.push({tool, summary: res.summary, ok: res.ok});
+
+    return unwrapToolResult(res);
+  };
+
+  const asking = (confirmed: unknown) => ({
+    turn: opts.bridge.spokenTurn?.() ?? 0,
+    confirmed: confirmed === true,
+  });
+
   const app = {
+    tool: (name: string, input: Record<string, unknown>, confirmed?: boolean) =>
+      record(name, r =>
+        r.appTool({
+          tool: name,
+          input,
+          threadId: opts.bridge.getSnapshot().activeThreadId,
+          ask: asking(confirmed),
+        }),
+      ),
     state: () => {
       const s = opts.bridge.getSnapshot();
 
@@ -344,6 +438,11 @@ export async function runVoiceAppScript(
           ...(thread ? {thread} : {}),
         }),
       import: () => callTool('manage_thread', {action: 'import'}),
+      pin: (thread?: string, pinned = true) =>
+        callTool('manage_thread', {
+          action: pinned ? 'pin' : 'unpin',
+          ...(thread ? {thread} : {}),
+        }),
     },
     terminal: {
       open: () => callTool('control_ui', {action: 'open_terminal'}),
@@ -484,6 +583,47 @@ export async function runVoiceAppScript(
         callTool('open_bot', {bot, ...(message ? {message} : {})}),
       switchProject: (project: string) => callTool('switch_project', {project}),
     },
+    tasks: {
+      add: (task: {title: string; day?: string; notes?: string}) =>
+        record('tasks.add', r => r.addTask(task)),
+      complete: (title: string, done = true) =>
+        record('tasks.complete', r =>
+          r.completeTask(title, done, openTaskId()),
+        ),
+      update: (
+        title: string,
+        changes: Parameters<VoiceRecords['updateTask']>[1],
+      ) =>
+        record('tasks.update', r => r.updateTask(title, changes, openTaskId())),
+      delete: (title: string, confirmed?: boolean) =>
+        record('tasks.delete', r =>
+          r.deleteTask(title, asking(confirmed), openTaskId()),
+        ),
+      restore: (title: string) =>
+        record('tasks.restore', r => r.restoreTask(title, openTaskId())),
+      list: () => record('tasks.list', r => r.listTasks()),
+    },
+    undo: () => record('undo', r => r.undo()),
+    memory: {
+      remember: (text: string) =>
+        record('memory.remember', r => r.remember(text)),
+      forget: (about: string, confirmed?: boolean) =>
+        record('memory.forget', r => r.forget(about, asking(confirmed))),
+      list: () => record('memory.list', r => r.listMemories()),
+    },
+    bots: {
+      list: () => record('bots.list', r => r.listBots()),
+      get: (name: string) => record('bots.get', r => r.getBot(name)),
+      create: (
+        bot: Parameters<VoiceRecords['createBot']>[0],
+        confirmed?: boolean,
+      ) => record('bots.create', r => r.createBot(bot, asking(confirmed))),
+      update: (name: string, changes: VoiceBotChanges, confirmed?: boolean) =>
+        record('bots.update', r =>
+          r.updateBot(name, changes, asking(confirmed)),
+        ),
+      delete: (name: string) => record('bots.delete', r => r.deleteBot(name)),
+    },
     worktrees: {
       create: (project?: string) =>
         callTool('new_worktree', project ? {project} : {}),
@@ -514,7 +654,14 @@ export async function runVoiceAppScript(
         voiceInputMode?: VoiceInputModePreference;
         voiceSpokenReplies?: boolean;
         featureFlag?: {id: string; enabled: boolean};
+        confirmed?: boolean;
       }) => callTool('update_settings', updOpts),
+      get: (name?: string) =>
+        record('settings.get', (_r, settings) => settings.get(name)),
+      set: (values: Record<string, unknown>, confirmed?: boolean) =>
+        record('settings.set', (_r, settings) =>
+          settings.set(values, asking(confirmed)),
+        ),
     },
     git: {
       status: async () => {
@@ -586,19 +733,17 @@ export async function runVoiceAppScript(
     },
   };
 
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_SCRIPT_TIMEOUT_MS;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-
   try {
-    const runPromise = evalIsolatedVoiceScript(rawCode, app);
-
     const timeoutPromise = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => {
+      timedOut = () =>
         reject(new Error(`Script timed out after ${timeoutMs}ms`));
-      }, timeoutMs);
     });
 
+    startTimer();
+    const runPromise = evalIsolatedVoiceScript(rawCode, guarded(app, proceed));
+
     const output = await Promise.race([runPromise, timeoutPromise]);
+    if (stopped()) throw new Error('Stopped');
     const sanitized = sanitizeResult(output);
     const failedSub = subActions.filter(a => !a.ok);
     const allFailed =
@@ -607,7 +752,11 @@ export async function runVoiceAppScript(
     return {
       ok: !allFailed,
       summary: summarizeSubActions(title, subActions),
-      ...(allFailed && failedSub[0] ? {detail: failedSub[0].summary} : {}),
+      ...(failedSub.length > 0
+        ? {
+            detail: `Did not work: ${failedSub.map(a => a.summary).join('; ')}`,
+          }
+        : {}),
       data: {
         result: sanitized,
         steps: subActions,
@@ -619,8 +768,10 @@ export async function runVoiceAppScript(
 
     return {
       ok: false,
-      summary: `Script error: ${title}`,
-      detail: message,
+      summary: stopped() ? 'Stopped' : `Script error: ${title}`,
+      detail: stopped()
+        ? `The user stopped it. Done before that: ${subActions.map(a => a.summary).join('; ') || 'nothing'}.`
+        : message,
       ...(subActions.length > 0 || navigated
         ? {
             data: {
@@ -631,6 +782,7 @@ export async function runVoiceAppScript(
         : {}),
     };
   } finally {
-    if (timer !== null) clearTimeout(timer);
+    ended = true;
+    stopTimer();
   }
 }

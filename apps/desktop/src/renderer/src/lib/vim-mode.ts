@@ -22,7 +22,7 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-function getVimMode(): boolean {
+export function getVimMode(): boolean {
   try {
     return localStorage.getItem(STORAGE_KEY) === '1';
   } catch {

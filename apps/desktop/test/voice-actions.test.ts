@@ -13,6 +13,7 @@ import {
   findBestByName,
   resolveSettingsTab,
 } from '../src/renderer/src/features/voice/voice-actions.ts';
+import {createConsent} from '../src/renderer/src/features/voice/voice-consent.ts';
 import {
   isEditableTarget,
   isInteractiveControlTarget,
@@ -441,38 +442,174 @@ test('get_app_state returns capabilities and manage_thread unarchive forwards ar
   });
 });
 
-test('manage_thread delete requires exact match and explicit confirmation', async () => {
-  const {bridge, calls} = makeBridge(makeSnapshot());
-
-  const fuzzyRes = await executeVoiceTool(
-    'manage_thread',
-    {action: 'delete', thread: 'Fix auth', confirmed: true},
-    bridge,
-  );
-
-  assert.equal(fuzzyRes.ok, false);
-  assert.equal(calls.length, 0);
-
-  const unconfirmedRes = await executeVoiceTool(
-    'manage_thread',
-    {action: 'delete', thread: 'Fix auth middleware'},
-    bridge,
-  );
-
-  assert.equal(unconfirmedRes.ok, false);
-  assert.equal(calls.length, 0);
-
-  const confirmedRes = await executeVoiceTool(
-    'manage_thread',
-    {action: 'delete', thread: 'Fix auth middleware', confirmed: true},
-    bridge,
-  );
-
-  assert.equal(confirmedRes.ok, true);
-  assert.deepEqual(calls[0], {
-    fn: 'manageThread',
-    args: {action: 'delete', threadId: 't2', title: undefined},
+test('voice reads the screen only after it was allowed, and that yes is for nothing else', async t => {
+  const stored = new Map<string, string>();
+  Object.assign(globalThis, {
+    localStorage: {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+    },
   });
+
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'localStorage');
+  });
+
+  const {bridge} = makeBridge(makeSnapshot());
+  const seen: boolean[] = [];
+  let turn = 1;
+  bridge.consent = createConsent();
+  bridge.spokenTurn = () => turn;
+
+  bridge.workOnScreen = async ({confirmed}) => {
+    seen.push(confirmed);
+
+    return {ok: true, summary: 'Done'};
+  };
+
+  const work = (confirmed: boolean) =>
+    executeVoiceTool(
+      'do_on_screen',
+      {outcome: 'open the first menu', confirmed},
+      bridge,
+    );
+
+  const asked = await work(false);
+  assert.match(asked.summary, /needs a yes/);
+  assert.match(
+    asked.detail ?? '',
+    /Say exactly this[^]*read what n8n Werk shows and use its buttons, until/,
+  );
+
+  assert.equal((await work(true)).ok, false, 'not in the same breath');
+  assert.deepEqual(seen, []);
+
+  turn = 2;
+  assert.equal((await work(true)).ok, true);
+  assert.deepEqual(seen, [false]);
+
+  turn = 3;
+  await work(true);
+  assert.deepEqual(seen, [false, true], 'asked once, and it stays allowed');
+});
+
+test('a stopped script gets no further action', async () => {
+  const {bridge, calls} = makeBridge(makeSnapshot({activeThreadRunning: true}));
+  let active = true;
+  bridge.sessionActive = () => active;
+
+  bridge.setComposerDraft = async () => {
+    calls.push({fn: 'setComposerDraft', args: null});
+  };
+
+  bridge.stopTurn = async () => {
+    calls.push({fn: 'stopTurn', args: null});
+    active = false;
+  };
+
+  const result = await runVoiceAppScript({
+    code: `
+      await app.threads.stop();
+      try { await app.threads.rename('New name'); } catch (e) {}
+      await app.composer.setDraft('Hello');
+    `,
+    bridge,
+    executeTool: executeVoiceTool,
+  });
+
+  assert.equal(result.summary, 'Stopped');
+  assert.deepEqual(
+    calls.map(c => c.fn),
+    ['stopTurn'],
+  );
+});
+
+test('a script that ran out of time changes nothing afterwards', async () => {
+  const {bridge, calls} = makeBridge(makeSnapshot({activeThreadRunning: true}));
+
+  bridge.setComposerDraft = () =>
+    new Promise(resolve => {
+      setTimeout(resolve, 60);
+    });
+
+  const result = await runVoiceAppScript({
+    code: "await app.composer.setDraft('Hi'); await app.threads.rename('New name');",
+    bridge,
+    executeTool: executeVoiceTool,
+    timeoutMs: 20,
+  });
+
+  assert.match(result.detail ?? '', /timed out/);
+  await new Promise(resolve => setTimeout(resolve, 90));
+  assert.deepEqual(calls, []);
+});
+
+test('a name that fits two threads opens one, but changes and messages ask which', async () => {
+  const snapshot = makeSnapshot();
+  const [thread] = snapshot.threads;
+
+  const {bridge, calls} = makeBridge({
+    ...snapshot,
+    threads: [
+      {...thread!, id: 'a', title: 'Invoice sync'},
+      {...thread!, id: 'b', title: 'Invoice export'},
+    ],
+  });
+
+  for (const [tool, args] of [
+    ['manage_thread', {action: 'archive', thread: 'invoice'}],
+    ['send_message', {text: 'Run the tests', thread: 'invoice'}],
+  ] as const) {
+    const answer = await executeVoiceTool(tool, args, bridge);
+    assert.equal(answer.ok, false);
+    assert.match(answer.detail ?? '', /Invoice sync; Invoice export/);
+  }
+
+  assert.equal(calls.length, 0);
+  await executeVoiceTool('switch_thread', {query: 'invoice'}, bridge);
+  assert.equal(calls[0]?.fn, 'openThread');
+});
+
+test('a thread is never deleted by voice, whatever was said', async () => {
+  const {bridge, calls} = makeBridge(makeSnapshot());
+  let turn = 1;
+  bridge.consent = createConsent();
+  bridge.spokenTurn = () => turn;
+
+  for (const confirmed of [false, true]) {
+    const answer = await executeVoiceTool(
+      'manage_thread',
+      {action: 'delete', thread: 'Fix auth middleware', confirmed},
+      bridge,
+    );
+
+    assert.equal(answer.ok, false);
+    assert.match(answer.detail ?? '', /offer to archive/);
+    turn += 1;
+  }
+
+  assert.deepEqual(calls, []);
+});
+
+test('letting the agent do everything without asking is for the user to switch, whatever they say', async () => {
+  const {bridge} = makeBridge(makeSnapshot());
+  const seen: unknown[] = [];
+  let turn = 1;
+  bridge.consent = createConsent();
+  bridge.spokenTurn = () => turn;
+
+  bridge.updateSettings = async opts => {
+    seen.push(opts.policy);
+  };
+
+  const set = (args: Record<string, unknown>) =>
+    executeVoiceTool('update_settings', args, bridge);
+
+  assert.match((await set({policy: 'yolo'})).summary, /Only the user/);
+  assert.equal((await set({policy: 'ask'})).ok, true);
+  turn = 2;
+  assert.equal((await set({policy: 'yolo', confirmed: true})).ok, false);
+  assert.deepEqual(seen, ['ask']);
 });
 
 test('navigate_view validates capabilities and resolves settings aliases', async () => {
@@ -1702,6 +1839,7 @@ test('VOICE_TOOLS uses the lean hybrid tool set with run_app_script', () => {
   const names = VOICE_TOOLS.map(t => t.name).sort();
   assert.deepEqual(names, [
     'answer_question',
+    'do_on_screen',
     'end_voice_session',
     'respond_to_approval',
     'run_app_script',

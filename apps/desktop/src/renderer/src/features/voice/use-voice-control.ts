@@ -6,11 +6,13 @@ import {local} from '@/lib/host';
 import {isShortcut} from '@/lib/shortcuts';
 import {isShortcutsCaptureActive} from '@/lib/shortcuts-capture';
 import {telemetry} from '@/lib/telemetry';
+import {voiceRecordings} from '@/lib/voice-choices';
 
 import {
   OpenAIRealtimeClient,
   type RealtimeClientCallbacks,
 } from './realtime-client';
+import {TurnVoiceClient} from './turn-voice-client';
 import {executeVoiceTool} from './voice-actions';
 import {
   shouldHandleVoiceEscape,
@@ -76,6 +78,10 @@ export interface VoiceControlState {
   toggleMute: () => void;
   toggleSpokenReplies: () => void;
   requestMicPermission: () => Promise<void>;
+  /** Requests are kept on this computer now. */
+  recording: boolean;
+  /** The user says the last request went wrong. */
+  markWrong: () => void;
   pttStart: () => void;
   pttEnd: () => void;
 }
@@ -126,6 +132,8 @@ export function useVoiceControl(
   const [sessionVoiceKey, setSessionVoiceKey] = useState<string | null>(null);
 
   const clientRef = useRef<VoiceRealtimeClient | null>(null);
+  const recordings = voiceRecordings.use();
+  const markWrong = useCallback(() => clientRef.current?.markWrong?.(), []);
   const pttEngagedRef = useRef(false);
   const startingRef = useRef(false);
   const sessionGenRef = useRef(0);
@@ -166,6 +174,7 @@ export function useVoiceControl(
   const snapshotRef = useRef<VoiceAppSnapshot | null>(null);
   const syncWaitersRef = useRef<Array<() => void>>([]);
   const turnAnchorRef = useRef<VoiceAppSnapshot | null>(null);
+  const spokenTurnRef = useRef(0);
   const turnActiveRef = useRef(false);
   type TrackedVoiceTurn = VoiceSessionTurn & {itemId?: string};
   const voiceTurnsRef = useRef<TrackedVoiceTurn[]>([]);
@@ -599,6 +608,7 @@ export function useVoiceControl(
           if (!isCurrent()) return;
           commitCurrentVoiceTurn();
           turnActiveRef.current = true;
+          spokenTurnRef.current += 1;
           currentTurnRef.current = {
             userRequest: '',
             actions: [],
@@ -698,7 +708,7 @@ export function useVoiceControl(
           if (!isCurrent()) return;
           setActiveTool(null);
         },
-        onToolCall: async (name, args) => {
+        onToolCall: async (name, args, active) => {
           if (!isCurrent()) {
             return {ok: false, summary: 'Voice session ended'};
           }
@@ -746,6 +756,20 @@ export function useVoiceControl(
             get(_target, prop, receiver) {
               if (prop === 'getTurnSnapshot') {
                 return () => turnAnchorRef.current;
+              }
+
+              if (prop === 'sessionActive') {
+                return () => isCurrent() && (active?.() ?? true);
+              }
+
+              if (prop === 'showStep') {
+                return (text: string) => {
+                  if (isCurrent()) setActiveTool(text);
+                };
+              }
+
+              if (prop === 'spokenTurn') {
+                return () => spokenTurnRef.current;
               }
 
               if (prop === 'endVoiceSession') {
@@ -810,7 +834,9 @@ export function useVoiceControl(
           ? new GeminiLiveClient(callbacks)
           : resolvedModel.providerId === 'xai'
             ? new XaiRealtimeClient(callbacks)
-            : new OpenAIRealtimeClient(callbacks);
+            : resolvedModel.kind === 'turns'
+              ? new TurnVoiceClient(callbacks)
+              : new OpenAIRealtimeClient(callbacks);
 
       clientRef.current = client;
 
@@ -818,7 +844,9 @@ export function useVoiceControl(
         // For OpenAI, only pin a model when the user explicitly saved one so the host
         // can fall back across available realtime models and reuse its working-model cache.
         const connectModel =
-          resolvedModel.providerId === 'openai' && !prefsRef.current?.modelId
+          resolvedModel.providerId === 'openai' &&
+          resolvedModel.kind === 'realtime' &&
+          !prefsRef.current?.modelId
             ? undefined
             : resolvedModel.apiModel;
 
@@ -826,6 +854,7 @@ export function useVoiceControl(
           snapshotRef.current,
         );
 
+        const startSnapshot = snapshotRef.current;
         setSessionVoiceKey(`${resolvedModel.id}:${resolvedVoice.value}`);
         await client.connect({
           snapshot: withVoiceTurns(snapshotRef.current),
@@ -833,6 +862,7 @@ export function useVoiceControl(
           spokenReplies: spokenRef.current,
           model: connectModel,
           voice: resolvedVoice.value,
+          liveSnapshot: () => snapshotRef.current ?? startSnapshot,
         });
       } catch {
         if (clientRef.current === client) clientRef.current = null;
@@ -947,6 +977,7 @@ export function useVoiceControl(
     if (snapshotRef.current) {
       turnAnchorRef.current = snapshotRef.current;
       turnActiveRef.current = true;
+      spokenTurnRef.current += 1;
       currentTurnRef.current = {userRequest: '', actions: []};
       lastContextKeyRef.current = getVoiceActiveContextKey(snapshotRef.current);
       clientRef.current.updateSnapshot(withVoiceTurns(snapshotRef.current));
@@ -1155,6 +1186,8 @@ export function useVoiceControl(
     toggleMute,
     toggleSpokenReplies,
     requestMicPermission,
+    recording: recordings && resolvedModel.kind === 'turns' && Boolean(local()),
+    markWrong,
     pttStart,
     pttEnd,
   };

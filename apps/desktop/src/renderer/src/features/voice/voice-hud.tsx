@@ -1,6 +1,7 @@
 import {
   AlertCircleIcon,
   CheckIcon,
+  FlagIcon,
   MicIcon,
   MicOffIcon,
   Volume2Icon,
@@ -21,6 +22,38 @@ import type {
   VoiceSettingsTab,
   VoiceView,
 } from './voice-types';
+
+/** Shown while requests are recorded, which it also tells. Marks the last one for a later look. */
+function MarkWrong({said, onMark}: {said: string; onMark: () => void}) {
+  const [marked, setMarked] = useState('');
+  const isMarked = Boolean(said) && marked === said;
+
+  return (
+    <button
+      type="button"
+      disabled={!said}
+      onClick={() => {
+        setMarked(said);
+        onMark();
+      }}
+      aria-label="That went wrong"
+      aria-pressed={isMarked}
+      title={
+        isMarked
+          ? 'Marked as wrong'
+          : 'That went wrong. Voice requests are recorded on this computer.'
+      }
+      className={cn(
+        'flex size-6 items-center justify-center rounded-full transition-colors',
+        isMarked
+          ? 'bg-rose-500/15 text-rose-500 dark:text-rose-300'
+          : 'text-muted-ink hover:bg-surface-strong/70 hover:text-ink',
+      )}
+    >
+      <FlagIcon className="size-3.5" />
+    </button>
+  );
+}
 
 interface VoiceHudProps {
   voice: VoiceControlState;
@@ -249,6 +282,7 @@ export function VoiceHud({
         className="pointer-events-none fixed right-5 bottom-5 z-50 flex flex-col items-end"
         role="region"
         aria-label="Voice control"
+        data-voice-hud=""
       >
         <div className="pointer-events-auto animate-in fade-in-0 slide-in-from-bottom-1 duration-150">
           <Notice
@@ -370,6 +404,7 @@ export function VoiceHud({
       className="pointer-events-none fixed right-5 bottom-5 z-50 flex flex-col items-end"
       role="region"
       aria-label="Voice control"
+      data-voice-hud=""
     >
       <style>{VOICE_KEYFRAMES}</style>
       <div
@@ -473,6 +508,10 @@ export function VoiceHud({
                 )}
               </button>
             </div>
+
+            {voice.recording ? (
+              <MarkWrong said={transcript} onMark={voice.markWrong} />
+            ) : null}
 
             <button
               type="button"
