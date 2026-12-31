@@ -44,7 +44,6 @@ import {type ModAccessLine, ModContributions} from './mod-contributions';
 import {NameAndIconDialog} from './mod-slot-label';
 import {ModWindowReview, ModWindowStatus} from './mod-window-review';
 import {modIcon} from './use-mod-ui';
-import {WINDOW_CONTROL_LABEL} from './window/status';
 
 const PERMISSION_LABELS: Record<ModPermission, string> = {
   'threads.events': 'Watch thread activity',
@@ -68,7 +67,8 @@ const PERMISSION_LABELS: Record<ModPermission, string> = {
   'tasks.read': 'Read your tasks across connected sources',
   'tasks.write': 'Create, update, and link tasks to threads',
   network: 'Connect to the internet',
-  'window.control': WINDOW_CONTROL_LABEL,
+  'window.control':
+    'See and control the whole window, including approving what the agent asks',
 };
 
 /**
@@ -820,6 +820,12 @@ export function ModRightSidebar({
                         }
                       />
                     </div>
+                    {mod.window && displayedEnabledWorkspaces !== undefined && (
+                      <p className="type-caption text-pretty text-muted-ink">
+                        This is for what runs behind the scenes. Its code in the
+                        window runs in every workspace.
+                      </p>
+                    )}
                     {displayedEnabledWorkspaces !== undefined && (
                       <div className="flex flex-col gap-1.5 rounded-(--radius-control) border border-hairline-soft bg-surface/50 p-2.5">
                         {workspaces.length === 0 ? (
@@ -908,6 +914,7 @@ export function ModRightSidebar({
                 modId={mod.id}
                 active={mod.status === 'active'}
                 canAdd={mod.permissions.includes('ui.slots')}
+                hasWindow={Boolean(mod.window)}
                 // Adding to the app is shown by the list itself, item by item.
                 access={accessLines(mod)}
               />

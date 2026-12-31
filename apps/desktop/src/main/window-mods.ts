@@ -4,7 +4,9 @@ import {app, ipcMain} from 'electron';
 
 import {
   NO_WINDOW_MODS_SWITCH,
+  PAGE_OPENS_CHANNEL,
   WINDOW_MODS_OFF_CHANNEL,
+  WINDOW_MODS_RUN_CHANNEL,
   type WindowModsOff,
 } from '../shared/window-mods';
 
@@ -52,11 +54,32 @@ const shiftDown = (): Promise<boolean> =>
     );
   });
 
+/** Pages that run a mod's script, by the id of their contents, and what each said it opens itself. */
+const guarded = new Map<number, Set<string>>();
+
+/**
+ * Whether an address may leave the window for the browser. A script in the window can ask for one like the page can, and
+ * the address could carry anything it read, so with one running only those the page announced go.
+ */
+export const mayOpenOutside = (contentsId: number, url: string): boolean =>
+  guarded.get(contentsId)?.delete(url) ?? true;
+
 /**
  * A way in without mods' window scripts, for when one makes the app unusable: started with `--no-window-mods`, or with
  * Shift held. Worked out once, when the first script would start, and it holds until the app closes.
  */
 export function registerWindowMods(): void {
+  ipcMain.on(WINDOW_MODS_RUN_CHANNEL, (e, runs: unknown) => {
+    if (!runs) guarded.delete(e.sender.id);
+    else if (!guarded.has(e.sender.id)) guarded.set(e.sender.id, new Set());
+    e.returnValue = null;
+  });
+
+  ipcMain.on(PAGE_OPENS_CHANNEL, (e, url: unknown) => {
+    guarded.get(e.sender.id)?.add(String(url));
+    e.returnValue = null;
+  });
+
   let decided: Promise<WindowModsOff | null> | undefined;
 
   const decide = async (

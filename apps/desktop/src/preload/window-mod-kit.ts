@@ -16,6 +16,10 @@ export function windowModKit(bridge: WindowModBridge): void {
   const OVERLAY =
     '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
 
+  // The one way to the network that a content policy doesn't cover.
+  for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection'])
+    Reflect.deleteProperty(globalThis, name);
+
   let live = true;
   /** How to undo each thing the mod registered. */
   const undo = new Set<() => void>();

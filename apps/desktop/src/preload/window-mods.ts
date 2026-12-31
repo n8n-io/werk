@@ -1,7 +1,9 @@
 import {contextBridge, ipcRenderer, webFrame} from 'electron';
 
 import {
+  PAGE_OPENS_CHANNEL,
   WINDOW_MODS_OFF_CHANNEL,
+  WINDOW_MODS_RUN_CHANNEL,
   type WindowModBridge,
   type WindowModsOff,
   type WindowModsPreload,
@@ -24,11 +26,11 @@ const POLICY = [
   'font-src data:',
   "form-action 'none'",
   "base-uri 'none'",
-  "webrtc 'block'",
 ].join('; ');
 
 /** Offers the page a way to run mods' scripts, each start in a context (an isolated world) of its own. */
 export function exposeWindowMods(): void {
+  ipcRenderer.send(WINDOW_MODS_RUN_CHANNEL, false);
   let nextWorld = FIRST_WORLD;
   // Main asks the system about Shift; the page may know sooner, and is all there is on Linux.
   let shiftHeld = false;
@@ -49,7 +51,11 @@ export function exposeWindowMods(): void {
         shiftHeld,
       ) as Promise<WindowModsOff | null>;
     },
+    opens: (url: string) => {
+      ipcRenderer.sendSync(PAGE_OPENS_CHANNEL, url);
+    },
     start: (code: string, bridge: WindowModBridge) => {
+      ipcRenderer.sendSync(WINDOW_MODS_RUN_CHANNEL, true);
       const world = nextWorld++;
       const {id} = bridge.mod;
 

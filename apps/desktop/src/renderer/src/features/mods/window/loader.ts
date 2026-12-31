@@ -27,6 +27,7 @@ import {
   runCommand,
   watchQuestions,
 } from './app-side';
+import {announceOpens} from './outside';
 import {isUserPressing, watchPresses} from './press';
 
 /** Different errors kept for a mod's page, and sent on for its log. */
@@ -316,6 +317,7 @@ export function runWindowMods(): () => void {
   if (!watching) {
     watching = true;
     watchPresses();
+    announceOpens(url => window.n8nWerkWindowMods?.opens(url));
   }
 
   generation++;

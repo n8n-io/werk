@@ -8,7 +8,11 @@ import type {
 
 /** Asks main whether this start of the app runs none of them. */
 export const WINDOW_MODS_OFF_CHANNEL = 'n8n-werk:window-mods-off';
-/** The app's own switch for that. */
+/** Says the page is new (false) or runs one (true), after which main opens only what the page says it opens itself. */
+export const WINDOW_MODS_RUN_CHANNEL = 'n8n-werk:window-mods-run';
+/** Says so, answered at once, so main knows before the address gets there. */
+export const PAGE_OPENS_CHANNEL = 'n8n-werk:page-opens';
+/** The app's switch for running none. */
 export const NO_WINDOW_MODS_SWITCH = 'no-window-mods';
 
 /** Why none run: started with the switch, or with Shift held. */
@@ -55,6 +59,8 @@ export interface WindowModBridge {
 export interface WindowModsPreload {
   /** Why none may run since the app started; null when they may. */
   off(): Promise<WindowModsOff | null>;
+  /** Tells main that the app itself, or the user's click, opens this address outside the window. */
+  opens(url: string): void;
   /** Runs a script in a context of its own, over `bridge`. */
   start(code: string, bridge: WindowModBridge): void;
 }
