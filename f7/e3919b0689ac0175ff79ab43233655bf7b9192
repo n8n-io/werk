@@ -1,0 +1,34 @@
+examples/mods/themes/README.md
+  h_8a472ace01776f 1-58
+examples/mods/themes/build.mjs
+  h_8a472ace01776f 1-21
+examples/mods/themes/mod.json
+  h_8a472ace01776f 1-8
+examples/mods/themes/src/color.ts
+  h_8a472ace01776f 1-76
+examples/mods/themes/src/main.ts
+  h_8a472ace01776f 1-109
+examples/mods/themes/src/picker.ts
+  h_8a472ace01776f 1-190
+examples/mods/themes/src/themes.ts
+  h_8a472ace01776f 1-205
+examples/mods/themes/src/variables.ts
+  h_8a472ace01776f 1-226
+examples/mods/themes/test/contrast.mjs
+  h_8a472ace01776f 1-156
+examples/mods/themes/test/themes.test.mjs
+  h_8a472ace01776f 1-155
+examples/mods/themes/window.js
+  h_8a472ace01776f 1-682
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f7e3919b0689ac0175ff79ab43233655bf7b9192",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
