@@ -28,6 +28,8 @@ const SRC = join(import.meta.dirname, '..', 'src');
 
 /** Files that check modifier keys without the shortcut table, and why that's fine. Keep it short. */
 const NOT_SHORTCUTS: Record<string, string> = {
+  'preload/window-mod-kit.ts':
+    "keys a mod chose, in the mod's own script context, which has no table",
   'renderer/src/components/mermaid-diagram.tsx':
     'A pinch arrives as a wheel with ctrlKey; plain +, - and 0 zoom the focused diagram.',
   'renderer/src/lib/web-links.ts': 'a modified click opens a link elsewhere',
