@@ -274,10 +274,44 @@ export function cleanPanel(input: unknown): ModPanelDef {
   };
 }
 
+function cleanFilePatterns(raw: unknown): string[] | undefined {
+  if (raw === undefined || raw === null) return undefined;
+
+  if (!Array.isArray(raw)) {
+    throw new Error('"filePatterns" must be an array of strings');
+  }
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+
+  for (const entry of raw) {
+    if (out.length >= 30) break;
+
+    if (typeof entry !== 'string') {
+      throw new Error('"filePatterns" entries must be strings');
+    }
+
+    const trimmed = entry.trim();
+    if (!trimmed) continue;
+
+    if (trimmed.length > 120) {
+      throw new Error('"filePatterns" entries must be at most 120 characters');
+    }
+
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+  }
+
+  return out.length > 0 ? out : undefined;
+}
+
 export function cleanArtifact(input: unknown): ModArtifactDef {
   const def = record(input);
   const when = ModPanelWhen.safeParse(def.when);
   const base = page(def);
+  const filePatterns = cleanFilePatterns(def.filePatterns);
 
   return {
     id: base.id,
@@ -286,6 +320,7 @@ export function cleanArtifact(input: unknown): ModArtifactDef {
     icon: base.icon,
     order: base.order,
     when: when.success ? when.data : 'always',
+    ...(filePatterns ? {filePatterns} : {}),
     render: base.render,
     renderHtml: base.renderHtml,
     htmlFile: base.htmlFile,

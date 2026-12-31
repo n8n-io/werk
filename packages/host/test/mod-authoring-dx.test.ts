@@ -712,6 +712,7 @@ test('Phase 2: mod artifacts, rail-page leftSidebar/headerActions, and rail-scop
           title: 'Execution Viewer',
           description: 'Inspect a workflow run side-by-side with chat.',
           icon: 'activity',
+          filePatterns: ['.gltf', ' .STEP ', '.gltf', 'spine.yaml'],
           renderHtml: (c) => '<div>Exec #' + (c.params?.executionId ?? 'none') + '</div>',
         });
 
@@ -753,6 +754,11 @@ test('Phase 2: mod artifacts, rail-page leftSidebar/headerActions, and rail-scop
   assert.equal(snap.panels[0]?.railPage, 'overview');
   assert.equal(snap.artifacts?.length, 1);
   assert.equal(snap.artifacts?.[0]?.id, 'exec-view');
+  assert.deepEqual(snap.artifacts?.[0]?.filePatterns, [
+    '.gltf',
+    '.STEP',
+    'spine.yaml',
+  ]);
 
   // Render artifact with params
   const artRender = await h.manager.renderUi({

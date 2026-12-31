@@ -2869,6 +2869,9 @@ export class ModManager {
           order: artifact.order,
           mode: artifact.render ? 'view' : 'html',
           when: artifact.when ?? 'always',
+          ...(artifact.filePatterns?.length
+            ? {filePatterns: [...artifact.filePatterns]}
+            : {}),
           version: active.version,
         });
       }

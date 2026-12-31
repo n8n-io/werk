@@ -1207,6 +1207,8 @@ export interface ModArtifactDef {
   icon?: string;
   order?: number;
   when?: ModPanelWhen;
+  /** Optional file-open hook patterns (e.g. ['.gltf', '.step', 'spine.yaml', '*.kicad_pcb']). Matched files open in this artifact with `{filePath, path}` in `context.params`. */
+  filePatterns?: string[];
   render?: (
     context: ModRenderContext,
   ) => ShowViewInput | Promise<ShowViewInput>;

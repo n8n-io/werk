@@ -222,7 +222,8 @@ export function useModUi(enabled = true): ModUiContextValue {
           `r:${p.modId}:${p.id}:${p.title}:${p.leftSidebar?.mode ?? ''}:${p.version}`,
       ),
       ...(snap.artifacts ?? []).map(
-        a => `a:${a.modId}:${a.id}:${a.title}:${a.version}`,
+        a =>
+          `a:${a.modId}:${a.id}:${a.title}:${(a.filePatterns ?? []).join(',')}:${a.version}`,
       ),
       ...Object.entries(snap.enabledWorkspaces ?? {})
         .sort(([a], [b]) => a.localeCompare(b))

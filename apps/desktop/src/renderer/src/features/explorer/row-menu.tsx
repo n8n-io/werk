@@ -8,6 +8,7 @@ import {type Edge, SplitContextSubmenu} from '@/features/panes';
 export function RowMenuContent({
   canReveal,
   onOpen,
+  onOpenAsText,
   onSplit,
   onNewFile,
   onNewFolder,
@@ -20,6 +21,7 @@ export function RowMenuContent({
 }: {
   canReveal: boolean;
   onOpen?: () => void;
+  onOpenAsText?: () => void;
   onSplit?: (edge: Edge) => void;
   onNewFile: () => void;
   onNewFolder: () => void;
@@ -44,6 +46,11 @@ export function RowMenuContent({
       {hasOpenActions && (
         <>
           {onOpen && <DropdownMenuItem onClick={onOpen}>Open</DropdownMenuItem>}
+          {onOpenAsText && (
+            <DropdownMenuItem onClick={onOpenAsText}>
+              Open as Text
+            </DropdownMenuItem>
+          )}
           {onSplit && <SplitContextSubmenu onSplit={onSplit} />}
           <DropdownMenuSeparator />
         </>

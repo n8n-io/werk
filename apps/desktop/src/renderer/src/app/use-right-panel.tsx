@@ -59,6 +59,7 @@ export interface UseRightPanelOptions {
     newTab?: boolean,
     split?: Edge,
     line?: number,
+    forceText?: boolean,
   ) => void;
   fileSearch: number;
   place: Place | null;

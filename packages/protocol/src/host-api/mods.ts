@@ -508,6 +508,12 @@ export interface ModArtifactContribution {
   order?: number;
   mode: 'view' | 'html';
   when?: ModPanelWhen;
+  /**
+   * Optional file-open hook patterns (case-insensitive):
+   * extensions starting with '.' (e.g. '.step', '.gltf'), exact filenames (e.g. 'spine.yaml'),
+   * or simple '*'/'?' wildcards (e.g. '*.kicad_pcb', 'cad/*.yaml').
+   */
+  filePatterns?: string[];
   /** Changes when the mod starts or is reloaded, so an open artefact tab draws again. */
   version?: number;
 }

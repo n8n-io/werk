@@ -42,6 +42,7 @@ import {VirtualRows} from '@/components/virtual-rows';
 import {useArtifacts} from '@/features/artifacts/context';
 import {ContentSearch} from '@/features/explorer/content-search';
 import {RowMenuContent} from '@/features/explorer/row-menu';
+import {matchModArtifactForFile, useModUiContext} from '@/features/mods';
 import type {Edge} from '@/features/panes';
 import {SidebarAction, SidebarScroll} from '@/features/sidebar';
 import {host, local} from '@/lib/host';
@@ -159,6 +160,7 @@ export function ProjectTree({
     newTab?: boolean,
     split?: Edge,
     line?: number,
+    forceText?: boolean,
   ) => void;
   /** Changes on each Cmd+Shift+F, to open a search in the files' contents. */
   search?: number;
@@ -179,6 +181,7 @@ export function ProjectTree({
     listingsRef.current = listings;
   });
 
+  const modUi = useModUiContext();
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [cursor, setCursor] = useState<string | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -864,6 +867,11 @@ export function ProjectTree({
             <RowMenuContent
               canReveal={!!local()}
               onOpen={e.dir ? undefined : () => onSelect(path, false)}
+              onOpenAsText={
+                !e.dir && matchModArtifactForFile(modUi.snapshot, path)
+                  ? () => onSelect(path, false, undefined, undefined, true)
+                  : undefined
+              }
               onSplit={
                 !e.dir && canSplit
                   ? edge => onSelect(path, true, edge)
