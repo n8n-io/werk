@@ -142,11 +142,6 @@ jobs:
       - name: Run macOS-specific desktop tests
         working-directory: apps/desktop
         run: node --import tsx --import @n8n-werk/host/raw-loader --experimental-test-module-mocks --test test/updater.test.ts test/keep-awake.test.ts test/terminal-appearance.test.ts
-      - name: Check and build voice's helper for other Mac apps
-        working-directory: apps/desktop
-        run: |
-          swift run --package-path native/mac-control --disable-sandbox ControlChecks
-          pnpm build:mac-control
 
   linux-appimage:
     runs-on: ubuntu-24.04

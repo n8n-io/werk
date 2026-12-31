@@ -21,7 +21,6 @@ const QUICK_ROUNDS = 5;
 const PAGE_MS = 350;
 
 export interface VoiceWorkDeps {
-  surface: 'werk' | 'mac';
   screen: VoiceScreen;
   plan: (input: VoiceWorkPlanInput) => Promise<VoiceWorkPlan>;
   check: (input: VoiceWorkCheckInput) => Promise<VoiceWorkVerdict>;
@@ -88,7 +87,6 @@ export function createVoiceWork(
     let found = '';
 
     const context = (screen: string) => ({
-      surface: deps.surface,
       outcome: wants,
       screen,
       history: history.slice(-60).map(line => line.slice(0, 600)),
@@ -122,12 +120,9 @@ export function createVoiceWork(
                   note: res.ok ? 'opened' : (res.detail ?? res.summary),
                   changed: true,
                   needsYes: undefined,
-                  stopped: undefined,
                 };
               })
             : await deps.screen.act(step, {turn, confirmed});
-
-        if (result.stopped) return {ok: false, summary: 'Stopped'};
 
         if (result.needsYes) {
           paused = {

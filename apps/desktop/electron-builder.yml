@@ -56,9 +56,6 @@ mac:
       to: cli
     - from: resources/bin
       to: bin
-    # Voice's helper for other apps (native/mac-control), built by scripts/build-mac-control.mjs.
-    - from: native/mac-control/dist
-      to: mac-control
   icon: resources/icon.png
   target:
     # Apple Silicon only: half the size of a universal build, so macOS's first-launch check of the app is faster.

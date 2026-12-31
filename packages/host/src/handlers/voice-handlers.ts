@@ -47,7 +47,7 @@ const SPEECH_MODEL = 'gpt-4o-mini-tts';
 /** The best at accents and names first, then what older projects have. */
 const TRANSCRIBE_MODELS = ['gpt-transcribe', 'gpt-4o-transcribe'] as const;
 const TRANSCRIBE_PROMPT =
-  'Someone telling the desktop app n8n Werk what to do: open threads, change settings, message a coding agent, run commands, use other Mac apps.';
+  'Someone telling the desktop app n8n Werk what to do: open threads, change settings, message a coding agent, run commands.';
 
 /** Silence that ends a piece of speech. Short, because the model reading it knows whether the sentence is finished. */
 const PIECE_SILENCE_MS = 400;

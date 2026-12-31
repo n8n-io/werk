@@ -1759,16 +1759,13 @@ export async function executeVoiceTool(
       });
     }
 
-    case 'do_on_mac':
-
     case 'do_on_screen': {
       const outcome =
         typeof rawArgs.outcome === 'string' ? rawArgs.outcome.trim() : '';
 
       if (!outcome) return {ok: false, summary: 'Nothing to do was given'};
 
-      const work =
-        name === 'do_on_mac' ? bridge.workOnMac : bridge.workOnScreen;
+      const work = bridge.workOnScreen;
 
       if (!work) {
         return {ok: false, summary: 'The screen is not available here'};

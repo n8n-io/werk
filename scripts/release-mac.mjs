@@ -113,8 +113,6 @@ run('pnpm', ['--filter', '@n8n-werk/cli', 'build'], {
   N8N_LOOP_RELEASE_BUILD: '1',
 });
 
-run('pnpm', ['build:mac-control']);
-
 const dist = join(root, 'dist');
 const dmg = join(dist, `n8n-Werk-${version}-mac.dmg`);
 const zip = join(dist, `n8n-Werk-${version}-mac.zip`);

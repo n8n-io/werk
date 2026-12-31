@@ -312,7 +312,7 @@ test('"stop" reaches work that is still running, and work on one screen never ov
     (said, last) => {
       if (last.role === 'tool') return say(`Did ${said}`);
 
-      return said === 'stop' ? call('stop_work') : call('do_on_mac', {said});
+      return said === 'stop' ? call('stop_work') : call('do_on_screen', {said});
     },
     {
       run: async (_name, active) => {

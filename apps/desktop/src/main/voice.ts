@@ -5,7 +5,6 @@ import type {VoiceMicStatus} from '@n8n-werk/protocol/host-api/ipc';
 import {app, globalShortcut, shell, systemPreferences} from 'electron';
 
 import {type ShortcutModifier, shortcutChords} from '../shared/shortcuts';
-import {macControl} from './mac-control';
 import {createVoiceRecordings} from './voice-recordings';
 
 export const MICROPHONE_SETTINGS_URL =
@@ -38,7 +37,6 @@ const TIDY_EVERY_MS = 6 * 60 * 60 * 1000;
 
 type VoiceMainHandlers = Pick<
   Handlers,
-  | 'macControl'
   | 'voiceMicStatus'
   | 'voiceRequestMicPermission'
   | 'voiceRecordingSave'
@@ -62,7 +60,7 @@ function getMicStatus(): VoiceMicStatus {
   return 'unknown';
 }
 
-export function voiceHandlers(voiceOn: () => boolean): VoiceMainHandlers {
+export function voiceHandlers(): VoiceMainHandlers {
   const recordings = createVoiceRecordings({
     dir: join(app.getPath('userData'), 'voice-recordings'),
     reveal: dir => shell.openPath(dir),
@@ -80,15 +78,6 @@ export function voiceHandlers(voiceOn: () => boolean): VoiceMainHandlers {
   return {
     voiceRecordingSave: input => recordings.save(input),
     voiceRecordings: input => recordings.manage(input),
-    macControl: input => {
-      if (!voiceOn()) {
-        throw new Error(
-          'Voice control is disabled. Turn on the Voice control feature flag in Settings → Feature flags.',
-        );
-      }
-
-      return macControl(input);
-    },
     voiceMicStatus: () => getMicStatus(),
     voiceRequestMicPermission: async () => {
       if (process.platform !== 'darwin') return 'granted';

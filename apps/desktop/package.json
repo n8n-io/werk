@@ -8,9 +8,8 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "electron-vite build",
-    "dist": "pnpm build:mac-control && pnpm --filter @n8n-werk/cli build && electron-vite build && electron-builder",
-    "dist:mac": "pnpm build:mac-control && pnpm --filter @n8n-werk/cli build && electron-vite build && electron-builder --mac",
-    "build:mac-control": "node scripts/build-mac-control.mjs",
+    "dist": "pnpm --filter @n8n-werk/cli build && electron-vite build && electron-builder",
+    "dist:mac": "pnpm --filter @n8n-werk/cli build && electron-vite build && electron-builder --mac",
     "release:mac": "node ../../scripts/release.mjs --desktop-only",
     "e2e:update": "node ../../scripts/e2e-update.mjs",
     "dist:win": "electron-vite build && electron-builder --win nsis --x64 --publish never --config.npmRebuild=false",
