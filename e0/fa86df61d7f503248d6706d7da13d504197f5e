@@ -1,0 +1,22 @@
+examples/mods/ask/build.mjs
+  h_8a472ace01776f 5,32-43,49-50
+examples/mods/vim-marks/build.mjs
+  h_8a472ace01776f 5,34-45,51-52
+examples/mods/vim-objects/build.mjs
+  h_8a472ace01776f 4,23-40
+examples/mods/vim/build.mjs
+  h_8a472ace01776f 4,26-43
+examples/mods/vim/test/plugins.test.ts
+  h_8a472ace01776f 3,49-72
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e0fa86df61d7f503248d6706d7da13d504197f5e",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
