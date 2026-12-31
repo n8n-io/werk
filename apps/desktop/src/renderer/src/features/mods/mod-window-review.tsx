@@ -23,12 +23,14 @@ import {WINDOW_CONTROL_LABEL, whyWindowModIdle} from './window/status';
 export function ModWindowReview({
   mod,
   script,
+  refused,
   onApprove,
   onOpenFolder,
 }: {
   mod: ModView;
   script: ModWindowView;
-  onApprove: (shown?: string) => Promise<void>;
+  refused: string | null;
+  onApprove: () => Promise<void>;
   onOpenFolder: () => Promise<void>;
 }) {
   const [shown, setShown] = useState<
@@ -81,17 +83,27 @@ export function ModWindowReview({
         />
       )}
       <NotShown items={mod.review?.notShown} onOpenFolder={onOpenFolder} />
+      <Refused why={refused} />
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button
           size="sm"
           disabled={!code}
-          onClick={byHand(() => code && onApprove(mod.review?.hash))}
+          onClick={byHand(() => code && onApprove())}
         >
           Approve and turn on
         </Button>
       </div>
     </div>
   );
+}
+
+/** Says why a press on Approve approved nothing. */
+export function Refused({why}: {why: string | null}) {
+  return why ? (
+    <p role="alert" className="mt-2 type-caption text-pretty text-error-ink">
+      {why}
+    </p>
+  ) : null;
 }
 
 /** What happens when an approved mod changes, which the user can put off while working on it. */

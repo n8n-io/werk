@@ -50,6 +50,7 @@ import {
   ModChanges,
   ModWindowReview,
   ModWindowStatus,
+  Refused,
 } from './mod-window-review';
 import {modIcon} from './use-mod-ui';
 
@@ -146,8 +147,8 @@ export function ModRightSidebar({
   onChangeWorkspaces: (workspaceIds: string[] | null) => Promise<void>;
   /** Resolves to whether the mod works now. */
   onRetry: () => Promise<boolean>;
-  /** `shown` names what the user was shown (`ModReview.hash`). */
-  onApprove: (shown?: string, allowChanges?: boolean) => Promise<void>;
+  /** `shown` names what the user was shown (`ModReview.hash`). Resolves to why it wasn't approved, or null. */
+  onApprove: (shown?: string, allowChanges?: boolean) => Promise<string | null>;
   onAllowChanges: (allow: boolean) => Promise<void>;
   onChangeGroup: (groupId: string) => Promise<void>;
   /** Null goes back to the manifest's icon. */
@@ -453,11 +454,25 @@ export function ModRightSidebar({
     }));
   }
 
+  // Why the last press on Approve did nothing, such as files that changed while they were read.
+  const [refusedFor, setRefused] = useState<{
+    modId: string;
+    why: string;
+  } | null>(null);
+
+  const refused = refusedFor?.modId === mod.id ? refusedFor.why : null;
   const broken = mod.status === 'error';
   const needsReview = mod.status === 'needs-review';
   const hasDraftSecrets = Object.values(draftSecrets).some(
     v => v.trim().length > 0,
   );
+
+  async function approve(allowChanges = false) {
+    const modId = mod.id;
+    setRefused(null);
+    const why = await onApprove(mod.review?.hash, allowChanges);
+    if (why) setRefused({modId, why});
+  }
 
   async function tryAgain() {
     const modId = mod.id;
@@ -620,7 +635,8 @@ export function ModRightSidebar({
           <ModWindowReview
             mod={mod}
             script={mod.window}
-            onApprove={onApprove}
+            refused={refused}
+            onApprove={approve}
             onOpenFolder={onOpenFolder}
           />
         )}
@@ -661,6 +677,7 @@ export function ModRightSidebar({
                 </p>
               </details>
             )}
+            {!broken && <Refused why={refused} />}
             <div className="mt-3 flex flex-wrap items-center gap-2">
               {broken ? (
                 <>
@@ -686,16 +703,13 @@ export function ModRightSidebar({
                 </>
               ) : (
                 <>
-                  <Button
-                    size="sm"
-                    onClick={byHand(() => onApprove(mod.review?.hash))}
-                  >
+                  <Button size="sm" onClick={byHand(() => approve())}>
                     Approve and turn on
                   </Button>
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={byHand(() => onApprove(mod.review?.hash, true))}
+                    onClick={byHand(() => approve(true))}
                   >
                     Approve and allow changes until I quit
                   </Button>
