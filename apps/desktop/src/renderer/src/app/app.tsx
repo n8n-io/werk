@@ -2392,7 +2392,8 @@ export function App() {
     setSettingsProvider(opts?.provider ?? null);
     setSettingsSection(opts?.section ?? null);
     setUpdatesSource(opts?.updatesSource ?? 'settings');
-    dispatch({type: 'cover', cover: {kind: 'rail', page: 'settings'}});
+
+    return dispatch({type: 'cover', cover: {kind: 'rail', page: 'settings'}});
   };
 
   const onOpenSettingRef = useRef((target: OpenSettingTarget) => {
