@@ -1,0 +1,20 @@
+examples/mods/palette/src/rank.ts
+  h_8a472ace01776f 103-106
+examples/mods/palette/src/view.ts
+  h_8a472ace01776f 4,149,160,297,301-302,367
+examples/mods/palette/test/rank.test.ts
+  h_8a472ace01776f 6,99-102,112-119
+examples/mods/palette/window.js
+  h_8a472ace01776f 134-135,355,366,496,500,564
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0503497d4a4af75c46645198b9824f36935aa1b3",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
