@@ -39,8 +39,8 @@ export function localStore(name: string): LocalStore {
     }));
 
   /**
-   * Makes one change. Once the database is open it's started and committed before this returns, so a write made as the
-   * page goes away still lands.
+   * Makes one change. Once the database is open it's started and committed before this returns, so a small
+   * value written as the page goes away still lands. A large one may not: Chromium stores it apart, after this returns.
    */
   function change(act: (table: IDBObjectStore) => void): Promise<void> {
     const start = (opened: IDBDatabase) =>

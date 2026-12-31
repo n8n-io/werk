@@ -106,7 +106,8 @@ function keepSoon(key: string) {
   }
 }
 
-// What's still waiting is written as the page goes: a reload right after typing loses nothing.
+// What's still waiting is written as the page goes. That lands for a file of ordinary size; for a large one (seen at
+// 1 MB) the page is gone first, and a reload within `WRITE_EVERY` of typing loses what was typed since the last write.
 globalThis.window?.addEventListener('pagehide', writeAll);
 
 const isDraft = (v: unknown): v is FileDraft =>
