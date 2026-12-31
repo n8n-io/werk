@@ -43,6 +43,16 @@ interface Status {
   ): string | null;
 }
 
+/** The notices on screen, by id. */
+const notices = new Set<unknown>();
+
+mock.module('../src/renderer/src/lib/notify.tsx', {
+  namedExports: {
+    showNotice: ({id}: {id?: unknown}) => void notices.add(id),
+    dismissNotice: (id: unknown) => void notices.delete(id),
+  },
+});
+
 const QUESTIONS: Question[] = [
   {
     type: 'choice',
@@ -448,6 +458,18 @@ test('the loader runs what the host says: starts, reloads, stops, and gives up o
   stopAll();
   assert.equal(ended, true);
   addWindowCommand({modId: 'x', modName: 'X', id: 'x', title: 'X', run() {}})();
+});
+
+test('the warning about a mod that did not stop stays when mods are turned off', async t => {
+  const b = browser(t);
+  const {runWindowMods} = (await import(LOADER)) as Loader;
+  b.state.wanted = [item('one', 'stubborn')];
+  const stopAll = runWindowMods();
+  await settle();
+  b.started[0]!.bridge.ready(() => ['Error: still here']);
+  stopAll();
+  await settle();
+  assert.ok(notices.has('window-mod-stuck:stubborn'));
 });
 
 test('none start with Shift held or --no-window-mods, nor on the web, and the page says why', async t => {
