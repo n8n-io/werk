@@ -898,12 +898,15 @@ export function useModelConnect({
           apiKey: apiKey.trim(),
         };
       } else if (provider === 'amazon-bedrock') {
+        const probeModel = bedrockModelId.trim();
+
         credentialInput = {
           name: providerInfo.name,
           providerId: provider,
           authKind: 'bedrock-api-key',
           region: bedrockRegion.trim() || 'us-east-1',
           apiKey: apiKey.trim(),
+          ...(probeModel ? {probeModelId: probeModel} : {}),
         };
       } else {
         credentialInput = {
@@ -922,34 +925,6 @@ export function useModelConnect({
       const requestedBedrockModel =
         provider === 'amazon-bedrock' ? bedrockModelId.trim() : '';
 
-      let preboundBedrockModelId: string | undefined;
-
-      if (added && requestedBedrockModel) {
-        const beforeModels = new Set(s.models.map(m => m.id));
-        const withModel = await host.settings({
-          type: 'settings.addModels',
-          models: [
-            {
-              kind: 'catalog',
-              providerId: 'amazon-bedrock',
-              modelId: requestedBedrockModel,
-              credentialId: added.id,
-            },
-          ],
-        });
-
-        if (!mountedRef.current || attemptRef.current !== attempt) return;
-        onSettings(withModel);
-        preboundBedrockModelId = withModel.models.find(
-          m => !beforeModels.has(m.id),
-        )?.id;
-
-        const retesting = await host.testCredential(added.id);
-
-        if (!mountedRef.current || attemptRef.current !== attempt) return;
-        onSettings(retesting);
-      }
-
       const credential = added && (await waitForCheck(added.id, attempt));
       if (!mountedRef.current || attemptRef.current !== attempt) return;
 
@@ -961,15 +936,6 @@ export function useModelConnect({
 
       // A key that doesn't work isn't kept: trying again starts clean, and skipping leaves nothing broken behind.
       if (credential.status === 'error' || credential.status === 'checking') {
-        if (preboundBedrockModelId) {
-          onSettings(
-            await host.settings({
-              type: 'settings.removeModel',
-              modelId: preboundBedrockModelId,
-            }),
-          );
-        }
-
         onSettings(
           await host.settings({
             type: 'settings.removeCredential',

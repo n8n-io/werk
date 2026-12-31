@@ -276,4 +276,20 @@ test('Bedrock region is normalized and validated, and bedrock authKind is reject
       ),
     /only supported for Amazon Bedrock/,
   );
+
+  // probeModelId is used on the very first credentialProbe before any model is bound.
+  const restrictedId = store.addCredential(
+    {
+      name: 'EU Restricted Bedrock',
+      providerId: 'amazon-bedrock',
+      authKind: 'bedrock-api-key',
+      region: 'eu-west-1',
+      apiKey: 'ABSK_eu_key',
+      probeModelId: 'eu.anthropic.claude-sonnet-5-6',
+    },
+    providers,
+  );
+
+  const probe = store.credentialProbe(restrictedId, catalog);
+  assert.equal(probe?.config.modelId, 'eu.anthropic.claude-sonnet-5-6');
 });

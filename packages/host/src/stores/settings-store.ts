@@ -158,6 +158,8 @@ interface StoredCredential {
   /** Amazon Bedrock: AWS region (e.g. `us-east-1`) and optional named AWS profile for credential-chain auth. */
   region?: string;
   awsProfile?: string;
+  /** Optional preferred model ID to probe first during connection checks (e.g. restricted Bedrock accounts). */
+  probeModelId?: string;
   /** How this credential authenticates: API key, Vertex ADC, or a Claude/ChatGPT subscription. */
   authKind?: CredentialAuthKind;
   /** Connected account email for subscription credentials, when available. */
@@ -1556,6 +1558,9 @@ export class SettingsStore {
       ...(bedrockAuthKind ? {authKind: bedrockAuthKind} : {}),
       ...(region ? {region} : {}),
       ...(awsProfile ? {awsProfile} : {}),
+      ...(input.probeModelId?.trim()
+        ? {probeModelId: input.probeModelId.trim()}
+        : {}),
     };
 
     this.data.credentials.push(credential);
@@ -3068,8 +3073,37 @@ export class SettingsStore {
       return undefined;
     const provider = catalog[credential.providerId];
 
-    const model =
-      this.data.models.find(m => m.credentialId === id) ??
+    const boundModel = this.data.models.find(m => m.credentialId === id);
+
+    const explicitProbeModel =
+      !boundModel && credential.probeModelId
+        ? (configFromCatalog(
+            catalog,
+            credential.providerId,
+            credential.probeModelId,
+          ) ??
+          (provider
+            ? {
+                id: `${credential.providerId}/${credential.probeModelId}`,
+                source: 'catalog' as const,
+                providerId: credential.providerId,
+                providerName: provider.name,
+                modelId: credential.probeModelId,
+                name: credential.probeModelId,
+                adapter: credential.adapter,
+                baseURL: credential.baseURL,
+                envKey: provider.env[0],
+                contextWindow: 200_000,
+                maxOutput: 0,
+                reasoning: null,
+                effort: null,
+              }
+            : undefined))
+        : undefined;
+
+    const resolvedModel =
+      boundModel ??
+      explicitProbeModel ??
       [
         credential.subscriptionModelIds?.[0],
         ...(credential.authKind === 'chatgpt-subscription'
@@ -3091,12 +3125,12 @@ export class SettingsStore {
         )
         .find(m => m?.adapter === credential.adapter);
 
-    if (!model) return undefined;
+    if (!resolvedModel) return undefined;
 
     const headers = this.credentialHeaders(id);
 
     return {
-      config: {...model, baseURL: credential.baseURL},
+      config: {...resolvedModel, baseURL: credential.baseURL},
       keys: subscription
         ? {subscription}
         : bedrock

@@ -448,6 +448,8 @@ export const CredentialInput = z.strictObject({
   /** Amazon Bedrock: AWS region (e.g. `us-east-1`) and optional named AWS profile (`bedrock-profile`). */
   region: text(100).optional(),
   awsProfile: text(200).optional(),
+  /** Optional catalog/provider model ID to probe first when testing this credential (e.g. restricted Bedrock access). */
+  probeModelId: text(200).optional(),
   /** Amazon Bedrock IAM credentials (`bedrock-iam`). Never returned in `CredentialSummary`. */
   accessKeyId: apiKey.optional(),
   secretAccessKey: apiKey.optional(),
