@@ -1,0 +1,30 @@
+apps/desktop/src/main/frame-gestures.ts
+  h_8a472ace01776f 39-40,44-48,74-76,85,87,90,98
+apps/desktop/src/main/index.ts
+  h_8a472ace01776f 480
+apps/desktop/src/main/window.ts
+  h_8a472ace01776f 171-173
+apps/desktop/src/renderer/src/features/mods/mod-gesture.ts
+  h_8a472ace01776f 64,67-77,114,122
+apps/desktop/src/renderer/src/features/mods/mod-slot-renderer.tsx
+  h_8a472ace01776f 20,247,274
+apps/desktop/test/mod-links.test.ts
+  h_8a472ace01776f 9-13,185-190,199,269-273,275-308
+packages/protocol/src/host-api/capabilities.ts
+  h_8a472ace01776f 127
+packages/protocol/src/host-api/ipc-channels.ts
+  h_8a472ace01776f 441
+packages/protocol/src/host-api/ipc.ts
+  h_8a472ace01776f 1923,1925,2024-2025
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f6a22099cbddc4b226223c052f76e8fb6e53e25f",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
