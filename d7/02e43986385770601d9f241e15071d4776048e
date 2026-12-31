@@ -1,0 +1,14 @@
+examples/mods/palette/build.mjs
+  h_8a472ace01776f 2,23-29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d702e43986385770601d9f241e15071d4776048e",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
