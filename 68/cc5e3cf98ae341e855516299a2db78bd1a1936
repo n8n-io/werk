@@ -1,0 +1,26 @@
+packages/host/skills/mod-author/SKILL.md
+  h_8a472ace01776f 145
+packages/host/skills/mod-author/werk.d.ts
+  h_8a472ace01776f 67-70
+packages/host/src/mods/mod-manager.ts
+  h_8a472ace01776f 341-344,1529-1535,3656-3670,3698,4674-4676,4679
+packages/host/src/mods/mod-tool.ts
+  h_8a472ace01776f 214-218,632,785
+packages/host/src/mods/types.ts
+  h_8a472ace01776f 470-473
+packages/host/test/mod-protection.test.ts
+  h_8a472ace01776f 633-713
+packages/protocol/src/host-api/mods.ts
+  h_8a472ace01776f 309-310
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "68cc5e3cf98ae341e855516299a2db78bd1a1936",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
