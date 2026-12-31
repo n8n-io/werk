@@ -946,7 +946,8 @@ function keepAwakeStatus({mode, active}: KeepAwakeState): string {
 
 /**
  * Keeps this computer from sleeping: a click opens a menu of the choices, the same ones as Settings → Agent. The cup
- * steams while it's on, and the dot shows it's keeping the computer awake right now. Hidden on web.
+ * steams while it's on, and is full while it's keeping the computer awake right now. It has no dot: those are for what
+ * needs you. Hidden on web.
  */
 function KeepAwakeButton({
   showLabel,
@@ -972,9 +973,12 @@ function KeepAwakeButton({
             showLabel={showLabel}
             status={keepAwakeStatus(keepAwake)}
             active={false}
-            dot={keepAwake.active ? NEED_DOT.running : null}
           >
-            <CoffeeIcon size={iconSize} steam={keepAwake.mode !== 'off'} />
+            <CoffeeIcon
+              size={iconSize}
+              steam={keepAwake.mode !== 'off'}
+              full={keepAwake.active}
+            />
           </RailButton>
         }
       />
