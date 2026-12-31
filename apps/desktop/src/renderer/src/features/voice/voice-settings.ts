@@ -43,10 +43,7 @@ import {
   setThemePreference,
 } from '../../lib/theme';
 import {getVimMode, setVimMode} from '../../lib/vim-mode';
-import {
-  getVoiceRecordings,
-  setVoiceRecordings,
-} from '../../lib/voice-recordings';
+import {voiceRecordings, voiceScreenAccess} from '../../lib/voice-choices';
 import {linkTarget, setLinkTarget} from '../../lib/web-links';
 import {getWords, setWorkingWords} from '../../lib/working-words';
 import type {VoiceAsk, VoiceConsent} from './voice-consent';
@@ -71,6 +68,10 @@ type Kind =
   | {type: 'text'; what: string}
   | {type: 'list'; what: string};
 
+/** What someone agrees to before voice works on screen. */
+export const SCREEN_ACCESS =
+  'Read what n8n Werk shows and use its buttons. Your AI models get to see it';
+
 interface VoiceSetting {
   /** As the Settings page calls it. */
   title: string;
@@ -84,6 +85,8 @@ interface VoiceSetting {
   write: (value: never) => unknown;
   /** What to ask before setting this value, or null to just do it. */
   risk?: (value: Value) => string | null;
+  /** What this value would allow in every thread from now on, which nobody should do with a misheard word. Or null. */
+  byHand?: (value: Value) => string | null;
 }
 
 type Host = Pick<PortableApi, 'getSettings'>;
@@ -376,7 +379,7 @@ function settingsFor(save: VoiceSettingsDeps['save']): readonly VoiceSetting[] {
       {
         entry: 'agent-policy',
         note: 'the default for new threads; the open thread has its own, set with update({policy})',
-        risk: value =>
+        byHand: value =>
           value === 'yolo'
             ? 'Let new threads do everything without asking'
             : null,
@@ -384,7 +387,7 @@ function settingsFor(save: VoiceSettingsDeps['save']): readonly VoiceSetting[] {
     ),
     kept('sandbox', 'Sandbox commands', SWITCH, {
       entry: 'agent-sandbox',
-      risk: value =>
+      byHand: value =>
         value === false ? 'Run commands outside the sandbox' : null,
     }),
     kept(
@@ -537,12 +540,20 @@ function settingsFor(save: VoiceSettingsDeps['save']): readonly VoiceSetting[] {
       {read: s => s.voiceInputMode ?? 'live'},
     ),
     {
+      title: 'Work on screen',
+      note: 'lets voice read what n8n Werk shows and use its controls',
+      kind: SWITCH,
+      read: voiceScreenAccess.get,
+      write: voiceScreenAccess.set,
+      risk: value => (value === true ? SCREEN_ACCESS : null),
+    },
+    {
       title: 'Record voice requests',
       note: 'kept on this computer to find out what went wrong',
       shown: onDesktop,
       kind: SWITCH,
-      read: getVoiceRecordings,
-      write: setVoiceRecordings,
+      read: voiceRecordings.get,
+      write: voiceRecordings.set,
     },
     kept('voiceModelId', 'Voice model', {
       type: 'choice',
@@ -792,6 +803,19 @@ export function createVoiceSettings({
         }
 
         changes.push({setting, value: parsed.value});
+      }
+
+      const own = changes.flatMap(
+        ({setting, value}) => setting.byHand?.(value) ?? [],
+      );
+
+      if (own.length) {
+        return {
+          ok: false,
+          summary: `Only the user can do this: ${own.join(' and ')}`,
+          detail:
+            "Nothing was changed. Open it for them with app.view.navigate('settings', {settingsTab: 'agent'}) and say that they have to switch it themselves.",
+        };
       }
 
       const risks = changes.flatMap(

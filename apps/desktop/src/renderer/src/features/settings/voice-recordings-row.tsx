@@ -8,11 +8,11 @@ import {formatSyncBytes} from '@/lib/account';
 import {local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
-import {setVoiceRecordings, useVoiceRecordings} from '@/lib/voice-recordings';
+import {voiceRecordings} from '@/lib/voice-choices';
 
 /** Turns the recording of voice requests on, and shows or deletes what is kept. */
 export function VoiceRecordingsRow() {
-  const on = useVoiceRecordings();
+  const on = voiceRecordings.use();
   const [kept, setKept] = useState<VoiceRecordingsState | null>(null);
 
   const run = (action: 'status' | 'show' | 'delete') =>
@@ -55,7 +55,7 @@ export function VoiceRecordingsRow() {
         ) : null}
         <Switch
           checked={on}
-          onCheckedChange={setVoiceRecordings}
+          onCheckedChange={voiceRecordings.set}
           aria-label="Record voice requests"
         />
       </div>

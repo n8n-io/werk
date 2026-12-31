@@ -64,6 +64,30 @@ export function riskyWord(name: string): string | null {
   return RISKY.exec(words)?.[1] ?? null;
 }
 
+const FOR_GOOD = /\b(delete|erase|reset|discard|uninstall|revoke)\b/;
+
+/**
+ * What voice leaves to the user's own hand: the last button of a dialog that removes something for good, and letting
+ * agents loose. It gets them there, and a misheard word goes no further. Null when voice may do it.
+ */
+export function byHand(
+  name: string,
+  opts: {inDialog: boolean; choice?: string; turnsOff?: boolean},
+): string | null {
+  if (opts.inDialog && FOR_GOOD.test(norm(name))) {
+    return 'this removes something for good, so the user presses it. It is open for them';
+  }
+
+  if (
+    /\bfull access\b/.test(norm(opts.choice ?? name)) ||
+    (opts.turnsOff && /\bsandbox\b/.test(norm(name)))
+  ) {
+    return 'only the user can let agents do more. It is on screen for them';
+  }
+
+  return null;
+}
+
 /** A field whose contents voice neither reads out nor types: the user fills it in. */
 export function isSecretField(type: string, name: string): boolean {
   return (

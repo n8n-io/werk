@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {
+  byHand,
   createConfirmGate,
   isNamed,
   isSamePage,
@@ -105,6 +106,22 @@ test('risky words are found and everyday ones are not', () => {
   ]) {
     assert.equal(riskyWord(name), null, name);
   }
+});
+
+test('the last press that removes something for good, or lets agents loose, is the user’s', () => {
+  const dialog = {inDialog: true};
+  const page = {inDialog: false};
+  assert.ok(byHand('Delete', dialog));
+  assert.ok(byHand('Discard changes', dialog));
+  assert.ok(byHand('Reset to factory settings', dialog));
+  assert.equal(byHand('Delete…', page), null, 'it may open that dialog');
+  assert.equal(byHand('Cancel', dialog), null);
+  assert.equal(byHand('Merge', dialog), null);
+
+  assert.ok(byHand('Approval policy', {...page, choice: 'Full access'}));
+  assert.equal(byHand('Approval policy', {...page, choice: 'Auto'}), null);
+  assert.ok(byHand('Sandbox commands', {...page, turnsOff: true}));
+  assert.equal(byHand('Sandbox commands', {...page, turnsOff: false}), null);
 });
 
 test('keys and passwords count as secret', () => {
@@ -283,6 +300,51 @@ test('a very full screen is cut in whole lines, and says so', () => {
     cut.split('\n').every(l => /"$|\]$/.test(l)),
     'no half lines',
   );
+});
+
+test('a yes picks up only the question before it, with what was added to it', async () => {
+  const outcomes: string[] = [];
+
+  const run = createVoiceWork({
+    screen: {
+      look: () => '#1 button "Send"',
+      act: async (_step, {confirmed}) =>
+        confirmed
+          ? {ok: true, note: 'pressed', changed: false}
+          : {ok: false, note: '', changed: false, needsYes: 'Send'},
+    },
+    plan: async input => {
+      outcomes.push(input.outcome);
+
+      return {
+        steps: [{...step('press', '#1'), name: 'Send'}],
+        finished: true,
+        say: 'Sent',
+      };
+    },
+    check: async () => ({status: 'done', say: 'Sent'}),
+  });
+
+  const ask = (outcome: string, confirmed: boolean) =>
+    run({
+      outcome,
+      confirmed,
+      turn: 1,
+      threadId: null,
+      places: [],
+      go: async () => ({ok: true, summary: ''}),
+      active: () => true,
+      onStep: () => {},
+    });
+
+  await ask('Send it to Ana', false);
+  await ask('Yes, but to Ben', true);
+  assert.match(outcomes.at(-1) ?? '', /Send it to Ana[^]*Yes, but to Ben/);
+
+  await ask('Send it to Ana', false);
+  assert.equal((await ask('x'.repeat(2001), false)).ok, false);
+  await ask('Send it to Cleo', true);
+  assert.equal(outcomes.at(-1), 'Send it to Cleo', 'Ana was given up on');
 });
 
 test('a request that is too long is refused whole, not cut', async () => {

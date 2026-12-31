@@ -337,7 +337,10 @@ export interface VoiceRecords {
     changes: VoiceBotChanges,
     ask: VoiceAsk,
   ) => Promise<VoiceToolResult>;
-  deleteBot: (name: string, ask: VoiceAsk) => Promise<VoiceToolResult>;
+  /** Never deletes it: that can't be taken back. */
+  deleteBot: (name: string) => Promise<VoiceToolResult>;
+  /** Brings back the last task or memory that was removed. */
+  undo: () => Promise<VoiceToolResult>;
   /** One of the tools agents change n8n Werk with. */
   appTool: VoiceAppTool;
 }

@@ -1,4 +1,5 @@
 import {
+  byHand,
   createConfirmGate,
   isNamed,
   isSamePage,
@@ -625,6 +626,21 @@ export function createVoiceScreen(): VoiceScreen {
         return typed ? result : fail('it did not take the text');
       }
 
+      const inDialog = Boolean(
+        item.el.closest('[role="dialog"],[role="alertdialog"]'),
+      );
+
+      const theirs =
+        step.op === 'menu'
+          ? null
+          : byHand(item.name, {
+              inDialog,
+              ...(step.op === 'choose' ? {choice: step.text} : {}),
+              turnsOff: isOn(item.el) === true,
+            });
+
+      if (theirs) return fail(theirs);
+
       const word =
         step.op === 'menu'
           ? null
@@ -636,9 +652,7 @@ export function createVoiceScreen(): VoiceScreen {
         !allowed({
           word,
           key: question(item, step),
-          inDialog: Boolean(
-            item.el.closest('[role="dialog"],[role="alertdialog"]'),
-          ),
+          inDialog,
           turn,
           confirmed,
         })

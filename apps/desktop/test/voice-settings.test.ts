@@ -137,17 +137,34 @@ test('a model is the one people mean by its short name', async () => {
   assert.equal(settings.observerModelId, null);
 });
 
-test('letting agents do more without asking waits for a yes', async () => {
-  const {voice, settings} = await setup();
-  const values = {'Approval policy': 'yolo'};
-  const asked = await voice.set(values, {turn: 1, confirmed: true});
-  assert.match(asked.summary, /needs a yes/);
+test('letting every new thread do more is for the user to switch, whatever they say', async () => {
+  const {voice, settings, saves} = await setup();
+
+  for (const values of [
+    {'Approval policy': 'yolo'},
+    {'Sandbox commands': false},
+    // Nothing else in the same request slips through with it.
+    {'Sandbox commands': false, 'Approval policy': 'auto'},
+  ]) {
+    await voice.set(values, first);
+    const answer = await voice.set(values, {turn: 2, confirmed: true});
+    assert.match(answer.summary, /Only the user can do this/);
+  }
+
+  assert.deepEqual(saves, []);
   assert.equal(settings.policy, 'ask');
-
-  assert.equal((await voice.set({'Sandbox commands': false}, first)).ok, false);
-
   assert.equal(settings.sandbox, true);
   assert.equal((await voice.set({'Approval policy': 'auto'}, first)).ok, true);
+});
+
+test('voice may read the screen only after a yes', async () => {
+  const {voice} = await setup();
+  const on = {'Work on screen': 'on'};
+  assert.match((await voice.set(on, first)).summary, /needs a yes/);
+  assert.equal(storage.get('rokura:voice-screen'), undefined);
+  assert.equal((await voice.set(on, {turn: 2, confirmed: true})).ok, true);
+  assert.equal(storage.get('rokura:voice-screen'), '1');
+  assert.equal((await voice.set({'Work on screen': 'off'}, first)).ok, true);
 });
 
 test('it says when a value was not saved', async () => {

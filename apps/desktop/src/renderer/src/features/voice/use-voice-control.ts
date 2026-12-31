@@ -6,7 +6,7 @@ import {local} from '@/lib/host';
 import {isShortcut} from '@/lib/shortcuts';
 import {isShortcutsCaptureActive} from '@/lib/shortcuts-capture';
 import {telemetry} from '@/lib/telemetry';
-import {useVoiceRecordings} from '@/lib/voice-recordings';
+import {voiceRecordings} from '@/lib/voice-choices';
 
 import {
   OpenAIRealtimeClient,
@@ -132,7 +132,7 @@ export function useVoiceControl(
   const [sessionVoiceKey, setSessionVoiceKey] = useState<string | null>(null);
 
   const clientRef = useRef<VoiceRealtimeClient | null>(null);
-  const recordings = useVoiceRecordings();
+  const recordings = voiceRecordings.use();
   const markWrong = useCallback(() => clientRef.current?.markWrong?.(), []);
   const pttEngagedRef = useRef(false);
   const startingRef = useRef(false);

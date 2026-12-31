@@ -1,8 +1,10 @@
+import {voiceScreenAccess} from '../../lib/voice-choices';
 import {SETTINGS_INDEX} from '../settings/settings-search-index';
 import {pickOption} from './screen-rules';
 import {needsYes} from './voice-consent';
 import {norm, scoreMatch} from './voice-match';
 import {runVoiceAppScript} from './voice-script-runner';
+import {SCREEN_ACCESS} from './voice-settings';
 import type {
   VoiceAppBridge,
   VoiceApprovalPolicy,
@@ -1771,9 +1773,19 @@ export async function executeVoiceTool(
         return {ok: false, summary: 'The screen is not available here'};
       }
 
+      let confirmed = parseBoolArg(rawArgs.confirmed);
+
+      if (!voiceScreenAccess.get()) {
+        const wait = askFirst(bridge, SCREEN_ACCESS, confirmed, 'screen');
+        if (wait) return wait;
+        voiceScreenAccess.set(true);
+        // That yes was for looking, not for whatever risky step comes up.
+        confirmed = false;
+      }
+
       return work({
         outcome,
-        confirmed: parseBoolArg(rawArgs.confirmed),
+        confirmed,
         turn: bridge.spokenTurn?.() ?? 0,
         threadId: snap.activeThreadId,
         places: [
