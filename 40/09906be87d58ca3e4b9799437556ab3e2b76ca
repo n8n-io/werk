@@ -1,0 +1,14 @@
+apps/desktop/test/window-mods.test.ts
+  h_8a472ace01776f 42-45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4009906be87d58ca3e4b9799437556ab3e2b76ca",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
