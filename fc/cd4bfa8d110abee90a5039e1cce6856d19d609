@@ -1,0 +1,28 @@
+examples/mods/ask/build.mjs
+  h_8a472ace01776f 1-22
+examples/mods/ask/mod.json
+  h_8a472ace01776f 1-8
+examples/mods/ask/src/flow.ts
+  h_8a472ace01776f 1-210
+examples/mods/ask/src/main.ts
+  h_8a472ace01776f 1-534
+examples/mods/ask/src/style.ts
+  h_8a472ace01776f 1-45
+examples/mods/ask/src/view.ts
+  h_8a472ace01776f 1-318
+examples/mods/ask/src/werk.d.ts
+  h_8a472ace01776f 1-54
+examples/mods/ask/window.js
+  h_8a472ace01776f 1-906
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fccd4bfa8d110abee90a5039e1cce6856d19d609",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
