@@ -197,6 +197,8 @@ export async function runVoiceAppScript(
     return unwrapToolResult(res);
   };
 
+  const openTaskId = () => opts.bridge.getSnapshot().openTaskId;
+
   const record = async (
     tool: string,
     act: (
@@ -585,15 +587,20 @@ export async function runVoiceAppScript(
       add: (task: {title: string; day?: string; notes?: string}) =>
         record('tasks.add', r => r.addTask(task)),
       complete: (title: string, done = true) =>
-        record('tasks.complete', r => r.completeTask(title, done)),
+        record('tasks.complete', r =>
+          r.completeTask(title, done, openTaskId()),
+        ),
       update: (
         title: string,
         changes: Parameters<VoiceRecords['updateTask']>[1],
-      ) => record('tasks.update', r => r.updateTask(title, changes)),
+      ) =>
+        record('tasks.update', r => r.updateTask(title, changes, openTaskId())),
       delete: (title: string, confirmed?: boolean) =>
-        record('tasks.delete', r => r.deleteTask(title, asking(confirmed))),
+        record('tasks.delete', r =>
+          r.deleteTask(title, asking(confirmed), openTaskId()),
+        ),
       restore: (title: string) =>
-        record('tasks.restore', r => r.restoreTask(title)),
+        record('tasks.restore', r => r.restoreTask(title, openTaskId())),
       list: () => record('tasks.list', r => r.listTasks()),
     },
     undo: () => record('undo', r => r.undo()),

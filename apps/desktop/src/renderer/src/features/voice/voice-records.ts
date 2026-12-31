@@ -18,6 +18,7 @@ type Host = Pick<
   | 'todosSnapshot'
   | 'memoryApply'
   | 'memoryFind'
+  | 'memoryHistory'
   | 'listBots'
   | 'mcp'
 >;
@@ -144,17 +145,42 @@ export function createVoiceRecords({
 }: VoiceRecordsDeps): VoiceRecords {
   const findTask = async (
     title: string,
-    finished = false,
+    openId: string | null | undefined,
+    wanted: (task: TodoItem) => boolean = t => !t.completed && !t.dismissed,
+    /** What to answer when the open task isn't wanted. Without it, others are looked at. */
+    instead?: (open: TodoItem) => TodoItem | VoiceToolResult,
   ): Promise<TodoItem | VoiceToolResult> => {
     const {tasks} = await host.todosSnapshot();
 
+    const open = bestOptions(tasks, title, t => t.title).find(
+      t => t.id === openId,
+    );
+
+    if (open && wanted(open)) return open;
+
+    // Another task with the same title is not the one they are looking at.
+    if (open && instead) return instead(open);
+
     return onlyOne(
-      tasks.filter(t => t.completed === finished && !t.dismissed),
+      tasks.filter(wanted),
       title,
       t => t.title,
       `No task matches "${title}"`,
     );
   };
+
+  const dismissed = (task: TodoItem): VoiceToolResult => ({
+    ok: false,
+    summary: `"${task.title}" is dismissed`,
+    detail:
+      'Nothing was changed. Ask whether to bring it back first, with app.tasks.restore.',
+  });
+
+  /** To change or remove: a finished task they have open counts too. */
+  const findToEdit = (title: string, openId: string | null | undefined) =>
+    findTask(title, openId, undefined, open =>
+      open.dismissed ? dismissed(open) : open,
+    );
 
   const findBot = async (name: string): Promise<Bot | VoiceToolResult> => {
     const {bots} = await host.listBots();
@@ -180,9 +206,10 @@ export function createVoiceRecords({
   };
 
   /** How to take back what was removed in this session, latest last. */
-  const removed: {what: string; restore: () => Promise<unknown>}[] = [];
+  const removed: {what: string; restore: () => Promise<boolean>}[] = [];
 
-  const canUndo = (what: string, restore: () => Promise<unknown>): string => {
+  /** `restore` answers false when there is nothing left to bring back. */
+  const canUndo = (what: string, restore: () => Promise<boolean>): string => {
     removed.push({what, restore});
     if (removed.length > MAX_UNDO) removed.shift();
 
@@ -211,27 +238,21 @@ export function createVoiceRecords({
         summary: `Added the task "${task.title}"${task.plannedFor ? ` for ${dayLabel(task.plannedFor)}` : ''}`,
       };
     },
-    completeTask: async (title, done = true) => {
-      const tasks = done
-        ? await openTasks()
-        : (await host.todosSnapshot()).tasks.filter(
-            t => t.completed && !t.dismissed,
-          );
+    completeTask: async (title, done = true, openId) => {
+      const task = await findTask(
+        title,
+        openId,
+        t => t.completed !== done && !t.dismissed,
+        open =>
+          open.dismissed
+            ? dismissed(open)
+            : {
+                ok: true,
+                summary: `"${open.title}" was already ${done ? 'finished' : 'open'}`,
+              },
+      );
 
-      const task = pickOption(tasks, title, t => t.title);
-
-      if (!task) {
-        return {
-          ok: false,
-          summary: `No task matches "${title}"`,
-          detail: `Tasks: ${
-            tasks
-              .map(t => t.title)
-              .slice(0, 20)
-              .join('; ') || 'none'
-          }`,
-        };
-      }
+      if ('ok' in task) return task;
 
       await host.todosUpdate({id: task.id, completed: done});
 
@@ -277,9 +298,9 @@ export function createVoiceRecords({
         data: {memories: entries.map(e => e.text)},
       };
     },
-    updateTask: async (title, {title: name, day, notes}) => {
+    updateTask: async (title, {title: name, day, notes}, openId) => {
       if (day && day !== 'none' && !DAY.test(day)) return notADay(day);
-      const task = await findTask(title);
+      const task = await findToEdit(title, openId);
       if ('ok' in task) return task;
 
       const saved = await host.todosUpdate({
@@ -294,17 +315,21 @@ export function createVoiceRecords({
         summary: `Saved "${saved.title}"${saved.plannedFor ? ` for ${dayLabel(saved.plannedFor)}` : ''}`,
       };
     },
-    deleteTask: async (title, ask) => {
-      const task = await findTask(title);
+    deleteTask: async (title, ask, openId) => {
+      const task = await findToEdit(title, openId);
       if ('ok' in task) return task;
 
       const wait = consent(`Delete the task "${task.title}"`, ask, task.id);
       if (wait) return wait;
       await host.todosUpdate({id: task.id, dismissed: true});
 
-      const undo = canUndo(task.title, () =>
-        host.todosUpdate({id: task.id, dismissed: false}),
-      );
+      const undo = canUndo(task.title, async () => {
+        const {tasks} = await host.todosSnapshot();
+        if (!tasks.some(t => t.id === task.id)) return false;
+        await host.todosUpdate({id: task.id, dismissed: false});
+
+        return true;
+      });
 
       return {
         ok: true,
@@ -315,14 +340,8 @@ export function createVoiceRecords({
             : `It is only gone here, and still in the service it comes from. Say so. ${undo}`,
       };
     },
-    restoreTask: async title => {
-      const task = onlyOne(
-        (await host.todosSnapshot()).tasks.filter(t => t.dismissed),
-        title,
-        t => t.title,
-        `No removed task matches "${title}"`,
-      );
-
+    restoreTask: async (title, openId) => {
+      const task = await findTask(title, openId, t => Boolean(t.dismissed));
       if ('ok' in task) return task;
       await host.todosUpdate({id: task.id, dismissed: false});
 
@@ -354,29 +373,51 @@ export function createVoiceRecords({
 
       await mark('stale');
 
+      const undo = canUndo(entry.text, async () => {
+        const [last] = (await host.memoryHistory(entry.id)).toSorted(
+          (a, b) => b.version - a.version,
+        );
+
+        if (last && !last.after) return false;
+        await mark('active');
+
+        return true;
+      });
+
       return {
         ok: true,
         summary: `Archived "${entry.text}"`,
-        detail: `Agents no longer see it. The Memory page can delete it for good. ${canUndo(entry.text, () => mark('active'))}`,
+        detail: `Agents no longer see it. The Memory page can delete it for good. ${undo}`,
       };
     },
     undo: async () => {
-      const last = removed.at(-1);
+      const gone: string[] = [];
 
-      if (!last) {
-        return {
-          ok: false,
-          summary: 'There is nothing to bring back',
-          detail:
-            'It knows what was removed by voice in this session. For an older task use app.tasks.restore(title); an older memory is under Archived on the Memory page.',
-        };
+      for (let last = removed.at(-1); last; last = removed.at(-1)) {
+        // Forgotten only after an answer, so a try that failed can be repeated.
+        const back = await last.restore();
+        removed.pop();
+
+        if (back) {
+          return {
+            ok: true,
+            summary: `Brought back "${last.what}"`,
+            ...(gone.length
+              ? {detail: `Deleted for good since: ${gone.join('; ')}. Say so.`}
+              : {}),
+          };
+        }
+
+        gone.push(last.what);
       }
 
-      // Forgotten only once it is back, so a failed try can be repeated.
-      await last.restore();
-      removed.pop();
-
-      return {ok: true, summary: `Brought back "${last.what}"`};
+      return {
+        ok: false,
+        summary: 'There is nothing to bring back',
+        detail: gone.length
+          ? `Deleted for good since: ${gone.join('; ')}. Say so.`
+          : 'It knows what was removed by voice in this session. For an older task use app.tasks.restore(title); an older memory is under Archived on the Memory page.',
+      };
     },
     listBots: async () => {
       const {bots} = await host.listBots();

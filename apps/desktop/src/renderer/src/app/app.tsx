@@ -5504,6 +5504,7 @@ export function App() {
       activeThreadRunning: transcript.running || sending,
       activeView: activeViewName,
       activeViewDetail,
+      openTaskId: showingTodos ? (selectedTodo?.id ?? null) : null,
       activeTab,
       visibleTabs,
       composerState,
