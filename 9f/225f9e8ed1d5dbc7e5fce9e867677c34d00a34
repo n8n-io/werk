@@ -1,0 +1,16 @@
+apps/desktop/src/renderer/src/features/command-palette/match-commands.ts
+  h_8a472ace01776f 27-30
+apps/desktop/test/match-commands.test.ts
+  h_8a472ace01776f 111-119
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9f225f9e8ed1d5dbc7e5fce9e867677c34d00a34",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
