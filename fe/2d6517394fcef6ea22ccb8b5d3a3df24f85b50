@@ -1,0 +1,50 @@
+apps/desktop/src/main/frame-gestures.ts
+  h_8a472ace01776f 39-40,44-48,74-76,85,87,90,98
+apps/desktop/src/main/index.ts
+  h_8a472ace01776f 490
+apps/desktop/src/main/window.ts
+  h_8a472ace01776f 178-180
+apps/desktop/src/preload/window-mod-kit.ts
+  h_8a472ace01776f 273-276,280-281,442
+apps/desktop/src/renderer/src/features/command-palette/command-palette.tsx
+  h_8a472ace01776f 145-146,186,253,300,316,322,327,339,342-344
+apps/desktop/src/renderer/src/features/mods/mod-gesture.ts
+  h_8a472ace01776f 64,67-77,114,122
+apps/desktop/src/renderer/src/features/mods/mod-slot-renderer.tsx
+  h_8a472ace01776f 20,247,274
+apps/desktop/test/fixtures/palette-entry.js
+  h_8a472ace01776f 1-23
+apps/desktop/test/mod-links.test.ts
+  h_8a472ace01776f 9-13,185-190,199,269-273,275-308
+apps/desktop/test/palette-browser.test.ts
+  h_8a472ace01776f 1-68
+apps/desktop/test/window-mod-kit.test.ts
+  h_8a472ace01776f 629-631,634
+examples/mods/vim/src/config.ts
+  h_8a472ace01776f 76-77,86-91,95-97,100-103,109-111,113,118,123,126,131,134
+examples/mods/vim/test/vim.test.ts
+  h_8a472ace01776f 187-208
+examples/mods/vim/window.js
+  h_8a472ace01776f 302-304,307-310,315-317,319,324,329,332,337,340
+packages/host/src/mods/mod-manager.ts
+  h_8a472ace01776f 20,857-858,878-882,970-981,1145-1146,1843-1848,4116-4119,4122-4129,4471-4472
+packages/host/test/mod-window.test.ts
+  h_8a472ace01776f 290-329
+packages/protocol/src/host-api/capabilities.ts
+  h_8a472ace01776f 127
+packages/protocol/src/host-api/ipc-channels.ts
+  h_8a472ace01776f 446
+packages/protocol/src/host-api/ipc.ts
+  h_8a472ace01776f 1945,1947,2049-2050
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fe2d6517394fcef6ea22ccb8b5d3a3df24f85b50",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
