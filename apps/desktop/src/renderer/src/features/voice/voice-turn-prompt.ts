@@ -142,6 +142,7 @@ export function voiceVocabulary(snapshot: VoiceAppSnapshot): string[] {
     'MCP',
     ...snapshot.projects.map(p => p.name),
     ...snapshot.bots.map(b => b.name),
+    ...(snapshot.modNames ?? []),
     ...snapshot.models.map(m => m.name),
     ...snapshot.threads.slice(0, 40).flatMap(t => unusual(t.title)),
   ];

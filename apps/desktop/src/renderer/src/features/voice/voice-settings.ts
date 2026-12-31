@@ -47,26 +47,19 @@ import {voiceRecordings, voiceScreenAccess} from '../../lib/voice-choices';
 import {linkTarget, setLinkTarget} from '../../lib/web-links';
 import {getWords, setWorkingWords} from '../../lib/working-words';
 import type {VoiceAsk, VoiceConsent} from './voice-consent';
-import {norm, scoreMatch} from './voice-match';
 import {VOICE_MODELS, VOICES_BY_PROVIDER} from './voice-models';
 import type {VoiceToolResult} from './voice-types';
-
-type Value = string | number | boolean | string[] | null;
-
-interface Choice {
-  value: string;
-  label: string;
-}
-
-type Kind =
-  | {type: 'switch'}
-  | {type: 'choice'; options: readonly Choice[]}
-  /** Known only while the app runs, such as the user's own themes. */
-  | {type: 'named'; what: string; options: () => readonly Choice[]}
-  | {type: 'number'; min: number; max: number; unit?: string}
-  | {type: 'model'; auto: string}
-  | {type: 'text'; what: string}
-  | {type: 'list'; what: string};
+import {
+  accepts,
+  type Choice,
+  inWords,
+  type Kind,
+  type Named,
+  parse,
+  pickChoice,
+  plain,
+  type Value,
+} from './voice-values';
 
 /** What someone agrees to before voice works on screen. */
 export const SCREEN_ACCESS =
@@ -75,14 +68,11 @@ export const SCREEN_ACCESS =
 export const SCREEN_QUESTION =
   'For that I have to read what n8n Werk shows and use its buttons, until you switch that off in Settings. Your AI models get to see it too. Is that OK?';
 
-interface VoiceSetting {
-  /** As the Settings page calls it. */
-  title: string;
+interface VoiceSetting extends Named {
   /** Its entry in `SETTINGS_INDEX`. */
   entry?: string;
   /** Said to the model when the title alone could mislead. */
   note?: string;
-  kind: Kind;
   shown?: () => boolean;
   read: (settings: AppSettings) => Value | Promise<Value>;
   write: (value: never) => unknown;
@@ -117,9 +107,6 @@ const labels = (
   record: Readonly<Record<string, {label: string}>>,
 ): readonly Choice[] =>
   Object.entries(record).map(([value, {label}]) => ({value, label}));
-
-const plain = (...values: readonly string[]): readonly Choice[] =>
-  values.map(value => ({value, label: value}));
 
 const SWITCH: Kind = {type: 'switch'};
 
@@ -581,148 +568,6 @@ function settingsFor(save: VoiceSettingsDeps['save']): readonly VoiceSetting[] {
       options: Object.values(VOICES_BY_PROVIDER).flat(),
     }),
   ];
-}
-
-/** What the model may pass for a setting. */
-function accepts(kind: Kind): string {
-  switch (kind.type) {
-    case 'switch':
-      return 'on/off';
-    case 'choice':
-      return kind.options.map(o => o.value).join('|');
-    case 'number':
-      return `${kind.min}-${kind.max}${kind.unit ? ` ${kind.unit}` : ''}`;
-    case 'model':
-      return `a model or "${kind.auto}"`;
-    case 'named':
-    case 'text':
-      return kind.what;
-    case 'list':
-      return `list of ${kind.what}`;
-  }
-}
-
-/** The option a word means: by its value, its exact label, then the closest one, the shortest of equals. */
-function pickChoice(
-  options: readonly Choice[],
-  wanted: string,
-): Choice | undefined {
-  const want = norm(wanted);
-
-  return (
-    options.find(o => norm(o.value) === want || norm(o.label) === want) ??
-    options
-      .map(option => ({
-        option,
-        score: Math.max(
-          scoreMatch(option.label, wanted),
-          scoreMatch(option.value, wanted),
-        ),
-      }))
-      .filter(o => o.score >= 60)
-      .sort(
-        (a, b) =>
-          b.score - a.score || a.option.label.length - b.option.label.length,
-      )[0]?.option
-  );
-}
-
-const ON = /^(?:on|true|yes|enabled?|1)$/i;
-const OFF = /^(?:off|false|no|disabled?|0)$/i;
-
-const modelChoices = (settings: AppSettings): Choice[] =>
-  settings.models.map(m => ({value: m.id, label: m.name}));
-
-/** The value to save for what the model passed, or why it can't be. */
-function parse(
-  {title, kind}: VoiceSetting,
-  raw: unknown,
-  settings: AppSettings,
-): {value: Value} | {problem: string} {
-  const text =
-    typeof raw === 'string' || typeof raw === 'number' ? String(raw) : '';
-
-  const among = (options: readonly Choice[]) => {
-    const found = pickChoice(options, text);
-
-    return found
-      ? {value: found.value}
-      : {
-          problem: `${title} can be: ${options
-            .map(o => o.label)
-            .slice(0, 40)
-            .join(', ')}.`,
-        };
-  };
-
-  switch (kind.type) {
-    case 'switch':
-      if (typeof raw === 'boolean') return {value: raw};
-      if (ON.test(text)) return {value: true};
-      if (OFF.test(text)) return {value: false};
-
-      return {problem: `${title} is on or off.`};
-
-    case 'number': {
-      const value = Number(text.replaceAll(',', ''));
-
-      return text && value >= kind.min && value <= kind.max
-        ? {value}
-        : {problem: `${title} goes from ${kind.min} to ${kind.max}.`};
-    }
-
-    case 'choice':
-      return among(kind.options);
-
-    case 'named':
-      return among(kind.options());
-
-    case 'model':
-      return raw === null ||
-        /^auto(?:matic)?$/i.test(text) ||
-        text === kind.auto
-        ? {value: null}
-        : among(modelChoices(settings));
-
-    case 'text':
-      return typeof raw === 'string'
-        ? {value: raw.trim()}
-        : {problem: `${title} is ${kind.what}.`};
-
-    case 'list':
-      return Array.isArray(raw) && raw.every(r => typeof r === 'string')
-        ? {value: raw}
-        : {problem: `${title} is a list of ${kind.what}.`};
-  }
-}
-
-/** A saved value in the words the Settings page uses. */
-function inWords(
-  {kind}: VoiceSetting,
-  value: Value,
-  settings: AppSettings,
-): string {
-  if (typeof value === 'boolean') return value ? 'on' : 'off';
-  if (Array.isArray(value)) return value.join(', ') || 'none';
-
-  if (kind.type === 'model') {
-    return value === null
-      ? kind.auto
-      : (modelChoices(settings).find(m => m.value === value)?.label ??
-          String(value));
-  }
-
-  const options =
-    kind.type === 'choice'
-      ? kind.options
-      : kind.type === 'named'
-        ? kind.options()
-        : [];
-
-  return (
-    options.find(o => o.value === value)?.label ??
-    (value === null || value === '' ? 'default' : String(value))
-  );
 }
 
 const same = (a: Value, b: Value) => JSON.stringify(a) === JSON.stringify(b);

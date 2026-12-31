@@ -428,6 +428,7 @@ export function getVoiceActiveContextKey(snapshot: VoiceAppSnapshot): string {
     snapshot.sidebarOpen,
     snapshot.panelOpen,
     snapshot.panelTab,
+    snapshot.modPanel ?? null,
     snapshot.recentVoiceTurns?.length ?? 0,
     snapshot.recentVoiceTurns?.[snapshot.recentVoiceTurns.length - 1]
       ?.userRequest ?? null,
@@ -470,7 +471,7 @@ export function buildVoiceContextUpdate(snapshot: VoiceAppSnapshot): string {
     `tab=${tabPart}`,
     `thread=${threadPart}`,
     `project=${snapshot.activeProjectName ?? 'none'}`,
-    `panel=${snapshot.panelOpen ? snapshot.panelTab : 'closed'}`,
+    `panel=${snapshot.panelOpen ? (snapshot.modPanel ?? snapshot.panelTab) : 'closed'}`,
     `pendingApproval=${snapshot.pendingApproval ? `${snapshot.pendingApproval.kind}: ${snapshot.pendingApproval.summary}` : 'none'}`,
   ];
 
@@ -567,6 +568,14 @@ export function voiceAppApi(snapshot: VoiceAppSnapshot): string {
           `- app.settings, for everything on the Settings page: get(name?) and set({name: value, ...}, confirmed?). It takes several at once and says what is saved. Names and values: ${snapshot.settingsGuide}`,
         ]
       : []),
+    ...(snapshot.modsGuide === undefined
+      ? []
+      : [
+          '- app.mods, for the add-ons this user has: open(name) -> brings a mod\'s page or panel to the front, turn(name, on, confirmed?) -> on or off, or "all" to pause and resume them, set(name, {setting: value}, confirmed?), run(name, action, input?, confirmed?) -> does one of its actions; the script gets the whole answer as .data.answer, so return only the fields the question needs, list(), reload() -> picks up changed files. What such a page shows is out of reach for do_on_screen: read and change it with run. The names below win over a page of n8n Werk that sounds alike.',
+          ...(snapshot.modsGuide
+            ? snapshot.modsGuide.split('\n').map(line => `  ${line}`)
+            : ['  (none installed)']),
+        ]),
     '- app.tool(name, input, confirmed?) runs a tool the agents have, and answers in text (output):',
     ...VOICE_APP_TOOL_GUIDE,
     '- What needs a yes comes back saying so and does nothing. Ask, and run it again with confirmed true only after they said yes.',
@@ -712,7 +721,7 @@ export function voiceStateBlock(snapshot: VoiceAppSnapshot): string {
 
   return [
     'Live n8n Werk state (current active context):',
-    `- Active view/page: ${snapshot.activeView}${snapshot.activeViewDetail ? ` (${snapshot.activeViewDetail})` : ''} (sidebar: ${snapshot.sidebarOpen ? 'open' : 'closed'}, panel: ${snapshot.panelOpen ? `${snapshot.panelTab} (${snapshot.panelDock ?? 'right'})` : 'closed'})`,
+    `- Active view/page: ${snapshot.activeView}${snapshot.activeViewDetail ? ` (${snapshot.activeViewDetail})` : ''} (sidebar: ${snapshot.sidebarOpen ? 'open' : 'closed'}, panel: ${snapshot.panelOpen ? `${snapshot.modPanel ? `${snapshot.modPanel}, a mod's` : snapshot.panelTab} (${snapshot.panelDock ?? 'right'})` : 'closed'})`,
     `- Active tab: ${snapshot.activeTab ? formatTabSummary(snapshot.activeTab) : `none (covered by ${snapshot.activeView})`}`,
     ...(snapshot.visibleTabs && snapshot.visibleTabs.length > 1
       ? [

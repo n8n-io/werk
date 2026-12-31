@@ -464,7 +464,8 @@ export interface VoiceSpeakResult {
 
 /** One of the tools agents change n8n Werk with (`APP_TOOLS`), run because the user asked for it out loud. */
 export const VoiceAppToolInput = z.object({
-  tool: z.string().min(1).max(60),
+  /** An app tool such as `werk_bots`, or one of a mod's as `mod:<id>/<tool>`. */
+  tool: z.string().min(1).max(140),
   input: z.record(z.string(), z.unknown()),
   /** The thread the user is in, whose place, workspace and settings the tool works on. */
   threadId: z.string().min(1).max(200).nullable(),

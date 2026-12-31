@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtemp, rm} from 'node:fs/promises';
+import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test, type TestContext} from 'node:test';
@@ -167,6 +167,119 @@ test('voice tools need the feature flag', async t => {
   const {host, run} = await world(t);
   await host.handlers.updateSettings({featureFlags: {voiceControl: false}});
   await assert.rejects(run('werk_bots', {action: 'show'}), /disabled/);
+});
+
+/** A mod with a tool that reads, one that saves, one others notice and one that removes. */
+const NOTES_HOST = `export default {
+  onStart(ctx) {
+    const done = [];
+    const tool = (name, readOnly) => ctx.tools.register({
+      name,
+      readOnly,
+      description: 'About ' + name,
+      inputSchema: {type: 'object', properties: {text: {type: 'string'}}},
+      run: input => { done.push([name, input.text]); return {done}; },
+    });
+    ctx.tools.register({
+      name: 'list_all',
+      readOnly: true,
+      description: 'A long list',
+      run: () => ({all: Array.from({length: 900}, (_, n) => 'note ' + n)}),
+    });
+    tool('list_releases', true);
+    tool('save_note');
+    tool('publish_note');
+    tool('delete_note');
+    ctx.rpc.handle('done', () => done);
+  },
+};`;
+
+test("a mod's tools run in the open thread, by the same rules as the app's own", async t => {
+  const {host} = await world(t);
+  const {mods, store} = host.context;
+  const folder = join(mods.view().userDir, 'notes');
+  await mkdir(folder, {recursive: true});
+  await writeFile(join(folder, 'host.mjs'), NOTES_HOST);
+
+  await writeFile(
+    join(folder, 'mod.json'),
+    JSON.stringify({
+      id: 'notes',
+      name: 'Notes',
+      description: 'Notes for the team.',
+      host: 'host.mjs',
+      permissions: ['agent.tools'],
+    }),
+  );
+
+  const flags = (on: boolean) =>
+    host.handlers.updateSettings({
+      featureFlags: {voiceControl: true, mods: on},
+    });
+
+  await flags(true);
+  await mods.start();
+  await mods.refresh();
+  await mods.setEnabled('notes', true);
+  const [workspace] = store.workspaces;
+  const {id} = workspace ?? store.createWorkspace({name: 'api', sources: []});
+  const thread = store.createThread(id, 'Release');
+
+  const run = (
+    tool: string,
+    text: string,
+    confirmed = false,
+    threadId: string | null = thread.id,
+  ) =>
+    host.handlers.voiceAppTool({
+      tool: `mod:notes/${tool}`,
+      input: {text},
+      threadId,
+      confirmed,
+    });
+
+  const done = async () =>
+    ((await mods.callRpc('notes', 'done', undefined)) as string[][]).map(
+      ([name]) => name,
+    );
+
+  assert.deepEqual(
+    mods.view().mods[0]?.toolDetails?.map(x => [x.name, x.readOnly]),
+    [
+      ['delete_note', false],
+      ['list_all', true],
+      ['list_releases', true],
+      ['publish_note', false],
+      ['save_note', false],
+    ],
+  );
+
+  assert.equal((await run('list_releases', '')).status, 'done');
+  assert.equal((await run('save_note', 'Hi')).status, 'done');
+  assert.deepEqual(await done(), ['list_releases', 'save_note']);
+
+  const long = await run('list_all', '');
+  assert.ok('output' in long);
+  assert.equal(JSON.parse(long.output).all.length, 900, 'a script gets all');
+
+  const asked = await run('publish_note', 'Hi');
+  assert.deepEqual(asked, {
+    status: 'ask',
+    what: 'Notes: publish note (text Hi)',
+  });
+
+  assert.equal((await run('delete_note', 'Hi', true)).status, 'user');
+  assert.equal((await done()).length, 2, 'neither ran');
+  assert.equal((await run('publish_note', 'Hi', true)).status, 'done');
+
+  // It works on a thread, in a workspace where the mod is on, while mods are.
+  assert.equal((await run('save_note', 'Hi', false, null)).status, 'failed');
+  mods.setWorkspaces('notes', ['another']);
+  assert.equal((await run('save_note', 'Hi')).status, 'failed');
+  mods.setWorkspaces('notes', null);
+  assert.equal((await done()).length, 3);
+  await flags(false);
+  assert.equal((await run('save_note', 'Hi')).status, 'failed');
 });
 
 test('voice is told only about actions and fields the tools have', () => {
