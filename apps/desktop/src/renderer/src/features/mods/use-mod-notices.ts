@@ -5,7 +5,7 @@ import {useLatest} from '@/lib/hooks';
 import {host} from '@/lib/host';
 import {dismissNotice, showNotice} from '@/lib/notify';
 
-import {modNotice} from './mod-notice';
+import {modNotice, modNoticeId} from './mod-notice';
 
 /** Says so when a mod stops, or waits for the user, since its panels and badges just vanish or never show. */
 export function useModNotices(
@@ -23,7 +23,7 @@ export function useModNotices(
       if (!live) return;
 
       for (const mod of view.mods) {
-        const id = `mod-stopped:${mod.id}`;
+        const id = modNoticeId(mod.id);
         const before = seen?.get(mod.id);
         const notice = modNotice(mod, before, seen === null);
 
@@ -52,7 +52,7 @@ export function useModNotices(
 
       const now = new Map(view.mods.map(mod => [mod.id, mod.status]));
       for (const id of seen?.keys() ?? [])
-        if (!now.has(id)) dismissNotice(`mod-stopped:${id}`);
+        if (!now.has(id)) dismissNotice(modNoticeId(id));
       seen = now;
     };
 

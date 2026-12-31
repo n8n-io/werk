@@ -1,5 +1,8 @@
 import type {ModStatus, ModView} from '@n8n-werk/protocol/host-api/mods';
 
+/** The notice about a mod, so that the mod's own page can take it away. */
+export const modNoticeId = (modId: string): string => `mod-stopped:${modId}`;
+
 /**
  * What to tell the user about a mod that has stopped or waits for them, if anything. `before` is its status when last
  * looked at; `first` is the look as the app opens, when only a mod that ran until it changed is news.

@@ -37,6 +37,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
+import {dismissNotice} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
 import {byHand} from './by-hand';
@@ -44,6 +45,7 @@ import {ModCodeViewer} from './mod-code-viewer';
 import {type ModAccessLine, ModContributions} from './mod-contributions';
 import {NewAsks} from './mod-new-asks';
 import {NotShown} from './mod-not-shown';
+import {modNoticeId} from './mod-notice';
 import {PERMISSION_LABELS, reviewWords} from './mod-permissions';
 import {NameAndIconDialog} from './mod-slot-label';
 import {
@@ -453,6 +455,9 @@ export function ModRightSidebar({
       saved: false,
     }));
   }
+
+  // The notice that led here would lie over the question.
+  useEffect(() => dismissNotice(modNoticeId(mod.id)), [mod.id]);
 
   // Why the last press on Approve did nothing, such as files that changed while they were read.
   const [refusedFor, setRefused] = useState<{
