@@ -18,7 +18,7 @@ Press Cmd+K (Ctrl+K on Windows and Linux) and type "theme".
 - **Theme: Babi** (or another) switches to it at once.
 - **Theme: Werk’s own** gives you the app's look back. So does turning the mod off.
 
-The choice is kept on this computer. Light and dark still follow Settings → Appearance.
+The choice is kept on this computer. Light and dark still follow Settings → Editor → Mode.
 
 ## Add a theme
 
@@ -45,8 +45,6 @@ Then, from this folder in the repository, `node build.mjs`, and check it with `n
 - **A start shows Werk's own colours for a moment** (about 0.06 s after the window appears): mods start after it.
 - **Terminals** follow a theme when Settings → Terminal → Terminal theme is **Match n8n Werk**, or when it's
   **Automatic** and Werk found no colours of your own terminal to copy. The mod can't change that setting.
-- **Editors and terminals** are repainted by telling the app its stored theme changed, which no part of `werk`
-  promises. If an update stops listening for that, they follow at the next light or dark switch.
 - The editor's coloured bracket pairs, pictures, avatars, workspace icons and the Werk logo keep their colours.
 - A theme takes the place of one from your themes folder while it is on. Not in the web version.
 

@@ -1,0 +1,18 @@
+{
+  "id": "starter",
+  "name": "Starter",
+  "description": "Prompts you use often: Cmd+Shift+P shows them, a number writes one in the message box.",
+  "icon": "list",
+  "window": "window.js",
+  "permissions": ["window.control"],
+  "settings": [
+    {
+      "key": "prompts",
+      "type": "string",
+      "multiline": true,
+      "label": "Prompts",
+      "description": "One a line. The first nine have a number.",
+      "default": "Explain what changed and why.\nWrite a test that fails without this change."
+    }
+  ]
+}

@@ -44,7 +44,7 @@ A **mod** is a folder containing a `mod.json` manifest and a `host.ts` entrypoin
 - `icon`, here and on every panel, rail page, command, menu item, badge, pill and banner: any Lucide icon's kebab-case name from lucide.dev/icons (e.g. `git-branch`, `chart-line`, `tree-palm`). A name Lucide doesn't have shows a generic blocks icon.
 - `permissions`: declare everything the mod uses — **enforced at runtime**. Valid values: `ui.slots`, `app.control`, `browser.open`, `workspace.read`, `mcp.read`, `mcp.write`, `agent.tools`, `threads.events`, `threads.deliver`, `threads.draft`, `threads.create`, `threads.prompt`, `threads.approvals`, `threads.attachments`, `bots.read`, `bots.events`, `bots.prompt`, `bots.triggers`, `tasks.read`, `tasks.write`, `network`, `window.control` (only for `window`, below).
 - `window`: optional script that runs in the app's own window; see "A script in the window".
-- `settings`: optional array of declarative settings (`type: "string" | "number" | "boolean" | "select"`) rendered automatically in **Settings → Mods** and read via `ctx.settings.get(key)` / `ctx.settings.onChange(fn)`.
+- `settings`: optional array of declarative settings (`type: "string" | "number" | "boolean" | "select"`; a string with `multiline: true` gets a field of several lines) rendered automatically in **Settings → Mods** and read via `ctx.settings.get(key)` / `ctx.settings.onChange(fn)`, in `window.js` via `werk.settings`.
 - `mcp` / `mcpSlots` (optional, used with `mcp.read` and optional `mcp.write`):
   - Prefer portable `mcpSlots` (`[{id, label, match?: ["n8n"], required?, multiple?, tools?: ["*"], write?: true}]`) over hardcoded personal server names so the mod can be shared cleanly as a `.werkmod` bundle.
   - `mcp` also accepts static server maps or `{"*": ["*"]}` for dynamic discovery. Mutating MCP tools require `mcp.write` and automatically prompt the user for approval via Werk's native confirm dialog.
@@ -290,7 +290,10 @@ For what no slot can do: keys anywhere in the app, moving the keyboard, a theme,
   "name": "Tab keys",
   "description": "g t goes to the next tab.",
   "window": "window.js",
-  "permissions": ["window.control"]
+  "permissions": ["window.control"],
+  "settings": [
+    {"key": "keys", "type": "string", "label": "Keys", "default": "g t"}
+  ]
 }
 ```
 
@@ -314,7 +317,15 @@ function nextTab() {
   werk.storage.set('count', count);
 }
 
-werk.keys.on('g t', nextTab);
+let off = () => {};
+
+function bind() {
+  off();
+  off = werk.keys.on(String(werk.settings.get('keys') || 'g t'), nextTab);
+}
+
+bind();
+werk.settings.onChange(bind);
 werk.commands.register({id: 'next', title: 'Next tab, counted', run: nextTab});
 
 // What you add to the page yourself, you also remove.
@@ -323,7 +334,14 @@ werk.onStop(() => clearInterval(timer));
 ```
 
 - **One plain script,** at most 2 MB: no `import`, no TypeScript. Join several files yourself. With or without a `host.ts`.
-- **`werk` is all in `.types/werk.d.ts`** (`WerkWindow`): `commands`, `keys`, `focus`, `composer`, `ui`, `palette`, `questions`, `storage`, `host`, `onStop`. `werk.commands.list()` says what there is to run.
+- **`werk` is all in `.types/werk.d.ts`** (`WerkWindow`): `commands`, `keys`, `focus`, `composer`, `ui`, `theme`, `palette`, `questions`, `approvals`, `settings`, `storage`, `host`, `onStop`. `werk.commands.list()` says what there is to run, in which `group`, from which `mod`, and whether it `opensList`.
+- **`archive-thread` and `close-tab`** only run while handling the user's own key or click, never from a timer or after an `await`.
+- **Let the user change it with `settings`** in `mod.json`, not with constants in the code: `werk.settings.get(key)` and `werk.settings.onChange(changed => …)`. A change needs no new approval. It's the value for all workspaces.
+- **A panel** goes in `werk.ui.root()`, with `pointer-events: auto` on what can be clicked. Take `const back = werk.focus.save()` before it gets the keyboard and call `back()` when it closes; false means that place is gone (then `werk.focus.set('composer')`).
+- **Keys belong to who has the focus.** While the keyboard is in one mod's part of the page, no other mod's `keys` run. That's what is in its `ui.root()`; mark an element you put elsewhere with `element.dataset.werkMod = werk.mod.id`. In a `keydown` listener of your own on the page, first `if (!werk.keys.isMine(event)) return;`.
+- **`werk.keys.capture(event => taken)`** is for mods with modes, such as Vim: every key press the app's shortcuts left, before the page, also while typing. Return true to take it. For single keys use `keys.on`.
+- **Colours:** after changing the app's variables with `ui.style`, call `werk.theme.changed()`, or code editors and terminals keep the old ones. `werk.theme.mode()` and `onChange` say light or dark.
+- **`werk.palette.open(query?)`** opens Werk's own palette, also from inside `palette.replace`. **`werk.approvals.waiting()`** and `onChange` say whether something waits for the user's yes; a mod can't answer it.
 - **It has a context of its own:** the page's elements, but not the app's code or `window.n8nWerk`. No network, no `eval`, no remote images or fonts. Put that in `host.ts` and use `werk.host.call(method, payload)` and `werk.host.on(event, fn)`.
 - **Find parts of the page** by `[data-nav-region="transcript"]`, `[data-nav-region="panel"]`, `[data-chrome="sidebar"]`, `[data-composer-input]`, `[data-nav-row]` and `[data-nav-card]`. Class names and everything else change without notice.
 - **Only the user can approve it,** in Settings → Mods, and again after every change to its code or permissions. You can't, and must not try. After writing it, `reload`, then tell the user it waits there. While you work on it together they can turn on "Allow changes until I quit"; then a save starts it again.
