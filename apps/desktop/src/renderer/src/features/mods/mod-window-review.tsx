@@ -6,7 +6,6 @@ import type {
 import {type MouseEvent, useEffect, useState} from 'react';
 
 import {Button} from '@/components/ui/button';
-import {Switch} from '@/components/ui/switch';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
@@ -109,21 +108,22 @@ export function ModWindowStatus({
 
   return (
     <div className="flex flex-col gap-2 type-caption">
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-ink">Allow changes until I quit</span>
-        <Switch
-          checked={script.allowsChanges}
-          aria-label={`Allow changes to ${mod.name} until I quit`}
-          onCheckedChange={(allow: boolean, details) => {
-            if (details.event.isTrusted) void onAllowChanges(allow);
-          }}
-        />
-      </div>
       <p className="text-pretty text-muted-ink">
         {script.allowsChanges
-          ? `Saving ${script.file} runs it at once, whoever changed it.`
-          : 'For while you work on it. Otherwise it stops after every change and asks you again.'}
+          ? `Until you quit, saving ${script.file} runs it at once, whoever changed it.`
+          : 'After a change it stops and asks you again. While you work on it, you can let changes run.'}
       </p>
+      {/* A button rather than a switch, whose press reaches here as a script's. */}
+      <Button
+        size="sm"
+        variant="outline"
+        className="self-start"
+        onClick={byHand(() => onAllowChanges(!script.allowsChanges))}
+      >
+        {script.allowsChanges
+          ? 'Ask me after changes again'
+          : 'Allow changes until I quit'}
+      </Button>
       {idle && (
         <p role="status" className="text-pretty text-ink">
           {idle}
