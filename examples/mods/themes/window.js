@@ -277,9 +277,6 @@ ${entries.map(([k, v]) => `  ${k}: ${v};`).join('\n')}
   };
   function openPicker(root, o) {
     const ids = [null, ...o.themes.map(t => t.id)];
-    const before = document.activeElement;
-    const mode =
-      document.documentElement.dataset.colorMode === 'light' ? 'light' : 'dark';
     let at = Math.max(0, ids.indexOf(o.current));
     let open = true;
     let blurred;
@@ -301,7 +298,7 @@ ${entries.map(([k, v]) => `  ${k}: ${v};`).join('\n')}
       if (theme) {
         const dots = make('span', 'themes-dots');
         dots.setAttribute('aria-hidden', 'true');
-        const side = sideOf(theme, mode);
+        const side = sideOf(theme, o.mode);
         for (const color of [side.bg, side.accent, side.green, side.yellow]) {
           const dot = make('span', 'themes-dot');
           dot.style.background = color;
@@ -338,15 +335,7 @@ ${entries.map(([k, v]) => `  ${k}: ${v};`).join('\n')}
       const focused = dialog.contains(document.activeElement);
       backdrop.remove();
       dialog.remove();
-      if (focused) {
-        if (
-          before instanceof HTMLElement &&
-          before !== document.body &&
-          before.isConnected
-        )
-          before.focus();
-        else o.refocus();
-      }
+      if (focused) o.refocus();
       o.done(keep2 ? ids[at] : o.current);
     }
     const KEYS = {
@@ -564,7 +553,7 @@ ${CHAT} li::marker { color: var(--color-attention-ink); }
   var repaintTimer;
   function repaint() {
     clearTimeout(repaintTimer);
-    dispatchEvent(new StorageEvent('storage', {key: 'rokura:theme'}));
+    werk.theme.changed();
   }
   function show(id) {
     if (id === shown) return false;
@@ -586,11 +575,13 @@ ${CHAT} li::marker { color: var(--color-attention-ink); }
   }
   function choose() {
     if (picker) return;
+    const back = werk.focus.save();
     picker = openPicker(werk.ui.root(), {
       themes: THEMES,
       current: kept,
+      mode: werk.theme.mode(),
       refocus() {
-        werk.focus.set('composer');
+        if (!back()) werk.focus.set('composer');
       },
       preview(id) {
         if (!show(id)) return;
@@ -638,6 +629,5 @@ ${CHAT} li::marker { color: var(--color-attention-ink); }
   werk.onStop(() => {
     picker?.close(false);
     clearTimeout(repaintTimer);
-    if (show(null)) repaint();
   });
 })();

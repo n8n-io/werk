@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync, statSync} from 'node:fs';
 import {test} from 'node:test';
 
-import {configOf} from '../src/config.ts';
+import {configOf, settingsOf} from '../src/config.ts';
 import {ACTIONS, DEFAULTS, defaultsOn, type When} from '../src/keymap.ts';
 import {countWith, hintLabels, matchKeys, tokenOf} from '../src/keys.ts';
 import {contextsAt, suggesting} from '../src/page.ts';
@@ -147,15 +147,51 @@ test('the user’s own keys win, and a mistake is said, not thrown', () => {
   assert.equal(config.problems.length, 2, config.problems.join('\n'));
 });
 
-test('window.js is one plain script with the settings at its top', () => {
+test('the settings are read line by line, and a line that is no key is said', () => {
+  const read = (settings: Record<string, unknown>) => {
+    const {raw, problems} = settingsOf(key => settings[key]);
+    const config = configOf(raw);
+
+    return {config, raw, problems: [...problems, ...config.problems]};
+  };
+
+  const manifest = JSON.parse(
+    readFileSync(new URL('../mod.json', import.meta.url), 'utf8'),
+  ) as {settings: {key: string; default?: unknown; placeholder?: string}[]};
+
+  // As installed, and with every example shown in the fields: nothing to complain about.
+  const as = (part: 'default' | 'placeholder') =>
+    read(Object.fromEntries(manifest.settings.map(s => [s.key, s[part]])));
+
+  assert.deepEqual(as('default').problems, []);
+  assert.deepEqual(as('default').config, configOf(undefined));
+  assert.deepEqual(as('placeholder').problems, []);
+
+  const mine = read({
+    leader: ',',
+    insertEscape: 'jk',
+    defaults: true,
+    map: 'normal Leader z = werk:settings (My settings)\n\n  normal = = werk:close-tab | werk:new-tab\nnormal H',
+    unmap: 'normal f',
+    groups: 'Leader z = mine',
+  });
+
+  assert.equal(run(['normal'], ', z', mine.raw), 'werk:settings');
+  assert.equal(run(['normal'], '=', mine.raw), 'werk:close-tab|werk:new-tab');
+  assert.equal(run(['normal'], 'f', mine.raw), 'none');
+  assert.deepEqual(mine.config.insertEscape, ['j', 'k']);
+  assert.deepEqual(mine.problems, [
+    'Your own keys, line 4: "normal H" isn\'t one',
+  ]);
+
+  // The mod's own keys can be turned off.
+  assert.equal(run(['normal'], 'f', read({defaults: false}).raw), 'none');
+});
+
+test('window.js is one plain script', () => {
   const at = new URL('../window.js', import.meta.url);
   const script = readFileSync(at, 'utf8');
   assert.ok(statSync(at).size < 2 * 1024 * 1024);
   assert.doesNotMatch(script, /^\s*(import|export) /m);
-  assert.match(script.slice(0, 600), /const VIM_SETTINGS = \{/);
   assert.doesNotThrow(() => new Function(script));
-});
-
-test("another mod's panel keeps every key, such as the numbers and Enter of a form", () => {
-  assert.deepEqual(contextsAt(inside('data-werk-mod'), false), []);
 });

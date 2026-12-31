@@ -14,17 +14,17 @@ Review My palette → "Approve and turn on". Desktop app only, on this computer.
 
 Cmd is Ctrl off macOS; Option (⌥) is Alt.
 
-| Key               | Does                                                                       |
-| ----------------- | -------------------------------------------------------------------------- |
-| Cmd+K             | opens it; pressed again, opens Werk's own palette (threads, files, models) |
-| Cmd+Shift+K       | opens or closes it, also from a terminal on macOS                          |
-| ↑ ↓, Page Up/Down | move                                                                       |
-| Enter             | run                                                                        |
-| Esc               | close, and put the keyboard back where it was                              |
-| ⌥P                | pin or unpin                                                               |
-| ⌥H                | hide, or show again                                                        |
-| ⌥S                | list hidden commands, at the end                                           |
-| ⌥A                | give an alias: type it, Enter saves (empty removes), Esc cancels           |
+| Key               | Does                                                                                         |
+| ----------------- | -------------------------------------------------------------------------------------------- |
+| Cmd+K             | opens it; pressed again, takes what you typed to Werk's own palette (threads, files, models) |
+| Cmd+Shift+K       | opens or closes it, also from a terminal on macOS                                            |
+| ↑ ↓, Page Up/Down | move                                                                                         |
+| Enter             | run                                                                                          |
+| Esc               | close, and put the keyboard back where it was                                                |
+| ⌥P                | pin or unpin                                                                                 |
+| ⌥H                | hide, or show again                                                                          |
+| ⌥S                | list hidden commands, at the end                                                             |
+| ⌥A                | give an alias: type it, Enter saves (empty removes), Esc cancels                             |
 
 ## Ranking
 
@@ -37,7 +37,7 @@ If it fails to open, Werk's own palette opens, and the error is on the mod's pag
 ## What it can't do
 
 - It learns only from what you run in it, not from keys or Werk's palette.
-- No threads, files or models: press Cmd+K again. What you typed doesn't carry over.
+- No threads, files or models: press Cmd+K again, and what you typed goes with you.
 - Commands with a list under them (Browse files, for one) open in Werk's palette.
 - Cmd+, opens Settings under the open palette, which stays; Esc closes it. Cmd+N, Cmd+T and Cmd+P close it.
 - In a terminal, Cmd+K clears the screen as before. Off macOS a terminal keeps Ctrl+Shift+K too.

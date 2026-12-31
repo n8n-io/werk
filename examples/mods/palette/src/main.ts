@@ -10,10 +10,10 @@ werk.ui.style(STYLE);
 // Cmd+K. Pressed again while this one is open, it gives way to Werk's own, for threads, files and models.
 werk.palette.replace(() => {
   if (!palette.isOpen()) return palette.open();
+  const typed = palette.typed();
   // The keyboard goes back first, so Werk's palette returns it there too.
   palette.close();
-
-  return false;
+  werk.palette.open(typed);
 });
 
 // A terminal keeps Cmd+K for clearing it, so this one opens it from there.

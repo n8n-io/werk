@@ -271,28 +271,6 @@
     return node;
   }
 
-  function remember() {
-    const at = document.activeElement;
-
-    if (!(at instanceof HTMLElement) || at === document.body) return () => {};
-
-    const selection = window.getSelection();
-    const range =
-      at.isContentEditable && selection?.rangeCount
-        ? selection.getRangeAt(0).cloneRange()
-        : null;
-
-    return () => {
-      if (!at.isConnected) return;
-      at.focus({preventScroll: true});
-
-      if (range && at.contains(range.startContainer)) {
-        window.getSelection()?.removeAllRanges();
-        window.getSelection()?.addRange(range);
-      }
-    };
-  }
-
   function createPalette(werk2) {
     let current = null;
     let broken = false;
@@ -327,7 +305,11 @@
     function build() {
       const commands = werk2.commands.list();
       let prefs = readPrefs(key => werk2.storage.get(key));
-      const back = remember();
+      const back = werk2.focus.save();
+      const titles = /* @__PURE__ */ new Set();
+      const alike = /* @__PURE__ */ new Set();
+      for (const {title} of commands)
+        (titles.has(title) ? alike : titles).add(title);
       let showHidden = false;
       let aliasing = null;
       let typed = '';
@@ -405,6 +387,8 @@
         }
 
         node.append(el('span', 'myp-gap'));
+        if (alike.has(command.title))
+          node.append(el('span', 'myp-reason', command.mod?.name ?? 'Werk'));
         if (command.unavailable)
           node.append(el('span', 'myp-reason', command.unavailable));
         if (command.shortcut)
@@ -694,7 +678,7 @@
       document.addEventListener('focusin', onFocus, true);
       watcher.observe(document.body, {childList: true, subtree: true});
 
-      return {close};
+      return {close, typed: () => (aliasing ? typed : input.value)};
     }
 
     return {
@@ -707,6 +691,7 @@
         return true;
       },
       isOpen: () => current !== null,
+      typed: () => current?.typed() ?? '',
       close: () => current?.close(true),
       stop() {
         current?.close(true);
@@ -720,9 +705,9 @@
   werk.ui.style(STYLE);
   werk.palette.replace(() => {
     if (!palette.isOpen()) return palette.open();
+    const typed = palette.typed();
     palette.close();
-
-    return false;
+    werk.palette.open(typed);
   });
 
   werk.keys.on('Cmd+Shift+K', () => {

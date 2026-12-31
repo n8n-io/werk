@@ -20,6 +20,8 @@ const APP_DIALOG =
   '[role="dialog"][aria-modal="true"], [role="alertdialog"], [data-slot="dialog-content"]';
 
 interface Open {
+  /** What is searched for now. */
+  typed(): string;
   /** Takes it off the page; with `restore`, the keyboard goes back to where it was. */
   close(restore: boolean): void;
 }
@@ -28,6 +30,8 @@ export interface Palette {
   /** Opens it. False when the app's own should open instead. */
   open(): boolean;
   isOpen(): boolean;
+  /** What is searched for now; empty while closed. */
+  typed(): string;
   close(): void;
   /** Closes it and removes its toast. */
   stop(): void;
@@ -46,30 +50,6 @@ function el<K extends keyof HTMLElementTagNameMap>(
   if (text !== undefined) node.textContent = text;
 
   return node;
-}
-
-/** Where the keyboard is now, as a way back to it. */
-function remember(): () => void {
-  const at = document.activeElement;
-
-  if (!(at instanceof HTMLElement) || at === document.body) return () => {};
-
-  const selection = window.getSelection();
-  // An editor (the message box) would otherwise put the cursor at its start.
-  const range =
-    at.isContentEditable && selection?.rangeCount
-      ? selection.getRangeAt(0).cloneRange()
-      : null;
-
-  return () => {
-    if (!at.isConnected) return;
-    at.focus({preventScroll: true});
-
-    if (range && at.contains(range.startContainer)) {
-      window.getSelection()?.removeAllRanges();
-      window.getSelection()?.addRange(range);
-    }
-  };
 }
 
 export function createPalette(werk: WerkWindow): Palette {
@@ -113,7 +93,12 @@ export function createPalette(werk: WerkWindow): Palette {
     // Asked before the palette takes the keyboard, as some answers depend on where it is.
     const commands = werk.commands.list();
     let prefs = readPrefs(key => werk.storage.get(key));
-    const back = remember();
+    const back = werk.focus.save();
+    const titles = new Set<string>();
+    /** Titles more than one command has. */
+    const alike = new Set<string>();
+    for (const {title} of commands)
+      (titles.has(title) ? alike : titles).add(title);
 
     let showHidden = false;
     /** The command being given an alias. */
@@ -201,6 +186,9 @@ export function createPalette(werk: WerkWindow): Palette {
       }
 
       node.append(el('span', 'myp-gap'));
+      // Two of one name are told apart by where they're from.
+      if (alike.has(command.title))
+        node.append(el('span', 'myp-reason', command.mod?.name ?? 'Werk'));
 
       if (command.unavailable)
         node.append(el('span', 'myp-reason', command.unavailable));
@@ -503,7 +491,7 @@ export function createPalette(werk: WerkWindow): Palette {
     document.addEventListener('focusin', onFocus, true);
     watcher.observe(document.body, {childList: true, subtree: true});
 
-    return {close};
+    return {close, typed: () => (aliasing ? typed : input.value)};
   }
 
   return {
@@ -517,6 +505,7 @@ export function createPalette(werk: WerkWindow): Palette {
       return true;
     },
     isOpen: () => current !== null,
+    typed: () => current?.typed() ?? '',
     close: () => current?.close(true),
     stop() {
       current?.close(true);

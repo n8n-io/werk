@@ -71,6 +71,71 @@ const NAMED: Readonly<Record<string, string>> = Object.fromEntries(
   ].map(([written, token]) => [String(written).toLowerCase(), String(token)]),
 );
 
+/**
+ * The mod's settings (`mod.json`) as `configOf` reads them. The three with several lines hold one thing each:
+ * `normal Leader z = werk:settings (Settings)`, `normal C-e` and `Leader g = go`.
+ */
+export function settingsOf(get: (key: string) => unknown): {
+  raw: Record<string, unknown>;
+  problems: string[];
+} {
+  const problems: string[] = [];
+  const text = (key: string) => String(get(key) ?? '').trim();
+
+  const lines = (key: string, name: string, read: (line: string) => boolean) =>
+    text(key)
+      .split('\n')
+      .forEach((line, at) => {
+        if (line.trim() !== '' && !read(line.trim()))
+          problems.push(`${name}, line ${at + 1}: "${line.trim()}" isn't one`);
+      });
+
+  const map: Record<string, Record<string, unknown>> = {};
+  const unmap: Record<string, string[]> = {};
+  const groups: Record<string, string> = {};
+
+  lines('map', 'Your own keys', line => {
+    const [, when, keys, runs, label] =
+      /^(\w+)\s+(.+?)\s+=\s+([^()]+?)(?:\s+\((.+)\))?$/.exec(line) ?? [];
+
+    if (!when || !keys || !runs) return false;
+    const run = runs.split(/\s*\|\s*/);
+    (map[when] ??= {})[keys] = {
+      run: run.length > 1 ? run : runs,
+      ...(label ? {label} : {}),
+    };
+
+    return true;
+  });
+
+  lines('unmap', 'Keys to leave out', line => {
+    const [, when, keys] = /^(\w+)\s+(.+)$/.exec(line) ?? [];
+    if (!when || !keys) return false;
+    (unmap[when] ??= []).push(keys);
+
+    return true;
+  });
+
+  lines('groups', 'Menu names', line => {
+    const [, keys, name] = /^(.+?)\s+=\s+(.+)$/.exec(line) ?? [];
+    if (!keys || !name) return false;
+    groups[keys] = name;
+
+    return true;
+  });
+
+  const raw = {
+    leader: text('leader') || undefined,
+    insertEscape: text('insertEscape') || undefined,
+    defaults: get('defaults'),
+    map,
+    unmap,
+    groups,
+  };
+
+  return {raw, problems};
+}
+
 type Read<T> = {readonly value: T} | {readonly why: string};
 
 /** One key as written (`j`, `C-d`, `Space`), as a press is named. */

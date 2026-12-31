@@ -115,16 +115,12 @@ export function modeAt(element: Element | null, selecting: boolean): Mode {
   return selecting ? 'visual' : 'normal';
 }
 
-/** Whether another mod's own part of the window has the keyboard, such as a form: its keys are its own. */
-const inOtherMod = (element: Element | null): boolean =>
-  element?.closest('[data-werk-mod]:not([data-werk-mod="vim"])') != null;
-
 /** The contexts in force for a press at `element`, the most specific first. None: the key is not the mod's. */
 export function contextsAt(
   element: Element | null,
   selecting: boolean,
 ): readonly When[] {
-  if (isTerminal(element) || inOtherMod(element)) return [];
+  if (isTerminal(element)) return [];
   if (isEditor(element)) return ['editor'];
   const open = overlay();
 

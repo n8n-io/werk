@@ -12,7 +12,7 @@ function load(overrides = {}) {
     commands: {list: () => [], ...overrides},
     keys: {on: keys => got.keys.push(keys)},
     ui: {style: css => got.styles.push(css)},
-    palette: {replace: fn => (got.replace = fn)},
+    palette: {replace: fn => (got.replace = fn), open: () => true},
     storage: {get: () => undefined},
   };
 

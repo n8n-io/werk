@@ -1,9 +1,8 @@
 // The engine: one listener reads every key before the page does, works out from where the keyboard is what it means
 // (`page.ts`, `keys.ts`), and runs it: a motion (`cursor.ts`, `monaco.ts`), or a command of the app by its id.
 //
-// `werk.keys` isn't enough for this: it knows runs of keys, and no modes, counts or keys read before a field gets them.
-// What it keeps of its rules: a key a shortcut of the app took is left alone, so is every Cmd key, and nothing is read
-// in a terminal or an editor.
+// The keys come from `werk.keys.capture`: what the app's shortcuts and other mods' panels leave. Every Cmd key is left
+// alone too, and nothing is read in a terminal or an editor.
 
 import type {Config} from './config.ts';
 import {TextCursor} from './cursor.ts';
@@ -70,6 +69,8 @@ export interface VimState {
 }
 
 export interface VimHost {
+  /** Hears every key press that may be the mod's, and takes those it says yes to. Returns how to stop. */
+  capture(handler: (event: KeyboardEvent) => boolean): () => void;
   config(): Config;
   run(id: string): {ok: true} | {ok: false; reason: string};
   insert(text: string): boolean;
@@ -758,7 +759,7 @@ export function startVim(host: VimHost) {
     'search.next': times(() => void find('forward')),
     'search.previous': times(() => void find('backward')),
     'palette.open': () => {
-      // Werk has no command that opens the palette, so this presses its shortcut.
+      // Its shortcut, so that a palette another mod put in its place opens: `werk.palette.open` is always Werk's.
       const mac = /Mac/.test(navigator.platform);
       document.body.dispatchEvent(
         new KeyboardEvent('keydown', {
@@ -809,10 +810,7 @@ export function startVim(host: VimHost) {
     sync();
   };
 
-  const take = (event: Event) => {
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  };
+  const take = (event: Event) => event.preventDefault();
 
   /** A key while labels show: one of a label's, or the end of them. */
   const readLink = (event: KeyboardEvent, token: string) => {
@@ -859,8 +857,6 @@ export function startVim(host: VimHost) {
   };
 
   const pressed = (event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.isComposing || event.keyCode === 229)
-      return;
     if (!event.isTrusted || state.searching) return;
     pointing = false;
     const at = focused();
@@ -972,13 +968,19 @@ export function startVim(host: VimHost) {
   };
 
   const on = {capture: true, signal: stop.signal} as const;
-  window.addEventListener('keydown', pressed, on);
+  const release = host.capture(event => {
+    pressed(event);
+
+    return event.defaultPrevented;
+  });
+
   window.addEventListener(
     'keyup',
     event => {
       if (event.key !== ' ' || !spaced) return;
       spaced = false;
       take(event);
+      event.stopImmediatePropagation();
     },
     on,
   );
@@ -1069,6 +1071,7 @@ export function startVim(host: VimHost) {
     searchDone,
     stop() {
       stopped = true;
+      release();
       stop.abort();
       for (const timer of timers) clearTimeout(timer);
       if (noteTimer !== undefined) clearTimeout(noteTimer);

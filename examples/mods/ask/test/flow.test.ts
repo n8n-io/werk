@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
+import type {
+  WerkQuestion,
+  WerkQuestionItem,
+} from '../../../../packages/host/skills/mod-author/werk';
 import {
   actionFor,
   answersOf,
@@ -11,7 +15,6 @@ import {
   prune,
   writeOwn,
 } from '../src/flow';
-import type {WerkQuestion, WerkQuestionItem} from '../src/werk';
 
 const item = (over: Partial<WerkQuestionItem>): WerkQuestionItem => ({
   id: '0',

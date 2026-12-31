@@ -27,18 +27,21 @@ while it is on, this mod says so and stays off. **Vim: turn keys on or off** in 
 
 ## Your own keys
 
-Edit `VIM_SETTINGS` at the top of `window.js` (the app asks you to approve the change):
+Settings → Mods → Vim. A change works at once, with nothing to approve. **Your own keys** holds one a line: where,
+the keys, `=`, what they run, and a name for the menu if you like:
 
-```js
-leader: 'Space',
-insertEscape: 'jk', // leaves the message box
-map: {normal: {'Leader z': 'werk:settings', H: 'session.previous'}},
-unmap: {normal: ['C-e']},
+```
+normal Leader z = werk:settings (Settings)
+normal H = session.previous
+text = = werk:split-right | werk:new-tab
 ```
 
-An action is one of the mod's (`src/keymap.ts`) or `werk:<command id>`. The contexts are `normal`, `text`,
-`visual`, `rail`, `tree`, `sheet`, `menu`, `insert`, `field`, `overlay`, `editor` and `approval`. A mistake is left
-out and shown beside the mode. A `settings` value in the mod's storage overrides the same names.
+What they run is one of the mod's actions (`src/keymap.ts`) or `werk:<command id>`; with `|` between several commands,
+the first that can. **Keys to leave out** has lines such as `normal C-e`. Where: `normal`, `text`, `visual`, `rail`,
+`tree`, `sheet`, `menu`, `insert`, `field`, `overlay`, `editor` or `approval`. A mistake is left out and shown beside
+the mode.
+
+Coming from a version with `VIM_SETTINGS` at the top of `window.js`? Copy yours into these fields.
 
 ## What it can't do
 

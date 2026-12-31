@@ -1,5 +1,9 @@
 /** What was picked so far and what that sends. No page here, so the tests can run it. */
-import type {WerkQuestion, WerkQuestionItem, WerkQuestionOption} from './werk';
+import type {
+  WerkQuestion,
+  WerkQuestionItem,
+  WerkQuestionOption,
+} from '../../../../packages/host/skills/mod-author/werk';
 
 export interface Given {
   /** Labels of the options picked. */
