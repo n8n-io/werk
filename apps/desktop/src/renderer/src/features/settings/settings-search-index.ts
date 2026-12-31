@@ -123,6 +123,15 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
     ],
   },
   {
+    id: 'editor-shortcut-reasons',
+    tab: 'editor',
+    section: 'Keyboard',
+    title: 'Explain unavailable shortcuts',
+    description:
+      "Show the reason when a keyboard shortcut can't do anything right now.",
+    keywords: ['shortcut', 'hotkey', 'keys', 'notice', 'why', 'reason'],
+  },
+  {
     id: 'editor-vim',
     tab: 'editor',
     section: 'Keyboard',
