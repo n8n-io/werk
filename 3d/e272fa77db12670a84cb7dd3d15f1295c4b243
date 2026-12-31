@@ -1,0 +1,16 @@
+apps/desktop/src/renderer/src/features/mods/window/loader.ts
+  h_8a472ace01776f 273-275,278-279
+apps/desktop/test/window-mods.test.ts
+  h_8a472ace01776f 256-257,274,286-289,328,355,357,395-397,413
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3de272fa77db12670a84cb7dd3d15f1295c4b243",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
