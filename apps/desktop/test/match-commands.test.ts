@@ -69,6 +69,70 @@ describe('matchCommands', () => {
   });
 });
 
+describe('a whole word', () => {
+  it('goes ahead of the start of a longer word', () => {
+    const source = [row('Previous tab'), row('PR inbox')];
+    assert.deepEqual(labels(source, 'pr'), ['PR inbox', 'Previous tab']);
+    assert.deepEqual(labels(source, 'prev'), ['Previous tab']);
+
+    // Punctuation ends a word as a space does.
+    assert.deepEqual(labels([row('Filed issues'), row('File…')], 'file'), [
+      'File…',
+      'Filed issues',
+    ]);
+  });
+
+  it('leaves rows that match alike in the order they came in', () => {
+    const whole = [row('PR inbox'), row('PR search')];
+    assert.deepEqual(labels(whole, 'pr'), ['PR inbox', 'PR search']);
+
+    const longer = [row('Previous tab'), row('Preview')];
+    assert.deepEqual(labels(longer, 'pr'), ['Previous tab', 'Preview']);
+  });
+
+  it('counts further into a label, but not past a label that starts with what is typed', () => {
+    assert.deepEqual(
+      labels([row('Toggle sidebar'), row('Toggle side panel')], 'side'),
+      ['Toggle side panel', 'Toggle sidebar'],
+    );
+
+    // Found past an earlier word that only starts that way.
+    assert.deepEqual(
+      labels([row('Show previews'), row('Show preview of PR')], 'pr'),
+      ['Show preview of PR', 'Show previews'],
+    );
+
+    assert.deepEqual(
+      labels([row('Move panel to left'), row('Toggle terminal')], 'to'),
+      ['Toggle terminal', 'Move panel to left'],
+    );
+  });
+
+  it('sees a letter with its accent apart, or one outside the basic plane, as part of the word', () => {
+    // "é" as "e" and a combining accent; then a letter that takes two UTF-16 units.
+    for (const longer of ['Cafe\u0301teria', 'Cafe\u{10400}'])
+      assert.deepEqual(labels([row(longer), row('Cafe menu')], 'cafe'), [
+        'Cafe menu',
+        longer,
+      ]);
+  });
+
+  it('is read from the label, not from the keywords', () => {
+    const source = [row('Previous tab'), row('Inbox', {keywords: 'pr'})];
+    assert.deepEqual(labels(source, 'pr'), ['Previous tab', 'Inbox']);
+  });
+
+  it('gives a row only a search shows, like a thread, no head start', () => {
+    const source = [row('Settings'), row('Set up CI', {searchOnly: true})];
+    assert.deepEqual(labels(source, 'set'), ['Settings', 'Set up CI']);
+  });
+
+  it("still leaves what can't run after what can", () => {
+    const source = [off('Close tab'), row('Closed threads')];
+    assert.deepEqual(labels(source, 'close'), ['Closed threads', 'Close tab']);
+  });
+});
+
 describe('selectedIndex', () => {
   it('stays on the row the user went to when a thread found later comes in above it', () => {
     const source = [off('Toggle terminal')];
