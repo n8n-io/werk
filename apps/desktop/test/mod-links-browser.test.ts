@@ -29,12 +29,18 @@ const appPage = (script: string) => `<!doctype html>
 <iframe id="frame" sandbox="allow-scripts allow-forms" src="https://mod.test/"></iframe>
 <script>${script}</script>
 <script>
+var ran = {};
 addEventListener('message', links.modMessageHandler({
   frame: () => frame.contentWindow,
   nonce: 'n',
   modId: 'mod',
   ready() {},
-  rpc: async () => {},
+  // The mod goes on to run something in the app after wait ms.
+  rpc: async (name, wait) => {
+    const pressed = links.frameCallGesture(undefined, frame, 'n');
+    await new Promise(resolve => setTimeout(resolve, wait));
+    ran[name] = await pressed();
+  },
   browserOpenModIds: async () => [],
   openBrowserTab: async () => {},
   userGesture: () => links.frameGesture(undefined, frame, 'n'),
@@ -43,12 +49,15 @@ addEventListener('message', links.modMessageHandler({
 </script>`;
 
 const MOD_PAGE = `<!doctype html>
-<a id="link" href="https://example.com/">link</a> <button id="button">button</button>
+<a id="link" href="https://example.com/">link</a> <button id="button">button</button> <button id="calls">calls</button>
 <script>
 const ask = () => parent.postMessage(
   {__loopModNonce: 'n', type: 'open-link', reqId: 1, payload: {url: link.href}}, '*');
 link.onclick = event => { event.preventDefault(); ask(); };
-onmessage = event => { for (let i = 0; i < event.data; i++) ask(); };
+const call = (method, payload) => parent.postMessage(
+  {__loopModNonce: 'n', type: 'rpc', reqId: 1, method, payload}, '*');
+calls.onclick = () => { call('first', 0); call('later', 600); };
+onmessage = event => { if (event.data === 'call') call('byItself', 600); else for (let i = 0; i < event.data; i++) ask(); };
 </script>`;
 
 for (const type of [chromium, firefox]) {
@@ -141,6 +150,26 @@ for (const type of [chromium, firefox]) {
       }),
       1,
       'when one press is used three times',
+    );
+
+    assert.equal(
+      await windows(async page => {
+        await page.evaluate(
+          "document.querySelector('#frame').contentWindow.postMessage('call', '*')",
+        );
+
+        await page.waitForTimeout(100);
+        await inFrame(page, '#calls').click();
+        await page.waitForFunction('Object.keys(ran).length === 3');
+
+        assert.deepEqual(await page.evaluate('ran'), {
+          first: true,
+          byItself: false,
+          later: false,
+        });
+      }),
+      0,
+      'a call uses only a press made before it, once',
     );
   });
 }
