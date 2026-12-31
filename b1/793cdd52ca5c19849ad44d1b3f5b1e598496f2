@@ -1,0 +1,24 @@
+examples/mods/README.md
+  h_8a472ace01776f 1-307
+examples/mods/starter/mod.json
+  h_8a472ace01776f 1-18
+examples/mods/starter/window.js
+  h_8a472ace01776f 1-57
+examples/mods/themes/README.md
+  h_8a472ace01776f 21
+packages/host/skills/mod-author/SKILL.md
+  h_8a472ace01776f 47,293-296,320-328,337-344
+packages/host/test/mod-window.test.ts
+  h_8a472ace01776f 24,108-124,438-476
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b1793cdd52ca5c19849ad44d1b3f5b1e598496f2",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
