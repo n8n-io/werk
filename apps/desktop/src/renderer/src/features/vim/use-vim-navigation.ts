@@ -38,17 +38,20 @@ import {NAV} from './nav-targets';
 import {type Direction, type NavLayout, neighbour} from './panes';
 import {useUserKeymap} from './user-keymap';
 
-/** What the commands that aren't about focus or scrolling do; the app's own actions, as its shortcuts run them. */
+/**
+ * What the commands that aren't about focus or scrolling do; the app's own actions, as its shortcuts run them. `held` is
+ * whether the press is a repeat of a key held down.
+ */
 export interface VimActions {
   openPalette(): void;
   switchThread(): void;
-  newThread(): void;
+  newThread(held: boolean): void;
   findFile(): void;
-  toggleTerminal(): void;
-  toggleSidebar(): void;
-  nextTab(): void;
-  previousTab(): void;
-  newWorktree(): void;
+  toggleTerminal(held: boolean): void;
+  toggleSidebar(held: boolean): void;
+  nextTab(held: boolean): void;
+  previousTab(held: boolean): void;
+  newWorktree(held: boolean): void;
 }
 
 /** The commands mods add, which the user's `keymap.json` can give keys. */
@@ -392,24 +395,25 @@ export function useVimNavigation(
     };
 
     /**
-     * The app's own action for a command, which always has something to do and puts the keyboard where it wants (the
-     * palette, a new thread's composer, the terminal), ending any stay in normal mode from a thread just opened.
+     * The app's own action for a command, which does it or says why it can't, so the key is always taken. It puts the
+     * keyboard where it wants (the palette, a new thread's composer, the terminal), ending any stay in normal mode from
+     * a thread just opened.
      */
-    const act = (action: keyof VimActions) => () => {
+    const act = (action: keyof VimActions) => (held: boolean) => {
       stayNormalUntil = 0;
       stayFromFieldsUntil = 0;
-      latest.current[action]();
+      latest.current[action](held);
 
       return true;
     };
 
     /** Steps to another tab and stays in normal mode, so `g t` again goes on to the one after. */
-    const stepTab = (action: 'nextTab' | 'previousTab') => () => {
+    const stepTab = (action: 'nextTab' | 'previousTab') => (held: boolean) => {
       // Off the tab it was kept on, which is about to be behind another.
       if (keptFrom && document.activeElement === keptFrom.tab)
         keptFrom.tab.blur();
       keptFrom = null;
-      act(action)();
+      act(action)(held);
       stayFromFieldsUntil = performance.now() + STAY_NORMAL_MS;
 
       return true;
@@ -438,7 +442,7 @@ export function useVimNavigation(
     };
 
     /** What each command does, but for the four that move between panes; false when there was nothing to do. */
-    const commands: Partial<Record<VimCommand, () => boolean>> = {
+    const commands: Partial<Record<VimCommand, (held: boolean) => boolean>> = {
       'mode.insert': () => {
         stayNormalUntil = 0;
         stayFromFieldsUntil = 0;
@@ -449,10 +453,10 @@ export function useVimNavigation(
       'thread.next': () => stepThread(1),
       'thread.new': act('newThread'),
       'thread.switch': act('switchThread'),
-      'sidebar.toggle': () => {
+      'sidebar.toggle': held => {
         // Hidden with the keyboard in it, the sidebar would take the keyboard along.
         if (sidebarEl()?.contains(document.activeElement)) toNormal();
-        latest.current.toggleSidebar();
+        latest.current.toggleSidebar(held);
 
         return true;
       },
@@ -497,6 +501,7 @@ export function useVimNavigation(
     const runCommand = (
       id: VimCommand | ModCommand,
       from: NavRegion | null,
+      held: boolean,
     ): boolean => {
       const mod = modCommandOf(id);
 
@@ -509,7 +514,7 @@ export function useVimNavigation(
       const command = id as VimCommand;
       if (isCardCommand(command)) return answerCard(command);
       const direction = DIRECTIONS[command];
-      if (!direction) return commands[command]?.() ?? false;
+      if (!direction) return commands[command]?.(held) ?? false;
       const panes = layout();
       let to = neighbour(from ?? 'transcript', direction, panes);
 
@@ -618,7 +623,7 @@ export function useVimNavigation(
         return;
       }
 
-      if (runCommand(step.command, region)) {
+      if (runCommand(step.command, region, e.repeat)) {
         takeKey(e);
 
         return;
@@ -642,7 +647,10 @@ export function useVimNavigation(
           token,
         );
 
-        if (beside.kind === 'run' && runCommand(beside.command, region))
+        if (
+          beside.kind === 'run' &&
+          runCommand(beside.command, region, e.repeat)
+        )
           takeKey(e);
       }
     };

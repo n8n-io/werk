@@ -151,6 +151,7 @@ import {
   ModOpenImportInput,
   type ModEventPayload,
   type ModPromptRequest,
+  ModAppActionResultInput,
   ModPromptResponseInput,
   type ModThreadDraft,
   type ModUiEffect,
@@ -1877,6 +1878,8 @@ export const invokes = {
   modsSetSettings: returns<ModsView>()(z.tuple([ModSetSettingsInput])),
   /** Delivers the user's answer to an interactive mod prompt (confirm, pick, or prompt). */
   modsPromptRespond: returns()(z.tuple([ModPromptResponseInput])),
+  /** The window's answer to a mod asking it to run an app action. */
+  modsAppActionResult: returns()(z.tuple([ModAppActionResultInput])),
   /** Deletes a mod's folder from disk and unloads it. */
   modsRemove: returns<ModsView>()(z.tuple([ModId])),
   /** Pauses or resumes all active mods without changing their individual switches. */
@@ -1917,9 +1920,9 @@ export const invokes = {
   contextMenuAction: returns()(z.tuple([ContextMenuActionInput])),
   /** Syncs the Windows/Linux Window Controls Overlay colours with the active renderer theme. */
   setTitleBarOverlay: returns()(z.tuple([TitleBarOverlayAppearanceInput])),
-  /** Whether the user just pressed something in the frame loaded with this nonce, once per press; null if no input was seen. */
+  /** Whether the user just pressed something in the frame loaded with this nonce, once per press; null if no input was seen. One after press number `upTo` (`framePress`) doesn't count. */
   takeFrameGesture: returns<boolean | null>()(
-    z.tuple([z.string().min(1).max(200)]),
+    z.tuple([z.string().min(1).max(200), z.number().int().min(0).optional()]),
   ),
   /** Returns the anonymized diagnostic snapshot that will be attached to feedback if opted in. */
   previewFeedbackReport: returns<FeedbackDiagnosticReport>()(none),
@@ -2018,6 +2021,8 @@ export interface Pushes {
    * so the app's own Escape handling doesn't see it.
    */
   frameEscape: null;
+  /** The number of the press just made somewhere in the window, sent before what was pressed hears of it. */
+  framePress: number;
   /**
    * Cmd+W (Ctrl+W elsewhere) was pressed anywhere in the window; the page closes the tab in front, or with the chat in
    * front goes to a new thread in the project.

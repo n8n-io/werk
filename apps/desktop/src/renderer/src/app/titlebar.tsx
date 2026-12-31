@@ -15,6 +15,7 @@ import {createElement, type ComponentProps, type ReactNode} from 'react';
 import {BrainIcon, SettingsIcon} from '@/components/icons';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {modIcon} from '@/features/mods';
+import {modPresses} from '@/features/mods/mod-presses';
 import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
 import {useGroupPage} from '@/features/workspace-groups/state';
 import {
@@ -210,12 +211,15 @@ export function Titlebar({
                     type="button"
                     title={action.detail ?? action.label}
                     onClick={() => {
-                      void host
-                        .modsRpc({
-                          id: modPage.modId,
-                          method: action.rpcMethod,
-                          payload: action.rpcPayload,
-                        })
+                      void modPresses
+                        .during(press =>
+                          host.modsRpc({
+                            id: modPage.modId,
+                            method: action.rpcMethod,
+                            payload: action.rpcPayload,
+                            press,
+                          }),
+                        )
                         .catch((err: unknown) => {
                           showNotice({
                             tone: 'error',

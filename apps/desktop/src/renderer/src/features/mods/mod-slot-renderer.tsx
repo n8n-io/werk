@@ -17,7 +17,8 @@ import {useOpenWebLink} from '@/lib/web-link-context';
 
 import {ModBoundary} from './mod-boundary';
 import {modMessageHandler} from './mod-bridge';
-import {frameGesture} from './mod-gesture';
+import {frameCallGesture, frameGesture, watchFramePresses} from './mod-gesture';
+import {modPresses} from './mod-presses';
 import {useModUiContext} from './use-mod-ui';
 
 /** A panel or page that couldn't be drawn: what happened, and another try. */
@@ -223,7 +224,12 @@ function SandboxedModHtml({
       nonce,
       modId,
       ready: pushTheme,
-      rpc: (method, payload) => host.modsRpc({id: modId, method, payload}),
+      // The frame can call at any time, so the press is looked for only if the mod goes on to run something.
+      rpc: (method, payload) =>
+        modPresses.during(
+          press => host.modsRpc({id: modId, method, payload, press}),
+          frameCallGesture(local(), iframeRef.current, nonce),
+        ),
       browserOpenModIds: async () =>
         (await host.modsUiList()).browserOpenModIds,
       openBrowserTab: async url => {
@@ -238,6 +244,7 @@ function SandboxedModHtml({
     });
 
     window.addEventListener('message', onMessage);
+    const offPresses = watchFramePresses(local());
 
     const offEvt = subscribeEvent(modId, payload => {
       iframeRef.current?.contentWindow?.postMessage(
@@ -264,6 +271,7 @@ function SandboxedModHtml({
 
     return () => {
       window.removeEventListener('message', onMessage);
+      offPresses?.();
       offEvt();
       mo.disconnect();
     };
@@ -433,7 +441,10 @@ export function ModSlotRenderer({
               ? {...stableContext, payload, values: formValues}
               : (payload ?? stableContext);
 
-        await host.modsRpc({id: modId, method, payload: merged});
+        await modPresses.during(press =>
+          host.modsRpc({id: modId, method, payload: merged, press}),
+        );
+
         await load();
       } catch (err) {
         notify(ipcErrorMessage(err) || `Action "${method}" failed`, 'error');

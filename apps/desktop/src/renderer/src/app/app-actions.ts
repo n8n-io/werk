@@ -1,34 +1,19 @@
+import {
+  APP_ACTIONS_NOT_FOR_MODS,
+  type AppActionId,
+  type AppActionResult,
+} from '@n8n-werk/protocol/host-api/app-actions';
 import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 
-import type {ShortcutId} from '../../../shared/shortcuts';
+export type {AppActionId};
 
 /**
- * What more than one part of the app can do: the command palette, shortcuts, Vim-style keys and voice. Each says in
- * one place whether it can run now and, if not, why, so no part works that out for itself.
+ * What more than one part of the app can do: the command palette, shortcuts, Vim-style keys, voice and mods. Each says
+ * in one place whether it can run now and, if not, why, so no part works that out for itself.
  *
- * To add one: name it here (as its shortcut, if it has one), say why it can't run in `whyNot`, and give it what it
- * does in `app.tsx`.
+ * To add one: name it in protocol's `app-actions.ts` (as its shortcut, if it has one), say why it can't run in
+ * `whyNot`, and give it what it does in `app.tsx`. Mods can run it then, unless it's listed as not for them.
  */
-export type AppActionId = Extract<
-  ShortcutId,
-  | 'new-thread'
-  | 'new-sub-thread'
-  | 'archive-thread'
-  | 'next-needy'
-  | 'new-worktree'
-  | 'manage-worktrees'
-  | 'workspace-settings'
-  | 'new-tab'
-  | 'new-browser'
-  | 'close-tab'
-  | 'next-tab'
-  | 'prev-tab'
-  | 'toggle-terminal'
-  | 'split-right'
-  | 'split-down'
-  | 'toggle-panel'
->;
-
 /** What decides whether an action can run, as the app is right now. */
 export interface AppActionFacts {
   /** Whether there's any workspace to start a thread in. */
@@ -66,6 +51,9 @@ export interface AppActionFacts {
   hasPanel: boolean;
   isDesktopApp: boolean;
   isMobile: boolean;
+  /** Whether visit history has somewhere earlier, or later, to step to. */
+  canGoBack: boolean;
+  canGoForward: boolean;
 }
 
 /** Why the action can't run now, as a sentence for the user; null when it can. */
@@ -141,6 +129,44 @@ export function whyNot(id: AppActionId, f: AppActionFacts): string | null {
 
     case 'toggle-panel':
       return f.hasPanel ? null : 'This page has no side panel.';
+
+    case 'toggle-sidebar':
+      return f.isMobile ? 'The sidebar needs a wider window.' : null;
+
+    case 'nav-back':
+      return f.canGoBack ? null : 'Nothing to go back to.';
+
+    case 'nav-forward':
+      return f.canGoForward ? null : 'Nothing to go forward to.';
+
+    case 'settings':
+      return null;
+  }
+}
+
+/**
+ * Whether a shortcut or Vim key that can't do this now keeps quiet, where it would otherwise say `whyNot`: keys pressed
+ * out of habit, with plainly nothing for them to do. The palette and voice, which are asked by name, always say why.
+ */
+export function quietForKeys(id: AppActionId, f: AppActionFacts): boolean {
+  switch (id) {
+    // As in a browser, a step past either end of history says nothing. A narrow window has no sidebar to speak of.
+    case 'nav-back':
+    case 'nav-forward':
+    case 'toggle-sidebar':
+      return true;
+
+    // On a thread's page with only one tab. From a page such as Settings, which hides the tabs, it's worth saying.
+    case 'next-tab':
+    case 'prev-tab':
+      return whyNoThreadPage(f) === null;
+
+    // Nothing but the chat, or no tabs at all. With others open beside the chat, or on a pinned tab, it's worth saying.
+    case 'close-tab':
+      return f.frontTab === 'chat' && !(f.showsTabs && f.tabCount > 1);
+
+    default:
+      return false;
   }
 }
 
@@ -183,6 +209,8 @@ function whyNoWorktrees(f: AppActionFacts): string {
 interface AppAction {
   /** Why it can't run now, for the user; null when it can. Worked out when asked, as what it depends on moves on. */
   unavailable(): string | null;
+  /** What a key that can't run it says; null when it can, or when the key keeps quiet (`quietForKeys`). */
+  whyForKey(): string | null;
   /** Does it, or nothing while it's unavailable. False when it didn't go ahead. */
   run(): boolean;
 }
@@ -197,10 +225,57 @@ export function appActions(
   const entries = (Object.keys(runs) as AppActionId[]).map(id => {
     const unavailable = () => whyNot(id, facts());
 
+    const whyForKey = () => {
+      const f = facts();
+
+      return quietForKeys(id, f) ? null : whyNot(id, f);
+    };
+
     const run = () => unavailable() === null && runs[id]() !== false;
 
-    return [id, {unavailable, run}] as const;
+    return [id, {unavailable, whyForKey, run}] as const;
   });
 
   return Object.fromEntries(entries) as Record<AppActionId, AppAction>;
+}
+
+/**
+ * Runs an action for a shortcut or a Vim key, or shows why it can't. `held` is a repeat of a key held down, which shows
+ * nothing: the first press already did, or it ran and what it left behind can't run it again (an archived thread).
+ * False when it didn't go ahead.
+ */
+export function runByKey(
+  action: AppAction,
+  reason: {show(why: string): void; clear(): void},
+  held = false,
+): boolean {
+  const why = action.whyForKey();
+  if (why !== null && !held) reason.show(why);
+  if (!action.run()) return false;
+  // What an earlier press couldn't do no longer holds.
+  reason.clear();
+
+  return true;
+}
+
+/** Runs an action a mod asked for, as the palette would, and says why when it didn't. */
+export function runForMod(
+  id: AppActionId,
+  actions: AppActions,
+): AppActionResult {
+  // The host refuses these by name; this is for one that doesn't.
+  if ((APP_ACTIONS_NOT_FOR_MODS as readonly string[]).includes(id))
+    return {ok: false, reason: `Mods can't run "${id}".`};
+
+  // A window on an older version may not know an action the host does.
+  if (!Object.hasOwn(actions, id))
+    return {ok: false, reason: 'This version of the app has no such action.'};
+
+  const why = actions[id].unavailable();
+  if (why !== null) return {ok: false, reason: why};
+
+  // As where the palette's row does nothing, such as a split while a New artefact pane is already open.
+  return actions[id].run()
+    ? {ok: true}
+    : {ok: false, reason: "That didn't do anything here."};
 }

@@ -31,6 +31,7 @@ import type {Bot} from '@n8n-werk/protocol/host-api/bots';
 import {isLucideIconName} from '@n8n-werk/protocol/host-api/icons';
 import {
   MOD_BUNDLE_EXTENSION,
+  type ModAppActionResultInput,
   type ModApplyImportResult,
   type ModArtifactContribution,
   type ModCommandContribution,
@@ -85,6 +86,7 @@ import type {
 } from '@n8n-werk/protocol/host-api/triggers';
 import type {ShowViewInput} from '@n8n-werk/protocol/host-api/views';
 
+import {ModAppActions} from './mod-app-actions';
 import {
   collectModFiles,
   countChangedFiles,
@@ -1094,6 +1096,10 @@ export class ModManager {
     pause: () => void;
     resume: () => void;
   }>();
+
+  private readonly appActions = new ModAppActions(effect =>
+    this.deps.uiEffect?.(effect),
+  );
 
   private readonly pendingPrompts = new Map<
     string,
@@ -3269,6 +3275,7 @@ export class ModManager {
       active,
       `${input.kind}:${input.itemId}`,
       () => target.run(context),
+      input.press,
     );
   }
 
@@ -3278,6 +3285,8 @@ export class ModManager {
     active: ActiveMod,
     key: string,
     run: () => unknown,
+    /** The press of the user's that asked, if one did. */
+    press: string | undefined,
   ): Promise<unknown> {
     const name = this.displayName(modId);
     const ms = this.deps.timeouts?.actionMs ?? ACTION_TIMEOUT_MS;
@@ -3291,6 +3300,7 @@ export class ModManager {
 
     active.running.add(end);
     active.handling += 1;
+    const handled = this.appActions.handling(modId, press);
 
     try {
       const result = await new Promise<unknown>(
@@ -3352,7 +3362,7 @@ export class ModManager {
 
           const work = Promise.race([
             this.actionTimerStorage.run(actionTimer, () =>
-              (async () => run())(),
+              handled.run(async () => run()),
             ),
             stopped,
           ]);
@@ -3388,6 +3398,7 @@ export class ModManager {
 
       throw err;
     } finally {
+      handled.done();
       active.handling -= 1;
       active.running.delete(end);
     }
@@ -3398,6 +3409,7 @@ export class ModManager {
     method: string,
     payload: unknown,
     workspaceId?: string,
+    press?: string,
   ): Promise<unknown> {
     const active = this.active.get(modId);
     if (!active) throw new Error(`Mod "${modId}" is not active.`);
@@ -3415,7 +3427,18 @@ export class ModManager {
       throw new Error(`Mod "${modId}" has no RPC method "${method}".`);
     }
 
-    return this.answer(modId, active, `rpc:${method}`, () => handler(payload));
+    return this.answer(
+      modId,
+      active,
+      `rpc:${method}`,
+      () => handler(payload),
+      press,
+    );
+  }
+
+  /** The window's answer to a mod's `ctx.app.run`. */
+  appActionResult(input: ModAppActionResultInput): void {
+    this.appActions.settle(input);
   }
 
   /** Forwards a live thread CoreEvent to every active mod subscribed to `onThreadEvent`. */
@@ -4467,6 +4490,13 @@ export class ModManager {
         }
 
         this.deps.emitEvent?.({modId, event, data});
+      },
+      app: {
+        run: async id => {
+          requirePerm('app.control');
+
+          return this.appActions.run(modId, item.manifest.name, id);
+        },
       },
       ui: {
         registerPanel: def => {

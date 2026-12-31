@@ -6,7 +6,11 @@ import type {WebContents} from 'electron';
 
 import {FrameGestures} from '../src/main/frame-gestures.ts';
 import {modMessageHandler} from '../src/renderer/src/features/mods/mod-bridge.ts';
-import {userGesture} from '../src/renderer/src/features/mods/mod-gesture.ts';
+import {
+  frameCallGesture,
+  userGesture,
+  watchFramePresses,
+} from '../src/renderer/src/features/mods/mod-gesture.ts';
 import {ModLinkPresses} from '../src/renderer/src/features/mods/mod-link-presses.ts';
 import {
   setLinkTarget,
@@ -178,7 +182,12 @@ function contents() {
   });
 
   let now = 0;
-  const gestures = new FrameGestures(() => now);
+  const told: number[] = [];
+  const gestures = new FrameGestures(
+    press => told.push(press),
+    () => now,
+  );
+
   gestures.watch(events as unknown as WebContents);
 
   return {
@@ -187,6 +196,7 @@ function contents() {
     other,
     inner,
     gestures,
+    told,
     wait: (ms: number) => (now += ms),
     click: (frame: {url: string; parent: unknown}, button = 'left') => {
       events.focusedFrame = frame;
@@ -255,6 +265,49 @@ test('Enter and Space count, other keys, repeats and old presses do not', () => 
   assert.equal(gestures.take('one'), false);
 });
 
+test('a press made after the frame asked is not used for it, and stays for what it is for', () => {
+  const {gestures, told, mod, click} = contents();
+  click(mod);
+  assert.equal(gestures.take('one'), true);
+  const asked = told.at(-1);
+  // At the same moment, on its way to the frame while the question is on its way here.
+  click(mod);
+  assert.equal(gestures.take('one', asked), false);
+  assert.equal(gestures.take('one', told.at(-1)), true);
+});
+
+test('a call from a frame carries the last press told before it, not one told since', async t => {
+  const told = new Set<(press: number) => void>();
+  const asked: (number | undefined)[] = [];
+  const frame = {} as HTMLIFrameElement;
+  const app = {
+    onFramePress: (fn: (press: number) => void) => {
+      told.add(fn);
+
+      return () => void told.delete(fn);
+    },
+    takeFrameGesture: async (_nonce: string, upTo?: number) => {
+      asked.push(upTo);
+
+      return true;
+    },
+  };
+
+  const press = (n: number) => told.forEach(fn => fn(n));
+  t.after(watchFramePresses(app)!);
+  const before = globalThis.document;
+  Object.assign(globalThis, {document: {activeElement: frame}});
+  t.after(() => void Object.assign(globalThis, {document: before}));
+
+  press(4);
+  const byItself = frameCallGesture(app, frame, 'one');
+  press(5);
+  const pressed = frameCallGesture(app, frame, 'one');
+  await byItself();
+  await pressed();
+  assert.deepEqual(asked, [4, 5]);
+});
+
 test('typing, a held button and a used press leave no room for an activation', () => {
   const {gestures, mod, key, click, mouseDown, wait} = contents();
   key(mod, {key: 'a'});
@@ -278,7 +331,7 @@ test('input that is no activation leaves touch and screen readers their link', (
 /** A desktop window whose activation is on and whose frame has the focus: only the clocks can refuse. */
 function activation() {
   let now = 0;
-  let usedAt = -Infinity;
+  let usedUntil = -Infinity;
   const own = {at: -Infinity};
 
   return {
@@ -289,8 +342,8 @@ function activation() {
       active: () => true,
       focused: () => true,
       sinceOwnPress: () => now - own.at,
-      sinceUse: () => now - usedAt,
-      use: () => void (usedAt = now),
+      used: () => now < usedUntil,
+      use: (ms: number) => void (usedUntil = now + ms),
     },
   };
 }
@@ -333,4 +386,15 @@ test("in a browser a press right after one in Werk's page counts, but not a burs
   assert.equal(await userGesture(web), true, 'if it is still active');
   at(1_000);
   assert.equal(await userGesture({...web, active: () => false}), false);
+});
+
+test('in a browser a press used for something that opens no window is used up while it is still active', async () => {
+  const {at, checks} = activation();
+  const {take: _, ...web} = checks;
+  assert.equal(await userGesture(web, false), true);
+  at(4_999);
+  assert.equal(await userGesture(web, false), false);
+  assert.equal(await userGesture(web), false, 'nor for a link');
+  at(5_000);
+  assert.equal(await userGesture(web, false), true);
 });

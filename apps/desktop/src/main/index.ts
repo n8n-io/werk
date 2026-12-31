@@ -477,7 +477,7 @@ function bootApp(): void {
     setTitleBarOverlay: appearance => {
       window.setTitleBarOverlay(appearance);
     },
-    takeFrameGesture: nonce => window.gestures.take(nonce),
+    takeFrameGesture: (nonce, upTo) => window.gestures.take(nonce, upTo),
     takePendingMcpInstall: () => takePendingMcpInstall(),
     takePendingScratchpadLink: () => takePendingScratchpadLink(),
     ...accountHandlers(account, {

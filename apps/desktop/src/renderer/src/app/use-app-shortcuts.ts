@@ -18,6 +18,9 @@ import {tabSwitch} from '../../../shared/shortcuts';
 import {matchTerminalKeyBinding} from '../../../shared/terminal-keys';
 import {type PanelShortcut, panelShortcut} from './panel-shortcut';
 
+/** What a key runs; `held` when the press is a repeat of a key held down. Main only sends the first press. */
+type KeyHandler = (held?: boolean) => void;
+
 interface Options {
   local: LocalApi | undefined;
   /** Whether a project's files are at hand for quick open; it closes when they aren't. */
@@ -25,37 +28,37 @@ interface Options {
   /** Whether the desktop sidebar is mounted (false in the narrow/mobile shell). */
   canToggleSidebar: boolean;
   /** Ctrl+`: between the conversation and a terminal. */
-  onToggleTerminal(): void;
+  onToggleTerminal: KeyHandler;
   /** Cmd+W: closes the tab in front, or with the chat in front goes to a new thread. */
-  onCloseKey(): void;
+  onCloseKey: KeyHandler;
   /** Cmd+B (Ctrl+B elsewhere): show or hide the left sidebar. */
   onToggleSidebar(): void;
   /** The right panel's keys (panel-shortcut.ts); false when there's no panel to act on, so the key goes on. */
-  onPanelKey(action: PanelShortcut): boolean;
+  onPanelKey(action: PanelShortcut, held: boolean): boolean;
   /** Cmd+N: a new thread where the open one is. */
-  onNewKey(): void;
+  onNewKey: KeyHandler;
   /** Cmd+Shift+N (Alt+Shift+N on web): a new sub-thread under the open thread. */
-  onNewSubThreadKey(): void;
+  onNewSubThreadKey: KeyHandler;
   /** Cmd+Shift+Backspace (Ctrl+Shift+Backspace elsewhere): archive the open thread. */
-  onArchiveThreadKey(): void;
+  onArchiveThreadKey: KeyHandler;
   /** Cmd+Option+N (Ctrl+Alt+Shift+N elsewhere): a new worktree in the open workspace. */
-  onNewWorktreeKey(): void;
+  onNewWorktreeKey: KeyHandler;
   /** Cmd+Shift+W (Alt+Shift+W on web): the open workspace's worktrees. */
-  onManageWorktreesKey(): void;
+  onManageWorktreesKey: KeyHandler;
   /** Cmd+Shift+,: the open workspace's settings. */
-  onWorkspaceSettingsKey(): void;
+  onWorkspaceSettingsKey: KeyHandler;
   /** Cmd+T: the new-artefact tab. */
-  onNewTabKey(): void;
+  onNewTabKey: KeyHandler;
   /** Cmd+Shift+B: a new built-in browser tab in the focused pane. */
-  onNewBrowserKey(): void;
+  onNewBrowserKey: KeyHandler;
   /** Cmd+D (right) and Cmd+Shift+D (bottom): splits the focused pane with the new-artefact page. */
-  onSplitKey(edge: 'right' | 'bottom'): void;
+  onSplitKey(edge: 'right' | 'bottom', held: boolean): void;
   /** Cmd+,: Settings. */
   onSettingsKey(): void;
   /** Ctrl+Tab / Ctrl+Shift+Tab and Cmd+Shift+[ / ]: the next or previous tab of the strip. */
-  onCycleTab(step: 1 | -1): void;
+  onCycleTab(step: 1 | -1, held?: boolean): void;
   /** Cmd+J (Ctrl+Alt+J elsewhere): the next thread that needs the user. */
-  onNextNeedy(): void;
+  onNextNeedy: KeyHandler;
   /** Cmd+1 to Cmd+9: that 1-based workspace in the rail. */
   onPickWorkspace(index: number): void;
   /** Cmd+[ / ] (Alt+Left / Right elsewhere, desktop only): a step through visit history, like the title-bar arrows. */
@@ -136,7 +139,7 @@ export function useAppShortcuts({
     e.preventDefault();
     e.stopPropagation();
     dismissFocusedPopup();
-    onToggleTerminal();
+    onToggleTerminal(e.repeat);
   });
 
   // Cmd+W closes the tab in front, Cmd+N starts a new thread and Cmd+T opens a new tab. On desktop, main sends these
@@ -200,7 +203,7 @@ export function useAppShortcuts({
 
   useCaptureKey(e => {
     if (local) return;
-    const webKeys: [ShortcutId, {current: () => void}][] = [
+    const webKeys: [ShortcutId, {current: KeyHandler}][] = [
       ['close-tab', closeKey],
       ['new-thread', newKey],
       ['new-tab', newTabKey],
@@ -213,7 +216,7 @@ export function useAppShortcuts({
     e.preventDefault();
     e.stopPropagation();
     dismissFocusedPopup();
-    action.current();
+    action.current(e.repeat);
   }, !local);
 
   // Ctrl+Tab / Ctrl+Shift+Tab and Cmd+Shift+[ / ] switch tabs; Cmd+1…9 switches workspaces in the rail (Slack /
@@ -243,7 +246,7 @@ export function useAppShortcuts({
     dismissFocusedPopup();
     palette.current?.close();
     setQuickOpen(false);
-    if (action.kind === 'cycle') cycleTab.current(action.step);
+    if (action.kind === 'cycle') cycleTab.current(action.step, e.repeat);
     else if (action.kind === 'history') stepHistory.current(action.direction);
     else pickWorkspace.current(action.index);
   }, !local);
@@ -266,7 +269,7 @@ export function useAppShortcuts({
     dismissFocusedPopup();
     palette.current?.close();
     setQuickOpen(false);
-    onNewBrowserKey();
+    onNewBrowserKey(e.repeat);
   });
 
   // Cmd+D (split right) and Cmd+Shift+D (split down), as in iTerm: opens the new-artefact page in a split pane.
@@ -285,7 +288,7 @@ export function useAppShortcuts({
     e.preventDefault();
     e.stopPropagation();
     dismissFocusedPopup();
-    onSplitKey(edge);
+    onSplitKey(edge, e.repeat);
   });
 
   // Cmd+E (Ctrl+E elsewhere) opens the palette on every thread, to switch by typing part of a title or place.
@@ -309,7 +312,7 @@ export function useAppShortcuts({
     dismissFocusedPopup();
     palette.current?.close();
     setQuickOpen(false);
-    onNewSubThreadKey();
+    onNewSubThreadKey(e.repeat);
   });
 
   // Cmd+Shift+Backspace (Ctrl+Shift+Backspace elsewhere) archives the open thread (with an Undo toast).
@@ -319,7 +322,7 @@ export function useAppShortcuts({
     e.stopPropagation();
     palette.current?.close();
     setQuickOpen(false);
-    onArchiveThreadKey();
+    onArchiveThreadKey(e.repeat);
   });
 
   // New worktree, Manage worktrees and Workspace settings act on the open workspace, as its menu does.
@@ -337,7 +340,7 @@ export function useAppShortcuts({
     e.stopPropagation();
     palette.current?.close();
     setQuickOpen(false);
-    run();
+    run(e.repeat);
   });
 
   // Cmd+J (Ctrl+Alt+J elsewhere) goes to the next thread that needs the user.
@@ -348,7 +351,7 @@ export function useAppShortcuts({
     dismissFocusedPopup();
     palette.current?.close();
     setQuickOpen(false);
-    onNextNeedy();
+    onNextNeedy(e.repeat);
   });
 
   // Cmd+B (Ctrl+B elsewhere) shows or hides the left sidebar.
@@ -367,7 +370,7 @@ export function useAppShortcuts({
   // The right panel's keys. Capture phase, like Cmd+K, so a focused control doesn't take them.
   useCaptureKey(e => {
     const action = panelShortcut(e, IS_MAC);
-    if (!action || !onPanelKey(action)) return;
+    if (!action || !onPanelKey(action, e.repeat)) return;
     e.preventDefault();
     e.stopPropagation();
   });

@@ -12,6 +12,7 @@ import {host} from '@/lib/host';
 import {showNotice} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
+import {modPresses} from './mod-presses';
 import {ModSlotRenderer} from './mod-slot-renderer';
 import {modIcon} from './use-mod-ui';
 
@@ -43,8 +44,10 @@ function invokeItemRpc(
   rpcMethod: string,
   rpcPayload: unknown,
 ) {
-  void host
-    .modsRpc({id: modId, method: rpcMethod, payload: rpcPayload})
+  void modPresses
+    .during(press =>
+      host.modsRpc({id: modId, method: rpcMethod, payload: rpcPayload, press}),
+    )
     .catch((err: unknown) => {
       showNotice({
         tone: 'error',
