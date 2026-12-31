@@ -43,7 +43,11 @@ import {
   setThemePreference,
 } from '../../lib/theme';
 import {getVimMode, setVimMode} from '../../lib/vim-mode';
-import {voiceRecordings, voiceScreenAccess} from '../../lib/voice-choices';
+import {
+  voiceMacAccess,
+  voiceRecordings,
+  voiceScreenAccess,
+} from '../../lib/voice-choices';
 import {linkTarget, setLinkTarget} from '../../lib/web-links';
 import {getWords, setWorkingWords} from '../../lib/working-words';
 import type {VoiceAsk, VoiceConsent} from './voice-consent';
@@ -74,6 +78,13 @@ export const SCREEN_ACCESS =
 
 export const SCREEN_QUESTION =
   'For that I have to read what n8n Werk shows and use its buttons, until you switch that off in Settings. Your AI models get to see it too. Is that OK?';
+
+/** What someone agrees to before voice works in other Mac apps. */
+export const MAC_ACCESS =
+  'Read and use the windows of your other Mac apps. Your AI models get to see them';
+
+export const MAC_QUESTION =
+  'For that I have to read and use the windows of your other Mac apps, until you switch that off in Settings. Your AI models get to see them too. Is that OK?';
 
 interface VoiceSetting {
   /** As the Settings page calls it. */
@@ -563,6 +574,15 @@ function settingsFor(save: VoiceSettingsDeps['save']): readonly VoiceSetting[] {
       read: voiceScreenAccess.get,
       write: voiceScreenAccess.set,
       risk: value => (value === true ? SCREEN_ACCESS : null),
+    },
+    {
+      title: 'Work in other Mac apps',
+      note: 'lets voice read the window in front and use its controls',
+      shown: () => onDesktop() && IS_MAC,
+      kind: SWITCH,
+      read: voiceMacAccess.get,
+      write: voiceMacAccess.set,
+      risk: value => (value === true ? MAC_ACCESS : null),
     },
     {
       title: 'Record voice requests',

@@ -22,7 +22,8 @@ import {
   type VoiceProviderId,
 } from '@/features/voice/voice-models';
 import {local} from '@/lib/host';
-import {voiceScreenAccess} from '@/lib/voice-choices';
+import {IS_MAC} from '@/lib/platform';
+import {voiceMacAccess, voiceScreenAccess} from '@/lib/voice-choices';
 
 import type {Save} from './agent-tab';
 import {ProviderAvatar} from './provider-avatar';
@@ -56,6 +57,7 @@ export function VoiceSettingsSection({
     Boolean(settings.featureFlags.voiceControl);
 
   const screenAccess = voiceScreenAccess.use();
+  const macAccess = voiceMacAccess.use();
 
   if (!voiceControlOn) return null;
 
@@ -271,6 +273,19 @@ export function VoiceSettingsSection({
             aria-label="Work on screen"
           />
         </SettingsRow>
+
+        {isDesktop && IS_MAC ? (
+          <SettingsRow
+            title="Work in other Mac apps"
+            description="Voice reads the window in front and uses its controls. Your small model and voice model get to see that window. Password fields stay hidden."
+          >
+            <Switch
+              checked={macAccess}
+              onCheckedChange={voiceMacAccess.set}
+              aria-label="Work in other Mac apps"
+            />
+          </SettingsRow>
+        ) : null}
 
         {isDesktop && activeModel.kind === 'turns' ? (
           <VoiceRecordingsRow />

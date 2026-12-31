@@ -491,6 +491,26 @@ test('voice reads the screen only after it was allowed, and that yes is for noth
   turn = 3;
   await work(true);
   assert.deepEqual(seen, [false, true], 'asked once, and it stays allowed');
+
+  // Other apps are another matter, with a yes of their own.
+  const elsewhere: boolean[] = [];
+
+  bridge.workOnMac = async ({confirmed}) => {
+    elsewhere.push(confirmed);
+
+    return {ok: true, summary: 'Done'};
+  };
+
+  const mac = (confirmed: boolean) =>
+    executeVoiceTool('do_on_mac', {outcome: 'open Notes', confirmed}, bridge);
+
+  const other = await mac(true);
+  assert.match(other.summary, /other Mac apps.*needs a yes/);
+  assert.match(other.detail ?? '', /Say exactly this[^]*your other Mac apps/);
+  assert.deepEqual(elsewhere, []);
+  turn = 4;
+  assert.equal((await mac(true)).ok, true);
+  assert.deepEqual(elsewhere, [false]);
 });
 
 test('a stopped script gets no further action', async () => {
@@ -1839,6 +1859,7 @@ test('VOICE_TOOLS uses the lean hybrid tool set with run_app_script', () => {
   const names = VOICE_TOOLS.map(t => t.name).sort();
   assert.deepEqual(names, [
     'answer_question',
+    'do_on_mac',
     'do_on_screen',
     'end_voice_session',
     'respond_to_approval',

@@ -67,6 +67,7 @@ export function riskyWord(name: string): string | null {
 /** Switches that let agents or voice do more, and the way they do. */
 const GRANTS: readonly {name: RegExp; turns: 'on' | 'off'}[] = [
   {name: /\bsandbox\b/, turns: 'off'},
+  {name: /\bother mac apps\b/, turns: 'on'},
 ];
 
 /** Buttons that let code of a repository run on this computer: a mod that came with it, or its MCP servers. */
