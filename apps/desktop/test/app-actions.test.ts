@@ -2,11 +2,17 @@ import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
 import {
+  APP_ACTION_TITLES,
+  APP_ACTIONS,
+} from '@n8n-werk/protocol/host-api/app-actions';
+
+import {
   type AppActionFacts,
   type AppActionId,
   appActions,
   quietForKeys,
   runByKey,
+  runForMod,
   whyNot,
 } from '../src/renderer/src/app/app-actions';
 
@@ -37,6 +43,8 @@ const IN_THREAD: AppActionFacts = {
   hasPanel: true,
   isDesktopApp: true,
   isMobile: false,
+  canGoBack: true,
+  canGoForward: true,
 };
 
 const IDS: Record<AppActionId, true> = {
@@ -56,6 +64,10 @@ const IDS: Record<AppActionId, true> = {
   'split-right': true,
   'split-down': true,
   'toggle-panel': true,
+  'toggle-sidebar': true,
+  'nav-back': true,
+  'nav-forward': true,
+  settings: true,
 };
 
 const ids = Object.keys(IDS) as AppActionId[];
@@ -107,6 +119,82 @@ const recorder = (facts: () => AppActionFacts) => {
 
   return {ran, actions: appActions(facts, runs)};
 };
+
+describe('sidebar, history and settings', () => {
+  it('say why they cannot run, and settings always can', () => {
+    const end = {...IN_THREAD, canGoBack: false, canGoForward: false};
+    assert.equal(whyNot('nav-back', end), 'Nothing to go back to.');
+    assert.equal(whyNot('nav-forward', end), 'Nothing to go forward to.');
+    assert.equal(
+      whyNot('toggle-sidebar', {...IN_THREAD, isMobile: true}),
+      'The sidebar needs a wider window.',
+    );
+
+    for (const f of [IN_SETTINGS, ON_OVERVIEW, IN_BOT_CHAT, NO_WORKSPACE])
+      assert.equal(whyNot('settings', f), null);
+  });
+
+  it('leave their keys as quiet as they were', () => {
+    const {ran, actions} = recorder(() => ({...IN_THREAD, canGoBack: false}));
+    const said: string[] = [];
+    const reason = {show: (why: string) => said.push(why), clear: () => {}};
+
+    assert.equal(runByKey(actions['nav-back'], reason), false);
+    assert.equal(runByKey(actions['nav-forward'], reason), true);
+    assert.deepEqual(said, []);
+    assert.deepEqual(ran, ['nav-forward']);
+  });
+});
+
+describe('running an action for a mod', () => {
+  it('runs it, or answers with the sentence the palette shows', () => {
+    const {ran, actions} = recorder(() => IN_THREAD);
+    assert.deepEqual(runForMod('split-right', actions), {ok: true});
+    assert.deepEqual(ran, ['split-right']);
+
+    const overview = recorder(() => ON_OVERVIEW);
+    assert.deepEqual(runForMod('split-right', overview.actions), {
+      ok: false,
+      reason: whyNot('split-right', ON_OVERVIEW),
+    });
+
+    assert.deepEqual(overview.ran, []);
+  });
+
+  it("says so when it could run and didn't go ahead", () => {
+    const actions = appActions(
+      () => IN_THREAD,
+      Object.fromEntries(ids.map(id => [id, () => false])) as unknown as Record<
+        AppActionId,
+        () => boolean
+      >,
+    );
+
+    assert.deepEqual(runForMod('split-down', actions), {
+      ok: false,
+      reason: "That didn't do anything here.",
+    });
+  });
+
+  it('never runs what can end running work', () => {
+    const {ran, actions} = recorder(() => IN_THREAD);
+
+    for (const id of ['archive-thread', 'close-tab'] as const)
+      assert.deepEqual(runForMod(id, actions), {
+        ok: false,
+        reason: `Mods can't run "${id}".`,
+      });
+
+    assert.deepEqual(ran, []);
+  });
+});
+
+describe('the actions the app and mods share', () => {
+  it('are the ones the app can say why not for, each with a title', () => {
+    assert.deepEqual([...APP_ACTIONS].sort(), [...ids].sort());
+    for (const id of APP_ACTIONS) assert.ok(APP_ACTION_TITLES[id], id);
+  });
+});
 
 describe('whyNot', () => {
   it('lets every action run in an ordinary thread', () => {

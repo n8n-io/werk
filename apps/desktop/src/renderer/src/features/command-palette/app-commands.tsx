@@ -1,3 +1,4 @@
+import {APP_ACTION_TITLES} from '@n8n-werk/protocol/host-api/app-actions';
 import type {
   ModCommandContribution,
   ModPanelContribution,
@@ -143,7 +144,6 @@ export interface AppCommandsInput {
   openModPanel?: (modId: string, panelId: string) => void;
   openModRail?: (modId: string, pageId: string) => void;
   openThread: (id: string) => void;
-  toggleSidebar: () => void;
   /** Where the side panel sits; absent when the page has no panel to move. */
   panelDock?: 'right' | 'left' | 'bottom';
   /** Moves the panel to the page's right, left or bottom. */
@@ -262,9 +262,10 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
   /** A row for one of the app's shared actions, which says itself whether it can run now and, if not, why. */
   const action = (
     id: AppActionId,
-    row: Pick<PaletteCommand, 'label' | 'icon' | 'keywords' | 'finalFocus'>,
+    row: Pick<PaletteCommand, 'icon' | 'keywords' | 'finalFocus'>,
   ): PaletteCommand => ({
     ...row,
+    label: APP_ACTION_TITLES[id],
     id,
     group: 'Actions',
     meta: shortcutHint(id),
@@ -274,34 +275,28 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
   });
 
   actions.push(
-    action('new-thread', {label: 'New thread', icon: <PlusIcon />}),
+    action('new-thread', {icon: <PlusIcon />}),
     action('new-sub-thread', {
-      label: 'New sub-thread',
       icon: <PlusIcon />,
       keywords: 'subthread child branch',
     }),
     action('archive-thread', {
-      label: 'Archive thread',
       icon: <ArchiveIcon />,
       keywords: 'close hide done',
     }),
     action('next-needy', {
-      label: 'Next unread thread',
       icon: <ArrowRightIcon />,
       keywords: 'jump waiting failed attention chime sound',
     }),
     action('new-worktree', {
-      label: 'New worktree…',
       icon: <GitBranchPlusIcon />,
       keywords: 'git branch checkout',
     }),
     action('manage-worktrees', {
-      label: 'Manage worktrees…',
       icon: <FolderGit2Icon />,
       keywords: 'git branch checkout outside import delete clean',
     }),
     action('workspace-settings', {
-      label: 'Workspace settings',
       icon: <SettingsIcon />,
       keywords: 'project folders sources configure',
     }),
@@ -472,45 +467,37 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
 
   actions.push(
     action('new-tab', {
-      label: 'New artefact tab',
       icon: <LayersIcon />,
       keywords: 'artifact open file terminal page',
       finalFocus: focusNewArtifactSearch,
     }),
     action('new-browser', {
-      label: 'New browser tab',
       icon: <GlobeIcon />,
       keywords: 'web page url site',
     }),
     action('close-tab', {
-      label: 'Close tab',
       icon: <XIcon />,
       keywords: 'file page browser terminal',
     }),
     action('split-right', {
-      label: 'Split right',
       icon: <SquareSplitHorizontalIcon />,
       keywords: 'pane side by side columns vertical',
       finalFocus: focusNewArtifactSearch,
     }),
     action('split-down', {
-      label: 'Split down',
       icon: <SquareSplitVerticalIcon />,
       keywords: 'pane below rows horizontal',
       finalFocus: focusNewArtifactSearch,
     }),
     action('next-tab', {
-      label: 'Next tab',
       icon: <ArrowRightIcon />,
       keywords: 'switch tab strip page chat cycle',
     }),
     action('prev-tab', {
-      label: 'Previous tab',
       icon: <ArrowLeftIcon />,
       keywords: 'switch tab strip page chat cycle',
     }),
     action('toggle-terminal', {
-      label: 'Toggle terminal',
       icon: <TerminalIcon />,
     }),
   );
@@ -615,19 +602,22 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     });
   }
 
-  actions.push({
-    id: 'sidebar',
-    group: 'Actions',
-    label: 'Toggle sidebar',
-    icon: <PanelLeftIcon />,
-    meta: shortcutHint('toggle-sidebar'),
-    shortcut: shortcutHint('toggle-sidebar'),
-    run: a.toggleSidebar,
-  });
-
   actions.push(
+    {
+      ...action('toggle-sidebar', {
+        icon: <PanelLeftIcon />,
+      }),
+      id: 'sidebar',
+    },
+    action('nav-back', {
+      icon: <ArrowLeftIcon />,
+      keywords: 'history navigate return',
+    }),
+    action('nav-forward', {
+      icon: <ArrowRightIcon />,
+      keywords: 'history navigate',
+    }),
     action('toggle-panel', {
-      label: 'Toggle side panel',
       icon: <PanelRightIcon />,
       keywords: 'show hide right files changes requests',
     }),
@@ -826,13 +816,8 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       run: () => a.openSettings('mcp'),
     },
     {
-      id: 'settings',
+      ...action('settings', {icon: <SettingsIcon />}),
       group: 'Go to',
-      label: 'Settings',
-      icon: <SettingsIcon />,
-      meta: SETTINGS_KEY,
-      shortcut: SETTINGS_KEY,
-      run: () => a.openSettings(),
     },
   ];
 

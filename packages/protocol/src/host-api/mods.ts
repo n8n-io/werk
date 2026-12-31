@@ -1,6 +1,7 @@
 import {z} from 'zod';
 
 import {McpServerName} from '../mcp.ts';
+import type {ModAppActionId} from './app-actions.ts';
 import type {ShowViewInput} from './views.ts';
 
 /** Where a mod lives: user-wide in the Loop data folder, or shared inside a workspace's `.n8n-loop/mods/`. */
@@ -95,6 +96,7 @@ export const ModPermission = z.enum([
   'bots.prompt',
   'bots.triggers',
   'ui.slots',
+  'app.control',
   'browser.open',
   'workspace.read',
   'mcp.read',
@@ -409,11 +411,16 @@ export const ModSetGroupEnabledInput = z.object({
 });
 export type ModSetGroupEnabledInput = z.infer<typeof ModSetGroupEnabledInput>;
 
+/** Names one press of the user's, so what the mod asks for while handling it goes back to the window it came from. */
+const ModPressId = z.string().min(1).max(64);
+
 export const ModRpcInput = z.object({
   id: ModId,
   method: z.string().min(1).max(80),
   payload: z.unknown().optional(),
   workspaceId: z.string().min(1).max(120).optional(),
+  /** Set by the window when the user's press makes this call; lets the mod run app actions while it handles it. */
+  press: ModPressId.optional(),
 });
 export type ModRpcInput = z.infer<typeof ModRpcInput>;
 
@@ -683,6 +690,8 @@ export const ModUiActionInput = z.object({
   ]),
   itemId: z.string().min(1).max(80),
   context: ModRenderContext.optional(),
+  /** As `ModRpcInput.press`. */
+  press: ModPressId.optional(),
 });
 export type ModUiActionInput = z.infer<typeof ModUiActionInput>;
 
@@ -710,8 +719,25 @@ export interface ModEventPayload {
 
 export type ModNotifyTone = 'info' | 'done' | 'warn' | 'error';
 
+/** The window's answer to a `run-app-action` effect. */
+export const ModAppActionResultInput = z.object({
+  requestId: z.string().min(1).max(64),
+  ok: z.boolean(),
+  reason: z.string().max(500).optional(),
+});
+export type ModAppActionResultInput = z.infer<typeof ModAppActionResultInput>;
+
 /** A one-shot UI effect requested by an active mod (toast notification or navigation). */
 export type ModUiEffect =
+  | {
+      /** Only the window that made this press answers, with `modsAppActionResult`. */
+      kind: 'run-app-action';
+      modId: string;
+      modName: string;
+      press: string;
+      requestId: string;
+      action: ModAppActionId;
+    }
   | {
       kind: 'notify';
       modId: string;

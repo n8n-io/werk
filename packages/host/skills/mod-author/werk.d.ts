@@ -109,6 +109,16 @@ export interface HostModContext {
   };
   /** Pushes a live event to any mounted UI slot for this mod. */
   emit(event: string, data?: unknown): void;
+  readonly app: {
+    /**
+     * Runs one of the app's own actions, as the command palette does, in the window the user pressed in. Needs
+     * `app.control`. Works only while the mod handles that press: its command, menu item, pill, banner or panel button,
+     * or a press in its own frame. A timer, an event or the agent calling an RPC method is refused. Resolves with
+     * `{ok: false, reason}` when it didn't run, `reason` being a sentence for the user.
+     */
+    run(id: ModAppActionId): Promise<AppActionResult>;
+  };
+
   /** Registers native UI slots (right/bottom panel tabs, rail pages, commands, thread badges, thread/workspace/worktree/Source Control menus, status pills, composer banners). */
   readonly ui: {
     registerPanel(def: ModPanelDef): () => void;
@@ -259,6 +269,7 @@ export interface ModManifest {
   secrets?: Array<ModSecretSpec>;
   permissions?: Array<
     | 'agent.tools'
+    | 'app.control'
     | 'bots.events'
     | 'bots.prompt'
     | 'bots.read'
@@ -1169,6 +1180,30 @@ export interface ModDraftThreadInput {
   /** A command or menu context's threadId: the new thread opens where that one works. */
   threadId?: string;
 }
+
+/** The actions a mod's host can run with `ctx.app.run`. */
+export type ModAppActionId =
+  | 'manage-worktrees'
+  | 'nav-back'
+  | 'nav-forward'
+  | 'new-browser'
+  | 'new-sub-thread'
+  | 'new-tab'
+  | 'new-thread'
+  | 'new-worktree'
+  | 'next-needy'
+  | 'next-tab'
+  | 'prev-tab'
+  | 'settings'
+  | 'split-down'
+  | 'split-right'
+  | 'toggle-panel'
+  | 'toggle-sidebar'
+  | 'toggle-terminal'
+  | 'workspace-settings';
+
+/** Whether an action ran in the window; if not, why, in the sentence the command palette shows. */
+export type AppActionResult = {ok: true} | {ok: false; reason: string};
 
 export interface ModPanelDef {
   id: string;

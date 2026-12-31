@@ -1,34 +1,19 @@
+import {
+  APP_ACTIONS_NOT_FOR_MODS,
+  type AppActionId,
+  type AppActionResult,
+} from '@n8n-werk/protocol/host-api/app-actions';
 import type {ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 
-import type {ShortcutId} from '../../../shared/shortcuts';
+export type {AppActionId};
 
 /**
- * What more than one part of the app can do: the command palette, shortcuts, Vim-style keys and voice. Each says in
- * one place whether it can run now and, if not, why, so no part works that out for itself.
+ * What more than one part of the app can do: the command palette, shortcuts, Vim-style keys, voice and mods. Each says
+ * in one place whether it can run now and, if not, why, so no part works that out for itself.
  *
- * To add one: name it here (as its shortcut, if it has one), say why it can't run in `whyNot`, and give it what it
- * does in `app.tsx`.
+ * To add one: name it in protocol's `app-actions.ts` (as its shortcut, if it has one), say why it can't run in
+ * `whyNot`, and give it what it does in `app.tsx`. Mods can run it then, unless it's listed as not for them.
  */
-export type AppActionId = Extract<
-  ShortcutId,
-  | 'new-thread'
-  | 'new-sub-thread'
-  | 'archive-thread'
-  | 'next-needy'
-  | 'new-worktree'
-  | 'manage-worktrees'
-  | 'workspace-settings'
-  | 'new-tab'
-  | 'new-browser'
-  | 'close-tab'
-  | 'next-tab'
-  | 'prev-tab'
-  | 'toggle-terminal'
-  | 'split-right'
-  | 'split-down'
-  | 'toggle-panel'
->;
-
 /** What decides whether an action can run, as the app is right now. */
 export interface AppActionFacts {
   /** Whether there's any workspace to start a thread in. */
@@ -66,6 +51,9 @@ export interface AppActionFacts {
   hasPanel: boolean;
   isDesktopApp: boolean;
   isMobile: boolean;
+  /** Whether visit history has somewhere earlier, or later, to step to. */
+  canGoBack: boolean;
+  canGoForward: boolean;
 }
 
 /** Why the action can't run now, as a sentence for the user; null when it can. */
@@ -141,6 +129,18 @@ export function whyNot(id: AppActionId, f: AppActionFacts): string | null {
 
     case 'toggle-panel':
       return f.hasPanel ? null : 'This page has no side panel.';
+
+    case 'toggle-sidebar':
+      return f.isMobile ? 'The sidebar needs a wider window.' : null;
+
+    case 'nav-back':
+      return f.canGoBack ? null : 'Nothing to go back to.';
+
+    case 'nav-forward':
+      return f.canGoForward ? null : 'Nothing to go forward to.';
+
+    case 'settings':
+      return null;
   }
 }
 
@@ -150,6 +150,12 @@ export function whyNot(id: AppActionId, f: AppActionFacts): string | null {
  */
 export function quietForKeys(id: AppActionId, f: AppActionFacts): boolean {
   switch (id) {
+    // As in a browser, a step past either end of history says nothing. A narrow window has no sidebar to speak of.
+    case 'nav-back':
+    case 'nav-forward':
+    case 'toggle-sidebar':
+      return true;
+
     // On a thread's page with only one tab. From a page such as Settings, which hides the tabs, it's worth saying.
     case 'next-tab':
     case 'prev-tab':
@@ -250,4 +256,26 @@ export function runByKey(
   reason.clear();
 
   return true;
+}
+
+/** Runs an action a mod asked for, as the palette would, and says why when it didn't. */
+export function runForMod(
+  id: AppActionId,
+  actions: AppActions,
+): AppActionResult {
+  // The host refuses these by name; this is for one that doesn't.
+  if ((APP_ACTIONS_NOT_FOR_MODS as readonly string[]).includes(id))
+    return {ok: false, reason: `Mods can't run "${id}".`};
+
+  // A window on an older version may not know an action the host does.
+  if (!Object.hasOwn(actions, id))
+    return {ok: false, reason: 'This version of the app has no such action.'};
+
+  const why = actions[id].unavailable();
+  if (why !== null) return {ok: false, reason: why};
+
+  // As where the palette's row does nothing, such as a split while a New artefact pane is already open.
+  return actions[id].run()
+    ? {ok: true}
+    : {ok: false, reason: "That didn't do anything here."};
 }

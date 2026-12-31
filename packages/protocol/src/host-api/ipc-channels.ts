@@ -378,6 +378,7 @@ export const invokeChannels = {
   modsSetSecrets: 'mods:set-secrets',
   modsSetSettings: 'mods:set-settings',
   modsPromptRespond: 'mods:prompt-respond',
+  modsAppActionResult: 'mods:app-action-result',
   modsRemove: 'mods:remove',
   modsSetPaused: 'mods:set-paused',
   modsCreateGroup: 'mods:create-group',

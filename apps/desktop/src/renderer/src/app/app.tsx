@@ -4,6 +4,10 @@ import {
   parseConfirmAnswer,
   type ScratchpadLinkTarget,
 } from '@n8n-werk/protocol';
+import type {
+  AppActionResult,
+  ModAppActionId,
+} from '@n8n-werk/protocol/host-api/app-actions';
 import {workspaceBoardStages} from '@n8n-werk/protocol/host-api/board';
 import type {Bot, BotInput} from '@n8n-werk/protocol/host-api/bots';
 import type {Checkout} from '@n8n-werk/protocol/host-api/inputs';
@@ -357,7 +361,7 @@ import {cn} from '@/lib/utils';
 import {useVimMode} from '@/lib/vim-mode';
 import {WebLinkContext} from '@/lib/web-link-context';
 
-import {type AppActionId, appActions, runByKey} from './app-actions';
+import {type AppActionId, appActions, runByKey, runForMod} from './app-actions';
 import {AppLoading} from './app-loading';
 import {AppRail, type RailView} from './app-rail';
 import {buildStripItems} from './build-strip-items';
@@ -2207,6 +2211,9 @@ export function App() {
     newBrowser(held?: boolean): void;
     split(edge: 'right' | 'bottom', held?: boolean): void;
     settings(): void;
+    runForMod(action: ModAppActionId): AppActionResult;
+    toggleSidebar(): void;
+    history(direction: 'back' | 'forward'): void;
     cycleTab(step: 1 | -1, held?: boolean): void;
     pickWorkspace(n: number): void;
     nextNeedy(held?: boolean): void;
@@ -2222,6 +2229,7 @@ export function App() {
       toggleTerminal(held: boolean): void;
       newWorktree(held: boolean): void;
       cycleTab(step: 1 | -1, held: boolean): void;
+      toggleSidebar(held: boolean): void;
     };
   }>({
     toggleTerminal: () => {},
@@ -2233,6 +2241,9 @@ export function App() {
     newBrowser: () => {},
     split: () => {},
     settings: () => {},
+    runForMod: () => ({ok: false, reason: 'The app is still starting.'}),
+    toggleSidebar: () => {},
+    history: () => {},
     cycleTab: () => {},
     pickWorkspace: () => {},
     nextNeedy: () => {},
@@ -2247,6 +2258,7 @@ export function App() {
       toggleTerminal: () => {},
       newWorktree: () => {},
       cycleTab: () => {},
+      toggleSidebar: () => {},
     },
   });
 
@@ -2260,7 +2272,7 @@ export function App() {
       flushSync(followFrame);
       keys.current.close(held);
     },
-    onToggleSidebar: () => toggleSidebarIn('main'),
+    onToggleSidebar: () => keys.current.toggleSidebar(),
     onPanelKey: (action, held) => keys.current.panel(action, held),
     onNewKey: held => keys.current.newThread(held),
     onNewSubThreadKey: held => keys.current.newSubThread(held),
@@ -2287,7 +2299,7 @@ export function App() {
     },
     onNextNeedy: held => keys.current.nextNeedy(held),
     onPickWorkspace: n => keys.current.pickWorkspace(n),
-    onHistory: direction => navHistoryRef.current?.[direction](),
+    onHistory: direction => keys.current.history(direction),
     onEscapeKey: () => keys.current.escape(),
   });
 
@@ -2314,7 +2326,7 @@ export function App() {
         setQuickOpen(true);
       },
       toggleTerminal: held => keys.current.vim.toggleTerminal(held),
-      toggleSidebar: () => toggleSidebarIn('main'),
+      toggleSidebar: held => keys.current.vim.toggleSidebar(held),
       nextTab: held => keys.current.vim.cycleTab(1, held),
       previousTab: held => keys.current.vim.cycleTab(-1, held),
       newWorktree: held => keys.current.vim.newWorktree(held),
@@ -2442,6 +2454,12 @@ export function App() {
   useModThreadDraft();
   const {activePrompt: modPrompt, respondPrompt: respondModPrompt} =
     useModUiEffects({
+      runAppAction: id => {
+        // As for a key: the pane with the focus is the one whose frame the press was in.
+        flushSync(followFrame);
+
+        return keys.current.runForMod(id);
+      },
       openThread: id => {
         dispatch({type: 'leave'});
         // Already in front: nothing will change to clear it.
@@ -4226,6 +4244,8 @@ export function App() {
       hasPanel: frontPanel !== null,
       isDesktopApp: Boolean(local),
       isMobile,
+      canGoBack: Boolean(navHistoryRef.current?.canGoBack),
+      canGoForward: Boolean(navHistoryRef.current?.canGoForward),
     }),
     {
       // In the open thread's project, from wherever the user is: on its branch or worktree, or in a new worktree when
@@ -4365,6 +4385,11 @@ export function App() {
       'split-right': () => splitNewArtifact('right'),
       'split-down': () => splitNewArtifact('bottom'),
       'toggle-panel': () => frontPanel?.setOpen(open => !open),
+      'toggle-sidebar': () => toggleSidebarIn('main'),
+      'nav-back': () => navHistoryRef.current?.back(),
+      'nav-forward': () => navHistoryRef.current?.forward(),
+      // On the tab it was last left on, from wherever the user is.
+      settings: () => openSettings(),
     },
   );
 
@@ -4388,6 +4413,7 @@ export function App() {
       newWorktree: byVimKey('new-worktree'),
       cycleTab: (step, held) =>
         byVimKey(step === 1 ? 'next-tab' : 'prev-tab')(held),
+      toggleSidebar: byVimKey('toggle-sidebar'),
     },
     newWorktree: byKey('new-worktree'),
     manageWorktrees: byKey('manage-worktrees'),
@@ -4426,8 +4452,11 @@ export function App() {
     // Cmd+D (right) and Cmd+Shift+D (down) split the focused pane and open the new-artefact page in it.
     split: (edge, held) =>
       byKey(edge === 'right' ? 'split-right' : 'split-down')(held),
-    // Cmd+, opens Settings on the tab it was last left on, from wherever the user is.
-    settings: () => openSettings(),
+    settings: byKey('settings'),
+    runForMod: id => runForMod(id, actions),
+    toggleSidebar: byKey('toggle-sidebar'),
+    history: direction =>
+      byKey(direction === 'back' ? 'nav-back' : 'nav-forward')(),
     cycleTab: (step, held) => byKey(step === 1 ? 'next-tab' : 'prev-tab')(held),
     nextNeedy: byKey('next-needy'),
     pickWorkspace: n => {
@@ -4932,7 +4961,6 @@ export function App() {
         toThread();
         void host.openThread(id);
       },
-      toggleSidebar,
       // The mobile layout has no docked panel to move.
       panelDock:
         !isMobile && canMovePanel && (panelAllowed || requestsAllowed)
@@ -6899,6 +6927,10 @@ export function App() {
             matchedProviderId = matched.id;
           }
 
+          // Settings with nothing particular asked for is the shared action.
+          if (!targetTab && !matchedProviderId && !sectionQuery)
+            return runForVoice('settings', "Settings can't open");
+
           openSettings(
             targetTab ?? (matchedProviderId ? 'models' : undefined),
             {
@@ -6935,13 +6967,14 @@ export function App() {
     controlUi: async ({action, url, path, tab, panelTab: nextPanelTab}) => {
       switch (action) {
         case 'toggle_sidebar':
-          toggleSidebar();
-          break;
+          return runForVoice('toggle-sidebar', 'Sidebar unavailable');
         case 'open_sidebar':
-          if (!columnShown) toggleSidebar();
+          if (!columnShown)
+            return runForVoice('toggle-sidebar', 'Sidebar unavailable');
           break;
         case 'close_sidebar':
-          if (columnShown) toggleSidebar();
+          if (columnShown)
+            return runForVoice('toggle-sidebar', 'Sidebar unavailable');
           break;
         case 'toggle_terminal':
           return runForVoice('toggle-terminal', 'Terminal unavailable');
@@ -7148,33 +7181,10 @@ export function App() {
           break;
         }
 
-        case 'go_back': {
-          if (!navHistoryRef.current?.canGoBack) {
-            return {
-              ok: false,
-              summary: 'Nothing to go back to',
-              detail: 'You are at the start of navigation history.',
-            };
-          }
-
-          navHistoryRef.current.back();
-
-          return {ok: true, summary: 'Went back'};
-        }
-
-        case 'go_forward': {
-          if (!navHistoryRef.current?.canGoForward) {
-            return {
-              ok: false,
-              summary: 'Nothing to go forward to',
-              detail: 'You are at the latest page in navigation history.',
-            };
-          }
-
-          navHistoryRef.current.forward();
-
-          return {ok: true, summary: 'Went forward'};
-        }
+        case 'go_back':
+          return runForVoice('nav-back', 'Nothing to go back to');
+        case 'go_forward':
+          return runForVoice('nav-forward', 'Nothing to go forward to');
 
         case 'toggle_panel':
         case 'open_panel':

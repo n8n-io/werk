@@ -48,7 +48,7 @@ export interface VimActions {
   newThread(held: boolean): void;
   findFile(): void;
   toggleTerminal(held: boolean): void;
-  toggleSidebar(): void;
+  toggleSidebar(held: boolean): void;
   nextTab(held: boolean): void;
   previousTab(held: boolean): void;
   newWorktree(held: boolean): void;
@@ -469,10 +469,10 @@ export function useVimNavigation(
       'thread.next': () => stepThread(1),
       'thread.new': act('newThread'),
       'thread.switch': act('switchThread'),
-      'sidebar.toggle': () => {
+      'sidebar.toggle': held => {
         // Hidden with the keyboard in it, the sidebar would take the keyboard along.
         if (sidebarEl()?.contains(document.activeElement)) toNormal();
-        latest.current.toggleSidebar();
+        latest.current.toggleSidebar(held);
 
         return true;
       },

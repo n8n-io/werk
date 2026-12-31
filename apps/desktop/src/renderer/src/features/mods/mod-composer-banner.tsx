@@ -19,6 +19,7 @@ import {cn} from '@/lib/utils';
 import {bannerKey, bannerPayload, pickBanner} from './mod-banner';
 import {ModBoundary} from './mod-boundary';
 import {modErrorText} from './mod-display';
+import {modPresses} from './mod-presses';
 import {modIcon, useModUiContext} from './use-mod-ui';
 
 const ICON_TONE: Record<ModUiTone, string> = {
@@ -49,15 +50,18 @@ function Banner({
     setBusy(true);
 
     try {
-      await host.modsRpc({
-        id: banner.modId,
-        method: action.rpcMethod,
-        payload: bannerPayload(action.rpcPayload, {
-          threadId,
-          workspaceId,
-          projectId,
+      await modPresses.during(press =>
+        host.modsRpc({
+          id: banner.modId,
+          method: action.rpcMethod,
+          payload: bannerPayload(action.rpcPayload, {
+            threadId,
+            workspaceId,
+            projectId,
+          }),
+          press,
         }),
-      });
+      );
     } catch (err) {
       notify(
         modErrorText(banner.modName, action.label, ipcErrorMessage(err)),

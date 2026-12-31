@@ -27,6 +27,7 @@ type ModHandlers = Pick<
   | 'modsSetSecrets'
   | 'modsSetSettings'
   | 'modsPromptRespond'
+  | 'modsAppActionResult'
   | 'modsRemove'
   | 'modsSetPaused'
   | 'modsCreateGroup'
@@ -155,6 +156,10 @@ export function modHandlers(
       requireMods(ctx);
 
       return ctx.mods.setSettings(id, settings, workspaceId);
+    },
+    modsAppActionResult: input => {
+      requireMods(ctx);
+      ctx.mods.appActionResult(input);
     },
     modsPromptRespond: input => {
       requireMods(ctx);
@@ -328,11 +333,11 @@ export function modHandlers(
       requireMods(ctx);
       heldImports.delete(token);
     },
-    modsRpc: ({id, method, payload, workspaceId}) => {
+    modsRpc: ({id, method, payload, workspaceId, press}) => {
       requireMods(ctx);
 
       return Promise.resolve(
-        ctx.mods.callRpc(id, method, payload, workspaceId),
+        ctx.mods.callRpc(id, method, payload, workspaceId, press),
       ).then(result => {
         ctx.telemetry?.track('mod_action', {action: 'rpc'});
 

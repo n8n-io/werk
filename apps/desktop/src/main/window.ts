@@ -258,7 +258,11 @@ export class MainWindow {
       for (const listener of this.pageFocusListeners) listener();
     });
 
-    win.webContents.on('will-navigate', e => e.preventDefault());
+    // The page stays the app's own; it may load itself again, as its Reload buttons do.
+    win.webContents.on('will-navigate', e => {
+      if (e.url !== win.webContents.getURL()) e.preventDefault();
+    });
+
     // Component previews run agent-written code in frames; they may only show their own page (or a PDF's viewer).
     win.webContents.on('will-frame-navigate', e => {
       if (
