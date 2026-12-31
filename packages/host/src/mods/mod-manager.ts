@@ -1771,11 +1771,17 @@ export class ModManager {
       const {path} = item.window;
       const onSaved = () => void this.refresh().catch(() => {});
       watchFile(path, {interval: WINDOW_WATCH_MS, persistent: false}, onSaved);
+      // Watching starts from a first look at the file a moment from now, so a save before that needs a look of its own.
+      const first = setTimeout(onSaved, WINDOW_WATCH_MS);
+      first.unref();
 
       this.allowedChanges.set(modId, {
         folderPath: item.folderPath,
         permissions: permissionsKey(item.manifest),
-        unwatch: () => unwatchFile(path, onSaved),
+        unwatch: () => {
+          clearTimeout(first);
+          unwatchFile(path, onSaved);
+        },
       });
     } else if (this.started) {
       // What ran only because changes were allowed waits for approval again.

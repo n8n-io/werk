@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {randomBytes} from 'node:crypto';
+import {pbkdf2, randomBytes} from 'node:crypto';
 import {
   mkdirSync,
   mkdtempSync,
@@ -11,6 +11,7 @@ import {
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {type TestContext, test} from 'node:test';
+import {promisify} from 'node:util';
 
 import ts from 'typescript';
 
@@ -211,6 +212,26 @@ test('allowed changes run without asking, until the app closes', async t => {
   assert.equal(viewOf(next).status, 'needs-review');
   assert.equal(viewOf(next).window?.changed, true);
   assert.equal(viewOf(next).window?.allowsChanges, false);
+});
+
+test('a save right after changes are allowed runs too, however busy the computer is', async t => {
+  const h = await harness(t);
+  writeMod(h.userDir, 'one()');
+  const m = await h.open();
+  await approveShown(m);
+
+  // Holds up Node's file work, so the watcher's first look at the file comes after the save.
+  const busy = Array.from({length: 16}, () =>
+    promisify(pbkdf2)('a', 'b', 400_000, 64, 'sha512'),
+  );
+
+  await m.allowChanges('vim', true);
+  writeMod(h.userDir, 'two()');
+  await Promise.all(busy);
+
+  for (let i = 0; i < 60 && m.windowCode('vim').text !== 'two()'; i++)
+    await new Promise(r => setTimeout(r, 50));
+  assert.equal(m.windowCode('vim').text, 'two()');
 });
 
 test('taking the allowance back stops code nobody approved', async t => {
