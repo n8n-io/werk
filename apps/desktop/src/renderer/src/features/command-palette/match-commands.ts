@@ -24,7 +24,10 @@ function wholeWordScore(q: string, label: string): number {
   const t = label.toLowerCase();
 
   for (let at = t.indexOf(q); at >= 0; at = t.indexOf(q, at + 1))
-    if (startsWord(t, at) && !/[\p{L}\p{N}]/u.test(t[at + q.length] ?? ''))
+    if (
+      startsWord(t, at) &&
+      !/^[\p{L}\p{N}\p{M}]/u.test(t.slice(at + q.length))
+    )
       return at === 0 ? 1100 : 900 - at;
 
   return -1;

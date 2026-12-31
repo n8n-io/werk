@@ -108,6 +108,15 @@ describe('a whole word', () => {
     );
   });
 
+  it('sees a letter with its accent apart, or one outside the basic plane, as part of the word', () => {
+    // "é" as "e" and a combining accent; then a letter that takes two UTF-16 units.
+    for (const longer of ['Cafe\u0301teria', 'Cafe\u{10400}'])
+      assert.deepEqual(labels([row(longer), row('Cafe menu')], 'cafe'), [
+        'Cafe menu',
+        longer,
+      ]);
+  });
+
   it('is read from the label, not from the keywords', () => {
     const source = [row('Previous tab'), row('Inbox', {keywords: 'pr'})];
     assert.deepEqual(labels(source, 'pr'), ['Previous tab', 'Inbox']);
