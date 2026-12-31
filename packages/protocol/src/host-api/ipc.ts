@@ -1936,14 +1936,17 @@ export const invokes = {
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
 
 /**
- * What a window-wide tab or workspace shortcut asks for:
+ * What a shortcut main takes for the page asks for:
  * - `cycle`: step to the next/previous tab in the open thread's strip
  * - `workspace`: jump to the 1-based workspace in the rail (1…9)
+ * - `history`: go back or forward through visit history
+ * - `palette`: open or close the command palette, for its key pressed in an embedded frame
  */
 export type TabKeyAction =
   | {kind: 'cycle'; step: 1 | -1}
   | {kind: 'workspace'; index: number}
-  | {kind: 'history'; direction: 'back' | 'forward'};
+  | {kind: 'history'; direction: 'back' | 'forward'}
+  | {kind: 'palette'};
 
 export interface Pushes {
   event: CoreEvent;
@@ -2031,7 +2034,8 @@ export interface Pushes {
   settingsKey: null;
   /**
    * Ctrl+Tab, Cmd+Shift+[ / ] (switch tabs), Cmd+1…9 (switch workspaces) or Cmd+[ / ] (Alt+Left / Right elsewhere,
-   * back and forward) was pressed anywhere in the window.
+   * back and forward) was pressed anywhere in the window, or Cmd+K (Ctrl+K elsewhere, the command palette) in a
+   * frame the page embeds. In the page itself Cmd+K stays a key, for its terminals and editors.
    */
   tabKey: TabKeyAction;
   /** A mouse Back or Forward side button was clicked on the app's window; the page steps through visit history. */

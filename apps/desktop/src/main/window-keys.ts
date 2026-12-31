@@ -47,6 +47,24 @@ export function windowTabKey(
   });
 }
 
+/**
+ * Cmd+K on macOS (Ctrl+K elsewhere) pressed in a frame the page embeds, such as a mod's: the frame keeps its keys, so
+ * the page never hears it. Null in the page itself (`inFrame` false), where the focused terminal or editor decides
+ * what the key does.
+ */
+export function framePaletteKey(
+  input: KeyInput,
+  platform: string,
+  inFrame: boolean,
+): TabKeyAction | null {
+  if (!inFrame || input.type !== 'keyDown') return null;
+  const env = {mac: platform === 'darwin', local: true};
+
+  return matchesShortcut('palette', fromElectronInput(input), env)
+    ? {kind: 'palette'}
+    : null;
+}
+
 /** Mouse Back and Forward side buttons on press or release; null for every other button or mouse event. */
 export function windowMouseNav(input: MouseInput): NavDirection | null {
   if (input.type !== 'mouseDown' && input.type !== 'mouseUp') return null;

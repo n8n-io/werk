@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {
+  framePaletteKey,
   windowKeyPush,
   windowMouseNav,
   windowTabKey,
@@ -243,3 +244,36 @@ test('main maps Cmd+[ / ] to Back and Forward on macOS, Alt+Left / Right elsewhe
     null,
   );
 });
+
+const PLATFORMS = [
+  {platform: 'darwin', mod: {meta: true}, other: {control: true}},
+  {platform: 'linux', mod: {control: true}, other: {meta: true}},
+  {platform: 'win32', mod: {control: true}, other: {meta: true}},
+];
+
+for (const {platform, mod, other} of PLATFORMS) {
+  test(`main takes the command palette key only from an embedded frame (${platform})`, () => {
+    for (const key of ['k', 'K'])
+      assert.deepEqual(framePaletteKey(input(key, mod), platform, true), {
+        kind: 'palette',
+      });
+
+    // In the page itself the key stays a key: a terminal clears or kills to end of line with it.
+    assert.equal(framePaletteKey(input('k', mod), platform, false), null);
+    assert.equal(windowKeyPush(input('k', mod), platform), null);
+    assert.equal(windowTabKey(input('k', mod), platform), null);
+  });
+
+  test(`main leaves a frame its other keys (${platform})`, () => {
+    for (const press of [
+      input('k'),
+      // Ctrl+K on macOS kills to end of line in a text field.
+      input('k', other),
+      input('k', {...mod, shift: true}),
+      input('k', {...mod, alt: true}),
+      input('j', mod),
+      {...input('k', mod), type: 'keyUp'},
+    ])
+      assert.equal(framePaletteKey(press, platform, true), null);
+  });
+}

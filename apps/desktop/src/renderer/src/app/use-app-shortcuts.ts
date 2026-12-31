@@ -219,10 +219,22 @@ export function useAppShortcuts({
   // Ctrl+Tab / Ctrl+Shift+Tab and Cmd+Shift+[ / ] switch tabs; Cmd+1…9 switches workspaces in the rail (Slack /
   // Discord style); Cmd+[ / ] (Alt+Left / Right elsewhere, desktop only) go back and forward. Sent by main on desktop
   // so focused preview frames, terminals, editors or browser tabs don't swallow them; tab/workspace keys are caught
-  // here on the web.
+  // here on the web. Main also sends the palette's key when a frame has it, which the listener below never hears.
   useEffect(
     () =>
       local?.onTabKey(action => {
+        if (action.kind === 'palette') {
+          if (captureWindowShortcut('k')) return;
+          // A frame taking the focus raises no focusin here, so tell the palette where to give the focus back.
+          document.activeElement?.dispatchEvent(
+            new FocusEvent('focusin', {bubbles: true}),
+          );
+
+          palette.current?.toggle();
+
+          return;
+        }
+
         if (isShortcutsCaptureActive()) return;
         dismissFocusedPopup();
         palette.current?.close();
@@ -255,7 +267,8 @@ export function useAppShortcuts({
     if ((e.target as Element | null)?.closest?.('.xterm')) return;
     e.preventDefault();
     e.stopPropagation();
-    palette.current?.toggle();
+    // Held down, it stays as the first press left it. That press may have been in a frame, which main took.
+    if (!e.repeat) palette.current?.toggle();
   });
 
   // Cmd+Shift+B (Ctrl+Shift+B elsewhere) opens a new built-in browser tab in the focused pane.
