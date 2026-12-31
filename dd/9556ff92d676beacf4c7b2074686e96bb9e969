@@ -1,0 +1,16 @@
+examples/mods/vim/src/engine.ts
+  h_8a472ace01776f 98-99,221-224,263,799,837,877,1049-1050
+examples/mods/vim/window.js
+  h_8a472ace01776f 2759,2862-2865,2898,3413,3448,3485,3645-3646
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "dd9556ff92d676beacf4c7b2074686e96bb9e969",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
