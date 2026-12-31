@@ -54,6 +54,7 @@ function keyPlaceholder(provider: ProviderId): string {
   if (provider === 'anthropic') return 'sk-ant-…';
   if (provider === 'openrouter') return 'sk-or-…';
   if (provider === 'google') return 'AIza…';
+  if (provider === 'amazon-bedrock') return 'ABSK…';
   if (provider === BIFROST) return 'sk-bf-…';
   if (provider === LOCAL || provider === 'ollama' || provider === 'lmstudio')
     return 'optional';
