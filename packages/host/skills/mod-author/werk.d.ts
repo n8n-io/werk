@@ -1273,8 +1273,9 @@ export interface ModNotifyInput {
   durationMs?: number;
   action?: {label: string; rpcMethod: string; rpcPayload?: unknown};
   /**
-   * Also sends a system notification while the user is in another app, for something they'd want to know there. The
-   * toast then waits for them to come back. At most 5 in 10 minutes per mod; past that, only the toast shows.
+   * Also sends a system notification while the user is in another app, for something they'd want to know there. Needs
+   * the `notifications` permission in `mod.json`. The toast then waits for them to come back. At most 5 in 10 minutes
+   * per mod (15 across all mods); past that, only the toast shows.
    */
   system?: boolean;
 }
