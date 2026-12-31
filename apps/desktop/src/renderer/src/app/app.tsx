@@ -3368,6 +3368,8 @@ export function App() {
       : null;
 
   const todoPanelAllowed = showingTodos && Boolean(selectedTodo);
+  /** The one on screen: closing its details keeps it selected. */
+  const openTodo = todos.inspectorOpen ? selectedTodo : null;
 
   const selectedMod =
     showingMods && mods.selectedId
@@ -5330,8 +5332,8 @@ export function App() {
           : memoryView.replace(/^scope:/, '')
         : showingScratchpad
           ? scratchpad.selectedPad.title
-          : showingTodos && selectedTodo
-            ? `selected task: "${selectedTodo.title}"`
+          : openTodo
+            ? `selected task: "${openTodo.title}"`
             : showingConflicts
               ? `${conflicts.count} unresolved conflict${conflicts.count === 1 ? '' : 's'}`
               : showingModPage && activeModRailPage
@@ -5512,7 +5514,7 @@ export function App() {
       activeThreadRunning: transcript.running || sending,
       activeView: activeViewName,
       activeViewDetail,
-      openTaskId: showingTodos ? (selectedTodo?.id ?? null) : null,
+      openTaskId: openTodo?.id ?? null,
       activeTab,
       visibleTabs,
       composerState,
