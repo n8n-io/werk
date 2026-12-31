@@ -33,6 +33,9 @@ export function voiceAccelerator(platform: string = process.platform): string {
   return [...chord.mods.map(mod => names[mod]), key].join('+');
 }
 
+/** Recordings go after 30 days, also when recording was turned off or the app stays open for weeks. */
+const TIDY_EVERY_MS = 6 * 60 * 60 * 1000;
+
 type VoiceMainHandlers = Pick<
   Handlers,
   | 'macControl'
@@ -64,6 +67,15 @@ export function voiceHandlers(voiceOn: () => boolean): VoiceMainHandlers {
     dir: join(app.getPath('userData'), 'voice-recordings'),
     reveal: dir => shell.openPath(dir),
   });
+
+  const tidy = () => {
+    recordings.tidy().catch((err: unknown) => {
+      console.warn('Old voice recordings could not be removed.', err);
+    });
+  };
+
+  tidy();
+  setInterval(tidy, TIDY_EVERY_MS).unref();
 
   return {
     voiceRecordingSave: input => recordings.save(input),

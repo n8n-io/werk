@@ -16,7 +16,12 @@ function setup() {
   const tools: VoiceAppToolRequest[] = [];
   const removed: string[] = [];
 
-  const tasks = [
+  const tasks: {
+    id: string;
+    title: string;
+    completed: boolean;
+    plannedFor: string | null;
+  }[] = [
     {
       id: 'a',
       title: 'Call Priya about the invoice',
@@ -106,7 +111,7 @@ function setup() {
     } as unknown as Parameters<typeof createVoiceRecords>[0]['host'],
   });
 
-  return {records, saved, tools, removed};
+  return {records, saved, tools, removed, tasks};
 }
 
 test('a task keeps its day apart from its title, and a day it cannot read is refused', async () => {
@@ -142,6 +147,36 @@ test('only the task that clearly fits is ticked off', async () => {
   assert.equal(none.ok, false);
   assert.match(none.detail ?? '', /Book the train/);
   assert.equal(saved.length, 1);
+});
+
+test('a name that fits two tasks changes neither and asks', async () => {
+  const {records, saved, removed, tasks} = setup();
+
+  tasks.push(
+    {id: 'c', title: 'Invoice A', completed: false, plannedFor: null},
+    {id: 'd', title: 'Invoice B', completed: false, plannedFor: null},
+  );
+
+  for (const answer of [
+    await records.completeTask('invoice'),
+    await records.updateTask('invoice', {day: 'none'}),
+    await records.deleteTask('invoice', yes),
+  ]) {
+    assert.equal(answer.ok, false);
+    assert.match(answer.detail ?? '', /Invoice A; Invoice B/);
+  }
+
+  assert.deepEqual([saved, removed], [[], []]);
+  assert.equal((await records.completeTask('Invoice B')).ok, true);
+  assert.deepEqual(saved, [{id: 'd', completed: true}]);
+});
+
+test('a yes to delete one task does not delete another with the same name', async () => {
+  const {records, removed, tasks} = setup();
+  await records.deleteTask('Book the train', first);
+  tasks[1]!.id = 'another';
+  assert.equal((await records.deleteTask('Book the train', yes)).ok, false);
+  assert.deepEqual(removed, []);
 });
 
 test('a bot is made with its apps and says which are not connected', async () => {

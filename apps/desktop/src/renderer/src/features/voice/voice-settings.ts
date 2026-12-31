@@ -799,7 +799,12 @@ export function createVoiceSettings({
       );
 
       if (risks.length) {
-        const wait = consent(risks.join(' and '), ask);
+        const wait = consent(
+          risks.join(' and '),
+          ask,
+          changes.map(({setting, value}) => [setting.title, value]),
+        );
+
         if (wait) return wait;
       }
 

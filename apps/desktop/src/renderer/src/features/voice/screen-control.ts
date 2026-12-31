@@ -398,6 +398,56 @@ function scrollPage(direction: string): ScreenStepResult {
 export function createVoiceScreen(): VoiceScreen {
   const allowed = createConfirmGate();
   let known = new Map<string, Control>();
+  const numbers = new WeakMap<Element, number>();
+  let counted = 0;
+
+  const numberOf = (el: Element): number => {
+    const had = numbers.get(el);
+    if (had !== undefined) return had;
+    numbers.set(el, ++counted);
+
+    return counted;
+  };
+
+  /** What the last context menu was opened on. The menu itself doesn't say. */
+  let menuOn: Element | null = null;
+
+  document.addEventListener(
+    'contextmenu',
+    event => {
+      menuOn = event.target instanceof Element ? event.target : null;
+    },
+    true,
+  );
+
+  /**
+   * What a yes is for: this very control doing this, with the same thing open. Every thread's menu has a "Delete", so
+   * its words are not enough. A control can also stay while what it works on changes, so what the menu was opened from,
+   * what is picked and what a dialog says count too.
+   */
+  const question = (item: Control, step: ScreenStep): string => {
+    const all = (selector: string) =>
+      Array.from(document.querySelectorAll<HTMLElement>(selector)).filter(
+        isShown,
+      );
+
+    const dialog = item.el.closest<HTMLElement>(
+      '[role="dialog"],[role="alertdialog"]',
+    );
+
+    return JSON.stringify([
+      step.op,
+      step.op === 'choose' ? norm(step.text) : '',
+      numberOf(item.el),
+      menuOn && item.el.closest('[role="menu"]') ? numberOf(menuOn) : 0,
+      item.role,
+      item.name,
+      item.place,
+      all('[aria-expanded="true"],[data-popup-open]').map(numberOf),
+      all('[aria-current],[aria-selected="true"]').map(ownName),
+      dialog ? squash(dialog.innerText, 400) : '',
+    ]);
+  };
 
   const fail = (note: string): ScreenStepResult => ({
     ok: false,
@@ -585,7 +635,7 @@ export function createVoiceScreen(): VoiceScreen {
         word &&
         !allowed({
           word,
-          key: `${norm(item.place)}/${norm(item.name)}`,
+          key: question(item, step),
           inDialog: Boolean(
             item.el.closest('[role="dialog"],[role="alertdialog"]'),
           ),
@@ -593,7 +643,11 @@ export function createVoiceScreen(): VoiceScreen {
           confirmed,
         })
       ) {
-        return {...fail('it needs a yes from the user'), needsYes: item.name};
+        return {
+          ...fail('it needs a yes from the user'),
+          needsYes:
+            step.op === 'choose' ? `${item.name}: ${step.text}` : item.name,
+        };
       }
 
       if (step.op === 'choose') return choose(item, step.text);

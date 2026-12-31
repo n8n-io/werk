@@ -23,7 +23,7 @@
     "gen:lucide-icons": "node scripts/gen-lucide-icon-names.mjs",
     "test": "node --import tsx --import @n8n-werk/host/raw-loader --experimental-test-module-mocks --test test/*.test.ts",
     "voice:replay": "node --import tsx --import @n8n-werk/host/raw-loader scripts/voice-replay.mts",
-    "test:e2e": "node --import tsx --test e2e/*.e2e.ts",
+    "test:e2e": "node --import tsx --test --test-concurrency=1 e2e/*.e2e.ts",
     "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json"
   },
   "dependencies": {

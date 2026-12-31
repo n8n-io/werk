@@ -191,7 +191,8 @@ class PcmAudioBridge {
     if (!enabled) this.clearPlayback();
   }
 
-  playPcm16(bytes: Uint8Array, sampleRate = 24000): void {
+  /** `leadMs` is kept in hand when it starts or ran dry, for audio that arrives while it plays. */
+  playPcm16(bytes: Uint8Array, sampleRate = 24000, leadMs = 10): void {
     if (!this.playbackEnabled || this.stopped || bytes.byteLength < 2) return;
 
     if (!this.playbackCtx) {
@@ -215,7 +216,11 @@ class PcmAudioBridge {
     src.buffer = buffer;
     src.connect(ctx.destination);
 
-    const startAt = Math.max(ctx.currentTime + 0.01, this.nextPlayTime);
+    const startAt =
+      this.nextPlayTime > ctx.currentTime
+        ? this.nextPlayTime
+        : ctx.currentTime + leadMs / 1000;
+
     this.nextPlayTime = startAt + buffer.duration;
     this.activeSources.add(src);
 

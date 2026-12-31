@@ -22,33 +22,38 @@ import type {
   VoiceView,
 } from './voice-types';
 
+/** Everything a name fits equally well, and better than the rest. */
+function allBestByName<T>(
+  items: readonly T[],
+  query: string,
+  getId: (item: T) => string,
+  getLabel: (item: T) => string,
+): T[] {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+  const exactId = items.find(i => getId(i) === trimmed);
+  if (exactId) return [exactId];
+
+  const scored = items.map(item => ({
+    item,
+    score: Math.max(
+      scoreMatch(getLabel(item), trimmed),
+      scoreMatch(getId(item), trimmed),
+    ),
+  }));
+
+  const best = Math.max(30, ...scored.map(s => s.score));
+
+  return scored.filter(s => s.score === best).map(s => s.item);
+}
+
 export function findBestByName<T>(
   items: readonly T[],
   query: string,
   getId: (item: T) => string,
   getLabel: (item: T) => string,
 ): T | undefined {
-  const trimmed = query.trim();
-  if (!trimmed) return undefined;
-  const exactId = items.find(i => getId(i) === trimmed);
-  if (exactId) return exactId;
-
-  let best: T | undefined;
-  let bestScore = 0;
-
-  for (const item of items) {
-    const score = Math.max(
-      scoreMatch(getLabel(item), trimmed),
-      scoreMatch(getId(item), trimmed),
-    );
-
-    if (score > bestScore) {
-      bestScore = score;
-      best = item;
-    }
-  }
-
-  return bestScore >= 30 ? best : undefined;
+  return allBestByName(items, query, getId, getLabel)[0];
 }
 
 function suggestNames<T>(
@@ -178,6 +183,32 @@ function findThread(
   return undefined;
 }
 
+/**
+ * The answer when a name fits several threads, otherwise null. Opening the wrong one is harmless. Changing it or writing
+ * to it is not.
+ */
+function severalThreads(
+  threads: readonly VoiceThreadInfo[],
+  ref: string,
+): VoiceToolResult | null {
+  const fits = allBestByName(
+    threads,
+    ref,
+    t => t.id,
+    t => t.title,
+  );
+
+  if (fits.length < 2) return null;
+  const titles = fits.slice(0, 6).map(t => t.title);
+
+  return {
+    ok: false,
+    summary: `Several threads fit "${ref}"`,
+    detail: `Nothing was done. Ask which one they mean: ${titles.join('; ')}.`,
+    data: {suggestions: titles},
+  };
+}
+
 function findProject(
   projects: readonly VoiceProjectInfo[],
   query?: string,
@@ -250,12 +281,17 @@ function askFirst(
   bridge: VoiceAppBridge,
   what: string,
   confirmed: unknown,
+  exactly: unknown,
 ): VoiceToolResult | null {
   return bridge.consent
-    ? bridge.consent(what, {
-        turn: bridge.spokenTurn?.() ?? 0,
-        confirmed: parseBoolArg(confirmed) === true,
-      })
+    ? bridge.consent(
+        what,
+        {
+          turn: bridge.spokenTurn?.() ?? 0,
+          confirmed: parseBoolArg(confirmed) === true,
+        },
+        exactly,
+      )
     : needsYes(what);
 }
 
@@ -700,6 +736,8 @@ export async function executeVoiceTool(
           };
         }
       } else if (threadRef) {
+        const several = severalThreads(snap.threads, threadRef);
+        if (several) return several;
         const found = findThread(snap.threads, threadRef, threadRef);
 
         if (!found) {
@@ -744,6 +782,7 @@ export async function executeVoiceTool(
           bridge,
           `Delete the thread "${targetTitle}"`,
           rawArgs.confirmed,
+          targetThreadId,
         );
 
         if (wait) return wait;
@@ -920,6 +959,8 @@ export async function executeVoiceTool(
       let anchoredFromSpeech = false;
 
       if (threadRef) {
+        const several = severalThreads(snap.threads, threadRef);
+        if (several) return several;
         const target = findThread(snap.threads, threadRef, threadRef);
 
         if (!target) {
@@ -1666,6 +1707,7 @@ export async function executeVoiceTool(
           bridge,
           'Let the agent do everything without asking',
           rawArgs.confirmed,
+          anchor.activeThreadId,
         );
 
         if (wait) return wait;

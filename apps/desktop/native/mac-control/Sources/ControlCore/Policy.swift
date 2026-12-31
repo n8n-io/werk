@@ -36,6 +36,9 @@ public enum Policy {
     #"slack|mobilesms|whatsapp|telegram|discord|teams|com\.apple\.mail|outlook|signal|messenger|spark|superhuman|linear|notion"#
   static let browsers =
     #"chrome|safari|firefox|edgemac|brave|company\.thebrowser|vivaldi|opera|chromium|atlas"#
+  /// Where Return only starts a new line, or finishes a cell or an item. Anywhere unknown it might send.
+  static let writing =
+    #"^com\.apple\.(notes|reminders|textedit|stickies|freeform|ical|iwork\..*)$|^com\.microsoft\.(word|excel|powerpoint|onenote.*)$|obsidian|bear|evernote|iawriter|ulysses"#
   static let committing =
     #"\b(send|submit|buy|pay|purchase|order|checkout|delete|remove|discard|erase|publish|post|share|transfer|sign out|log out|install|allow|authori[sz]e|trash|empty|unsubscribe|invite|confirm|accept|merge|deploy|reset|revoke|don.t save|replace|overwrite|call|book)\b"#
 
@@ -90,10 +93,17 @@ public enum Policy {
     if step.op == "type" || letter, !takesText {
       return .refuse("No text field is selected, and loose letters are commands in many apps. Give the field as target.")
     }
+    // An app that won't take text in one go gets it typed, and then its line breaks may send it. One yes covers both.
+    func ask(_ what: String) -> Decision {
+      if step.op == "set_text", step.text.contains("\n"), case .ask(let more) = enter(what, snapshot, node) {
+        return .ask(more)
+      }
+      return .ask(what)
+    }
     let action = step.describe(snapshot)
-    if step.commits { return .ask(action) }
+    if step.commits { return ask(action) }
     if step.op == "set_text", let value = node?.value, value.count > 400, !keeps(value, in: step.text) {
-      return .ask("Replace the text that is there now")
+      return ask("Replace the text that is there now")
     }
     if ["press", "select", "click_at"].contains(step.op), let node, node.role != "row",
       matches(node.label, committing)
@@ -134,10 +144,10 @@ public enum Policy {
 
   static func enter(_ action: String, _ snapshot: Snapshot, _ field: Node?) -> Decision {
     if matches(snapshot.bundle, messaging) { return .ask(action + " (this may send it)") }
-    if matches(snapshot.bundle, browsers) {
-      let label = (field?.label ?? "") + " " + (field?.role ?? "")
-      return matches(label, #"address|search|url|find"#) ? .allow : .ask(action + " (this may submit it)")
-    }
-    return .allow
+    let label = (field?.label ?? "") + " " + (field?.role ?? "")
+    if matches(label, #"address|search|url|find"#) { return .allow }
+    if matches(snapshot.bundle, browsers) { return .ask(action + " (this may submit it)") }
+    if snapshot.document || field?.gridRow != nil || matches(snapshot.bundle, writing) { return .allow }
+    return .ask(action + " (this may send it)")
   }
 }

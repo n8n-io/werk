@@ -27,21 +27,31 @@ let monitor = NSEvent.addGlobalMonitorForEvents(matching: watched) { event in
   lastEscape = event.timestamp
 }
 
-let (lines, feed) = AsyncStream<String>.makeStream()
+let output = NSLock()
+func answer(_ reply: Reply) {
+  guard var data = try? JSONEncoder().encode(reply) else { return }
+  data.append(0x0A)
+  output.withLock { FileHandle.standardOutput.write(data) }
+}
+
+let (commands, feed) = AsyncStream<Command>.makeStream()
 Thread.detachNewThread {
-  while let line = readLine() { feed.yield(line) }
-  feed.finish()
+  while let line = readLine() {
+    guard let command = try? JSONDecoder().decode(Command.self, from: Data(line.utf8)) else { continue }
+    // Stopping can't wait for the step it is meant to stop.
+    if command.method == "stop" {
+      session.input.stop()
+      answer(Reply(id: command.id))
+    } else {
+      feed.yield(command)
+    }
+  }
+  // n8n Werk is gone or let go of this helper. Nothing may go on without it, not even a step that is under way.
+  exit(0)
 }
 
 Task {
-  for await line in lines {
-    guard let command = try? JSONDecoder().decode(Command.self, from: Data(line.utf8)) else { continue }
-    let reply = await session.handle(command)
-    guard var data = try? JSONEncoder().encode(reply) else { continue }
-    data.append(0x0A)
-    FileHandle.standardOutput.write(data)
-  }
-  exit(0)
+  for await command in commands { answer(await session.handle(command)) }
 }
 
 app.run()

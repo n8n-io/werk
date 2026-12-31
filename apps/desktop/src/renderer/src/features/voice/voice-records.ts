@@ -2,7 +2,7 @@ import type {Bot} from '@n8n-werk/protocol/host-api/bots';
 import type {PortableApi} from '@n8n-werk/protocol/host-api/ipc';
 import type {TodoItem} from '@n8n-werk/protocol/host-api/todos';
 
-import {pickOption} from './screen-rules';
+import {bestOptions, pickOption} from './screen-rules';
 import type {VoiceAppTool} from './voice-app-tool';
 import type {VoiceConsent} from './voice-consent';
 import type {
@@ -96,6 +96,37 @@ function whenItRuns(bot: Bot): string {
     .join(', ');
 }
 
+/** The one thing a name means, or the answer that says why nothing was done. */
+function onlyOne<T>(
+  options: readonly T[],
+  wanted: string,
+  label: (option: T) => string,
+  none: string,
+): T | VoiceToolResult {
+  const fits = bestOptions(options, wanted, label);
+  const [first] = fits;
+  if (first && fits.length === 1) return first;
+
+  const names = (first ? fits : options).map(label);
+
+  if (!first) {
+    return {
+      ok: false,
+      summary: none,
+      detail: `There are: ${names.slice(0, 20).join('; ') || 'none'}`,
+    };
+  }
+
+  return {
+    ok: false,
+    summary: `Several fit "${wanted}"`,
+    detail:
+      new Set(names).size === 1
+        ? `Nothing was changed. ${names.length} of them are called "${names[0]}", so open that page and let the user pick.`
+        : `Nothing was changed. Ask which one they mean: ${names.slice(0, 8).join('; ')}.`,
+  };
+}
+
 export interface VoiceRecordsDeps {
   host: Host;
   appTool: VoiceAppTool;
@@ -110,20 +141,15 @@ export function createVoiceRecords({
 }: VoiceRecordsDeps): VoiceRecords {
   const findTask = async (
     title: string,
+    finished = false,
   ): Promise<TodoItem | VoiceToolResult> => {
-    const tasks = await openTasks();
+    const {tasks} = await host.todosSnapshot();
 
-    return (
-      pickOption(tasks, title, t => t.title) ?? {
-        ok: false,
-        summary: `No task matches "${title}"`,
-        detail: `Tasks: ${
-          tasks
-            .map(t => t.title)
-            .slice(0, 20)
-            .join('; ') || 'none'
-        }`,
-      }
+    return onlyOne(
+      tasks.filter(t => t.completed === finished),
+      title,
+      t => t.title,
+      `No task matches "${title}"`,
     );
   };
 
@@ -132,11 +158,7 @@ export function createVoiceRecords({
 
     return (
       bots.find(b => b.id === name) ??
-      pickOption(bots, name, b => b.name) ?? {
-        ok: false,
-        summary: `There is no bot called "${name}"`,
-        detail: `Bots: ${bots.map(b => b.name).join(', ') || 'none'}`,
-      }
+      onlyOne(bots, name, b => b.name, `There is no bot called "${name}"`)
     );
   };
 
@@ -259,7 +281,7 @@ export function createVoiceRecords({
     deleteTask: async (title, ask) => {
       const task = await findTask(title);
       if ('ok' in task) return task;
-      const wait = consent(`Delete the task "${task.title}"`, ask);
+      const wait = consent(`Delete the task "${task.title}"`, ask, task.id);
       if (wait) return wait;
       await host.todosDelete(task.id);
 
@@ -271,22 +293,15 @@ export function createVoiceRecords({
         limit: 100,
       });
 
-      const entry = pickOption(entries, about, e => e.text);
+      const entry = onlyOne(
+        entries,
+        about,
+        e => e.text,
+        `Nothing saved is about "${about}"`,
+      );
 
-      if (!entry) {
-        return {
-          ok: false,
-          summary: `Nothing saved is about "${about}"`,
-          detail: `Saved: ${
-            entries
-              .map(e => e.text)
-              .slice(0, 20)
-              .join('; ') || 'nothing'
-          }`,
-        };
-      }
-
-      const wait = consent(`Forget "${entry.text}"`, ask);
+      if ('ok' in entry) return entry;
+      const wait = consent(`Forget "${entry.text}"`, ask, entry.id);
       if (wait) return wait;
       await host.memoryApply(entry.scope, {kind: 'remove', entryId: entry.id});
 
@@ -391,7 +406,7 @@ export function createVoiceRecords({
     deleteBot: async (name, ask) => {
       const bot = await findBot(name);
       if ('ok' in bot) return bot;
-      const wait = consent(`Delete the bot ${bot.name}`, ask);
+      const wait = consent(`Delete the bot ${bot.name}`, ask, bot.id);
       if (wait) return wait;
       await host.deleteBot(bot.id);
 

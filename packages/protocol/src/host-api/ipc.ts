@@ -447,9 +447,19 @@ export const VoiceSpeakInput = z.object({
 
 export type VoiceSpeakInput = z.infer<typeof VoiceSpeakInput>;
 
+/** The next piece of a reply, or `stop` when nobody listens to the rest. */
+export const VoiceSpeakMoreInput = z.object({
+  id: z.string().min(1).max(80),
+  stop: z.boolean().optional(),
+});
+
+export type VoiceSpeakMoreInput = z.infer<typeof VoiceSpeakMoreInput>;
+
 export interface VoiceSpeakResult {
-  /** 24 kHz mono PCM16, base64. */
+  /** 24 kHz mono PCM16, base64: what was made since the last piece. */
   audio: string;
+  /** Gets the next piece with `voiceSpeakMore`. Null when this was the last. */
+  id: string | null;
 }
 
 /** One of the tools agents change n8n Werk with (`APP_TOOLS`), run because the user asked for it out loud. */
@@ -565,12 +575,24 @@ export interface VoiceRecordingsState {
 
 /** A call to n8n Werk Control, the helper that reads and uses other apps on a Mac. */
 export const MacControlInput = z.object({
-  method: z.enum(['status', 'trust', 'open', 'start', 'look', 'act', 'finish']),
+  /** `stop` ends the step that is under way. The others wait for each other. */
+  method: z.enum([
+    'status',
+    'trust',
+    'open',
+    'start',
+    'look',
+    'act',
+    'finish',
+    'stop',
+  ]),
   text: z.string().max(20_000).optional(),
   op: z.enum(VOICE_WORK_OPS).optional(),
   target: z.string().max(200).optional(),
   risky: z.boolean().optional(),
   confirmed: z.boolean().optional(),
+  /** The `question` of the reply that asked, which the yes is for. */
+  question: z.string().max(80).optional(),
 });
 
 export type MacControlInput = z.infer<typeof MacControlInput>;
@@ -581,7 +603,9 @@ export interface MacControlReply {
   changed: boolean;
   /** What needs the user's yes before it runs. */
   needsYes?: string;
-  /** The user pressed Escape twice. */
+  /** Names that question. It stays the same only while the app, window, control and what is written there do. */
+  question?: string;
+  /** The user stopped it, by voice or by pressing Escape twice. */
   stopped: boolean;
   /** Whether macOS lets the helper use other apps. */
   trusted?: boolean;
@@ -2061,8 +2085,9 @@ export const invokes = {
   ),
   /** Decides what to do about what was said: which tools to call, or what to answer. */
   voiceThink: returns<VoiceThinkResult>()(z.tuple([VoiceThinkInput])),
-  /** Says a short reply out loud, as audio. */
+  /** Says a short reply out loud. Answers with its first moments, so it can play while the rest is still being made. */
   voiceSpeak: returns<VoiceSpeakResult>()(z.tuple([VoiceSpeakInput])),
+  voiceSpeakMore: returns<VoiceSpeakResult>()(z.tuple([VoiceSpeakMoreInput])),
   /** Changes or reads the app the way an agent's tool does, for the user. */
   voiceAppTool: returns<VoiceAppToolResult>()(z.tuple([VoiceAppToolInput])),
   /** The next steps toward a spoken outcome, from what is on screen. */

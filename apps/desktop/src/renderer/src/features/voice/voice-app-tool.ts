@@ -26,7 +26,7 @@ export function createVoiceAppTool(
     let result = await host.voiceAppTool({...input, confirmed: false});
 
     if (result.status === 'ask') {
-      const wait = consent(result.what, ask);
+      const wait = consent(result.what, ask, input);
       if (wait) return wait;
       result = await host.voiceAppTool({...input, confirmed: true});
     }

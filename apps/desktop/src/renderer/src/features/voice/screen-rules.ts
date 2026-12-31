@@ -9,17 +9,31 @@ export interface NamedControl {
   onTop: boolean;
 }
 
-/** The option a word means, or undefined when none is clearly it. */
+/** The options that fit a word equally well, and better than all others. Empty when none clearly does. */
+export function bestOptions<T>(
+  options: readonly T[],
+  wanted: string,
+  label: (option: T) => string,
+): T[] {
+  const scored = options.map(option => ({
+    option,
+    score: scoreMatch(label(option), wanted),
+  }));
+
+  const best = Math.max(60, ...scored.map(s => s.score));
+
+  return scored.filter(s => s.score === best).map(s => s.option);
+}
+
+/** The option a word means, or undefined when none is clearly it or several are. */
 export function pickOption<T>(
   options: readonly T[],
   wanted: string,
   label: (option: T) => string,
 ): T | undefined {
-  const best = options
-    .map(option => ({option, score: scoreMatch(label(option), wanted)}))
-    .sort((x, y) => y.score - x.score)[0];
+  const best = bestOptions(options, wanted, label);
 
-  return best && best.score >= 60 ? best.option : undefined;
+  return best.length === 1 ? best[0] : undefined;
 }
 
 /** Whether most lines are still there: a saved switch or a new message is the same page, another view is not. */

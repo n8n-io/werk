@@ -10,6 +10,13 @@ public struct Command: Decodable {
   public var target: String?
   public var risky: Bool?
   public var confirmed: Bool?
+  /// The question the yes answers.
+  public var question: String?
+
+  public init(id: Int, method: String) {
+    self.id = id
+    self.method = method
+  }
 }
 
 public struct Reply: Encodable {
@@ -18,6 +25,7 @@ public struct Reply: Encodable {
   public var note = ""
   public var changed = false
   public var needsYes: String?
+  public var question: String?
   public var stopped = false
   public var trusted: Bool?
   public var text: String?
@@ -46,7 +54,8 @@ public final class Session {
   /// n8n Werk's own process: a development build doesn't carry its bundle identifier.
   public var werk: pid_t = 0
   private let reader = Reader()
-  private lazy var executor = Executor(reader: reader)
+  private lazy var executor = Executor(reader: reader, stopped: { [input] in input.stopped })
+  private var question: Question?
   private var snapshot: Snapshot?
   private var asked = ""
   private var ours: Set<AXUIElement> = []
@@ -63,7 +72,10 @@ public final class Session {
       case "trust":
         AXIsProcessTrustedWithOptions(
           [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
-      case "open": reply.text = try await openIfAsked(command.text ?? "")
+      case "open":
+        // Every request starts here, and stopping the one before is over by then.
+        input.resume()
+        reply.text = try await openIfAsked(command.text ?? "")
       case "start": try await start(command.text ?? "", &reply)
       case "look":
         try halt()
@@ -84,7 +96,7 @@ public final class Session {
   }
 
   private func halt() throws {
-    if input.stopped { throw ControlError("The person pressed Escape twice to stop.") }
+    if input.stopped { throw ControlError("The person stopped it.") }
   }
 
   /// Opens the app when the whole request is "open X", and says its name; nil when there is more to it.
@@ -115,7 +127,6 @@ public final class Session {
     guard AXIsProcessTrusted() else {
       throw ControlError("Accessibility is turned off for n8n Werk Control.")
     }
-    input.resume()
     asked = request
     if let app = behindWerk() { _ = try await executor.open(app) }
     let running = NSWorkspace.shared.runningApplications.filter {
@@ -156,6 +167,35 @@ public final class Session {
     }
   }
 
+  /// Whether the person said yes to exactly this. Otherwise the reply asks, under the same id for as long as nothing about
+  /// it changed. The window is read again for it: they may have opened something else since it was last looked at.
+  private func answered(
+    _ command: Command, _ step: Step, _ snapshot: Snapshot, _ what: String, _ reply: inout Reply
+  ) throws -> Bool {
+    let seen = try current()
+    try sameApp(step, seen)
+    var here = step
+    if let element = snapshot.node(step.target)?.element {
+      guard let node = seen.nodes.first(where: { $0.element.map { CFEqual($0, element) } ?? false }) else {
+        throw ControlError("That control is no longer there.")
+      }
+      here.target = node.id ?? ""
+    }
+    let now = Question(what, here, in: seen)
+    let open = question.flatMap { $0.isStill(now) ? $0 : nil }
+    if command.confirmed == true, let open, command.question == open.id {
+      question = nil
+      return true
+    }
+    question = open ?? now
+    highlight(snapshot.node(step.target)?.frame)
+    reply.ok = false
+    reply.note = "it needs a yes from the user"
+    reply.needsYes = what
+    reply.question = question?.id
+    return false
+  }
+
   static let ops = [
     "go": "open_app", "press": "press", "fill": "set_text", "type": "type", "key": "key",
     "menubar": "menu", "scroll": "scroll", "wait": "wait", "point": "point",
@@ -170,29 +210,35 @@ public final class Session {
     ).repaired
     if step.op == "press", snapshot.node(step.target)?.role == "row" { step.op = "select" }
     try halt()
-    try sameApp(step, snapshot)
     while input.active {
       try await Task.sleep(nanoseconds: 120_000_000)
       try halt()
     }
+    // After the wait: that is when people switch to another app.
+    try sameApp(step, snapshot)
     let wasOpen = snapshot.windowElement.map { already.contains($0) } ?? false
     if Policy.guardsDocument(step, in: snapshot, wasOpen: wasOpen, request: asked) {
       throw ControlError(
         "“\(snapshot.window)” was already open and they didn't mention it, so it stays as it is. Make a new document.")
     }
     let focused = ["type", "key"].contains(step.op) ? reader.focused(snapshot.pid) : nil
+    var confirmed = false
     switch Policy.decide(step, in: snapshot, focused: focused) {
     case .refuse(let why): throw ControlError(why)
-    case .ask(let what) where command.confirmed != true:
-      highlight(snapshot.node(step.target)?.frame)
-      reply.ok = false
-      reply.note = "it needs a yes from the user"
-      reply.needsYes = what
-      return
-    case .ask, .allow: break
+    case .ask(let what):
+      guard try answered(command, step, snapshot, what, &reply) else { return }
+      confirmed = true
+    case .allow: break
     }
     highlight(snapshot.node(step.target)?.frame)
-    switch try await executor.run(step, snapshot) {
+    let outcome: Outcome
+    do {
+      outcome = try await executor.run(step, snapshot, confirmed: confirmed)
+    } catch let more as NeedsYes {
+      guard try answered(command, step, snapshot, more.what, &reply) else { return }
+      outcome = try await executor.run(step, snapshot, confirmed: true)
+    }
+    switch outcome {
     case .done(let note): reply.note = note
     case .refresh(let note):
       reply.note = note

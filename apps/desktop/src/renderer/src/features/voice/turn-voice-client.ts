@@ -26,6 +26,11 @@ const OPEN_TIMEOUT_MS = 10_000;
 const ECHO_MS = 1200;
 /** The silence the host asks the service to end a piece at. */
 const PIECE_SILENCE_MS = 400;
+/** Held back when a reply starts, so the gaps between its pieces are not heard. */
+const SPEECH_LEAD_MS = 120;
+
+/** Long enough for the service to hear that someone stopped talking. */
+const SILENCE = new Uint8Array(2 * PIECE_SILENCE_MS * BYTES_PER_MS);
 
 /** Languages the user's system lists, as hints for speech recognition. */
 function spokenLanguages(): string[] {
@@ -69,6 +74,8 @@ export class TurnVoiceClient extends BaseWsRealtimeClient {
   private unheard: Uint8Array[] = [];
   /** For each finished piece, how much of `unheard` it took. */
   private pieces = new Map<string, number>();
+  /** Push-to-talk speech the service was asked to write down, without a sign yet that it got that. */
+  private asked = 0;
   private hearing = false;
   private composing = false;
   private retries = 0;
@@ -158,6 +165,12 @@ export class TurnVoiceClient extends BaseWsRealtimeClient {
     });
   }
 
+  override setMuted(muted: boolean): void {
+    super.setMuted(muted);
+    // The service hears nothing from here on, so it would wait forever for the pause that ends what was being said.
+    if (muted && this.mode === 'vad' && this.hearing) this.append(SILENCE);
+  }
+
   setMode(mode: VoiceMode): void {
     this.mode = mode;
     this.pttHeld = false;
@@ -168,12 +181,11 @@ export class TurnVoiceClient extends BaseWsRealtimeClient {
 
   setSpokenReplies(enabled: boolean): void {
     this.spokenReplies = enabled;
+    const speaking = this.voicing || this.audio.remainingPlaybackMs() > 0;
     this.audio.setPlaybackEnabled(enabled);
-
-    if (!enabled) {
-      this.speech += 1;
-      this.clearDrainTimer();
-    }
+    if (enabled) return;
+    this.quiet();
+    if (speaking && !this.closed && !this.composing) this.finishTurn();
   }
 
   pttStart(): void {
@@ -182,7 +194,7 @@ export class TurnVoiceClient extends BaseWsRealtimeClient {
     if (this.releaseTimer !== null) {
       window.clearTimeout(this.releaseTimer);
       this.releaseTimer = null;
-    } else {
+    } else if (!this.unanswered()) {
       this.unheard = [];
       this.sendJson({type: 'input_audio_buffer.clear'});
     }
@@ -202,8 +214,20 @@ export class TurnVoiceClient extends BaseWsRealtimeClient {
       this.releaseTimer = null;
       this.syncCaptureEnabled();
       this.recording()?.speechEnded();
-      this.sendJson({type: 'input_audio_buffer.commit'});
+      this.turns?.speechEnded(RELEASE_MS);
+      this.commit();
     }, RELEASE_MS);
+  }
+
+  /** Asks for the words of what was said with the key held. */
+  private commit(): void {
+    this.asked += 1;
+    this.sendJson({type: 'input_audio_buffer.commit'});
+  }
+
+  /** Something said was let go of and has no words yet. */
+  private unanswered(): boolean {
+    return this.asked > 0 || this.pieces.size > 0;
   }
 
   /** The user says the last request went wrong. Only kept requests can be marked. */
@@ -298,21 +322,39 @@ export class TurnVoiceClient extends BaseWsRealtimeClient {
     this.audio.clearPlayback();
   }
 
+  /** Plays a reply while the rest of it is still being made. */
   private async speak(text: string): Promise<void> {
     const mine = ++this.speech;
     this.voicing = true;
 
     try {
-      const {audio} = await host.voiceSpeak({
+      let piece = await host.voiceSpeak({
         text: text.slice(0, 600),
         voice: this.voice,
       });
 
-      if (this.closed || mine !== this.speech || !this.spokenReplies) return;
       this.lastSpoken = text;
-      this.audio.playPcm16(base64ToBytes(audio), RATE);
-      this.echoUntil = Date.now() + this.audio.remainingPlaybackMs() + ECHO_MS;
-      this.cb.onStatus('speaking');
+
+      for (;;) {
+        const {id, audio} = piece;
+
+        if (this.closed || mine !== this.speech) {
+          if (id) void host.voiceSpeakMore({id, stop: true}).catch(() => {});
+
+          return;
+        }
+
+        if (audio) {
+          this.audio.playPcm16(base64ToBytes(audio), RATE, SPEECH_LEAD_MS);
+          this.echoUntil =
+            Date.now() + this.audio.remainingPlaybackMs() + ECHO_MS;
+
+          this.cb.onStatus('speaking');
+        }
+
+        if (!id) return;
+        piece = await host.voiceSpeakMore({id});
+      }
     } catch {
       // The reply is on screen as well.
     } finally {
@@ -391,9 +433,22 @@ export class TurnVoiceClient extends BaseWsRealtimeClient {
         window.clearTimeout(timer);
         if (this.closed || this.ws !== ws) return resolve();
         // Said while there was no connection, or cut off by losing it.
+        const push = this.mode === 'ptt';
+        const unanswered = push && this.unanswered();
         this.pieces.clear();
+        this.asked = 0;
         this.turns?.speechLost();
         for (const pcm of this.unheard) this.append(pcm);
+
+        // With push-to-talk only the key says when it ends, and it may have been let go of in the meantime.
+        if (push && (unanswered || this.pttHeld)) this.turns?.speechStarted();
+
+        if (unanswered && !this.pttHeld && this.releaseTimer === null) {
+          this.turns?.speechEnded(0);
+          this.commit();
+        }
+
+        if (!push && this.muted && this.hearing) this.append(SILENCE);
         resolve();
       };
 
@@ -472,6 +527,7 @@ export class TurnVoiceClient extends BaseWsRealtimeClient {
 
       case 'input_audio_buffer.committed':
         this.hearing = false;
+        this.asked = Math.max(0, this.asked - 1);
         this.pieces.set(id, this.unheard.length);
         break;
 
@@ -491,7 +547,11 @@ export class TurnVoiceClient extends BaseWsRealtimeClient {
 
       case 'error':
         // A tap on the key without a word. Other errors leave the session usable, and a lost one reconnects.
-        if (this.mode === 'ptt') this.heard('');
+        if (this.mode === 'ptt') {
+          this.asked = Math.max(0, this.asked - 1);
+          this.heard('');
+        }
+
         break;
     }
   }

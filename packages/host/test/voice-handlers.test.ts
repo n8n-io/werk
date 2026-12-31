@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import type {AddressInfo} from 'node:net';
-import {test} from 'node:test';
+import {test, type TestContext} from 'node:test';
 
 import type {AppContext} from '../src/app-context.ts';
 import {voiceHandlers} from '../src/handlers/voice-handlers.ts';
@@ -301,6 +301,112 @@ test('voiceRealtimeSession gives the page a short-lived secret and the names to 
   ]);
 
   assert.ok(!JSON.stringify(session).includes('sk-test-key'));
+});
+
+/** A speech service that makes its sound piece by piece, when the test says so. */
+async function speechService(t: TestContext) {
+  const state = {
+    write: (() => {}) as (bytes: number) => void,
+    end: () => {},
+    closed: false,
+    status: 200,
+  };
+
+  let ready = () => {};
+
+  const started = new Promise<void>(resolve => {
+    ready = resolve;
+  });
+
+  const server = createServer((req, res) => {
+    assert.equal(req.url, '/v1/audio/speech');
+
+    if (state.status !== 200) {
+      res.writeHead(state.status);
+      res.end(JSON.stringify({error: {message: 'No such voice'}}));
+
+      return;
+    }
+
+    res.writeHead(200);
+    state.write = bytes => res.write(Buffer.alloc(bytes, 1));
+    state.end = () => res.end();
+    res.on('close', () => {
+      state.closed = !res.writableEnded;
+    });
+
+    ready();
+  });
+
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+
+  const {port} = server.address() as AddressInfo;
+
+  return {
+    state,
+    started,
+    handlers: voiceHandlers(
+      fakeCtx({apiKey: 'sk-test-key', baseURL: `http://127.0.0.1:${port}/v1`}),
+      {fetchTimeoutMs: 400},
+    ),
+  };
+}
+
+const bytesOf = (audio: string) => Buffer.from(audio, 'base64').length;
+
+test('voiceSpeak answers with the start of a reply while the rest is being made', async t => {
+  const {state, started, handlers} = await speechService(t);
+  const first = handlers.voiceSpeak({text: 'Three threads need you.'});
+  await started;
+  state.write(9601);
+  const piece = await first;
+  assert.ok(piece.id, 'there is more to come');
+  assert.equal(bytesOf(piece.audio), 9600, 'a sample is never cut in half');
+
+  const next = handlers.voiceSpeakMore({id: piece.id});
+  state.write(99);
+  assert.equal(bytesOf((await next).audio), 100);
+
+  const last = handlers.voiceSpeakMore({id: piece.id});
+  state.end();
+  assert.deepEqual(await last, {audio: '', id: null});
+  assert.deepEqual(await handlers.voiceSpeakMore({id: piece.id}), {
+    audio: '',
+    id: null,
+  });
+});
+
+test('a reply nobody listens to any more is not made to the end', async t => {
+  const {state, started, handlers} = await speechService(t);
+  const first = handlers.voiceSpeak({text: 'Three threads need you.'});
+  await started;
+  state.write(9600);
+  const {id} = await first;
+  assert.ok(id);
+  await handlers.voiceSpeakMore({id, stop: true});
+  for (let i = 0; i < 100 && !state.closed; i++)
+    await new Promise(resolve => setTimeout(resolve, 5));
+  assert.ok(state.closed, 'the request to the service was ended');
+});
+
+test('voiceSpeak says why there is no sound, and keeps what came before a service went quiet', async t => {
+  const broken = await speechService(t);
+  broken.state.status = 400;
+  await assert.rejects(
+    () => broken.handlers.voiceSpeak({text: 'hi'}),
+    /No such voice/,
+  );
+
+  const {state, started, handlers} = await speechService(t);
+  const first = handlers.voiceSpeak({text: 'hi'});
+  await started;
+  state.write(200);
+  // It never ends, so what is there plays once the wait is over.
+  assert.deepEqual({...(await first), audio: 200}, {audio: 200, id: null});
 });
 
 test('voiceThink and voiceSpeak need the feature flag and an OpenAI key', async () => {

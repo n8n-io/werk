@@ -7,11 +7,26 @@ export interface VoiceAsk {
   confirmed: boolean;
 }
 
-/** Null when `what` may happen now, otherwise the answer that has the user asked first. */
+/**
+ * Null when `what` may happen now, otherwise the answer that has the user asked first. `exactly` is what would be
+ * changed and how, such as its id: two things can go by the same name, and a yes is only for the one asked about.
+ */
 export type VoiceConsent = (
   what: string,
   ask: VoiceAsk,
+  exactly: unknown,
 ) => VoiceToolResult | null;
+
+/** The same text for the same content, whatever order its fields are in. */
+function stable(value: unknown): string {
+  return JSON.stringify(value, (_key, part: unknown) =>
+    part && typeof part === 'object' && !Array.isArray(part)
+      ? Object.fromEntries(
+          Object.entries(part).sort(([a], [b]) => (a < b ? -1 : 1)),
+        )
+      : part,
+  );
+}
 
 export const needsYes = (what: string): VoiceToolResult => ({
   ok: false,
@@ -25,8 +40,14 @@ export const needsYes = (what: string): VoiceToolResult => ({
 export function createConsent(): VoiceConsent {
   const allowed = createConfirmGate();
 
-  return (what, {turn, confirmed}) =>
-    allowed({word: what, key: what, inDialog: false, turn, confirmed})
+  return (what, {turn, confirmed}, exactly) =>
+    allowed({
+      word: what,
+      key: stable([what, exactly]),
+      inDialog: false,
+      turn,
+      confirmed,
+    })
       ? null
       : needsYes(what);
 }

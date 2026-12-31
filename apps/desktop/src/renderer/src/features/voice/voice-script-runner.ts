@@ -71,6 +71,29 @@ function summarizeSubActions(
     : `Ran ${subActions.length} app actions`;
 }
 
+/** The same functions, each asking first whether it may still run. */
+function guarded<T extends object>(api: T, proceed: () => void): T {
+  return Object.fromEntries(
+    Object.entries(api).map(([name, part]: [string, unknown]) => {
+      if (typeof part === 'function') {
+        return [
+          name,
+          (...args: unknown[]) => {
+            proceed();
+
+            return (part as (...a: unknown[]) => unknown)(...args);
+          },
+        ];
+      }
+
+      return [
+        name,
+        part && typeof part === 'object' ? guarded(part, proceed) : part,
+      ];
+    }),
+  ) as T;
+}
+
 export interface RunVoiceAppScriptOptions {
   title?: string;
   code: string;
@@ -101,6 +124,13 @@ export async function runVoiceAppScript(
   let timedOut = () => {};
 
   let ended = false;
+  const stopped = () => opts.bridge.sessionActive?.() === false;
+
+  /** A script can't be interrupted in the middle of an action, but it gets no further one. */
+  const proceed = () => {
+    if (stopped()) throw new Error('Stopped');
+    if (ended) throw new Error('The script is over');
+  };
 
   const stopTimer = () => {
     if (timer !== null) clearTimeout(timer);
@@ -701,9 +731,10 @@ export async function runVoiceAppScript(
     });
 
     startTimer();
-    const runPromise = evalIsolatedVoiceScript(rawCode, app);
+    const runPromise = evalIsolatedVoiceScript(rawCode, guarded(app, proceed));
 
     const output = await Promise.race([runPromise, timeoutPromise]);
+    if (stopped()) throw new Error('Stopped');
     const sanitized = sanitizeResult(output);
     const failedSub = subActions.filter(a => !a.ok);
     const allFailed =
@@ -728,8 +759,10 @@ export async function runVoiceAppScript(
 
     return {
       ok: false,
-      summary: `Script error: ${title}`,
-      detail: message,
+      summary: stopped() ? 'Stopped' : `Script error: ${title}`,
+      detail: stopped()
+        ? `The user stopped it. Done before that: ${subActions.map(a => a.summary).join('; ') || 'nothing'}.`
+        : message,
       ...(subActions.length > 0 || navigated
         ? {
             data: {

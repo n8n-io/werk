@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {test} from 'node:test';
+import {test, type TestContext} from 'node:test';
 
 import type {
   VoiceThinkMessage,
@@ -93,6 +93,82 @@ const opener = (said: string, last: VoiceThinkMessage) =>
     : /the$/i.test(said)
       ? call('wait_for_more')
       : call('switch_thread', {query: said});
+
+/** Lets mocked time pass in small steps, with everything that waits for it. */
+async function pass(t: TestContext, ms: number): Promise<void> {
+  for (let at = 0; at < ms; at += 50) {
+    t.mock.timers.tick(50);
+    for (let i = 0; i < 5; i++) await new Promise(setImmediate);
+  }
+}
+
+test('a correction that takes long to say is waited for', async t => {
+  t.mock.timers.enable({apis: ['setTimeout', 'Date']});
+  const {turns, ran} = setup((said, last) =>
+    last.role === 'tool' ? say('Done.') : call('complete_task', {said}),
+  );
+
+  turns.speechStarted();
+  turns.speechEnded(0);
+  turns.heard('Finish the invoice task');
+  await pass(t, 1000);
+  turns.speechStarted();
+  await pass(t, 45_000);
+  assert.deepEqual(ran, [], 'they are still talking');
+
+  turns.speechEnded(0);
+  turns.heard('no, I mean the one for March');
+  await pass(t, 5000);
+  assert.deepEqual(ran, [
+    'complete_task:Finish the invoice task no, I mean the one for March',
+  ]);
+});
+
+test('noise that never becomes words does not hold a request forever', async t => {
+  t.mock.timers.enable({apis: ['setTimeout', 'Date']});
+  const {turns, ran} = setup((said, last) =>
+    last.role === 'tool' ? say('Done.') : call('complete_task', {said}),
+  );
+
+  turns.speechStarted();
+  turns.speechEnded(0);
+  turns.heard('Finish the invoice task');
+  await pass(t, 500);
+  turns.speechStarted();
+  turns.speechEnded(0);
+  await pass(t, 40_000);
+  assert.deepEqual(ran, ['complete_task:Finish the invoice task']);
+});
+
+test('stopping does not wait for the rest of the sentence', async () => {
+  let running = true;
+
+  const {turns, replies} = setup(
+    (said, last) =>
+      last.role === 'tool'
+        ? say('Stopped.')
+        : /stop/i.test(said)
+          ? call('stop_work')
+          : call('do_on_screen', {outcome: said}),
+    {
+      run: async (_name, active) => {
+        while (active()) await tick();
+        running = false;
+
+        return {ok: false, summary: 'Stopped'};
+      },
+    },
+  );
+
+  turns.speechStarted();
+  turns.speechEnded(10_000);
+  turns.heard('Set up my sheet');
+  await tick(50);
+  turns.speechStarted();
+  turns.heard('Stop');
+  turns.speechStarted();
+  await until(() => !running && replies.includes('Stopped.'));
+});
 
 test('a pause in the middle of a sentence joins both halves into one request', async () => {
   const {turns, ran, replies, heard} = setup(opener);

@@ -14,6 +14,7 @@ import type {
   VoiceRealtimeSessionInput,
   VoiceRealtimeSessionResult,
   VoiceSpeakInput,
+  VoiceSpeakMoreInput,
   VoiceSpeakResult,
   VoiceThinkInput,
   VoiceThinkResult,
@@ -26,6 +27,7 @@ import type {
 import type {AppContext} from '../app-context';
 import {runVoiceAppTool} from '../composition/voice-app-tools';
 import {lightReasoning, quickThreadModel} from '../thread-model';
+import {createSpeeches} from './voice-speech';
 
 const DEFAULT_REALTIME_MODELS = [
   'gpt-realtime-2.1',
@@ -123,6 +125,7 @@ export function voiceHandlers(
   opts?: {fetchTimeoutMs?: number},
 ) {
   const fetchTimeoutMs = opts?.fetchTimeoutMs ?? UPSTREAM_FETCH_TIMEOUT_MS;
+  const speeches = createSpeeches({quietMs: fetchTimeoutMs});
 
   const requireVoice = () => {
     if (!ctx.settings.featureFlag('voiceControl')) {
@@ -300,30 +303,38 @@ export function voiceHandlers(
     voiceSpeak: async (input: VoiceSpeakInput): Promise<VoiceSpeakResult> => {
       const conn = requireOpenAI();
 
-      const res = await fetch(`${openaiBase(conn.baseURL)}/audio/speech`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${conn.apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: SPEECH_MODEL,
-          voice: input.voice ?? 'marin',
-          input: input.text,
-          instructions: 'Brisk, friendly and matter of fact.',
-          response_format: 'pcm',
-        }),
-        signal: AbortSignal.timeout(fetchTimeoutMs),
+      return speeches.start(async signal => {
+        const res = await fetch(`${openaiBase(conn.baseURL)}/audio/speech`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${conn.apiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            model: SPEECH_MODEL,
+            voice: input.voice ?? 'marin',
+            input: input.text,
+            instructions: 'Brisk, friendly and matter of fact.',
+            response_format: 'pcm',
+          }),
+          signal,
+        });
+
+        if (!res.ok || !res.body) {
+          throw new Error(
+            extractApiError('OpenAI speech', res.status, await res.text()),
+          );
+        }
+
+        return res.body;
       });
-
-      if (!res.ok) {
-        throw new Error(
-          extractApiError('OpenAI speech', res.status, await res.text()),
-        );
-      }
-
-      return {audio: Buffer.from(await res.arrayBuffer()).toString('base64')};
     },
+
+    voiceSpeakMore: async ({
+      id,
+      stop,
+    }: VoiceSpeakMoreInput): Promise<VoiceSpeakResult> =>
+      stop ? speeches.stop(id) : speeches.more(id),
 
     voiceAppTool: async (
       input: VoiceAppToolInput,

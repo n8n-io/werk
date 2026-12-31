@@ -15,6 +15,7 @@ import {
   pickOption,
   riskyWord,
 } from '../src/renderer/src/features/voice/screen-rules.ts';
+import {createConsent} from '../src/renderer/src/features/voice/voice-consent.ts';
 import type {
   ScreenStep,
   ScreenStepResult,
@@ -138,6 +139,25 @@ test('another view is a new page, a small change is not', () => {
   );
 
   assert.equal(isSamePage('Editor\nTheme\nMode', 'New bot\nName\nMode'), false);
+});
+
+test('a word that fits two options equally well picks neither', () => {
+  const pick = (wanted: string, ...options: string[]) =>
+    pickOption(options, wanted, o => o);
+
+  assert.equal(pick('invoice', 'Invoice A', 'Invoice B'), undefined);
+  assert.equal(pick('invoice a', 'Invoice A', 'Invoice B'), 'Invoice A');
+  assert.equal(pick('invoice', 'Invoice', 'Invoice B'), 'Invoice');
+});
+
+test('a yes to one of two things with the same name is not for the other', () => {
+  const consent = createConsent();
+  const said = (turn: number, id: string, confirmed = true) =>
+    consent('Delete the task "Call Ana"', {turn, confirmed}, {id}) === null;
+
+  assert.equal(said(1, 'a', false), false);
+  assert.equal(said(2, 'b'), false);
+  assert.equal(said(3, 'b'), true);
 });
 
 test('an option is picked only when it clearly fits', () => {
@@ -328,7 +348,7 @@ function mac(
         trusted: true,
         ...(input.method === 'look' ? {text: '#1 button "Send"'} : {}),
         ...(input.method === 'act' && !input.confirmed
-          ? {ok: false, needsYes: 'Send'}
+          ? {ok: false, needsYes: 'Send', question: 'q1'}
           : {}),
         ...answer(input),
       };
@@ -360,6 +380,78 @@ test('sending in another app waits for a yes in a later turn', async () => {
   assert.equal(sent().length, 0);
   assert.equal((await ask(2, true)).ok, true);
   assert.equal(sent().length, 1);
+});
+
+test('a yes is only for the conversation it was asked in', async () => {
+  let open = 'Ana';
+
+  const {ask, sent} = mac(i =>
+    i.method === 'act' && !i.confirmed ? {question: `send to ${open}`} : {},
+  );
+
+  await ask(1, false);
+  open = 'Ben';
+  assert.equal((await ask(2, true)).ok, false);
+  assert.equal(sent().length, 0, 'the yes was for Ana');
+  assert.equal((await ask(3, true)).ok, true);
+
+  assert.deepEqual(
+    sent().map(c => c.question),
+    ['send to Ben'],
+  );
+});
+
+test('stopping reaches a step that is under way in another app', async () => {
+  let active = true;
+  const methods: string[] = [];
+
+  let end = () => {};
+
+  const run = createMacWork({
+    call: async input => {
+      methods.push(input.method);
+      const reply = {ok: true, note: '', changed: false, stopped: false};
+
+      if (input.method === 'stop') end();
+
+      if (input.method === 'act') {
+        const halted = new Promise<void>(resolve => {
+          end = resolve;
+        });
+
+        active = false;
+        await halted;
+
+        return {...reply, ok: false, stopped: true};
+      }
+
+      return {
+        ...reply,
+        trusted: true,
+        text: input.method === 'look' ? '#1 button "Send"' : undefined,
+      };
+    },
+    plan: async () => ({
+      steps: [{...step('press', '#1'), name: 'Send'}],
+      finished: true,
+      say: '',
+    }),
+    check: async () => ({status: 'done', say: ''}),
+  });
+
+  const result = await run({
+    outcome: 'fill the sheet',
+    confirmed: false,
+    turn: 1,
+    threadId: null,
+    places: [],
+    go: async () => ({ok: true, summary: ''}),
+    active: () => active,
+    onStep: () => {},
+  });
+
+  assert.equal(result.summary, 'Stopped');
+  assert.deepEqual(methods, ['open', 'start', 'look', 'act', 'stop', 'finish']);
 });
 
 test('opening an app needs neither a model nor the permission', async () => {

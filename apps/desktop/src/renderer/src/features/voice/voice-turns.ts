@@ -121,6 +121,8 @@ export function createVoiceTurns(deps: VoiceTurnDeps): VoiceTurns {
   let latest = 0;
   /** Pieces of speech that have no words yet. The next can start before the last one is written down. */
   let unwritten = 0;
+  /** They are saying something right now. */
+  let talking = false;
   let quietSince = 0;
   const settled: (() => void)[] = [];
   const interrupted: (() => void)[] = [];
@@ -159,7 +161,12 @@ export function createVoiceTurns(deps: VoiceTurnDeps): VoiceTurns {
 
     waitTimer = setTimeout(() => {
       waitTimer = null;
-      if (pending && !considering && !ended) void consider(true);
+      if (!pending || considering || ended) return;
+      // Whatever they are still saying may change what they asked for.
+      if (talking) return waitForMore(LOST_MS);
+      // Nothing came of the rest, so the words that did come are all there is.
+      unwritten = 0;
+      void consider(true);
     }, ms);
   };
 
@@ -332,8 +339,13 @@ export function createVoiceTurns(deps: VoiceTurnDeps): VoiceTurns {
         if (newer()) return;
       }
 
-      // They went on talking: these words may be only the start.
-      if (unwritten) {
+      const stops =
+        jobs.size > 0 &&
+        first.calls.length > 0 &&
+        first.calls.every(c => c.name === STOP_WORK);
+
+      // They went on talking: these words may be only the start. Stopping what is under way can't wait for the rest.
+      if (unwritten && !stops) {
         await Promise.race([
           new Promise<void>(resolve => {
             settled.push(resolve);
@@ -342,6 +354,15 @@ export function createVoiceTurns(deps: VoiceTurnDeps): VoiceTurns {
         ]);
 
         if (newer()) return;
+
+        // Still no words for what they went on to say, which may be a correction. It is read again together with them.
+        if (unwritten) {
+          considering = false;
+          waitForMore(LOST_MS);
+          deps.onListening(false);
+
+          return;
+        }
       }
 
       considering = false;
@@ -392,10 +413,12 @@ export function createVoiceTurns(deps: VoiceTurnDeps): VoiceTurns {
   return {
     speechStarted: () => {
       unwritten += 1;
+      talking = true;
       for (const go of interrupted.splice(0)) go();
       if (waitTimer) waitForMore(LOST_MS);
     },
     speechEnded: msAgo => {
+      talking = false;
       quietSince = Date.now() - msAgo;
     },
     heard: (text, complete = false) => {
@@ -426,6 +449,7 @@ export function createVoiceTurns(deps: VoiceTurnDeps): VoiceTurns {
       written();
     },
     speechLost: () => {
+      talking = false;
       if (!unwritten) return;
       unwritten = 1;
       written();

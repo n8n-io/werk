@@ -442,6 +442,83 @@ test('get_app_state returns capabilities and manage_thread unarchive forwards ar
   });
 });
 
+test('a stopped script gets no further action', async () => {
+  const {bridge, calls} = makeBridge(makeSnapshot({activeThreadRunning: true}));
+  let active = true;
+  bridge.sessionActive = () => active;
+
+  bridge.setComposerDraft = async () => {
+    calls.push({fn: 'setComposerDraft', args: null});
+  };
+
+  bridge.stopTurn = async () => {
+    calls.push({fn: 'stopTurn', args: null});
+    active = false;
+  };
+
+  const result = await runVoiceAppScript({
+    code: `
+      await app.threads.stop();
+      try { await app.threads.rename('New name'); } catch (e) {}
+      await app.composer.setDraft('Hello');
+    `,
+    bridge,
+    executeTool: executeVoiceTool,
+  });
+
+  assert.equal(result.summary, 'Stopped');
+  assert.deepEqual(
+    calls.map(c => c.fn),
+    ['stopTurn'],
+  );
+});
+
+test('a script that ran out of time changes nothing afterwards', async () => {
+  const {bridge, calls} = makeBridge(makeSnapshot({activeThreadRunning: true}));
+
+  bridge.setComposerDraft = () =>
+    new Promise(resolve => {
+      setTimeout(resolve, 60);
+    });
+
+  const result = await runVoiceAppScript({
+    code: "await app.composer.setDraft('Hi'); await app.threads.rename('New name');",
+    bridge,
+    executeTool: executeVoiceTool,
+    timeoutMs: 20,
+  });
+
+  assert.match(result.detail ?? '', /timed out/);
+  await new Promise(resolve => setTimeout(resolve, 90));
+  assert.deepEqual(calls, []);
+});
+
+test('a name that fits two threads opens one, but changes and messages ask which', async () => {
+  const snapshot = makeSnapshot();
+  const [thread] = snapshot.threads;
+
+  const {bridge, calls} = makeBridge({
+    ...snapshot,
+    threads: [
+      {...thread!, id: 'a', title: 'Invoice sync'},
+      {...thread!, id: 'b', title: 'Invoice export'},
+    ],
+  });
+
+  for (const [tool, args] of [
+    ['manage_thread', {action: 'archive', thread: 'invoice'}],
+    ['send_message', {text: 'Run the tests', thread: 'invoice'}],
+  ] as const) {
+    const answer = await executeVoiceTool(tool, args, bridge);
+    assert.equal(answer.ok, false);
+    assert.match(answer.detail ?? '', /Invoice sync; Invoice export/);
+  }
+
+  assert.equal(calls.length, 0);
+  await executeVoiceTool('switch_thread', {query: 'invoice'}, bridge);
+  assert.equal(calls[0]?.fn, 'openThread');
+});
+
 test('manage_thread delete requires exact match and explicit confirmation', async () => {
   const {bridge, calls} = makeBridge(makeSnapshot());
   let turn = 1;

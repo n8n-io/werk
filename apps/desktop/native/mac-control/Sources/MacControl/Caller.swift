@@ -2,6 +2,9 @@ import Darwin
 import Foundation
 import Security
 
+/// Only a plain global can be read in a signal handler.
+nonisolated(unsafe) private var worker: pid_t = 0
+
 /// This process can use every app on the Mac, so it answers only to the n8n Werk it ships in: not to a shell, an agent
 /// or n8n Werk's own binary run as plain Node.
 enum Caller {
@@ -76,8 +79,11 @@ enum Caller {
       fail("n8n Werk Control could not start.")
     }
     close(STDIN_FILENO)
+    // n8n Werk knows only this process, so ending it has to end the one that does the work, and it goes last.
+    worker = pid
+    signal(SIGTERM) { _ in if worker > 0 { kill(worker, SIGTERM) } }
     var status: Int32 = 0
-    waitpid(pid, &status, 0)
+    while waitpid(pid, &status, 0) == -1, errno == EINTR {}
     exit(status == 0 ? 0 : 1)
   }
 

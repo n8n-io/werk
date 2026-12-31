@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtemp, readdir, readFile, rm, stat, utimes} from 'node:fs/promises';
+import {mkdtemp, readdir, readFile, rm, stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -112,8 +112,12 @@ test('recordings stay readable only by the user, and go when asked or after 30 d
   t.after(() => rm(root, {recursive: true, force: true}));
   const shown: string[] = [];
 
+  let now = Date.now();
+  const day = 24 * 60 * 60 * 1000;
+
   const kept = createVoiceRecordings({
     dir,
+    now: () => now,
     reveal: path => {
       shown.push(path);
     },
@@ -151,10 +155,16 @@ test('recordings stay readable only by the user, and go when asked or after 30 d
   await kept.manage({action: 'show'});
   assert.deepEqual(shown, [dir]);
 
-  const old = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000);
-  for (const ext of ['wav', 'json'])
-    await utimes(join(dir, `${id}.${ext}`), old, old);
+  now += 20 * day;
   await kept.save(input);
+  now += 9 * day;
+  await kept.tidy();
+  assert.equal((await kept.manage({action: 'status'})).count, 2);
+
+  // Marking one writes its file again, and that must not keep it longer.
+  await kept.manage({action: 'wrong', id, why: 'marked'});
+  now += 2 * day;
+  await kept.tidy();
   assert.equal((await kept.manage({action: 'status'})).count, 1);
   assert.equal((await kept.manage({action: 'delete'})).count, 0);
   assert.deepEqual(await readdir(dir), []);

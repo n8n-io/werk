@@ -5,13 +5,15 @@ import type {
 } from '@n8n-werk/protocol/host-api/ipc';
 
 import {createConfirmGate, isNamed} from './screen-rules';
-import {norm} from './voice-match';
 import type {
   ScreenStepResult,
   VoiceToolResult,
   VoiceWorkRequest,
 } from './voice-types';
 import {createVoiceWork, type VoiceWorkDeps} from './voice-work';
+
+/** How soon a stop reaches a step that is under way. */
+const STOP_CHECK_MS = 100;
 
 export interface MacWorkDeps {
   /** Undefined where there is no desktop app to do it. */
@@ -34,20 +36,22 @@ export function createMacWork(
     return reply;
   };
 
+  /** `answered` is the question the user said yes to. */
   const act = async (
     step: Pick<VoiceWorkStep, 'op' | 'target' | 'text' | 'risky'>,
-    confirmed = false,
-  ): Promise<ScreenStepResult> => {
-    const {ok, note, changed, needsYes, stopped} = await call({
+    answered?: string,
+  ): Promise<ScreenStepResult & {question?: string}> => {
+    const {ok, note, changed, needsYes, question, stopped} = await call({
       method: 'act',
       op: step.op,
       target: step.target.trim(),
       text: step.text,
       risky: step.risky,
-      confirmed,
+      confirmed: answered !== undefined,
+      ...(answered === undefined ? {} : {question: answered}),
     });
 
-    return {ok, note, changed, needsYes, stopped};
+    return {ok, note, changed, needsYes, question, stopped};
   };
 
   const work = createVoiceWork({
@@ -77,22 +81,23 @@ export function createMacWork(
         }
 
         const result = await act(step);
-        if (!result.needsYes) return result;
+        const {needsYes, question} = result;
+        if (!needsYes || !question) return result;
 
         const yes = allowed({
           word: 'risky',
-          key: norm(result.needsYes),
+          key: question,
           inDialog: false,
           turn,
           confirmed,
         });
 
-        return yes ? act(step, true) : result;
+        return yes ? act(step, question) : result;
       },
     },
   });
 
-  return async request => {
+  const run = async (request: VoiceWorkRequest): Promise<VoiceToolResult> => {
     const opened = await call({method: 'open', text: request.outcome});
     if (opened.text) return {ok: true, summary: `${opened.text} is open.`};
     if (!opened.ok) return {ok: false, summary: opened.note};
@@ -129,6 +134,21 @@ export function createMacWork(
       });
     } finally {
       await call({method: 'finish'});
+    }
+  };
+
+  return async request => {
+    const watch = setInterval(() => {
+      if (request.active()) return;
+      clearInterval(watch);
+      // The step answers by itself that it was stopped.
+      void deps.call({method: 'stop'})?.catch(() => {});
+    }, STOP_CHECK_MS);
+
+    try {
+      return await run(request);
+    } finally {
+      clearInterval(watch);
     }
   };
 }

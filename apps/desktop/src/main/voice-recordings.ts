@@ -33,7 +33,18 @@ function wav(pcm: Buffer): Buffer {
   return Buffer.concat([head, pcm]);
 }
 
+/** When a recording was made, from its name: marking one writes its file again, which must not keep it longer. */
+function madeAt(id: string): number {
+  return Date.parse(
+    id
+      .slice(0, 24)
+      .replace(/T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/, 'T$1:$2:$3.$4Z'),
+  );
+}
+
 export interface VoiceRecordings {
+  /** Removes what is past its time. Runs by itself after each save, but someone may never record again. */
+  tidy: () => Promise<void>;
   save: (input: VoiceRecordingInput) => Promise<{id: string}>;
   manage: (input: VoiceRecordingsInput) => Promise<VoiceRecordingsState>;
 }
@@ -60,28 +71,18 @@ export function createVoiceRecordings({
         .map(async name => {
           const info = await stat(join(dir, name)).catch(() => null);
 
-          return {
-            id: name.replace(/\.\w+$/, ''),
-            bytes: info?.size ?? 0,
-            at: info?.mtimeMs ?? 0,
-          };
+          return {id: name.replace(/\.\w+$/, ''), bytes: info?.size ?? 0};
         }),
     );
 
-    const byId = new Map<string, {id: string; bytes: number; at: number}>();
+    const byId = new Map<string, number>();
+    for (const f of files) byId.set(f.id, (byId.get(f.id) ?? 0) + f.bytes);
 
-    for (const f of files) {
-      const had = byId.get(f.id);
-
-      byId.set(f.id, {
-        id: f.id,
-        bytes: f.bytes + (had?.bytes ?? 0),
-        at: Math.max(f.at, had?.at ?? 0),
-      });
-    }
-
-    // The names start with the time, so this is oldest first.
-    return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id, 'en'));
+    return Array.from(byId, ([id, bytes]) => ({
+      id,
+      bytes,
+      at: madeAt(id),
+    })).sort((a, b) => a.at - b.at);
   };
 
   const remove = async (id: string) => {
@@ -108,6 +109,7 @@ export function createVoiceRecordings({
   };
 
   return {
+    tidy,
     save: async ({audio, record}) => {
       await mkdir(dir, {recursive: true, mode: 0o700});
       const stamp = new Date(now()).toISOString().replace(/[:.]/g, '-');

@@ -1,4 +1,5 @@
 import ControlCore
+import CoreGraphics
 import Foundation
 
 var failed = 0
@@ -40,6 +41,75 @@ check("a loose letter is refused", refuses(Policy.decide(Step(op: "key", text: "
 check("typing in a field runs", Policy.decide(Step(op: "type", target: "#4", text: "Hi"), in: web) == .allow)
 check("typing in the selected field runs", Policy.decide(Step(op: "type", text: "Hi"), in: web, focused: field) == .allow)
 check("a shortcut still runs", Policy.decide(Step(op: "key", text: "cmd+n"), in: web) == .allow)
+
+// A yes is for one step in one conversation, as it looked when it was asked for.
+func chat(_ name: String, draft: String = "On my way", new: [String] = [], window title: String = "Chat") -> Snapshot {
+  let people = ["Ana", "Ben", "Cleo", "Dev", "Edda", "Finn"].map {
+    Node(id: nil, role: "row", label: $0, states: $0 == name ? ["selected"] : [])
+  }
+  let said = ((1...12).map { "\(name) said thing \($0)" } + new).map { Node(id: nil, role: "text", label: $0) }
+  var seen = window("net.whatsapp.WhatsApp", people + said + [
+    Node(id: "#8", role: "textarea", label: "Message", value: draft), Node(id: "#9", role: "button", label: "Send"),
+  ])
+  seen.window = title
+  return seen
+}
+let press = Step(op: "press", target: "#9")
+func still(_ now: Snapshot, _ step: Step = press, _ what: String = "Press “Send”") -> Bool {
+  Question("Press “Send”", press, in: chat("Ana")).isStill(Question(what, step, in: now))
+}
+check("a yes counts while nothing changed", still(chat("Ana")))
+check("a new message doesn't undo the question", still(chat("Ana", new: ["Where are you?"])))
+check("a yes doesn't count in another conversation", !still(chat("Ben")))
+check("a yes doesn't count for another text", !still(chat("Ana", draft: "Never mind")))
+check("a yes doesn't count in another window", !still(chat("Ana", window: "Chat 2")))
+check("a yes doesn't count for another step", !still(chat("Ana"), Step(op: "press", target: "#8")))
+check("a yes doesn't count for another risk", !still(chat("Ana"), press, "Press “Send” (this may submit it)"))
+func files(_ names: [String]) -> Snapshot {
+  window("com.example.files", names.flatMap { [Node(id: nil, role: "text", label: $0), Node(id: "#\($0)", role: "button", label: "Delete")] })
+}
+func deleting(_ target: String, _ names: [String]) -> Question {
+  Question("Press “Delete”", Step(op: "press", target: target), in: files(names))
+}
+let names = ["a", "b", "c", "d"]
+check("a yes stays with its row", deleting("#b", names).isStill(deleting("#b", names)))
+check("a yes doesn't move to another row", !deleting("#b", names).isStill(deleting("#c", names)))
+check("a yes doesn't follow a list that moved", !deleting("#b", names).isStill(deleting("#c", ["b", "a", "c", "d"])))
+var elsewhere = chat("Ana")
+elsewhere.pid = 7
+check("a yes doesn't count in another app", !still(elsewhere))
+
+let slack = window("com.tinyspeck.slackmacgap", [field])
+let long = "Hi all\nThe build is green"
+check("typing several lines in a chat app asks", asks(Policy.decide(Step(op: "type", target: "#4", text: long), in: slack)))
+if case .ask(let what) = Policy.decide(Step(op: "set_text", target: "#4", text: long, commits: true), in: slack) {
+  check("one yes covers filling it in and sending it", what.contains("may send"))
+}
+check("return in an app nobody knows asks", asks(Policy.decide(Step(op: "key", text: "return"), in: window("com.example.beeper"), focused: field)))
+check("return in Notes is a new line", Policy.decide(Step(op: "type", target: "#4", text: long), in: window("com.apple.Notes", [field])) == .allow)
+
+let front: [[String: Any]] = [(42, 0), (7, 0), (9, 100)].map { pid, x in
+  [
+    kCGWindowOwnerPID as String: pid_t(pid), kCGWindowAlpha as String: 1.0,
+    kCGWindowBounds as String: CGRect(x: x, y: 0, width: 200, height: 100).dictionaryRepresentation,
+  ]
+}
+check("the window in front owns a click", Executor.owner(of: CGPoint(x: 50, y: 50), in: front, besides: 1) == 42)
+check("the helper's own outline doesn't", Executor.owner(of: CGPoint(x: 50, y: 50), in: front, besides: 42) == 7)
+check("a point without a window has no owner", Executor.owner(of: CGPoint(x: 900, y: 50), in: front, besides: 1) == nil)
+
+let halted = Executor(reader: Reader(), stopped: { true })
+for step in [Step(op: "key", text: "a"), Step(op: "type", text: "Hi"), Step(op: "open_app", text: "Notes"), Step(op: "menu", text: "File > New")] {
+  var refused = false
+  do { _ = try await halted.run(step, notes) } catch { refused = "\(error.localizedDescription)".contains("stopped") }
+  check("\(step.op) does nothing once stopped", refused)
+}
+let session = Session()
+session.input.stop()
+var reply = Command(id: 1, method: "act")
+reply.op = "press"
+reply.target = "#1"
+check("a stopped session doesn't act", await session.handle(reply).ok == false)
 
 let packing = (1...30).map { "- Thing number \($0) to pack" }.joined(separator: "\n")
 let page = window("com.apple.TextEdit", [Node(id: "#1", role: "textarea", label: "", value: packing)])

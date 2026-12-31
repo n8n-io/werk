@@ -28,9 +28,19 @@ public final class Executor {
 
   let source = CGEventSource(stateID: .privateState)
   let reader: Reader
-  public init(reader: Reader) { self.reader = reader }
+  /// Turns true when the person stopped the work. Asked before every key, click and change, so a long fill ends midway.
+  let stopped: () -> Bool
+  public init(reader: Reader, stopped: @escaping () -> Bool = { false }) {
+    self.reader = reader
+    self.stopped = stopped
+  }
 
-  public func run(_ step: Step, _ snapshot: Snapshot) async throws -> Outcome {
+  func proceed() throws {
+    if stopped() { throw ControlError("The person stopped it.") }
+  }
+
+  public func run(_ step: Step, _ snapshot: Snapshot, confirmed: Bool = false) async throws -> Outcome {
+    try proceed()
     let node = try target(step, snapshot)
     if let node, node.gridRow != nil, ["press", "select", "focus"].contains(step.op) {
       try await settle(node, false, snapshot)
@@ -52,7 +62,7 @@ public final class Executor {
       return .done("focused")
     case "set_text":
       if node!.gridRow != nil { return try await fill(step.text, node!, snapshot) }
-      return try await setText(node!, step.text, snapshot)
+      return try await setText(node!, step.text, snapshot, confirmed)
     case "type":
       if let start = cell(node, snapshot) { return try await fill(step.text, start, snapshot) }
       if let node {
@@ -80,7 +90,7 @@ public final class Executor {
     case "look":
       return .picture(try await picture(snapshot))
     case "click_at":
-      try click(try point(step.text, snapshot))
+      try click(try point(step.text, snapshot), snapshot)
       await pause(120)
       return .refresh("clicked")
     case "wait":
@@ -138,6 +148,7 @@ public final class Executor {
       NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
     }
     for round in 0..<100 where !inFront() {
+      try proceed()
       if round > 0, round % 10 == 0 {
         app.activate()
         AXUIElementSetAttributeValue(root, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
@@ -153,15 +164,17 @@ public final class Executor {
 
   func press(_ node: Node, _ snapshot: Snapshot) throws {
     if node.gridRow != nil, (AX.copy(node.element!, kAXSelectedAttribute) as? Bool) == true { return }
+    try proceed()
     let status = AXUIElementPerformAction(node.element!, kAXPressAction as CFString)
     if status == .success || status == .cannotComplete { return }
     guard let frame = AX.frame(node.element!), frame.width > 0 else {
       throw ControlError("“\(node.label)” can't be pressed.")
     }
-    try click(CGPoint(x: frame.midX, y: frame.midY))
+    try click(CGPoint(x: frame.midX, y: frame.midY), snapshot)
   }
 
   func select(_ node: Node, _ snapshot: Snapshot) throws {
+    try proceed()
     let element = node.element!
     if AXUIElementSetAttributeValue(element, kAXSelectedAttribute as CFString, kCFBooleanTrue) == .success,
       (AX.copy(element, kAXSelectedAttribute) as? Bool) == true
@@ -178,12 +191,19 @@ public final class Executor {
     try press(node, snapshot)
   }
 
-  func setText(_ node: Node, _ text: String, _ snapshot: Snapshot) async throws -> Outcome {
+  func setText(_ node: Node, _ text: String, _ snapshot: Snapshot, _ confirmed: Bool) async throws -> Outcome {
     let element = node.element!
     AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
     AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, text as CFString)
     await pause(40)
     if AX.string(element, kAXValueAttribute) == text { return .done("filled and checked") }
+    // The app wants it typed instead, and then every line break is a Return, which may send what is there so far.
+    let typing = Step(op: "type", target: node.id ?? "", text: text)
+    switch Policy.decide(typing, in: snapshot, focused: node) {
+    case .refuse(let why): throw ControlError(why)
+    case .ask(let what) where !confirmed: throw NeedsYes(what: what)
+    case .ask, .allow: break
+    }
     try focus(node, snapshot)
     try key("cmd+a", snapshot.pid)
     return try await type(text, snapshot)
@@ -192,7 +212,7 @@ public final class Executor {
   func insert(_ text: String, _ pid: pid_t) async throws {
     var units = Array(text.utf16)[...]
     while !units.isEmpty {
-      try Task.checkCancellation()
+      try proceed()
       guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
         throw ControlError("Another app came to the front while typing, so typing stopped partway.")
       }
@@ -270,7 +290,7 @@ public final class Executor {
     await pause(30)
     var state = typing()
     if clicking || (state.field && !state.here) {
-      try click(CGPoint(x: frame.midX, y: frame.midY))
+      try click(CGPoint(x: frame.midX, y: frame.midY), snapshot)
       await pause(90)
       state = typing()
     }
@@ -341,6 +361,7 @@ public final class Executor {
   }
 
   func key(_ keys: String, _ pid: pid_t) throws {
+    try proceed()
     let parts = Policy.normalise(keys).split(separator: "+").map(String.init)
     guard let name = parts.last, let code = Executor.keyCodes[name] else {
       throw ControlError("“\(keys)” isn't a key n8n Werk knows.")
@@ -380,6 +401,7 @@ public final class Executor {
         if (AX.copy(item, kAXEnabledAttribute) as? Bool) == false {
           throw ControlError("“\(path)” is turned off right now.")
         }
+        try proceed()
         let status = AXUIElementPerformAction(item, kAXPressAction as CFString)
         if status != .success, status != .cannotComplete {
           throw ControlError("“\(path)” could not be chosen (\(status.rawValue)).")
@@ -412,7 +434,43 @@ public final class Executor {
       x: frame.minX + frame.width * numbers[0] / 1000, y: frame.minY + frame.height * numbers[1] / 1000)
   }
 
-  func click(_ point: CGPoint) throws {
+  /// The app whose window is in front at a point, whatever this helper draws there itself.
+  public static func owner(of point: CGPoint, in windows: [[String: Any]], besides own: pid_t) -> pid_t? {
+    for window in windows {
+      guard let pid = window[kCGWindowOwnerPID as String] as? pid_t, pid != own,
+        (window[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+        let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+        let frame = CGRect(dictionaryRepresentation: bounds), frame.contains(point)
+      else { continue }
+      return pid
+    }
+    return nil
+  }
+
+  /// A click lands on whatever is on screen at that point, so the app and window it was meant for have to be there still.
+  func aim(_ point: CGPoint, _ snapshot: Snapshot) throws {
+    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == snapshot.pid else {
+      throw ControlError("Another app came to the front, so nothing was clicked.")
+    }
+    let root = AXUIElementCreateApplication(snapshot.pid)
+    let window =
+      AX.element(AX.copy(root, kAXFocusedWindowAttribute)) ?? AX.element(AX.copy(root, kAXMainWindowAttribute))
+    if let meant = snapshot.windowElement, let window, !CFEqual(meant, window),
+      AX.string(window, kAXSubroleAttribute) != "AXFormulaEditingWindow"
+    {
+      throw ControlError("Another window came to the front, so nothing was clicked.")
+    }
+    let listed =
+      CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+      as? [[String: Any]] ?? []
+    guard Executor.owner(of: point, in: listed, besides: getpid()) == snapshot.pid else {
+      throw ControlError("Something else covers that control, so nothing was clicked.")
+    }
+  }
+
+  func click(_ point: CGPoint, _ snapshot: Snapshot) throws {
+    try proceed()
+    try aim(point, snapshot)
     let before = CGEvent(source: nil)?.location
     for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
       guard
