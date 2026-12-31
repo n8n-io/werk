@@ -1,0 +1,16 @@
+examples/mods/ask/src/main.ts
+  h_8a472ace01776f 412-414,416-423
+examples/mods/ask/window.js
+  h_8a472ace01776f 12,15,216,458,473,552,565,594,658,678,799,809-810,812-819,847,904
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ea9677dc7861cd0bc0514f35e69a45fc4ea02e51",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
