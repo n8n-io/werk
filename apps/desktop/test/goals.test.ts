@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {type GoalUpdate, MAX_GOAL} from '@n8n-werk/protocol';
+import {createElement, useState} from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
 
 import {
   goalProblem,
@@ -13,6 +15,7 @@ import {
   goalStatus,
   type GoalView,
 } from '../src/renderer/src/features/goals/goal-text.ts';
+import {useGoalTime} from '../src/renderer/src/features/goals/use-goal-time.ts';
 import {
   groupItems,
   lastSentId,
@@ -147,6 +150,37 @@ test("a goal's own message doesn't take the reader back to the end", () => {
 
   assert.equal(lastSentId([sent, auto]), 'mine');
   assert.equal(lastSentId([sent, auto, {...user, id: 'next'}]), 'next');
+});
+
+test('the time goes on from where it was when a goal resumes', t => {
+  // The bar's last tick was a little before the pause.
+  t.mock.timers.enable({apis: ['Date'], now: 11_400});
+
+  /** What the bar shows for a goal paused at 12 seconds, then for `next`, before another tick. */
+  function shownAfter(next: Pick<GoalView, 'id' | 'startedAt' | 'pausedAt'>) {
+    const shown: number[] = [];
+
+    function Bar() {
+      const [goal, setGoal] = useState<
+        Pick<GoalView, 'id' | 'startedAt' | 'pausedAt'>
+      >({id: 'g', startedAt: 0, pausedAt: 12_000});
+
+      shown.push(useGoalTime(goal));
+
+      if (goal !== next) setGoal(next);
+
+      return null;
+    }
+
+    renderToStaticMarkup(createElement(Bar));
+
+    return [shown[0], shown.at(-1)];
+  }
+
+  // Resumed after a minute: the host moves the start forward by the pause.
+  assert.deepEqual(shownAfter({id: 'g', startedAt: 60_000}), [12_000, 12_000]);
+  // Another goal in its place starts from nothing.
+  assert.deepEqual(shownAfter({id: 'new', startedAt: 72_000}), [12_000, 0]);
 });
 
 test("the bar lists only this goal's checks", () => {

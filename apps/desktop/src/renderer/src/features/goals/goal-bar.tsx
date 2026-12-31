@@ -8,7 +8,6 @@ import {
   TargetIcon,
   XIcon,
 } from 'lucide-react';
-import {useEffect, useState} from 'react';
 
 import {
   ComposerTab,
@@ -20,6 +19,7 @@ import {
 import {cn} from '@/lib/utils';
 
 import {goalStats, goalStatus, type GoalView} from './goal-text';
+import {useGoalTime} from './use-goal-time';
 
 /** The strip above the composer while the thread has a goal: what it is, how it's going, and pausing or ending it. */
 export function GoalBar({
@@ -40,14 +40,7 @@ export function GoalBar({
   onAction: (action: 'pause' | 'resume' | 'clear') => void;
 }): React.JSX.Element {
   const paused = goal.state === 'paused';
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    if (paused) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-
-    return () => clearInterval(timer);
-  }, [paused]);
+  const elapsedMs = useGoalTime(goal);
 
   const Icon = paused
     ? PauseIcon
@@ -100,10 +93,7 @@ export function GoalBar({
           </span>
         </button>
         <span className="shrink-0 px-1 text-muted-soft tabular-nums max-md:hidden">
-          {goalStats({
-            ...goal,
-            elapsedMs: (goal.pausedAt ?? now) - goal.startedAt,
-          })}
+          {goalStats({...goal, elapsedMs})}
         </span>
         {paused ? (
           <button
