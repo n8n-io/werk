@@ -74,11 +74,14 @@ export class FrameGestures {
    * there is none to use though input was seen lately: typing, a button still held down, a press already used. Null
    * when no input was seen, so an activation the browser reports is from what Electron doesn't show: touch or a
    * screen reader.
+   *
+   * What the frame asked for `askedAgo` milliseconds back can't use a press made since: that one stays for what it's for.
    */
-  take(nonce: string): boolean | null {
+  take(nonce: string, askedAgo = 0): boolean | null {
     const last = this.last;
+    const now = this.now();
 
-    if (last && this.now() - last.at <= CLAIM_MS)
+    if (last && now - last.at <= CLAIM_MS && last.at <= now - askedAgo)
       for (let f: Frame | null = last.frame; f; f = f.parent) {
         if (nonceOf(f) !== nonce) continue;
         this.last = null;
@@ -86,7 +89,7 @@ export class FrameGestures {
         return true;
       }
 
-    return this.now() - this.seenAt < ACTIVATION_MS ? false : null;
+    return now - this.seenAt < ACTIVATION_MS ? false : null;
   }
 }
 

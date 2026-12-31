@@ -17,7 +17,7 @@ import {useOpenWebLink} from '@/lib/web-link-context';
 
 import {ModBoundary} from './mod-boundary';
 import {modMessageHandler} from './mod-bridge';
-import {frameGesture} from './mod-gesture';
+import {frameCallGesture, frameGesture} from './mod-gesture';
 import {modPresses} from './mod-presses';
 import {useModUiContext} from './use-mod-ui';
 
@@ -228,7 +228,7 @@ function SandboxedModHtml({
       rpc: (method, payload) =>
         modPresses.during(
           press => host.modsRpc({id: modId, method, payload, press}),
-          () => frameGesture(local(), iframeRef.current, nonce),
+          frameCallGesture(local(), iframeRef.current, nonce),
         ),
       browserOpenModIds: async () =>
         (await host.modsUiList()).browserOpenModIds,
