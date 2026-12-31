@@ -5,6 +5,7 @@ import {createRoot} from 'react-dom/client';
 import {Toaster} from '@/components/ui/sonner';
 import {TooltipProvider} from '@/components/ui/tooltip';
 import {dropDrafts, restoreDrafts} from '@/features/artifacts/file-drafts';
+import {watchGoneThreads} from '@/features/artifacts/orphan-drafts';
 import {applyAccessibility} from '@/lib/accessibility';
 import {host, local, onThreadDeleted} from '@/lib/host';
 import {applyIconTheme} from '@/lib/icon-theme';
@@ -111,6 +112,11 @@ try {
   telemetry.captureError(err, {error_source: 'startup', handled: true});
   startupError = err instanceof Error ? err : new Error(String(err));
 }
+
+// Edits of threads that went some other way than by deleting them from this window: a first message taken back moves
+// them to the new thread's page, and a thread deleted elsewhere takes them with it. They're only dropped on the desktop:
+// in a browser the edits outlive a sign-in, and the next account's host doesn't have the last one's threads.
+watchGoneThreads(host, {drop: !!local()});
 
 root.replaceChildren();
 

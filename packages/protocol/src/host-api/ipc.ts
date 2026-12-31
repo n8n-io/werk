@@ -675,6 +675,11 @@ export const invokes = {
         .optional(),
     ]),
   ),
+  /**
+   * Which of these threads the host has, over every one it knows: archived, hidden and unlisted ones too. One it
+   * leaves out was deleted, or was never its own.
+   */
+  existingThreads: returns<string[]>()(z.tuple([z.array(Id).max(10_000)])),
   /** Lists a project's threads sorted by `updatedAt` descending, paged by `offset`/`limit`. */
   listWorkspaceThreads: returns<{
     threads: ThreadSummary[];
@@ -2001,6 +2006,8 @@ export interface Pushes {
   paneCommand: PaneCommand;
   /** A thread's schedule was added, changed, removed or ran; schedule views should fetch again. */
   threadRoutinesChanged: null;
+  /** A thread's only message was taken back, so the thread is about to go: sent before it does. */
+  threadTakenBack: {threadId: string};
   /** The user asked to see a thread from outside the window (a notification): show it in front of any page. */
   showThread: {threadId: string};
   /** A shell printed something; `end` counts its characters so far, to line up with a snapshot. */

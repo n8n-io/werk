@@ -59,6 +59,7 @@ import {
   useDirtyPaths,
   versionAt,
 } from '@/features/artifacts';
+import {onThreadTakenBack} from '@/features/artifacts/orphan-drafts';
 import {
   botPeers,
   BotRequestsScope,
@@ -1589,6 +1590,17 @@ export function App() {
     // Once per thread shown; the tabs are read as they are then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [threadId]);
+
+  // The other way round: a first message taken back leaves no thread, and what was open there goes back with it.
+  useEffect(
+    () =>
+      onThreadTakenBack((from, to) => {
+        adoptTabs(from, to);
+        adoptPanes(from, to);
+        adoptMarks(from, to);
+      }),
+    [adoptTabs, adoptPanes, adoptMarks],
+  );
 
   const openFileTab = fileTabs.open;
   const revealFileLine = fileTabs.revealLine;
