@@ -17,7 +17,7 @@ import {
 } from 'node:fs';
 import * as nodeModule from 'node:module';
 import {dirname, extname, isAbsolute, join, relative, resolve} from 'node:path';
-import {pathToFileURL} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 
 import {
   fail,
@@ -846,6 +846,8 @@ const LEGACY_MOD_CACHE_PREFIX = '.n8n-loop-mod-cache-';
 const MOD_START_TIMEOUT_MS = 15_000;
 const MOD_RELOAD_PARAM = 'werkModV';
 let modResolveHookInstalled = false;
+/** Files mods' host code imported since the app started, where they really are. */
+const importedByHosts = new Set<string>();
 
 /**
  * Propagates `?werkModV=<n>` from a mod entrypoint to every local `file://` dependency it imports
@@ -863,9 +865,12 @@ function ensureModResolveHook(): void {
       try {
         const parent = new URL(context.parentURL);
         const version = parent.searchParams.get(MOD_RELOAD_PARAM);
-        if (!version) return res;
-
         const target = new URL(res.url);
+
+        if (version || importedByHosts.has(fileURLToPath(parent)))
+          importedByHosts.add(fileURLToPath(target));
+
+        if (!version) return res;
 
         if (
           target.searchParams.has(MOD_RELOAD_PARAM) ||
@@ -950,6 +955,18 @@ function withTimeout<T>(
       },
     );
   });
+}
+
+/** Whether both name one file, however they're written: through a link, or in another case where that's the same. */
+function isSameFile(a: string, b: string): boolean {
+  try {
+    const [x, y] = [a, b].map(path => statSync(path, {bigint: true}));
+
+    return x!.ino === y!.ino && x!.dev === y!.dev;
+  } catch {
+    // One of them is gone: nothing of it can run.
+    return false;
+  }
 }
 
 function safeResolveEntry(folderPath: string, rel: string): string {
@@ -1115,6 +1132,8 @@ export class ModManager {
     }
   >();
   private readonly allowedChanges = new Map<string, AllowedChanges>();
+  /** Mods whose host code was loaded since the app started, so what it imports is known. */
+  private readonly loadedHosts = new Set<string>();
   /** How often a reload of a mod's window script was asked for, which starts it again with the same code. */
   private readonly windowReloads = new Map<string, number>();
   private loadSeq = 0;
@@ -1753,6 +1772,12 @@ export class ModManager {
         throw new Error('Only for a mod that runs code in the window.');
       if (!this.isApproved(item, this.store.record(modId)))
         throw new Error('Review and approve this mod first.');
+      if (
+        item.scope === 'workspace' &&
+        item.manifest.host &&
+        !this.loadedHosts.has(modId)
+      )
+        throw new Error('Turn this mod on first.');
 
       this.allowedChanges.set(modId, {
         folderPath: item.folderPath,
@@ -3929,11 +3954,19 @@ export class ModManager {
     this.followWindows();
   }
 
-  /** What a mod shared in a workspace holds beside its window script. The user's own may change that without asking. */
+  /**
+   * What a mod shared in a workspace holds beside its window script. The user's own may change that without asking.
+   * A script the host runs or imports too is no exception: the host can do far more than the window.
+   */
   private otherFilesHash(item: DiscoveredMod): string {
     if (item.scope === 'user' || !item.window) return '';
+    const {host} = item.manifest;
+    const shared =
+      host &&
+      (isSameFile(resolve(item.folderPath, host), item.window.path) ||
+        importedByHosts.has(item.window.path));
 
-    return this.modContentHash(item, item.window.within);
+    return this.modContentHash(item, shared ? undefined : item.window.within);
   }
 
   /** `except` is a file ("folder/name") whose content doesn't count. */
@@ -4260,6 +4293,8 @@ export class ModManager {
       )) as {
         default?: HostModDefinition;
       } & HostModDefinition;
+
+      this.loadedHosts.add(item.id);
     } finally {
       if (tempCacheFile) {
         try {
