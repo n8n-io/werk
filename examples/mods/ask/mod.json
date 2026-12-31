@@ -1,0 +1,8 @@
+{
+  "id": "ask",
+  "name": "Ask",
+  "description": "The agent's questions one at a time, above the message box.",
+  "version": "1.0.0",
+  "window": "window.js",
+  "permissions": ["window.control"]
+}

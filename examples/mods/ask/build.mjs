@@ -1,0 +1,41 @@
+// Makes window.js, the one plain script the app runs, from src/. Uses the esbuild the repository already has.
+import {execFileSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import {fileURLToPath} from 'node:url';
+
+const fromDesktop = createRequire(
+  new URL('../../../apps/desktop/package.json', import.meta.url),
+);
+
+const {build} = createRequire(fromDesktop.resolve('vite/package.json'))(
+  'esbuild',
+);
+
+const out = fileURLToPath(new URL('window.js', import.meta.url));
+
+await build({
+  entryPoints: [fileURLToPath(new URL('src/main.ts', import.meta.url))],
+  outfile: out,
+  bundle: true,
+  format: 'iife',
+  target: 'chrome140',
+  charset: 'utf8',
+  legalComments: 'none',
+  banner: {js: '// Built from src/ by build.mjs: change that and build again.'},
+});
+
+// As the repository's commit hook would leave it, so committing changes nothing. A fix can call for another, so
+// until it stays the same.
+const root = fileURLToPath(new URL('../../../', import.meta.url));
+let before;
+
+do {
+  before = readFileSync(out, 'utf8');
+
+  for (const [tool, ...args] of [['oxlint', '--fix', '--silent'], ['oxfmt']])
+    execFileSync(`${root}node_modules/.bin/${tool}`, [...args, out], {
+      cwd: root,
+      stdio: 'inherit',
+    });
+} while (readFileSync(out, 'utf8') !== before);

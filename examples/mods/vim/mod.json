@@ -1,0 +1,8 @@
+{
+  "id": "vim",
+  "name": "Vim",
+  "description": "Normal, insert and visual mode in the whole window: a cursor in conversations and files, link hints, a Space menu and search.",
+  "icon": "keyboard",
+  "window": "window.js",
+  "permissions": ["window.control"]
+}
