@@ -95,11 +95,10 @@ const STAY_NORMAL_MS = 1500;
 const NOTE_MS = 1600;
 const SENT_MS = 500;
 /**
- * What may take the keys typed after it, so it can't wait for the cursor to arrive: writing, a search, the palette, and
- * the app's commands but those that only move or show something. A plugin's commands need the cursor, and wait.
+ * What acts on the cursor, and so waits until it has arrived; a plugin's commands may too. Nothing else waits: it may
+ * move the keyboard (writing, a search, a pane, the terminal), and the keys after it are then not Vim's to hold.
  */
-const TAKES_KEYS =
-  /^(mode\.insert|search\.open|palette\.open|werk:(?!mod:|next-tab$|prev-tab$|next-needy$|sidebar$|toggle-|split-|nav-))/;
+const WAITS = /^(cursor|visual|copy|scroll|search\.(next|previous)$|werk:mod:)/;
 /** How quickly the two characters of `insertEscape` must follow each other. */
 const ESCAPE_MS = 200;
 const LINE_PX = 60;
@@ -612,8 +611,8 @@ export function startVim(host: VimHost) {
   };
 
   /**
-   * Whether `token`, typed after the keys that wait, runs something that may take the keys after it (`TAKES_KEYS`).
-   * Leaves the run it ends in `typed`, and says so when other keys waited, which are dropped.
+   * Whether `token`, typed after the keys that wait, runs something that doesn't (`WAITS`). Leaves the run it ends in
+   * `typed`, and says so when other keys waited, which are dropped.
    */
   const cannotWait = (waiting: readonly KeyboardEvent[], token: string) => {
     const {keymaps} = host.config();
@@ -627,7 +626,7 @@ export function startVim(host: VimHost) {
       const match = matchKeys(keymaps, contexts, keys);
       const last = index === tokens.length - 1;
       if (match.kind === 'pending') before = keys;
-      else if (last && match.kind === 'run' && TAKES_KEYS.test(match.action)) {
+      else if (last && match.kind === 'run' && !WAITS.test(match.action)) {
         typed = before;
         const own = before === '' ? 0 : before.split(' ').length;
         if (waiting.length > own)

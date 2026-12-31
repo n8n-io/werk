@@ -3423,8 +3423,8 @@
   const STAY_NORMAL_MS = 1500;
   const NOTE_MS = 1600;
   const SENT_MS = 500;
-  const TAKES_KEYS =
-    /^(mode\.insert|search\.open|palette\.open|werk:(?!mod:|next-tab$|prev-tab$|next-needy$|sidebar$|toggle-|split-|nav-))/;
+  const WAITS =
+    /^(cursor|visual|copy|scroll|search\.(next|previous)$|werk:mod:)/;
 
   const ESCAPE_MS = 200;
   const LINE_PX = 60;
@@ -3893,11 +3893,7 @@
         const match = matchKeys(keymaps, contexts, keys);
         const last2 = index === tokens.length - 1;
         if (match.kind === 'pending') before = keys;
-        else if (
-          last2 &&
-          match.kind === 'run' &&
-          TAKES_KEYS.test(match.action)
-        ) {
+        else if (last2 && match.kind === 'run' && !WAITS.test(match.action)) {
           typed = before;
           const own2 = before === '' ? 0 : before.split(' ').length;
           if (waiting.length > own2)
