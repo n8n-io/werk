@@ -5,28 +5,39 @@ import type {
   WerkQuestionItem,
 } from '@n8n-werk/protocol/host-api/window-mods';
 
-import type {Item} from '@/features/transcript';
-
 /** What a question card asks; the id is the approval request's. */
 export interface AskedQuestions {
   id: string;
   questions: Question[];
 }
 
-type Asking = Extract<Item, {kind: 'approval'}> & {
-  action: Extract<PendingAction, {kind: 'question'}>;
-};
+/** As much of a transcript item as this reads. */
+interface TranscriptItem {
+  kind: string;
+  id: string;
+  status?: string;
+  action?: PendingAction;
+}
 
-/** Whether the agent waits for an answer to it. Only its questions, never something to allow. */
-export const isAsked = (item: Item): item is Asking =>
+/** The questions of an item the agent waits for an answer to. Only its questions, never something to allow. */
+const questionsOf = (item: TranscriptItem): Question[] | null =>
   item.kind === 'approval' &&
   item.status === 'pending' &&
-  item.action.kind === 'question';
+  item.action?.kind === 'question'
+    ? item.action.questions
+    : null;
 
-export const askedIn = (items: Item[]): readonly AskedQuestions[] =>
-  items
-    .filter(isAsked)
-    .map(item => ({id: item.id, questions: item.action.questions}));
+export const isAsked = (item: TranscriptItem): boolean =>
+  questionsOf(item) !== null;
+
+export const askedIn = (
+  items: readonly TranscriptItem[],
+): readonly AskedQuestions[] =>
+  items.flatMap(item => {
+    const questions = questionsOf(item);
+
+    return questions ? [{id: item.id, questions}] : [];
+  });
 
 export const NOTHING_ASKED: readonly AskedQuestions[] = [];
 

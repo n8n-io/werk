@@ -25,12 +25,16 @@ export function windowModKit(bridge: WindowModBridge): void {
   const undo = new Set<() => void>();
   const stops: (() => void)[] = [];
 
+  /** With where in the mod it came from, without the kit's own part of the way there. */
   const describe = (err: unknown): string => {
     try {
-      if (err instanceof Error)
-        return `${err.name}: ${err.message}${err.stack ? `\n${err.stack}` : ''}`;
+      if (!(err instanceof Error)) return String(err);
+      const text = `${err.name}: ${err.message}`;
+      const own = (err.stack ?? '')
+        .split('\n')
+        .filter(line => line.includes('werk-mod:'));
 
-      return String(err);
+      return [text, ...own].join('\n');
     } catch {
       return 'Unknown error';
     }
