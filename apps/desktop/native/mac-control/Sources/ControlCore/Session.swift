@@ -61,6 +61,9 @@ public final class Session {
   private var ours: Set<AXUIElement> = []
   /// Windows that were open before the request. Not kept by title: macOS renames new documents and some have none.
   private var already: Set<AXUIElement> = []
+  /// Every window that was open before some work began and that voice didn't make, also the one in front: that is the one
+  /// they mean, but what it holds is still theirs.
+  private var theirs: Set<AXUIElement> = []
 
   public init() {}
 
@@ -134,6 +137,7 @@ public final class Session {
     }
     already = Set(
       running.flatMap { Reader.windows($0.processIdentifier) })
+    theirs.formUnion(already.subtracting(ours))
     if let front = (try? current())?.windowElement { already.remove(front) }
     already.subtract(ours)
     reply.names = Apps.all.map {
@@ -219,6 +223,7 @@ public final class Session {
       throw ControlError("There is no control \(step.target) in this window. Look at it again.")
     }
     let wasOpen = snapshot.windowElement.map { already.contains($0) } ?? false
+    let isTheirs = snapshot.windowElement.map { theirs.contains($0) } ?? true
     if Policy.guardsDocument(step, in: snapshot, wasOpen: wasOpen, request: asked) {
       throw ControlError(
         "“\(snapshot.window)” was already open and they didn't mention it, so it stays as it is. Make a new document.")
@@ -235,10 +240,10 @@ public final class Session {
     highlight(snapshot.node(step.target)?.frame)
     let outcome: Outcome
     do {
-      outcome = try await executor.run(step, snapshot, confirmed: confirmed)
+      outcome = try await executor.run(step, snapshot, confirmed: confirmed, theirs: isTheirs)
     } catch let more as NeedsYes {
       guard try answered(command, step, snapshot, more.what, &reply) else { return }
-      outcome = try await executor.run(step, snapshot, confirmed: true)
+      outcome = try await executor.run(step, snapshot, confirmed: true, theirs: isTheirs)
     }
     switch outcome {
     case .done(let note): reply.note = note

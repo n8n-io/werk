@@ -6,6 +6,21 @@ public enum Decision: Equatable {
   case refuse(String)
 }
 
+/// A cell and what it held before.
+public struct Cell {
+  let place: String
+  let was: String
+  public init(_ place: String, _ was: String?) {
+    self.place = place
+    self.was = (was ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  public static func list(_ cells: [Cell]) -> String {
+    let named = cells.prefix(8).map { "\($0.place) (\($0.was.isEmpty ? "was empty" : "“\($0.was.prefix(40))”"))" }
+    return named.joined(separator: ", ") + (cells.count > 8 ? " and \(cells.count - 8) more" : "")
+  }
+}
+
 public enum Policy {
   static func matches(_ text: String, _ pattern: String) -> Bool {
     text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil

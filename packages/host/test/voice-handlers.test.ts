@@ -3,6 +3,8 @@ import {createServer} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {test, type TestContext} from 'node:test';
 
+import {VoiceWorkPlanInput} from '@n8n-werk/protocol/host-api/ipc';
+
 import type {AppContext} from '../src/app-context.ts';
 import {voiceHandlers} from '../src/handlers/voice-handlers.ts';
 
@@ -223,6 +225,19 @@ test('voiceHandlers aborts stalled upstream requests when timeout expires', asyn
     () => handlers.voiceRealtimeSession({provider: 'xai'}),
     (err: unknown) => err instanceof Error && err.name === 'TimeoutError',
   );
+});
+
+test('voice work from an app that knows no other surface is work in n8n Werk', () => {
+  const {surface} = VoiceWorkPlanInput.parse({
+    outcome: 'use vim keys',
+    screen: '',
+    history: [],
+    places: [],
+    threadId: null,
+    careful: false,
+  });
+
+  assert.equal(surface, 'werk');
 });
 
 test('voice work needs the feature flag and a model', async () => {

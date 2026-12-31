@@ -90,6 +90,9 @@ if case .ask(let what) = Policy.decide(Step(op: "set_text", target: "#4", text: 
 check("return in an app nobody knows asks", asks(Policy.decide(Step(op: "key", text: "return"), in: window("com.example.beeper"), focused: field)))
 check("return in Notes is a new line", Policy.decide(Step(op: "type", target: "#4", text: long), in: window("com.apple.Notes", [field])) == .allow)
 
+check("cells are named with what they held", Cell.list([Cell("B2", "500"), Cell("B3", nil)]) == "B2 (“500”), B3 (was empty)")
+check("a long list of cells is cut short", Cell.list((1...10).map { Cell("A\($0)", "x") }).hasSuffix("and 2 more"))
+
 let front: [[String: Any]] = [(42, 0), (7, 0), (9, 100)].map { pid, x in
   [
     kCGWindowOwnerPID as String: pid_t(pid), kCGWindowAlpha as String: 1.0,

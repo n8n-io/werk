@@ -482,7 +482,7 @@ export type VoiceAppToolResult =
 /** What voice asks a model while it works toward an outcome on screen. */
 export const VoiceWorkInput = z.object({
   /** Where the work happens: n8n Werk's own window, or the Mac's other apps. */
-  surface: z.enum(['werk', 'mac']),
+  surface: z.enum(['werk', 'mac']).default('werk'),
   outcome: z.string().trim().min(1).max(2000),
   /** The screen as text: its controls by id and what the page says. */
   screen: z.string().max(20_000),

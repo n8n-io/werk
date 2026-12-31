@@ -59,7 +59,10 @@ public final class Executor {
     }
   }
 
-  public func run(_ step: Step, _ snapshot: Snapshot, confirmed: Bool = false) async throws -> Outcome {
+  /// `theirs` is a document that was open before the work began, so what it holds is not ours to replace.
+  public func run(_ step: Step, _ snapshot: Snapshot, confirmed: Bool = false, theirs: Bool = false) async throws
+    -> Outcome
+  {
     try proceed()
     let node = try target(step, snapshot)
     if let node, node.gridRow != nil, ["press", "select", "focus"].contains(step.op) {
@@ -81,10 +84,12 @@ public final class Executor {
       try focus(node!, snapshot)
       return .done("focused")
     case "set_text":
-      if node!.gridRow != nil { return try await fill(step.text, node!, snapshot) }
+      if node!.gridRow != nil { return try await fill(step.text, node!, snapshot, asks: theirs && !confirmed) }
       return try await setText(node!, step.text, snapshot, confirmed)
     case "type":
-      if let start = cell(node, snapshot) { return try await fill(step.text, start, snapshot) }
+      if let start = cell(node, snapshot) {
+        return try await fill(step.text, start, snapshot, asks: theirs && !confirmed)
+      }
       if let node {
         try focus(node, snapshot)
         if node.role == "textarea", let element = node.element, let text = AX.string(element, kAXValueAttribute) {
@@ -367,7 +372,7 @@ public final class Executor {
     }
   }
 
-  func fill(_ text: String, _ start: Node, _ snapshot: Snapshot) async throws -> Outcome {
+  func fill(_ text: String, _ start: Node, _ snapshot: Snapshot, asks: Bool) async throws -> Outcome {
     guard let app = NSRunningApplication(processIdentifier: snapshot.pid), let first = start.gridRow,
       let letter = start.label.utf8.first
     else { throw ControlError("The sheet is no longer open.") }
@@ -381,6 +386,15 @@ public final class Executor {
       }
     }
     func find(_ place: String) -> Node? { sheet.nodes.first { $0.id == table + place } }
+    if asks {
+      // The sheet may have changed since the step was planned.
+      sheet = try reader.read(app)
+      let lost = values.map { Cell($0.place, find($0.place)?.value) }.filter { cell in
+        !cell.was.isEmpty && !values.contains { $0.place == cell.place && matches(cell.was, $0.value) && !$0.value.hasPrefix("=") }
+      }
+      if !lost.isEmpty { throw NeedsYes(what: "Replace what is in \(Cell.list(lost))") }
+    }
+    var touched: [Cell] = []
     func write(_ place: String, _ value: String, _ clicking: Bool) async throws {
       var node = find(place)
       if node.flatMap({ AX.string($0.element!, kAXRoleAttribute) }) == nil {
@@ -388,20 +402,27 @@ public final class Executor {
         node = find(place)
       }
       guard let node else { throw ControlError("The sheet has no cell \(place) yet.") }
+      if !touched.contains(where: { $0.place == place }) { touched.append(Cell(place, node.value)) }
       try await enter(node, clicking, sheet)
       try await insert(value, snapshot)
       await pause(value.hasPrefix("=") ? 120 : 15)
       try key("return", snapshot)
       await pause(40)
     }
-    for (place, value) in values { try await write(place, value, false) }
-    await pause(150)
-    sheet = try reader.read(app)
-    let again = values.filter { !matches(find($0.place)?.value ?? "", $0.value) }
-    if !again.isEmpty {
-      for (place, value) in again { try await write(place, value, true) }
-      await pause(200)
+    do {
+      for (place, value) in values { try await write(place, value, false) }
+      await pause(150)
       sheet = try reader.read(app)
+      let again = values.filter { !matches(find($0.place)?.value ?? "", $0.value) }
+      if !again.isEmpty {
+        for (place, value) in again { try await write(place, value, true) }
+        await pause(200)
+        sheet = try reader.read(app)
+      }
+    } catch {
+      // It stays the way it is: stopped means nothing more is typed. What was there is said, so it can be put back.
+      guard !touched.isEmpty else { throw error }
+      throw ControlError("\(error.localizedDescription) Changed before that: \(Cell.list(touched)).")
     }
     var wrong: [String] = []
     var formulas: [String] = []
