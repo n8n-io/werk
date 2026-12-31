@@ -208,9 +208,21 @@ export function adoptDrafts(from: string, to: string): void {
   if (moving.length === 0) return;
 
   for (const key of moving) {
-    const draft = drafts.get(key)!;
+    let draft = drafts.get(key)!;
     drafts.delete(key);
-    const moved = keyOf(to, key.slice(prefix.length));
+    let path = key.slice(prefix.length);
+
+    // A page a message was taken back to may have its own edits to the file: these go beside it, as a new file.
+    while (
+      drafts.has(keyOf(to, path)) &&
+      drafts.get(keyOf(to, path))?.text !== draft.text
+    ) {
+      // ".env" keeps its whole name, as one with no extension does.
+      path = path.replace(/([^/])(\.[^./]*)?$/, '$1 (taken back)$2');
+      draft = {base: '', text: draft.text, created: true};
+    }
+
+    const moved = keyOf(to, path);
     drafts.set(moved, draft);
     write(moved);
     write(key);

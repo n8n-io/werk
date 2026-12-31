@@ -1,36 +1,92 @@
 /**
- * Drops the unsaved edits of threads and new thread pages that are gone for good, which nothing can show anymore. A
- * thread deleted from this window drops its own as it goes; this is for every other way. Edits that may still be
- * reached are kept, so anything short of certain keeps them.
+ * Looks after the unsaved edits of threads that are gone. A thread deleted from this window drops its own as it goes;
+ * this is for every other way. One removed because its only message was taken back hands them to the new thread's page
+ * the message goes back to. Otherwise, edits of a thread or new thread page that is gone for good are dropped, as
+ * nothing can show them anymore. Edits that may still be reached are kept, so anything short of certain keeps them.
  */
 import type {PortableApi} from '@n8n-werk/protocol/host-api/ipc';
-import type {AppState} from '@n8n-werk/protocol/host-api/types';
+import type {AppState, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
 
-import {parseNewThreadKey} from '../../lib/places';
-import {draftScopes, dropDrafts} from './file-drafts';
+import {newThreadKey, parseNewThreadKey} from '../../lib/places';
+import {adoptDrafts, draftScopes, dropDrafts} from './file-drafts';
 
 type DraftsHost = Pick<
   PortableApi,
-  'getAppState' | 'onAppStateChanged' | 'getAgentTranscript'
+  'getAppState' | 'onAppStateChanged' | 'onEvent' | 'existingThreads'
 >;
 
-/**
- * Whether the host says it has no such thread. The list a window is sent leaves threads out (the oldest of many, those
- * of a signed-out cloud account), so a thread missing from it is asked for by name: the host looks among all it has.
- * No answer, or another failure, isn't a no.
- */
-async function isDeleted(host: DraftsHost, threadId: string): Promise<boolean> {
-  try {
-    // A read that changes nothing, of a subagent no thread has.
-    await host.getAgentTranscript(threadId, 'unsaved-edits');
+/** How long after a turn is taken back its thread may take to go: the host removes it at once. */
+const GOES_WITHIN = 30_000;
 
-    return false;
-  } catch (error) {
-    return error instanceof Error && error.message.includes('Thread not found');
-  }
+/** A turn just taken back: if it was its thread's only one, the thread is about to go. */
+interface TakenBack {
+  at: number;
+  /** The thread as it was then, and whether the window had it open. */
+  thread?: ThreadSummary;
+  open: boolean;
 }
 
-async function check(host: DraftsHost, state: AppState): Promise<void> {
+const takenBackListeners = new Set<(from: string, to: string) => void>();
+
+/** Runs `fn` when thread `from` goes because its message was taken back, to move what's kept for it to page `to`. */
+export function onThreadTakenBack(
+  fn: (from: string, to: string) => void,
+): () => void {
+  takenBackListeners.add(fn);
+
+  return () => void takenBackListeners.delete(fn);
+}
+
+/** The new thread's page a taken back thread leaves behind. */
+function pageOf(
+  {thread, open}: TakenBack,
+  state: AppState,
+): string | undefined {
+  if (!thread) return undefined;
+
+  // Open, the window is on a blank thread now: the page it shows, which need not be the thread's own.
+  if (
+    open &&
+    state.activeThreadId === null &&
+    state.activeWorkspaceId === thread.workspaceId
+  )
+    return newThreadKey(
+      state.activeWorkspaceId,
+      state.activeWorktreeId,
+      state.activePlacement,
+      state.activeDraftParentId ?? null,
+      state.activeDraftGroupId,
+    );
+
+  return newThreadKey(
+    thread.workspaceId,
+    thread.worktreeId ?? null,
+    thread.placement ?? 'local',
+    null,
+    thread.workspaceGroupId,
+  );
+}
+
+/**
+ * Which of the threads the host has. The list a window is sent leaves threads out (the oldest of many, those of a
+ * signed-out cloud account), so one missing from it is asked for by id. No answer, a host without the call or anything
+ * but a list isn't a no.
+ */
+async function existing(
+  host: DraftsHost,
+  ids: string[],
+): Promise<Set<string> | undefined> {
+  const found = await host.existingThreads(ids);
+
+  return Array.isArray(found) ? new Set(found) : undefined;
+}
+
+async function check(
+  host: DraftsHost,
+  state: AppState,
+  takenBack: ReadonlyMap<string, TakenBack>,
+  drop: boolean,
+): Promise<void> {
   // A host with no project at all may be one that was reset or lost its data: it can't say what was deleted.
   if (state.workspaces.length === 0) return;
   const projects = new Set(state.workspaces.map(w => w.id));
@@ -41,21 +97,43 @@ async function check(host: DraftsHost, state: AppState): Promise<void> {
     if (scope.startsWith('new:')) {
       // A new thread's page has no thread to ask about: it's gone with its project, and projects are all listed.
       const page = parseNewThreadKey(scope);
-      if (page && !projects.has(page.workspaceId)) dropDrafts(scope);
+      if (drop && page && !projects.has(page.workspaceId)) dropDrafts(scope);
     } else if (scope && !listed.has(scope)) unlisted.push(scope);
   }
 
-  for (const threadId of unlisted)
-    if (await isDeleted(host, threadId)) dropDrafts(threadId);
+  if (unlisted.length === 0) return;
+  const has = await existing(host, unlisted);
+  if (!has) return;
+
+  for (const threadId of unlisted) {
+    if (has.has(threadId)) continue;
+    const back = takenBack.get(threadId);
+
+    if (back && Date.now() - back.at < GOES_WITHIN) {
+      const page = pageOf(back, state);
+      // With no page known they stay where they are.
+      if (!page) continue;
+      adoptDrafts(threadId, page);
+      for (const fn of takenBackListeners) fn(threadId, page);
+    } else if (drop) dropDrafts(threadId);
+  }
 }
 
-/** Checks the kept edits now and each time the host's workspace changes, as it does when anything is deleted. */
-export function dropOrphanDrafts(host: DraftsHost): () => void {
+/**
+ * Checks the kept edits now and each time the host's workspace changes, as it does when any thread goes. With `drop`
+ * off, nothing is dropped: edits are only moved.
+ */
+export function watchGoneThreads(
+  host: DraftsHost,
+  {drop}: {drop: boolean},
+): () => void {
+  const takenBack = new Map<string, TakenBack>();
+  let last: AppState | undefined;
   let next: AppState | undefined;
   let checking = false;
 
   async function take(state: AppState): Promise<void> {
-    next = state;
+    last = next = state;
     // One check at a time; states that arrive meanwhile are covered by one more, of the latest.
     if (checking) return;
     checking = true;
@@ -63,7 +141,7 @@ export function dropOrphanDrafts(host: DraftsHost): () => void {
     while (next) {
       const latest = next;
       next = undefined;
-      await check(host, latest).catch((error: unknown) =>
+      await check(host, latest, takenBack, drop).catch((error: unknown) =>
         console.error("Couldn't check unsaved edits:", error),
       );
     }
@@ -71,7 +149,17 @@ export function dropOrphanDrafts(host: DraftsHost): () => void {
     checking = false;
   }
 
-  const off = host.onAppStateChanged(state => void take(state));
+  const offEvents = host.onEvent(event => {
+    if (event.type === 'turn.started') takenBack.delete(event.sessionId);
+    else if (event.type === 'turn.finished' && event.withdrawn)
+      takenBack.set(event.sessionId, {
+        at: Date.now(),
+        thread: last?.threads.find(t => t.id === event.sessionId),
+        open: last?.activeThreadId === event.sessionId,
+      });
+  });
+
+  const offState = host.onAppStateChanged(state => void take(state));
 
   host
     .getAppState()
@@ -79,5 +167,8 @@ export function dropOrphanDrafts(host: DraftsHost): () => void {
       console.error("Couldn't check unsaved edits:", error),
     );
 
-  return off;
+  return () => {
+    offEvents();
+    offState();
+  };
 }

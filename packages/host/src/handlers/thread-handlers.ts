@@ -86,6 +86,7 @@ type ThreadHandlers = Pick<
   | 'getEarlierThreadEvents'
   | 'getToolCallDetail'
   | 'searchThreads'
+  | 'existingThreads'
   | 'send'
   | 'sendMessage'
   | 'queueMessage'
@@ -606,6 +607,10 @@ export function threadHandlers(
       if (!store.thread(threadId)) throw new Error('No such thread.');
 
       return ctx.threads.getToolCallDetail(threadId, seqs);
+    },
+
+    existingThreads(ids) {
+      return ids.filter(id => !!store.thread(id));
     },
 
     searchThreads(query, opts) {

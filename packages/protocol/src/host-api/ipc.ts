@@ -675,6 +675,11 @@ export const invokes = {
         .optional(),
     ]),
   ),
+  /**
+   * Which of these threads the host has, over every one it knows: archived, hidden and unlisted ones too. One it
+   * leaves out was deleted, or was never its own.
+   */
+  existingThreads: returns<string[]>()(z.tuple([z.array(Id).max(10_000)])),
   /** Lists a project's threads sorted by `updatedAt` descending, paged by `offset`/`limit`. */
   listWorkspaceThreads: returns<{
     threads: ThreadSummary[];

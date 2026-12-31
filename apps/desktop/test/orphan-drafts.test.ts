@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import {afterEach, before, test} from 'node:test';
+import {afterEach, before, test, type TestContext} from 'node:test';
 
+import type {CoreEvent} from '@n8n-werk/protocol';
 import type {AppState} from '@n8n-werk/protocol/host-api/types';
 
 import {
@@ -9,8 +10,12 @@ import {
   getDraft,
   restoreDrafts,
   setDraft,
+  startNewFile,
 } from '../src/renderer/src/features/artifacts/file-drafts.ts';
-import {dropOrphanDrafts} from '../src/renderer/src/features/artifacts/orphan-drafts.ts';
+import {
+  onThreadTakenBack,
+  watchGoneThreads,
+} from '../src/renderer/src/features/artifacts/orphan-drafts.ts';
 import type {LocalStore} from '../src/renderer/src/lib/local-store.ts';
 
 /** What's on this computer, as a restart would find it. */
@@ -40,18 +45,31 @@ interface Has {
   listed?: string[];
   /** Threads the host has but leaves out of that list. */
   unlisted?: string[];
+  /** The open thread, or null on a new thread's page. */
+  open?: string | null;
 }
 
-/** A host as the window sees it: a workspace it pushes, and one thread asked for by name. */
+/** A host as the window sees it: a workspace and events it pushes, and which threads it has, asked by id. */
 function fakeHost(has: Has, ready: Promise<void> = Promise.resolve()) {
   let now = has;
-  const asked: string[] = [];
+  const asked: string[][] = [];
   const listeners = new Set<(state: AppState) => void>();
+  const events = new Set<(event: CoreEvent) => void>();
 
   const state = () =>
     ({
       workspaces: (now.projects ?? ['p1']).map(id => ({id})),
-      threads: (now.listed ?? []).map(id => ({id})),
+      threads: (now.listed ?? []).map(id => ({
+        id,
+        workspaceId: 'p1',
+        worktreeId: id.startsWith('in-worktree') ? 'w1' : undefined,
+        placement: 'local',
+        workspaceGroupId: id.startsWith('grouped') ? 'g1' : undefined,
+      })),
+      activeThreadId: now.open ?? null,
+      activeWorkspaceId: 'p1',
+      activeWorktreeId: null,
+      activePlacement: 'local',
     }) as unknown as AppState;
 
   return {
@@ -66,14 +84,21 @@ function fakeHost(has: Has, ready: Promise<void> = Promise.resolve()) {
 
       return () => void listeners.delete(listener);
     },
-    async getAgentTranscript(threadId: string) {
-      asked.push(threadId);
-      if (![...(now.listed ?? []), ...(now.unlisted ?? [])].includes(threadId))
-        throw new Error(
-          "Error invoking remote method 'agents:transcript': Error: Thread not found.",
-        );
+    onEvent(listener: (event: CoreEvent) => void) {
+      events.add(listener);
 
-      return null;
+      return () => void events.delete(listener);
+    },
+    async existingThreads(ids: string[]) {
+      asked.push(ids);
+      const all = [...(now.listed ?? []), ...(now.unlisted ?? [])];
+
+      return ids.filter(id => all.includes(id));
+    },
+    /** A turn of `sessionId` starts, or ends taken back before the agent did anything. */
+    turn(type: 'turn.started' | 'turn.finished', sessionId: string) {
+      const event = {type, sessionId, withdrawn: type === 'turn.finished'};
+      for (const listener of events) listener(event as unknown as CoreEvent);
     },
     async change(to: Has) {
       now = to;
@@ -96,8 +121,8 @@ const kept = (...scopes: string[]) =>
     return inMemory;
   });
 
-async function watch(host: ReturnType<typeof fakeHost>) {
-  const off = dropOrphanDrafts(host);
+async function watch(host: ReturnType<typeof fakeHost>, drop = true) {
+  const off = watchGoneThreads(host, {drop});
   await settle();
 
   return off;
@@ -167,7 +192,7 @@ test('an archived thread and a new page are kept without asking', async t => {
   const host = fakeHost({listed: ['archived', 'cloud', 'very-old', 'recent']});
   t.after(await watch(host));
 
-  assert.equal(host.asked.includes('archived'), false);
+  assert.equal(host.asked.flat().includes('archived'), false);
   assert.deepEqual(kept('archived', 'new:p1:cloud'), [
     'archived',
     'new:p1:cloud',
@@ -195,7 +220,7 @@ test('nothing goes while the host is still starting', async t => {
 test('a host that fails to answer is not taken for a no', async t => {
   edit('unsure');
   const host = fakeHost({});
-  host.getAgentTranscript = () => Promise.reject(new Error('Host restarted.'));
+  host.existingThreads = () => Promise.reject(new Error('Host restarted.'));
   t.mock.method(console, 'error', () => {});
   t.after(await watch(host));
   assert.deepEqual(kept('unsure'), ['unsure']);
@@ -227,4 +252,127 @@ test('after a restart, edits are kept or dropped by what the host has then', asy
 
   assert.deepEqual(kept('still-there', 'gone'), ['still-there']);
   assert.equal(saved.has('gone\nbroken'), false);
+});
+
+test('the threads the list leaves out are asked for in one call', async t => {
+  edit('one', 'two');
+  const host = fakeHost({unlisted: ['one', 'two']});
+  t.after(await watch(host));
+
+  assert.deepEqual(host.asked, [['one', 'two']]);
+});
+
+test('a host without the call, or with another answer, keeps the edits', async t => {
+  edit('old-host');
+  t.mock.method(console, 'error', () => {});
+  const older = fakeHost({});
+  older.existingThreads = undefined as never;
+  t.after(await watch(older));
+  assert.deepEqual(kept('old-host'), ['old-host']);
+
+  const odd = fakeHost({});
+  odd.existingThreads = () => Promise.resolve(undefined as never);
+  t.after(await watch(odd));
+  assert.deepEqual(kept('old-host'), ['old-host']);
+});
+
+/** The new pages threads went back to, as the app hears of them to move their tabs. */
+function pages(t: TestContext) {
+  const moved: [string, string][] = [];
+  t.after(onThreadTakenBack((from, to) => moved.push([from, to])));
+
+  return moved;
+}
+
+test('a first message taken back moves the edits to the page it goes back to', async t => {
+  edit('first');
+  const moved = pages(t);
+  const host = fakeHost({listed: ['first'], open: 'first'});
+  t.after(await watch(host));
+
+  host.turn('turn.finished', 'first');
+  // The thread is still listed when the next status goes out, before the host removes it.
+  await host.change({listed: ['first'], open: 'first'});
+  assert.deepEqual(kept('first'), ['first']);
+
+  await host.change({open: null});
+  assert.deepEqual(kept('first', 'new:p1:local'), ['new:p1:local']);
+  assert.equal(getDraft('new:p1:local', '.env')?.text, secret.text);
+  assert.deepEqual(moved, [['first', 'new:p1:local']]);
+});
+
+test("a thread taken back while another is open goes to its place's page", async t => {
+  edit('in-worktree', 'grouped');
+  const moved = pages(t);
+  const listed = ['in-worktree', 'grouped', 'other'];
+  const host = fakeHost({listed, open: 'other'});
+  t.after(await watch(host, false));
+
+  host.turn('turn.finished', 'in-worktree');
+  host.turn('turn.finished', 'grouped');
+  await host.change({listed: ['other'], open: 'other'});
+
+  assert.deepEqual(moved, [
+    ['in-worktree', 'new:p1:w1'],
+    ['grouped', 'new:p1:local//g1'],
+  ]);
+
+  assert.deepEqual(kept('new:p1:w1', 'new:p1:local//g1'), [
+    'new:p1:w1',
+    'new:p1:local//g1',
+  ]);
+});
+
+test("the page's own edits to the same file are not written over", async t => {
+  setDraft('new:p1:local', '.env', {base: '', text: 'typed on the page'});
+  setDraft('again', '.env', {base: '', text: 'typed in the thread'});
+  startNewFile('again', 'demo/notes.md');
+  const host = fakeHost({listed: ['again'], open: 'again'});
+  t.after(await watch(host));
+  host.turn('turn.finished', 'again');
+  await host.change({open: null});
+
+  assert.equal(getDraft('new:p1:local', '.env')?.text, 'typed on the page');
+  assert.deepEqual(getDraft('new:p1:local', '.env (taken back)'), {
+    base: '',
+    text: 'typed in the thread',
+    created: true,
+  });
+
+  assert.equal(getDraft('new:p1:local', 'demo/notes.md')?.created, true);
+});
+
+test('a withdrawn turn moves nothing when the thread goes on', async t => {
+  edit('goes-on');
+  t.mock.timers.enable({apis: ['Date']});
+  const host = fakeHost({listed: ['goes-on']});
+  t.after(await watch(host));
+
+  host.turn('turn.finished', 'goes-on');
+  await host.change({listed: ['goes-on']});
+  assert.deepEqual(kept('goes-on'), ['goes-on']);
+
+  // Deleted for real long after.
+  t.mock.timers.tick(60_000);
+  await host.change({});
+  assert.deepEqual(kept('goes-on', 'new:p1:local'), []);
+});
+
+test('a thread that started another turn since is deleted as any other', async t => {
+  edit('resent');
+  const host = fakeHost({listed: ['resent']});
+  t.after(await watch(host));
+
+  host.turn('turn.finished', 'resent');
+  host.turn('turn.started', 'resent');
+  await host.change({});
+  assert.deepEqual(kept('resent', 'new:p1:local'), []);
+});
+
+test('in a browser, nothing is dropped', async t => {
+  edit('gone', 'new:p9:local');
+  const host = fakeHost({});
+  t.after(await watch(host, false));
+
+  assert.deepEqual(kept('gone', 'new:p9:local'), ['gone', 'new:p9:local']);
 });

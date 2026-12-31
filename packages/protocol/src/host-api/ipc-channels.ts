@@ -74,6 +74,7 @@ export const invokeChannels = {
   getEarlierThreadEvents: 'thread:earlier-events',
   getToolCallDetail: 'thread:tool-call-detail',
   searchThreads: 'thread:search',
+  existingThreads: 'thread:existing',
   listWorkspaceThreads: 'workspace:list-threads',
   send: 'session:send',
   sendMessage: 'session:send-message',
