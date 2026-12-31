@@ -91,6 +91,9 @@ const defaultLocalURL = (id: ProviderId): string =>
 const supportsClaudeCliConfig = (id: ProviderId) =>
   id === 'anthropic' && subscriptionSignIn('anthropic') === 'host';
 
+const defaultAuthModeFor = (id: ProviderId): ConnectAuthMode =>
+  subscriptionSignIn(id) !== null ? 'subscription' : 'api-key';
+
 /** One connection per provider and sign-in method, so a subscription, local config, and API key can sit side by side. */
 const connectionKey = (id: ProviderId, mode: ConnectAuthMode) =>
   subscriptionSignIn(id) !== null && mode === 'subscription'
@@ -133,7 +136,9 @@ export function useModelConnect({
   onSettings: (s: AppSettings) => void;
 }) {
   const [provider, setProvider] = useState<ProviderId>('anthropic');
-  const [authMode, setAuthMode] = useState<ConnectAuthMode>('api-key');
+  const [authMode, setAuthMode] = useState<ConnectAuthMode>(() =>
+    defaultAuthModeFor('anthropic'),
+  );
 
   const [apiKey, setApiKey] = useState('');
   const [localBaseURL, setLocalBaseURL] = useState('');
@@ -169,6 +174,8 @@ export function useModelConnect({
   );
 
   const [showOthers, setShowOthers] = useState(false);
+  const [bedrockRegion, setBedrockRegion] = useState('us-east-1');
+  const [bedrockModelId, setBedrockModelId] = useState('');
   /** The provider picked from the full list, kept alongside the pinned ones. */
   const [extra, setExtra] = useState<ProviderId | null>(null);
 
@@ -450,12 +457,44 @@ export function useModelConnect({
   );
 
   const pickProvider = useCallback(
-    (id: ProviderId, clearKey = true, mode = authMode, restore = true) => {
+    (
+      id: ProviderId,
+      clearKey = true,
+      mode?: ConnectAuthMode,
+      restore = true,
+    ) => {
       if (id === provider) return;
-      const nextMode: ConnectAuthMode =
-        mode === 'claude-cli-config' && !supportsClaudeCliConfig(id)
-          ? 'api-key'
-          : mode;
+      let nextMode: ConnectAuthMode = mode ?? authMode;
+
+      if (nextMode === 'claude-cli-config' && !supportsClaudeCliConfig(id)) {
+        nextMode = defaultAuthModeFor(id);
+      } else if (
+        mode === undefined &&
+        subscriptionSignIn(provider) === null &&
+        subscriptionSignIn(id) !== null
+      ) {
+        nextMode = 'subscription';
+      }
+
+      if (mode === undefined && restore) {
+        const candidates: ConnectAuthMode[] =
+          subscriptionSignIn(id) !== null
+            ? [
+                nextMode,
+                'subscription',
+                ...(supportsClaudeCliConfig(id)
+                  ? (['claude-cli-config'] as const)
+                  : []),
+                'api-key',
+              ]
+            : ['api-key'];
+
+        const saved = candidates.find(candidate =>
+          connectionsRef.current.has(connectionKey(id, candidate)),
+        );
+
+        if (saved) nextMode = saved;
+      }
 
       const restored = switchConnection(id, nextMode, restore);
       setProvider(id);
@@ -858,6 +897,17 @@ export function useModelConnect({
           baseURL: baseURL.trim(),
           apiKey: apiKey.trim(),
         };
+      } else if (provider === 'amazon-bedrock') {
+        const probeModel = bedrockModelId.trim();
+
+        credentialInput = {
+          name: providerInfo.name,
+          providerId: provider,
+          authKind: 'bedrock-api-key',
+          region: bedrockRegion.trim() || 'us-east-1',
+          apiKey: apiKey.trim(),
+          ...(probeModel ? {probeModelId: probeModel} : {}),
+        };
       } else {
         credentialInput = {
           name: providerInfo.name,
@@ -872,6 +922,9 @@ export function useModelConnect({
       onSettings(s);
 
       const added = s.credentials.find(c => !before.has(c.id));
+      const requestedBedrockModel =
+        provider === 'amazon-bedrock' ? bedrockModelId.trim() : '';
+
       const credential = added && (await waitForCheck(added.id, attempt));
       if (!mountedRef.current || attemptRef.current !== attempt) return;
 
@@ -953,7 +1006,10 @@ export function useModelConnect({
         );
       }
 
-      const pick = defaultModel(provider, models);
+      const pick =
+        (requestedBedrockModel
+          ? models.find(m => m.id === requestedBedrockModel)
+          : undefined) ?? defaultModel(provider, models);
 
       if (needsModel) {
         setCatalog(models);
@@ -1004,6 +1060,8 @@ export function useModelConnect({
     claudeConfigDir,
     provider,
     baseURL,
+    bedrockRegion,
+    bedrockModelId,
     apiKey,
     providerInfo.name,
     onSettings,
@@ -1136,6 +1194,10 @@ export function useModelConnect({
     setManualCallbackUrl,
     apiKey,
     baseURL,
+    bedrockRegion,
+    setBedrockRegion,
+    bedrockModelId,
+    setBedrockModelId,
     shownTabs,
     allProviders,
     showOthers,
