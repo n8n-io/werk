@@ -1377,6 +1377,7 @@ export class AppContext {
           const meta = store.thread(threadId);
           if (!meta || this.threads.running(threadId)) return;
           const wasActive = store.activeThreadId === threadId;
+          this.events.push('threadTakenBack', {threadId});
           this.threads.discard(threadId);
           this.queue.clear(threadId);
           // If the withdrawn thread was this project's cloud setup thread, don't leave cloud stuck in 'setting-up'.

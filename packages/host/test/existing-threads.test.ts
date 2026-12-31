@@ -46,3 +46,31 @@ test('existingThreads answers over every thread the host knows, and says nothing
   assert.deepEqual(answer, [open.id, archived.id, cloud.id]);
   assert.equal(reported.mock.callCount(), 0);
 });
+
+test('only a thread whose one message was taken back is said to go, before it does', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'taken-back-'));
+  const host = await createHost({env: testEnv(dir), loadCatalog: false});
+  t.after(async () => {
+    await host.dispose();
+    rmSync(dir, {recursive: true, force: true});
+  });
+
+  const {store, threads, events} = host.context;
+  const project = store.createWorkspace({name: 'p', sources: []});
+  const {id} = store.createThread(project.id, 'thread');
+  const told: unknown[] = [];
+
+  t.mock.method(events, 'push', (name: string, payload: unknown) => {
+    if (name === 'threadTakenBack') told.push([payload, !!store.thread(id)]);
+  });
+
+  threads['deps'].onTurnWithdrawn(id, false);
+  await new Promise(setImmediate);
+  assert.deepEqual(told, []);
+  assert.ok(store.thread(id));
+
+  threads['deps'].onTurnWithdrawn(id, true);
+  await new Promise(setImmediate);
+  assert.deepEqual(told, [[{threadId: id}, true]]);
+  assert.equal(store.thread(id), undefined);
+});

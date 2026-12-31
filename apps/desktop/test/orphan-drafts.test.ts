@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import {afterEach, before, test, type TestContext} from 'node:test';
 
-import type {CoreEvent} from '@n8n-werk/protocol';
 import type {AppState} from '@n8n-werk/protocol/host-api/types';
 
 import {
@@ -55,7 +54,8 @@ function fakeHost(has: Has, ready: Promise<void> = Promise.resolve()) {
   let now = has;
   const asked: string[][] = [];
   const listeners = new Set<(state: AppState) => void>();
-  const events = new Set<(event: CoreEvent) => void>();
+  const events = new Set<(event: object) => void>();
+  const goers = new Set<(gone: {threadId: string}) => void>();
 
   const state = () =>
     ({
@@ -85,10 +85,15 @@ function fakeHost(has: Has, ready: Promise<void> = Promise.resolve()) {
 
       return () => void listeners.delete(listener);
     },
-    onEvent(listener: (event: CoreEvent) => void) {
+    onEvent(listener: (event: object) => void) {
       events.add(listener);
 
       return () => void events.delete(listener);
+    },
+    onThreadTakenBack(listener: (gone: {threadId: string}) => void) {
+      goers.add(listener);
+
+      return () => void goers.delete(listener);
     },
     async existingThreads(ids: string[]) {
       asked.push(ids);
@@ -96,10 +101,16 @@ function fakeHost(has: Has, ready: Promise<void> = Promise.resolve()) {
 
       return ids.filter(id => all.includes(id));
     },
-    /** A turn of `sessionId` starts, or ends taken back before the agent did anything. */
-    turn(type: 'turn.started' | 'turn.finished', sessionId: string) {
-      const event = {type, sessionId, withdrawn: type === 'turn.finished'};
-      for (const listener of events) listener(event as unknown as CoreEvent);
+    /** A turn ends taken back before the agent did anything; `only`: it was its thread's one turn, so that goes. */
+    takeBack(threadId: string, only = true) {
+      const turn = {
+        type: 'turn.finished',
+        sessionId: threadId,
+        withdrawn: true,
+      };
+
+      for (const listener of events) listener(turn);
+      if (only) for (const listener of goers) listener({threadId});
     },
     async change(to: Has) {
       now = to;
@@ -291,7 +302,7 @@ test('a first message taken back moves the edits to the page it goes back to', a
   const host = fakeHost({listed: ['first'], open: 'first'});
   t.after(await watch(host));
 
-  host.turn('turn.finished', 'first');
+  host.takeBack('first');
   // The thread is still listed when the next status goes out, before the host removes it.
   await host.change({listed: ['first'], open: 'first'});
   assert.deepEqual(kept('first'), ['first']);
@@ -309,8 +320,8 @@ test("a thread taken back while another is open goes to its place's page", async
   const host = fakeHost({listed, open: 'other'});
   t.after(await watch(host, false));
 
-  host.turn('turn.finished', 'in-worktree');
-  host.turn('turn.finished', 'grouped');
+  host.takeBack('in-worktree');
+  host.takeBack('grouped');
   await host.change({listed: ['other'], open: 'other'});
 
   assert.deepEqual(moved, [
@@ -330,7 +341,7 @@ test("the page's own edits to the same file are not written over", async t => {
   startNewFile('again', 'demo/notes.md');
   const host = fakeHost({listed: ['again'], open: 'again'});
   t.after(await watch(host));
-  host.turn('turn.finished', 'again');
+  host.takeBack('again');
   await host.change({open: null});
 
   assert.equal(getDraft('new:p1:local', '.env')?.text, 'typed on the page');
@@ -343,31 +354,19 @@ test("the page's own edits to the same file are not written over", async t => {
   assert.equal(getDraft('new:p1:local', 'demo/notes.md')?.created, true);
 });
 
-test('a withdrawn turn moves nothing when the thread goes on', async t => {
+test('a thread that goes on after a turn was taken back is deleted as any other, also right after', async t => {
   edit('goes-on');
-  t.mock.timers.enable({apis: ['Date']});
+  const moved = pages(t);
   const host = fakeHost({listed: ['goes-on']});
   t.after(await watch(host));
 
-  host.turn('turn.finished', 'goes-on');
+  host.takeBack('goes-on', false);
   await host.change({listed: ['goes-on']});
   assert.deepEqual(kept('goes-on'), ['goes-on']);
 
-  // Deleted for real long after.
-  t.mock.timers.tick(60_000);
   await host.change({});
   assert.deepEqual(kept('goes-on', 'new:p1:local'), []);
-});
-
-test('a thread that started another turn since is deleted as any other', async t => {
-  edit('resent');
-  const host = fakeHost({listed: ['resent']});
-  t.after(await watch(host));
-
-  host.turn('turn.finished', 'resent');
-  host.turn('turn.started', 'resent');
-  await host.change({});
-  assert.deepEqual(kept('resent', 'new:p1:local'), []);
+  assert.deepEqual(moved, []);
 });
 
 test('in a browser, nothing is dropped', async t => {

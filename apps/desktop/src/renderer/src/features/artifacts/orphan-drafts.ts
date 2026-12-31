@@ -12,15 +12,11 @@ import {adoptDrafts, draftScopes, dropDrafts} from './file-drafts';
 
 type DraftsHost = Pick<
   PortableApi,
-  'getAppState' | 'onAppStateChanged' | 'onEvent' | 'existingThreads'
+  'getAppState' | 'onAppStateChanged' | 'onThreadTakenBack' | 'existingThreads'
 >;
 
-/** How long after a turn is taken back its thread may take to go: the host removes it at once. */
-const GOES_WITHIN = 30_000;
-
-/** A turn just taken back: if it was its thread's only one, the thread is about to go. */
+/** A thread that goes as its only message was taken back. */
 interface TakenBack {
-  at: number;
   /** The thread as it was then, and whether the window had it open. */
   thread?: ThreadSummary;
   open: boolean;
@@ -109,7 +105,7 @@ async function check(
     if (has.has(threadId)) continue;
     const back = takenBack.get(threadId);
 
-    if (back && Date.now() - back.at < GOES_WITHIN) {
+    if (back) {
       const page = pageOf(back, state);
       // With no page known they stay where they are.
       if (!page) continue;
@@ -150,14 +146,11 @@ export function watchGoneThreads(
     checking = false;
   }
 
-  const offEvents = host.onEvent(event => {
-    if (event.type === 'turn.started') takenBack.delete(event.sessionId);
-    else if (event.type === 'turn.finished' && event.withdrawn)
-      takenBack.set(event.sessionId, {
-        at: Date.now(),
-        thread: last?.threads.find(t => t.id === event.sessionId),
-        open: last?.activeThreadId === event.sessionId,
-      });
+  const offTakenBack = host.onThreadTakenBack(({threadId}) => {
+    takenBack.set(threadId, {
+      thread: last?.threads.find(t => t.id === threadId),
+      open: last?.activeThreadId === threadId,
+    });
   });
 
   const offState = host.onAppStateChanged(state => void take(state));
@@ -169,7 +162,7 @@ export function watchGoneThreads(
     );
 
   return () => {
-    offEvents();
+    offTakenBack();
     offState();
   };
 }

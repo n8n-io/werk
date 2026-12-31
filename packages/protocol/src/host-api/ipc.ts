@@ -2006,6 +2006,8 @@ export interface Pushes {
   paneCommand: PaneCommand;
   /** A thread's schedule was added, changed, removed or ran; schedule views should fetch again. */
   threadRoutinesChanged: null;
+  /** A thread's only message was taken back, so the thread is about to go: sent before it does. */
+  threadTakenBack: {threadId: string};
   /** The user asked to see a thread from outside the window (a notification): show it in front of any page. */
   showThread: {threadId: string};
   /** A shell printed something; `end` counts its characters so far, to line up with a snapshot. */

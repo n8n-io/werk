@@ -431,6 +431,7 @@ export const pushChannels = {
   viewStateChanged: 'view:state-changed',
   botsChanged: 'bots:changed',
   threadRoutinesChanged: 'thread:routines-changed',
+  threadTakenBack: 'thread:taken-back',
   showThread: 'thread:show',
   terminalData: 'terminal:data',
   terminalExit: 'terminal:exit',
