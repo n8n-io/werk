@@ -1,0 +1,18 @@
+apps/desktop/src/renderer/src/features/mods/mod-notice.ts
+  h_8a472ace01776f 3-5
+apps/desktop/src/renderer/src/features/mods/mod-right-sidebar.tsx
+  h_8a472ace01776f 40,48,459-461
+apps/desktop/src/renderer/src/features/mods/use-mod-notices.ts
+  h_8a472ace01776f 8,26,55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4e8fb45d2b782b36f05eeb1b6ad4b9aa58e58809",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
