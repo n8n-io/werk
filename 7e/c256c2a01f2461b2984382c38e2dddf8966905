@@ -1,0 +1,30 @@
+apps/desktop/src/renderer/src/app/app.tsx
+  h_8a472ace01776f 62,1594-1604
+apps/desktop/src/renderer/src/features/artifacts/file-drafts.ts
+  h_8a472ace01776f 211,213-225
+apps/desktop/src/renderer/src/features/artifacts/orphan-drafts.ts
+  h_8a472ace01776f 2-5,8,10-11,15,18-69,71-73,75-81,84-89,100,104-119,122-131,136,144,152-162,170-173
+apps/desktop/src/renderer/src/main.tsx
+  h_8a472ace01776f 8,115-118
+apps/desktop/test/orphan-drafts.test.ts
+  h_8a472ace01776f 2,4,13,15-18,48-49,52,55,57,62-72,87-101,124-125,195,223,256-378
+packages/host/src/handlers/thread-handlers.ts
+  h_8a472ace01776f 89,612-615
+packages/host/test/existing-threads.test.ts
+  h_8a472ace01776f 1-48
+packages/protocol/src/host-api/ipc-channels.ts
+  h_8a472ace01776f 77
+packages/protocol/src/host-api/ipc.ts
+  h_8a472ace01776f 678-682
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7ec256c2a01f2461b2984382c38e2dddf8966905",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
