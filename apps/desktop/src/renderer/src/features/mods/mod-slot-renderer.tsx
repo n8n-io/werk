@@ -17,7 +17,7 @@ import {useOpenWebLink} from '@/lib/web-link-context';
 
 import {ModBoundary} from './mod-boundary';
 import {modMessageHandler} from './mod-bridge';
-import {frameCallGesture, frameGesture} from './mod-gesture';
+import {frameCallGesture, frameGesture, watchFramePresses} from './mod-gesture';
 import {modPresses} from './mod-presses';
 import {useModUiContext} from './use-mod-ui';
 
@@ -244,6 +244,7 @@ function SandboxedModHtml({
     });
 
     window.addEventListener('message', onMessage);
+    const offPresses = watchFramePresses(local());
 
     const offEvt = subscribeEvent(modId, payload => {
       iframeRef.current?.contentWindow?.postMessage(
@@ -270,6 +271,7 @@ function SandboxedModHtml({
 
     return () => {
       window.removeEventListener('message', onMessage);
+      offPresses?.();
       offEvt();
       mo.disconnect();
     };

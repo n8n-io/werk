@@ -247,6 +247,46 @@ test('in a mod shared in a workspace only the script may change, not its other f
   assert.equal(m.windowRuns().length, 1);
 });
 
+test('allowed changes of a script never reach the host of a mod shared in a workspace', async t => {
+  const script = (n: number) =>
+    `globalThis.ran = [...(globalThis.ran ?? []), ${n}]; export default {onStart() {}};`;
+
+  const ran = () => (globalThis as {ran?: number[]}).ran;
+  t.after(() => Reflect.deleteProperty(globalThis, 'ran'));
+
+  for (const host of ['window.js', './window.js', 'linked.js', 'host.ts']) {
+    Reflect.deleteProperty(globalThis, 'ran');
+    const h = await harness(t);
+    const dir = writeMod(h.workspaceMods, script(1), {host});
+    if (host === 'host.ts')
+      writeFileSync(
+        join(dir, host),
+        "import './lib.ts'; export default {onStart() {}};",
+      );
+    writeFileSync(join(dir, 'lib.ts'), "import './window.js';");
+
+    try {
+      if (host === 'linked.js')
+        symlinkSync(join(dir, 'window.js'), join(dir, host));
+    } catch {
+      continue; // Windows without Developer Mode has no symlinks.
+    }
+
+    const m = await h.open();
+    // Before its host was loaded, nobody knows what that imports.
+    await m.approve('vim', false, m.windowCode('vim').hash);
+    await assert.rejects(m.allowChanges('vim', true), /on first/);
+    await m.setEnabled('vim', true);
+    await m.allowChanges('vim', true);
+    assert.deepEqual(ran(), [1], host);
+
+    writeMod(h.workspaceMods, script(2), {host});
+    await m.refresh();
+    assert.equal(viewOf(m).status, 'needs-review', host);
+    assert.deepEqual(ran(), [1], host);
+  }
+});
+
 test('a script that may change is watched where mod.json says it is now', async t => {
   const h = await harness(t);
   const dir = writeMod(h.userDir, 'one()');
