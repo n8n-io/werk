@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {closeSync, fstatSync, openSync, readSync, realpathSync} from 'node:fs';
-import {isAbsolute, relative, resolve} from 'node:path';
+import {isAbsolute, relative, resolve, sep} from 'node:path';
 
 import type {ModManifest} from '@n8n-werk/protocol/host-api/mods';
 
@@ -12,6 +12,8 @@ export interface WindowScript {
   file: string;
   /** Where it really is, for watching it. */
   path: string;
+  /** The same within the mod's folder, as "folder/name". */
+  within: string;
   text: string;
   /** Names the text together with the mod's permissions; an approval is for exactly this. */
   hash: string;
@@ -55,7 +57,7 @@ export function readWindowScript(
     .update(JSON.stringify([permissionsKey(manifest), text]))
     .digest('hex');
 
-  return {file, path, text, hash};
+  return {file, path, within: rel.split(sep).join('/'), text, hash};
 }
 
 /** The size is checked on the open file and again while reading, as an editor may still be writing it. */
