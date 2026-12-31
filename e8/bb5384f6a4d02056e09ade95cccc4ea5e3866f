@@ -1,0 +1,20 @@
+apps/desktop/src/preload/window-mod-kit.ts
+  h_8a472ace01776f 28,31-35,37
+apps/desktop/src/renderer/src/features/mods/window/questions.ts
+  h_8a472ace01776f 14-20,22-23,26-37,39-40
+apps/desktop/test/window-mod-kit.test.ts
+  h_8a472ace01776f 1-454
+apps/desktop/test/window-mods.test.ts
+  h_8a472ace01776f 1-536
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e8bb5384f6a4d02056e09ade95cccc4ea5e3866f",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
