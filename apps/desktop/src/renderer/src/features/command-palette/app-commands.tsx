@@ -136,7 +136,6 @@ export interface AppCommandsInput {
   openModPanel?: (modId: string, panelId: string) => void;
   openModRail?: (modId: string, pageId: string) => void;
   openThread: (id: string) => void;
-  toggleSidebar: () => void;
   /** Where the side panel sits; absent when the page has no panel to move. */
   panelDock?: 'right' | 'left' | 'bottom';
   /** Moves the panel to the page's right, left or bottom. */
@@ -593,16 +592,24 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     });
   }
 
-  actions.push({
-    id: 'sidebar',
-    group: 'Actions',
-    label: 'Toggle sidebar',
-    icon: <PanelLeftIcon />,
-    meta: shortcutHint('toggle-sidebar'),
-    run: a.toggleSidebar,
-  });
-
   actions.push(
+    {
+      ...action('toggle-sidebar', {
+        label: 'Toggle sidebar',
+        icon: <PanelLeftIcon />,
+      }),
+      id: 'sidebar',
+    },
+    action('nav-back', {
+      label: 'Back',
+      icon: <ArrowLeftIcon />,
+      keywords: 'history navigate return',
+    }),
+    action('nav-forward', {
+      label: 'Forward',
+      icon: <ArrowRightIcon />,
+      keywords: 'history navigate',
+    }),
     action('toggle-panel', {
       label: 'Toggle side panel',
       icon: <PanelRightIcon />,
@@ -802,12 +809,8 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       run: () => a.openSettings('mcp'),
     },
     {
-      id: 'settings',
+      ...action('settings', {label: 'Settings', icon: <SettingsIcon />}),
       group: 'Go to',
-      label: 'Settings',
-      icon: <SettingsIcon />,
-      meta: SETTINGS_KEY,
-      run: () => a.openSettings(),
     },
   ];
 

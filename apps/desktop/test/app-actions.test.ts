@@ -37,6 +37,8 @@ const IN_THREAD: AppActionFacts = {
   hasPanel: true,
   isDesktopApp: true,
   isMobile: false,
+  canGoBack: true,
+  canGoForward: true,
 };
 
 const IDS: Record<AppActionId, true> = {
@@ -56,6 +58,10 @@ const IDS: Record<AppActionId, true> = {
   'split-right': true,
   'split-down': true,
   'toggle-panel': true,
+  'toggle-sidebar': true,
+  'nav-back': true,
+  'nav-forward': true,
+  settings: true,
 };
 
 const ids = Object.keys(IDS) as AppActionId[];
@@ -107,6 +113,32 @@ const recorder = (facts: () => AppActionFacts) => {
 
   return {ran, actions: appActions(facts, runs)};
 };
+
+describe('sidebar, history and settings', () => {
+  it('say why they cannot run, and settings always can', () => {
+    const end = {...IN_THREAD, canGoBack: false, canGoForward: false};
+    assert.equal(whyNot('nav-back', end), 'Nothing to go back to.');
+    assert.equal(whyNot('nav-forward', end), 'Nothing to go forward to.');
+    assert.equal(
+      whyNot('toggle-sidebar', {...IN_THREAD, isMobile: true}),
+      'The sidebar needs a wider window.',
+    );
+
+    for (const f of [IN_SETTINGS, ON_OVERVIEW, IN_BOT_CHAT, NO_WORKSPACE])
+      assert.equal(whyNot('settings', f), null);
+  });
+
+  it('leave their keys as quiet as they were', () => {
+    const {ran, actions} = recorder(() => ({...IN_THREAD, canGoBack: false}));
+    const said: string[] = [];
+    const reason = {show: (why: string) => said.push(why), clear: () => {}};
+
+    assert.equal(runByKey(actions['nav-back'], reason), false);
+    assert.equal(runByKey(actions['nav-forward'], reason), true);
+    assert.deepEqual(said, []);
+    assert.deepEqual(ran, ['nav-forward']);
+  });
+});
 
 describe('whyNot', () => {
   it('lets every action run in an ordinary thread', () => {

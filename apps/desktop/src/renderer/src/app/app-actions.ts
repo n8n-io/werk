@@ -27,6 +27,10 @@ export type AppActionId = Extract<
   | 'split-right'
   | 'split-down'
   | 'toggle-panel'
+  | 'toggle-sidebar'
+  | 'nav-back'
+  | 'nav-forward'
+  | 'settings'
 >;
 
 /** What decides whether an action can run, as the app is right now. */
@@ -66,6 +70,9 @@ export interface AppActionFacts {
   hasPanel: boolean;
   isDesktopApp: boolean;
   isMobile: boolean;
+  /** Whether visit history has somewhere earlier, or later, to step to. */
+  canGoBack: boolean;
+  canGoForward: boolean;
 }
 
 /** Why the action can't run now, as a sentence for the user; null when it can. */
@@ -141,6 +148,18 @@ export function whyNot(id: AppActionId, f: AppActionFacts): string | null {
 
     case 'toggle-panel':
       return f.hasPanel ? null : 'This page has no side panel.';
+
+    case 'toggle-sidebar':
+      return f.isMobile ? 'The sidebar needs a wider window.' : null;
+
+    case 'nav-back':
+      return f.canGoBack ? null : 'Nothing to go back to.';
+
+    case 'nav-forward':
+      return f.canGoForward ? null : 'Nothing to go forward to.';
+
+    case 'settings':
+      return null;
   }
 }
 
@@ -150,6 +169,12 @@ export function whyNot(id: AppActionId, f: AppActionFacts): string | null {
  */
 export function quietForKeys(id: AppActionId, f: AppActionFacts): boolean {
   switch (id) {
+    // As in a browser, a step past either end of history says nothing. A narrow window has no sidebar to speak of.
+    case 'nav-back':
+    case 'nav-forward':
+    case 'toggle-sidebar':
+      return true;
+
     // On a thread's page with only one tab. From a page such as Settings, which hides the tabs, it's worth saying.
     case 'next-tab':
     case 'prev-tab':
