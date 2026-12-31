@@ -780,14 +780,12 @@ export async function executeVoiceTool(
       }
 
       if (action === 'delete') {
-        const wait = askFirst(
-          bridge,
-          `Delete the thread "${targetTitle}"`,
-          rawArgs.confirmed,
-          targetThreadId,
-        );
-
-        if (wait) return wait;
+        return {
+          ok: false,
+          summary: `"${targetTitle}" was not deleted`,
+          detail:
+            'A deleted thread is gone for good, so the user does that from its menu. Say so in a few words, and offer to archive it instead.',
+        };
       }
 
       const res = await bridge.manageThread({

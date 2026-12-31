@@ -70,7 +70,9 @@ const GRANTS: readonly {name: RegExp; turns: 'on' | 'off'}[] = [
   {name: /\bother mac apps\b/, turns: 'on'},
 ];
 
-const FOR_GOOD = /\b(delete|erase|reset|discard|uninstall|revoke)\b/;
+const FOR_GOOD =
+  /\b(delete|remove|erase|reset|discard|uninstall|revoke|disconnect)\b/;
+
 /** Outside a dialog these act at once, unless the name ends in "…": that one asks first. */
 const AT_ONCE = /\b(delete|erase|uninstall)\b/;
 
