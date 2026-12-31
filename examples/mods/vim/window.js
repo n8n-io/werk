@@ -3487,14 +3487,21 @@
       },
     };
 
+    const leaveControl = () => {
+      if (choices() === null && isControl(focused())) focusPane();
+    };
+
     const runMods = (id, n) => {
       const {dataset} = document.documentElement;
-      const back = code() === null ? textCursor.lend() : void 0;
+      const at = focused();
+      const back =
+        code() === null && !isTyping(at) ? textCursor.lend() : void 0;
+
       dataset.vimCount = String(n);
 
       try {
         const result = host.run(id);
-        if (result.ok) back?.();
+        if (result.ok && back?.() && focused() === at) leaveControl();
 
         return result;
       } finally {
@@ -3526,12 +3533,8 @@
         settle();
       }
 
-      if (
-        /^(cursor|visual|search)\.(?!press|open)/.test(action) &&
-        choices() === null &&
-        isControl(focused())
-      )
-        focusPane();
+      if (/^(cursor|visual|search)\.(?!press|open)/.test(action))
+        leaveControl();
       sync();
     };
 
@@ -3737,7 +3740,8 @@
     document.addEventListener(
       'vim-follow',
       () => {
-        if (code() === null && !isTyping(focused())) textCursor.follow();
+        if (code() === null && !isTyping(focused()) && textCursor.follow())
+          leaveControl();
         sync();
       },
       on,

@@ -15,7 +15,10 @@ const blocks = at => {
     '[data-nav-region=transcript], [data-pane-content]',
   );
 
-  return [...(text?.querySelectorAll('pre') ?? [])];
+  // Not one that is folded away or has nothing to stand on.
+  return [...(text?.querySelectorAll('pre') ?? [])].filter(
+    block => block.checkVisibility() && edge(block),
+  );
 };
 
 /** The first or last piece of text in it with something to read. @param {Element} block */

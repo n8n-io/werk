@@ -776,18 +776,28 @@ export function startVim(host: VimHost) {
     },
   };
 
+  /** Moving in the text takes the keyboard back from a button pressed before, or Enter would press that again. */
+  const leaveControl = () => {
+    if (choices() === null && isControl(focused())) focusPane();
+  };
+
   /**
    * Another mod's command, which may move the cursor (README.md, "Plugins"): it finds it as the page's selection, with
    * the count typed before the keys, and the cursor goes where it leaves it.
    */
   const runMods = (id: string, n: number) => {
     const {dataset} = document.documentElement;
-    const back = code() === null ? textCursor.lend() : undefined;
+    const at = focused();
+    // While something is typed, the page's selection is that field's.
+    const back =
+      code() === null && !isTyping(at) ? textCursor.lend() : undefined;
+
     dataset.vimCount = String(n);
 
     try {
       const result = host.run(id);
-      if (result.ok) back?.();
+      // A command that put the keyboard somewhere itself knows best.
+      if (result.ok && back?.() && focused() === at) leaveControl();
 
       return result;
     } finally {
@@ -819,13 +829,7 @@ export function startVim(host: VimHost) {
       settle();
     }
 
-    // Moving in the text takes the keyboard back from a button pressed before, or Enter would press that again.
-    if (
-      /^(cursor|visual|search)\.(?!press|open)/.test(action) &&
-      choices() === null &&
-      isControl(focused())
-    )
-      focusPane();
+    if (/^(cursor|visual|search)\.(?!press|open)/.test(action)) leaveControl();
     sync();
   };
 
@@ -1049,7 +1053,8 @@ export function startVim(host: VimHost) {
   document.addEventListener(
     'vim-follow',
     () => {
-      if (code() === null && !isTyping(focused())) textCursor.follow();
+      if (code() === null && !isTyping(focused()) && textCursor.follow())
+        leaveControl();
       sync();
     },
     on,
