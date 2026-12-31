@@ -61,8 +61,19 @@ if (typeof window !== 'undefined') {
 }
 
 interface GestureApp {
-  takeFrameGesture(nonce: string, askedAgo?: number): Promise<boolean | null>;
+  takeFrameGesture(nonce: string, upTo?: number): Promise<boolean | null>;
 }
+
+/** The last press Electron told of. It does so before the frame gets the press, so before any call the press makes. */
+let lastPress = 0;
+
+/** Keeps count of the presses for `frameCallGesture`, from before a frame can be pressed. */
+export const watchFramePresses = (
+  app: {onFramePress(fn: (press: number) => void): () => void} | undefined,
+): (() => void) | undefined =>
+  app?.onFramePress(press => {
+    lastPress = press;
+  });
 
 const isActive = () => navigator.userActivation?.isActive ?? false;
 
@@ -100,7 +111,7 @@ export function frameCallGesture(
   frame: HTMLIFrameElement | null,
   nonce: string,
 ): () => Promise<boolean> {
-  const askedAt = performance.now();
+  const upTo = lastPress;
   const focused = () => frame !== null && document.activeElement === frame;
   const pressed = isActive() && focused();
 
@@ -108,12 +119,7 @@ export function frameCallGesture(
     userGesture(
       {
         ...windowChecks,
-        ...(app
-          ? {
-              take: () =>
-                app.takeFrameGesture(nonce, performance.now() - askedAt),
-            }
-          : {}),
+        ...(app ? {take: () => app.takeFrameGesture(nonce, upTo)} : {}),
         active: () => pressed && isActive(),
         focused,
       },

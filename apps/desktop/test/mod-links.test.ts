@@ -6,7 +6,11 @@ import type {WebContents} from 'electron';
 
 import {FrameGestures} from '../src/main/frame-gestures.ts';
 import {modMessageHandler} from '../src/renderer/src/features/mods/mod-bridge.ts';
-import {userGesture} from '../src/renderer/src/features/mods/mod-gesture.ts';
+import {
+  frameCallGesture,
+  userGesture,
+  watchFramePresses,
+} from '../src/renderer/src/features/mods/mod-gesture.ts';
 import {ModLinkPresses} from '../src/renderer/src/features/mods/mod-link-presses.ts';
 import {
   setLinkTarget,
@@ -178,7 +182,12 @@ function contents() {
   });
 
   let now = 0;
-  const gestures = new FrameGestures(() => now);
+  const told: number[] = [];
+  const gestures = new FrameGestures(
+    press => told.push(press),
+    () => now,
+  );
+
   gestures.watch(events as unknown as WebContents);
 
   return {
@@ -187,6 +196,7 @@ function contents() {
     other,
     inner,
     gestures,
+    told,
     wait: (ms: number) => (now += ms),
     click: (frame: {url: string; parent: unknown}, button = 'left') => {
       events.focusedFrame = frame;
@@ -256,12 +266,46 @@ test('Enter and Space count, other keys, repeats and old presses do not', () => 
 });
 
 test('a press made after the frame asked is not used for it, and stays for what it is for', () => {
-  const {gestures, mod, click, wait} = contents();
-  wait(1_000);
+  const {gestures, told, mod, click} = contents();
   click(mod);
-  wait(100);
-  assert.equal(gestures.take('one', 500), false);
-  assert.equal(gestures.take('one', 50), true);
+  assert.equal(gestures.take('one'), true);
+  const asked = told.at(-1);
+  // At the same moment, on its way to the frame while the question is on its way here.
+  click(mod);
+  assert.equal(gestures.take('one', asked), false);
+  assert.equal(gestures.take('one', told.at(-1)), true);
+});
+
+test('a call from a frame carries the last press told before it, not one told since', async t => {
+  const told = new Set<(press: number) => void>();
+  const asked: (number | undefined)[] = [];
+  const frame = {} as HTMLIFrameElement;
+  const app = {
+    onFramePress: (fn: (press: number) => void) => {
+      told.add(fn);
+
+      return () => void told.delete(fn);
+    },
+    takeFrameGesture: async (_nonce: string, upTo?: number) => {
+      asked.push(upTo);
+
+      return true;
+    },
+  };
+
+  const press = (n: number) => told.forEach(fn => fn(n));
+  t.after(watchFramePresses(app)!);
+  const before = globalThis.document;
+  Object.assign(globalThis, {document: {activeElement: frame}});
+  t.after(() => void Object.assign(globalThis, {document: before}));
+
+  press(4);
+  const byItself = frameCallGesture(app, frame, 'one');
+  press(5);
+  const pressed = frameCallGesture(app, frame, 'one');
+  await byItself();
+  await pressed();
+  assert.deepEqual(asked, [4, 5]);
 });
 
 test('typing, a held button and a used press leave no room for an activation', () => {

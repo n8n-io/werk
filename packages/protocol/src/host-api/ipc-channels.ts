@@ -438,6 +438,7 @@ export const pushChannels = {
   cloudProgress: 'cloud:progress',
   fullscreenChanged: 'window:fullscreen-changed',
   frameEscape: 'window:frame-escape',
+  framePress: 'window:frame-press',
   closeKey: 'window:close-key',
   newKey: 'window:new-key',
   newTabKey: 'window:new-tab-key',
