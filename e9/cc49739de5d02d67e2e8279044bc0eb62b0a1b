@@ -1,0 +1,18 @@
+apps/desktop/src/main/index.ts
+  h_8a472ace01776f 733-736,900-901,945-947
+apps/desktop/src/main/window-recovery.ts
+  h_8a472ace01776f 23-24,136-141
+apps/desktop/test/window-recovery.test.ts
+  h_8a472ace01776f 29-30,65-68,90,244-251
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e9cc49739de5d02d67e2e8279044bc0eb62b0a1b",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
