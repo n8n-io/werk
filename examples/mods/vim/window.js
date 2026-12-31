@@ -3423,6 +3423,7 @@
   const STAY_NORMAL_MS = 1500;
   const NOTE_MS = 1600;
   const SENT_MS = 500;
+  const WAITS = /^(cursor|visual|copy|scroll|werk:mod:)/;
   const ESCAPE_MS = 200;
   const LINE_PX = 60;
   const SETTLE_MS = [100, 300, 1e3];
@@ -3864,9 +3865,10 @@
 
     const holdKeys = async going => {
       if (held) return;
-      held = [];
+      const keys = [];
+      held = keys;
       await going;
-      const keys = held;
+      if (held !== keys) return;
       held = void 0;
 
       while (keys.length > 0 && !stopped) {
@@ -3876,6 +3878,27 @@
           document.execCommand('insertText', false, event.key);
         else pressed(event);
       }
+    };
+
+    const cannotWait = (waiting, token) => {
+      const {keymaps} = host.config();
+      const contexts = contextsNow(focused());
+      let before = '';
+      const tokens = [...waiting.map(tokenOf), token];
+
+      for (const [index, each] of tokens.entries()) {
+        const keys = before === '' ? (each ?? '') : `${before} ${each}`;
+        const match = matchKeys(keymaps, contexts, keys);
+        const last2 = index === tokens.length - 1;
+        if (match.kind === 'pending') before = keys;
+        else if (last2 && match.kind === 'run' && !WAITS.test(match.action)) {
+          typed = before;
+
+          return true;
+        } else before = '';
+      }
+
+      return false;
     };
 
     const openSearch = () => {
@@ -4212,15 +4235,24 @@
       const token = tokenOf(event);
 
       if (held && token !== null && contextsNow(at).includes('text')) {
-        take(event);
-        if (token !== 'Esc') return void held.push(event);
-        held = [];
+        if (token === 'Esc') {
+          take(event);
+          held.length = 0;
+        } else if (cannotWait(held, token)) {
+          if (held.length > 0 && typed === '')
+            note('Not done: the text was still loading');
+          held = void 0;
+        } else {
+          take(event);
+
+          return void held.push(event);
+        }
       }
 
       if (token === null) {
         if (event.metaKey && event.key !== 'Meta') {
           walking++;
-          if (held) held = [];
+          if (held) held.length = 0;
           stayNormalUntil = 0;
           setState({links: IDLE.links});
           endRun();
@@ -4398,7 +4430,7 @@
         if (!event.isTrusted) return;
         pointing = true;
         walking++;
-        if (held) held = [];
+        if (held) held.length = 0;
         stayNormalUntil = 0;
         wasIn = 'page';
         setState({links: IDLE.links});

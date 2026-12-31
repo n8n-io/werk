@@ -94,6 +94,8 @@ const IDLE: VimState = {
 const STAY_NORMAL_MS = 1500;
 const NOTE_MS = 1600;
 const SENT_MS = 500;
+/** What needs the cursor where it's going, so it waits for that; a plugin's commands may too. */
+const WAITS = /^(cursor|visual|copy|scroll|werk:mod:)/;
 /** How quickly the two characters of `insertEscape` must follow each other. */
 const ESCAPE_MS = 200;
 const LINE_PX = 60;
@@ -587,20 +589,49 @@ export function startVim(host: VimHost) {
   /** Keeps the keys typed until `going` is over, then reads them: `ggyy` copies the line it ends on. */
   const holdKeys = async (going: Promise<void>): Promise<void> => {
     if (held) return;
-    held = [];
+    const keys: KeyboardEvent[] = [];
+    held = keys;
     await going;
-    const keys = held;
+    // A key that couldn't wait ended this.
+    if (held !== keys) return;
     held = undefined;
 
     while (keys.length > 0 && !stopped) {
       // One of them set out for an end again.
       if (held) return void (held as KeyboardEvent[]).push(...keys);
       const event = keys.shift() as KeyboardEvent;
-      // Taken from the page already: after `Gi` they are words for the message box.
+      // Taken from the page already: after a quote they are words for the message box.
       if (isTyping(focused()) && event.key.length === 1 && !event.ctrlKey)
         document.execCommand('insertText', false, event.key);
       else pressed(event);
     }
+  };
+
+  /**
+   * Whether `token`, typed after the keys that wait, runs something that needs no cursor and may take the keys after it:
+   * writing, a search, the palette. Those can't be held, as what is typed next isn't Vim's. Leaves the run it ends in
+   * `typed`.
+   */
+  const cannotWait = (waiting: readonly KeyboardEvent[], token: string) => {
+    const {keymaps} = host.config();
+    const contexts = contextsNow(focused());
+    let before = '';
+
+    const tokens = [...waiting.map(tokenOf), token];
+
+    for (const [index, each] of tokens.entries()) {
+      const keys = before === '' ? (each ?? '') : `${before} ${each}`;
+      const match = matchKeys(keymaps, contexts, keys);
+      const last = index === tokens.length - 1;
+      if (match.kind === 'pending') before = keys;
+      else if (last && match.kind === 'run' && !WAITS.test(match.action)) {
+        typed = before;
+
+        return true;
+      } else before = '';
+    }
+
+    return false;
   };
 
   const openSearch = (): boolean => {
@@ -953,16 +984,25 @@ export function startVim(host: VimHost) {
 
     // Not those typed elsewhere meanwhile, in a palette or the message box.
     if (held && token !== null && contextsNow(at).includes('text')) {
-      take(event);
-      if (token !== 'Esc') return void held.push(event);
-      held = [];
+      if (token === 'Esc') {
+        take(event);
+        held.length = 0;
+      } else if (cannotWait(held, token)) {
+        if (held.length > 0 && typed === '')
+          note('Not done: the text was still loading');
+        held = undefined;
+      } else {
+        take(event);
+
+        return void held.push(event);
+      }
     }
 
     if (token === null) {
       // A Cmd key is the app's, and puts the keyboard where it wants.
       if (event.metaKey && event.key !== 'Meta') {
         walking++;
-        if (held) held = [];
+        if (held) held.length = 0;
         stayNormalUntil = 0;
         setState({links: IDLE.links});
         endRun();
@@ -1154,7 +1194,7 @@ export function startVim(host: VimHost) {
       if (!event.isTrusted) return;
       pointing = true;
       walking++;
-      if (held) held = [];
+      if (held) held.length = 0;
       stayNormalUntil = 0;
       wasIn = 'page';
       setState({links: IDLE.links});
