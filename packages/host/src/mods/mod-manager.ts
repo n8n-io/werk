@@ -338,7 +338,10 @@ interface ActiveMod {
   tools: Map<string, ModToolDef>;
   triggerEvents: Map<string, ModTriggerEventSpec>;
   triggerEmitTimestamps: number[];
-  rpcHandlers: Map<string, (payload: unknown) => unknown | Promise<unknown>>;
+  rpcHandlers: Map<
+    string,
+    {run: (payload: unknown) => unknown; peopleOnly: boolean}
+  >;
   panels: Map<string, ModPanelDef>;
   railPages: Map<string, ModRailPageDef>;
   artifacts: Map<string, ModArtifactDef>;
@@ -1523,6 +1526,13 @@ export class ModManager {
           ? {window: this.windowView(item, item.window, rec)}
           : {}),
         rpcMethods: active ? [...active.rpcHandlers.keys()].sort() : [],
+        ...(() => {
+          const kept = [...(active?.rpcHandlers ?? [])]
+            .filter(([, handler]) => handler.peopleOnly)
+            .map(([method]) => method);
+
+          return kept.length > 0 ? {peopleOnlyMethods: kept.sort()} : {};
+        })(),
         tools: active ? [...active.tools.keys()].sort() : [],
         triggerEvents: active ? [...active.triggerEvents.values()] : [],
         allowsChanges: this.changesAllowed(item),
@@ -3643,6 +3653,21 @@ export class ModManager {
     }
   }
 
+  /** As `callRpc`, for an agent: not what the mod keeps for people. */
+  async callRpcAsAgent(
+    modId: string,
+    method: string,
+    payload: unknown,
+    workspaceId?: string,
+  ): Promise<unknown> {
+    if (this.active.get(modId)?.rpcHandlers.get(method)?.peopleOnly)
+      throw new Error(
+        `Mod "${modId}" keeps "${method}" for the user, so agents can't call it. Ask the user to do it in the app.`,
+      );
+
+    return this.callRpc(modId, method, payload, workspaceId);
+  }
+
   async callRpc(
     modId: string,
     method: string,
@@ -3670,7 +3695,7 @@ export class ModManager {
       modId,
       active,
       `rpc:${method}`,
-      () => handler(payload),
+      () => handler.run(payload),
       press,
     );
   }
@@ -4646,11 +4671,12 @@ export class ModManager {
         },
       },
       rpc: {
-        handle: (method, fn) => {
-          active.rpcHandlers.set(method, fn);
+        handle: (method, fn, options) => {
+          const handler = {run: fn, peopleOnly: options?.peopleOnly === true};
+          active.rpcHandlers.set(method, handler);
 
           return () => {
-            if (active.rpcHandlers.get(method) === fn) {
+            if (active.rpcHandlers.get(method) === handler) {
               active.rpcHandlers.delete(method);
             }
           };

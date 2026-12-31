@@ -467,6 +467,10 @@ export interface HostModContext {
     handle(
       method: string,
       fn: (payload: unknown) => unknown | Promise<unknown>,
+      options?: {
+        /** Agents can't call it, only the mod's own controls, pages and window script. Agents may call any other. */
+        peopleOnly?: boolean;
+      },
     ): () => void;
   };
   onThreadEvent(

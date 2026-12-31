@@ -211,7 +211,11 @@ function formatMod(mod: ModView, ui: ModUiSnapshot): string {
     parts.push(
       `  window script: ${mod.window.file} (${windowState(mod, mod.window)})`,
     );
-  if (mod.rpcMethods.length) parts.push(`  rpc: ${mod.rpcMethods.join(', ')}`);
+  const kept = mod.peopleOnlyMethods ?? [];
+  const callable = mod.rpcMethods.filter(method => !kept.includes(method));
+  if (callable.length) parts.push(`  rpc: ${callable.join(', ')}`);
+  if (kept.length)
+    parts.push(`  only the user can call, in the app: ${kept.join(', ')}`);
   if (mod.tools.length)
     parts.push(`  tools (namespace mod:${mod.id}): ${mod.tools.join(', ')}`);
   if (mod.triggerEvents.length)
@@ -625,7 +629,7 @@ export function modAppTool(mods: ModManager, opts?: ModAppToolOptions): Tool {
 
           if (opts?.inspect && firstRender.url) {
             const bridge = await startModCheckRpcBridge((method, payload) =>
-              mods.callRpc(input.id!, method, payload),
+              mods.callRpcAsAgent(input.id!, method, payload),
             );
 
             try {
@@ -778,7 +782,7 @@ export function modAppTool(mods: ModManager, opts?: ModAppToolOptions): Tool {
             return fail(`Mod "${input.id}" is not enabled in this workspace.`);
           }
 
-          const value = await mods.callRpc(
+          const value = await mods.callRpcAsAgent(
             input.id,
             input.method,
             input.payload,

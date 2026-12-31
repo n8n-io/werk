@@ -630,3 +630,84 @@ test('what takes over the window is for the call being handled, not for any at t
 
   await call('end');
 });
+
+test('an agent cannot call what a mod keeps for people, and can call the rest without a question', async t => {
+  const h = await harness(t);
+  writeMod(
+    h.own,
+    'mail',
+    {permissions: ['ui.slots']},
+    `export default {
+      onStart(ctx) {
+        globalThis.modSent = 0;
+        ctx.rpc.handle('list', () => ['one']);
+        ctx.rpc.handle('send', () => ++globalThis.modSent, {peopleOnly: true});
+        ctx.ui.registerPanel({id: 'p', title: 'P', renderHtml: () => '<button>Send</button>'});
+      },
+    };`,
+  );
+
+  const m = await h.open({
+    stageHtml: () => 'werk-preview://staged',
+  });
+
+  const world = globalThis as unknown as {modSent: number};
+  let answers: unknown[] = [];
+
+  /** The page an agent checks, where it may click what it likes. */
+  const inspect = async ({
+    modRpcBridge,
+  }: {
+    modRpcBridge?: {url: string; token: string};
+  }) => {
+    assert.ok(modRpcBridge);
+    answers = await Promise.all(
+      ['list', 'send'].map(method =>
+        fetch(modRpcBridge.url, {
+          method: 'POST',
+          headers: {authorization: `Bearer ${modRpcBridge.token}`},
+          body: JSON.stringify({method}),
+        }).then(res => res.json()),
+      ),
+    );
+
+    return {errors: [], issues: [], text: ''};
+  };
+
+  for (const bot of [false, true]) {
+    const tool = modAppTool(m, {bot, inspect: inspect as never});
+    const run = (input: object) => tool.run(input as never, {} as never);
+    const send = {action: 'rpc', id: 'mail', method: 'send'};
+    const list = {action: 'rpc', id: 'mail', method: 'list'};
+
+    const asks = await tool.policy.approval?.(
+      list as never,
+      {
+        policy: 'read-only',
+      } as never,
+    );
+
+    assert.equal(asks, null);
+    assert.equal((await run(list)).ok, true);
+    const refused = await run(send);
+    assert.equal(refused.ok, false);
+    assert.match(JSON.stringify(refused), /for the user/);
+
+    const listed = JSON.stringify(await run({action: 'list'}));
+    assert.match(listed, /rpc: list\\n/);
+    assert.match(listed, /only the user can call, in the app: send/);
+  }
+
+  const check = modAppTool(m, {inspect: inspect as never});
+  await check.run({action: 'check', id: 'mail'} as never, {} as never);
+  assert.deepEqual(
+    answers.map(a => (a as {ok: boolean}).ok),
+    [true, false],
+  );
+
+  assert.equal(world.modSent, 0);
+
+  // The user's own press, as the window sends it.
+  assert.equal(await m.callRpc('mail', 'send', undefined, undefined, 'p1'), 1);
+  assert.deepEqual(viewOf(m, 'mail').peopleOnlyMethods, ['send']);
+});

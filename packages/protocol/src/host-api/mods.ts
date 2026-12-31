@@ -306,6 +306,8 @@ export interface ModView {
   /** Present when the mod has a script for the window. */
   window?: ModWindowView;
   rpcMethods: string[];
+  /** Those of `rpcMethods` that agents can't call. */
+  peopleOnlyMethods?: string[];
   tools: string[];
   triggerEvents: ModTriggerEventSpec[];
   files: ModFile[];
