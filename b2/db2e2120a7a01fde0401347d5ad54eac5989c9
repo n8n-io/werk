@@ -1,0 +1,24 @@
+apps/desktop/src/main/window-keys.ts
+  h_8a472ace01776f 50-67
+apps/desktop/src/main/window.ts
+  h_8a472ace01776f 23-28,285-295
+apps/desktop/src/renderer/src/app/use-app-shortcuts.ts
+  h_8a472ace01776f 222,226-237
+apps/desktop/src/shared/shortcuts.ts
+  h_8a472ace01776f 907-910
+apps/desktop/test/app-keys.test.ts
+  h_8a472ace01776f 5,247-279
+packages/protocol/src/host-api/ipc.ts
+  h_8a472ace01776f 1939,1942-1943,1948-1949,2037-2038
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b2db2e2120a7a01fde0401347d5ad54eac5989c9",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
