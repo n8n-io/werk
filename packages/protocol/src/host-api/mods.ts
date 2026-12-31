@@ -254,6 +254,8 @@ export interface ModReview {
   hash: string;
   /** A person approved it before, and since then it changed. */
   changed: boolean;
+  /** It would run if it was approved: nobody turned it off. */
+  on: boolean;
   notShown: ModNotShown[];
 }
 

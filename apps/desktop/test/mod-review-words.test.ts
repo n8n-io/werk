@@ -3,6 +3,7 @@ import {test} from 'node:test';
 
 import type {ModView} from '@n8n-werk/protocol/host-api/mods';
 
+import {modNotice} from '../src/renderer/src/features/mods/mod-notice.ts';
 import {
   newAskLines,
   notShownWords,
@@ -81,7 +82,7 @@ test('names what is not shown', () => {
 });
 
 test('tells a new mod from one that changed', () => {
-  const review = {hash: 'h', notShown: []};
+  const review = {hash: 'h', on: true, notShown: []};
   assert.match(
     reviewWords(mod({review: {...review, changed: false}})).row,
     /^New in your mods folder/,
@@ -91,4 +92,27 @@ test('tells a new mod from one that changed', () => {
     reviewWords(mod({review: {...review, changed: true}})).row,
     /^Changed since you approved it/,
   );
+});
+
+test('tells the user about a mod that stopped or waits, once', () => {
+  const waiting = (changed: boolean, on = true) =>
+    mod({review: {hash: 'h', changed, on, notShown: []}});
+
+  assert.match(
+    modNotice(waiting(true), 'active', false)?.title ?? '',
+    /changed/,
+  );
+
+  assert.match(modNotice(waiting(true), undefined, true)?.title ?? '', /chang/);
+  assert.match(modNotice(waiting(false), undefined, false)?.title ?? '', /new/);
+  assert.equal(modNotice(waiting(false), undefined, true), null);
+  assert.equal(modNotice(waiting(true), 'needs-review', false), null);
+  // One the user turned off, or shared in a workspace and never turned on.
+  assert.equal(modNotice(waiting(true, false), 'disabled', false), null);
+  assert.match(
+    modNotice(mod({status: 'error'}), 'active', false)?.title ?? '',
+    /turned off/,
+  );
+
+  assert.equal(modNotice(mod({status: 'active'}), 'active', false), null);
 });

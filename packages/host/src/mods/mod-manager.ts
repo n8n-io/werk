@@ -1751,12 +1751,13 @@ export class ModManager {
       item.review = {
         hash,
         changed: Boolean(this.store.record(item.id)?.approvedHash),
+        on: Boolean(this.store.record(item.id)?.enabled),
         notShown: notShown(paths, [...files, ...shown]),
       };
     }
 
     // Written to without a pause, so there's nothing to approve yet.
-    return item.review ?? {hash: '', changed: true, notShown: []};
+    return item.review ?? {hash: '', changed: true, on: false, notShown: []};
   }
 
   /**

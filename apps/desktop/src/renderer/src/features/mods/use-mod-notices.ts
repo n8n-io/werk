@@ -5,7 +5,9 @@ import {useLatest} from '@/lib/hooks';
 import {host} from '@/lib/host';
 import {dismissNotice, showNotice} from '@/lib/notify';
 
-/** Says so when a working mod is turned off because it kept failing, since its panels and badges just vanish. */
+import {modNotice} from './mod-notice';
+
+/** Says so when a mod stops, or waits for the user, since its panels and badges just vanish or never show. */
 export function useModNotices(
   enabled: boolean,
   onReview: (modId: string) => void,
@@ -23,14 +25,15 @@ export function useModNotices(
       for (const mod of view.mods) {
         const id = `mod-stopped:${mod.id}`;
         const before = seen?.get(mod.id);
+        const notice = modNotice(mod, before, seen === null);
 
-        if (before === 'active' && mod.status === 'error') {
+        if (notice) {
           showNotice({
             id,
             sticky: true,
             tone: 'warning',
-            title: `${mod.name} was turned off`,
-            lines: ['It kept failing. The rest of the app is not affected.'],
+            title: notice.title,
+            lines: [notice.line],
             actions: [
               {
                 label: 'Review',
@@ -42,12 +45,15 @@ export function useModNotices(
               },
             ],
           });
-        } else if (before === 'error' && mod.status !== 'error') {
+        } else if (before && before !== mod.status) {
           dismissNotice(id);
         }
       }
 
-      seen = new Map(view.mods.map(mod => [mod.id, mod.status]));
+      const now = new Map(view.mods.map(mod => [mod.id, mod.status]));
+      for (const id of seen?.keys() ?? [])
+        if (!now.has(id)) dismissNotice(`mod-stopped:${id}`);
+      seen = now;
     };
 
     const sync = () =>
