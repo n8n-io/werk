@@ -1,0 +1,18 @@
+apps/desktop/src/renderer/src/features/command-palette/command-palette.tsx
+  h_8a472ace01776f 106-116,468-469,473
+apps/desktop/src/renderer/src/features/composer/composer-input.tsx
+  h_8a472ace01776f 91-107,809-828
+apps/desktop/src/renderer/src/features/vim/use-vim-navigation.ts
+  h_8a472ace01776f 172-186,194
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f18c6c7520a8f07017fe99a67c511f11edc78bcf",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
