@@ -10,9 +10,19 @@ const TOKEN = 'test-token-not-a-real-secret';
 const base = `http://127.0.0.1:${PORT}`;
 
 const received = [];
+const paths = [];
 const receiver = createServer(async (req, res) => {
   let raw = '';
   for await (const c of req) raw += c;
+  paths.push(req.url);
+
+  if (req.url === '/moved') {
+    res.writeHead(307, {location: `http://127.0.0.1:${CB_PORT}/elsewhere`});
+    res.end();
+
+    return;
+  }
+
   received.push(JSON.parse(raw));
   res.end('{}');
 });
@@ -81,6 +91,7 @@ const ctx = {
     ofThread: id => ({t1: {name: 'IT ops'}, t2: {name: 'Order desk'}})[id],
     deliver: (threadId, m) => delivered.push({threadId, ...m}),
   },
+  threads: {owner: id => ({w2: {bot: {name: 'Order desk'}}})[id]},
   emit: () => {},
   log: {info: () => {}, warn: () => {}, error: console.error},
 };
@@ -684,6 +695,121 @@ await test('a link opens from a button, and only for a message the person may se
   assert.deepEqual(await rpc.get('openLink')({id}), {ok: true});
   assert.equal(opened.at(-1), 'http://erp.example/app/purchase-order/9');
   assert.equal((await rpc.get('openLink')({id: plain})).ok, false);
+});
+
+await test("a work thread a bot owns is held to that bot's channels", async () => {
+  const work = {isBot: false, threadId: 'w2'};
+  const seen = tools.get('list_inbox').run({include_archived: true}, work);
+  assert.ok(seen.messages.length > 0);
+  assert.ok(seen.messages.every(m => m.channel === 'orders'));
+  const other = ctx.storage.get('messages').find(m => m.channel === 'urgent');
+  assert.equal(
+    tools.get('read_message').run({id: other.id}, work).error,
+    'not found',
+  );
+});
+
+await test('a callback address must match an allowed origin and path, and is not followed elsewhere', async () => {
+  for (const callback_url of [
+    `http://127.0.0.1:${CB_PORT}.evil.example/`,
+    `http://user@127.0.0.1:${CB_PORT}/`,
+    `http://localhost:${CB_PORT}/`,
+  ])
+    assert.equal((await post({text: 'x', actions, callback_url})).status, 400);
+
+  const {id} = await (
+    await post({
+      text: 'Redirected',
+      actions,
+      callback_url: `http://127.0.0.1:${CB_PORT}/moved`,
+    })
+  ).json();
+
+  await answer(id, 'approve');
+  const m = ctx.storage.get('messages').find(x => x.id === id);
+  for (let i = 0; i < 60 && !(m.callback ?? '').startsWith('failed'); i++)
+    await sleep(100);
+  assert.match(m.callback, /^failed/);
+  assert.ok(!paths.includes('/elsewhere'));
+});
+
+await test('a request past its deadline cannot be approved, even if its timer is late', async () => {
+  const {id} = await (await post({text: 'Slept through', actions})).json();
+  const m = ctx.storage.get('messages').find(x => x.id === id);
+  m.expires_at = new Date(Date.now() - 1000).toISOString();
+  assert.equal((await answer(id, 'approve')).error, 'expired');
+  assert.equal(m.status, 'expired');
+  assert.equal(m.decision, 'expired');
+});
+
+await test('released text goes out exactly as confirmed, however long', async () => {
+  const {id} = await (
+    await post({
+      text: 'Long letter',
+      channel: 'orders',
+      actions,
+      draft: 'Dear Sam',
+    })
+  ).json();
+
+  promptAnswer = `${'x'.repeat(8500)}\nOnly if paid in advance.\n`;
+  assert.equal((await answer(id, 'approve')).ok, true);
+  assert.equal(
+    ctx.storage.get('messages').find(x => x.id === id).final_text,
+    promptAnswer,
+  );
+
+  promptAnswer = '';
+});
+
+await test('bulk actions cover only the selected channel', async () => {
+  const a = (await (await post({text: 'In orders', channel: 'orders'})).json())
+    .id;
+  const b = (await (await post({text: 'In review', channel: 'review'})).json())
+    .id;
+  const get = id => ctx.storage.get('messages').find(m => m.id === id);
+
+  await rpc.get('channel')({channel: 'orders'});
+  await rpc.get('archive')({});
+  assert.equal(get(a).archived, true);
+  assert.ok(!get(b).archived);
+  await rpc.get('channel')({channel: null});
+  await rpc.get('archive')({id: b});
+  await rpc.get('channel')({channel: 'orders'});
+  await rpc.get('unarchive')({});
+  assert.equal(get(a).archived, false);
+  assert.equal(get(b).archived, true);
+  await rpc.get('archive')({});
+  confirmAnswer = true;
+  await rpc.get('clear')({});
+  assert.equal(get(a), undefined);
+  assert.ok(get(b));
+  await rpc.get('channel')({channel: null});
+});
+
+await test('a waiting request is kept however many closed messages follow it', async () => {
+  const {id} = await (await post({text: 'Still waiting', actions})).json();
+  const waiting = ctx.storage.get('messages').find(m => m.id === id);
+  const closed = Array.from({length: 260}, (_, i) => ({
+    id: `filler-${i}`,
+    channel: 'review',
+    title: `Filler ${i}`,
+    text: 'x',
+    source: 'test',
+    actions: [],
+    status: 'delivered',
+    received_at: new Date().toISOString(),
+  }));
+
+  await mod.onStop();
+  store.set('messages', [waiting, ...closed]);
+  await mod.onStart(ctx);
+  await sleep(200);
+  await post({text: 'One more', channel: 'review'});
+  const kept = ctx.storage.get('messages');
+  assert.ok(kept.some(m => m.id === id && m.status === 'pending'));
+  assert.equal(kept.filter(m => m.status !== 'pending').length, 200);
+  await answer(id, 'decline');
 });
 
 await mod.onStop();

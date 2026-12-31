@@ -882,7 +882,9 @@ const Rail = memo(function Rail({
                       status={
                         typeof page.badge === 'number' && page.badge > 0
                           ? `${page.badge} waiting`
-                          : undefined
+                          : typeof page.badge === 'string' && page.badge
+                            ? page.badge
+                            : undefined
                       }
                       count={
                         page.badge !== undefined &&
@@ -1153,12 +1155,19 @@ function RailButton({
   const base =
     'relative flex shrink-0 items-center rounded-[9px] text-muted-ink transition-[background-color,color,box-shadow,transform] duration-(--duration-fast) ease-(--ease-out)';
 
+  // Text too long for the bubble shows as a plain dot; the label and tooltip carry it.
+  const wide = typeof count === 'string' && count.length > 3;
   const countMark = count !== undefined && (
     <span
       aria-hidden
-      className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger px-1 text-[10px] leading-none font-semibold text-floor ring-2 ring-floor"
+      className={cn(
+        'absolute flex items-center justify-center rounded-full bg-danger ring-2 ring-floor',
+        wide
+          ? '-top-0.5 -right-0.5 size-2.5'
+          : '-top-1 -right-1 h-4 min-w-4 px-1 text-[10px] leading-none font-semibold text-floor',
+      )}
     >
-      {typeof count === 'number' && count > 99 ? '99+' : count}
+      {wide ? null : typeof count === 'number' && count > 99 ? '99+' : count}
     </span>
   );
 

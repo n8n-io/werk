@@ -3621,6 +3621,44 @@ test('a picked icon overrides the manifest icon until it is reset', async () => 
   await h.manager.stop();
 });
 
+test('a rail badge set by the mod replaces the registered one, and clearing it leaves none', async () => {
+  const h = await createHarness();
+  const dir = join(h.userDir, 'badge');
+  mkdirSync(dir, {recursive: true});
+  writeFileSync(
+    join(dir, 'mod.json'),
+    JSON.stringify({
+      id: 'badge',
+      name: 'Badge',
+      description: 'Counts.',
+      host: 'host.ts',
+      permissions: ['ui.slots'],
+    }),
+  );
+
+  writeFileSync(
+    join(dir, 'host.ts'),
+    `export default {
+    onStart(ctx) {
+      ctx.ui.registerRailPage({id: 'main', title: 'Badge', badge: 5, renderHtml: () => '<p>x</p>'});
+      ctx.rpc.handle('set', async badge => ctx.ui.setRailBadge('main', badge));
+    }
+  }`,
+  );
+
+  await h.manager.start();
+  const badge = () => h.manager.uiSnapshot().railPages[0]!.badge;
+  assert.equal(badge(), 5);
+  await h.manager.callRpc('badge', 'set', 2);
+  assert.equal(badge(), 2);
+  await h.manager.callRpc('badge', 'set', null);
+  assert.equal(badge(), undefined);
+  await h.manager.callRpc('badge', 'set', 'new');
+  assert.equal(badge(), 'new');
+
+  await h.manager.stop();
+});
+
 test('a rename changes the mod name but not the titles of its pages and panels', async () => {
   const h = await createHarness();
   const dir = join(h.userDir, 'pulse');

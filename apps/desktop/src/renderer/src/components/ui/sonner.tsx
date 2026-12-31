@@ -49,7 +49,7 @@ export function Toaster() {
   const expanded = paused && items.length > 1;
 
   // Newest first. A collapsed deck exposes only its front card, never the ones behind it.
-  const visible = expanded ? items : items.slice(0, 1);
+  const visible = covered ? [] : expanded ? items : items.slice(0, 1);
   const active = visible
     .flatMap(item => item.props.actions ?? [])
     .find(action => action.shortcut);
@@ -137,12 +137,13 @@ export function Toaster() {
   }, [items]);
 
   useLayoutEffect(() => {
+    if (covered) return;
     measureAll();
     const ro = new ResizeObserver(measureAll);
     for (const el of nodeMap.current.values()) ro.observe(el);
 
     return () => ro.disconnect();
-  }, [items, measureAll]);
+  }, [items, measureAll, covered]);
 
   if (items.length === 0 || covered) return null;
 

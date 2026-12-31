@@ -9,6 +9,7 @@
     "ui.slots",
     "network",
     "bots.read",
+    "threads.events",
     "threads.deliver",
     "agent.tools"
   ],
@@ -93,7 +94,7 @@
       "type": "number",
       "label": "Keep messages for (days)",
       "description": "Closed messages older than this are deleted automatically. 0 keeps them until deleted by hand. Requests still waiting are never deleted.",
-      "default": 240,
+      "default": 30,
       "min": 0,
       "max": 3650
     }

@@ -98,7 +98,19 @@ export default {
     let server;
 
     const setting = (key, fallback) => ctx.settings.get(key) ?? fallback;
-    const save = () => ctx.storage.set('messages', messages.slice(-KEEP));
+
+    // Every waiting request is kept; only closed messages are capped.
+    const save = () => {
+      const closed = new Set(
+        messages.filter(m => m.status !== 'pending').slice(-KEEP),
+      );
+
+      ctx.storage.set(
+        'messages',
+        messages.filter(m => m.status === 'pending' || closed.has(m)),
+      );
+    };
+
     const find = id => messages.find(m => m.id === id);
     const pending = () => messages.filter(m => m.status === 'pending');
     const list = (key, fallback) =>
@@ -157,10 +169,15 @@ export default {
       showListener();
     };
 
-    // Channels the caller may see: null means all, a set limits it. A bot goes by its audience, the person by mine().
+    // Channels the caller may see: null means all, a set limits it. A bot goes by its audience, in its own
+    // conversation and in any work thread it owns; the person by mine().
     const scope = context => {
-      if (!context?.isBot) return mine();
-      const bot = ctx.bots.ofThread?.(context.threadId);
+      const id = context?.threadId;
+      const bot = id
+        ? (ctx.bots.ofThread?.(id) ?? ctx.threads?.owner?.(id)?.bot)
+        : undefined;
+
+      if (!bot && !context?.isBot) return mine();
 
       return (
         audiences().get(String(bot?.name ?? '').toLowerCase()) ?? new Set()
@@ -297,17 +314,47 @@ export default {
     };
 
     const allowedCallback = url => {
-      const prefixes = String(setting('callbackPrefixes', ''))
-        .split(',')
-        .map(p => p.trim())
-        .filter(Boolean);
+      const parse = v => {
+        try {
+          const u = new URL(v);
 
-      return /^https?:\/\//i.test(url) && prefixes.some(p => url.startsWith(p));
+          return /^https?:$/.test(u.protocol) && !u.username && !u.password
+            ? u
+            : null;
+        } catch {
+          return null;
+        }
+      };
+
+      const target = parse(url);
+      if (!target) return false;
+
+      // Same origin, and the same path or one below it.
+      return String(setting('callbackPrefixes', ''))
+        .split(',')
+        .map(p => parse(p.trim()))
+        .some(p => {
+          if (!p || p.origin !== target.origin) return false;
+          const base = p.pathname.endsWith('/') ? p.pathname : `${p.pathname}/`;
+
+          return (
+            target.pathname === p.pathname || target.pathname.startsWith(base)
+          );
+        });
     };
 
     // Sends the answer to the sender's callback address, with retries.
     const callback = async m => {
       if (!m.callback_url) return;
+
+      // The allowed list may have changed since the request arrived.
+      if (!allowedCallback(m.callback_url)) {
+        m.callback = 'blocked: address is not in the allowed list';
+        save();
+        ctx.log.warn(`callback for ${m.id}: ${m.callback}`);
+
+        return;
+      }
 
       for (let attempt = 1; attempt <= CALLBACK_TRIES; attempt++) {
         try {
@@ -315,6 +362,7 @@ export default {
             method: 'POST',
             headers: {'content-type': 'application/json'},
             body: JSON.stringify(view(m)),
+            redirect: 'error',
             signal: AbortSignal.timeout(10_000),
           });
 
@@ -340,10 +388,22 @@ export default {
       if (action !== 'expired' && !m.actions.some(a => a.id === action))
         return {ok: false, error: 'unknown action'};
 
+      // A late timer does not keep a request open past its deadline.
+      if (
+        action !== 'expired' &&
+        m.expires_at &&
+        Date.now() >= new Date(m.expires_at).getTime()
+      ) {
+        decide(id, 'expired');
+
+        return {ok: false, error: 'expired'};
+      }
+
       m.status = action === 'expired' ? 'expired' : 'answered';
       m.decision = action;
       if (note) m.note = clean(note, 1000);
-      if (finalText !== null) m.final_text = clean(finalText, 8000);
+      // Released exactly as the person confirmed it.
+      if (finalText !== null) m.final_text = String(finalText);
       m.decided_at = new Date().toISOString();
       clearTimeout(timers.get(id));
       timers.delete(id);
@@ -769,6 +829,10 @@ export default {
       return decide(m.id, choice, String(note).trim(), finalText);
     });
 
+    // What a bulk action covers: the messages the page lists, so the selected channel when there is one.
+    const inPage = m =>
+      inScope(m, mine()) && (selected === null || channelOf(m) === selected);
+
     // Archiving is free; every delete asks the person first.
     const archive = (ids, archived) => {
       let changed = 0;
@@ -776,7 +840,7 @@ export default {
       for (const m of messages) {
         if (
           m.status !== 'pending' &&
-          (ids ? ids.includes(m.id) : inScope(m, mine())) &&
+          (ids ? ids.includes(m.id) : inPage(m)) &&
           Boolean(m.archived) !== archived
         ) {
           m.archived = archived;
@@ -830,9 +894,7 @@ export default {
     ctx.rpc.handle('clear', async () => ({
       ok: true,
       deleted: await confirmDelete(
-        messages.filter(
-          m => m.archived && m.status !== 'pending' && inScope(m, mine()),
-        ),
+        messages.filter(m => m.archived && m.status !== 'pending' && inPage(m)),
       ),
     }));
 

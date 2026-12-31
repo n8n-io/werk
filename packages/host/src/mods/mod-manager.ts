@@ -310,7 +310,8 @@ interface ActiveMod {
   railPages: Map<string, ModRailPageDef>;
   artifacts: Map<string, ModArtifactDef>;
   railSidebars: Map<string, ModRailNav>;
-  railBadges: Map<string, string | number>;
+  /** Badges set after registration; `null` is a cleared badge. */
+  railBadges: Map<string, string | number | null>;
   railHeaderActions: Map<string, ModRailHeaderAction[]>;
   railThreads: Map<string, {threadId: string}>;
   commands: Map<string, ModCommandDef>;
@@ -2850,7 +2851,9 @@ export class ModManager {
           modId,
           modName,
           ...label('rail', page),
-          badge: active.railBadges.get(page.id) ?? page.badge,
+          badge: active.railBadges.has(page.id)
+            ? (active.railBadges.get(page.id) ?? undefined)
+            : page.badge,
           order: page.order,
           mode: page.render ? 'view' : 'html',
           ...(leftSidebar ? {leftSidebar} : {}),
@@ -4522,14 +4525,14 @@ export class ModManager {
           const cleanId = modUiId(pageId, 'pageId');
           const clean = cleanRailBadge(badge);
 
-          if (clean === undefined) {
-            if (active.railBadges.delete(cleanId)) notifyUi();
+          const next = clean ?? null;
 
+          if (
+            active.railBadges.has(cleanId) &&
+            active.railBadges.get(cleanId) === next
+          )
             return;
-          }
-
-          if (active.railBadges.get(cleanId) === clean) return;
-          active.railBadges.set(cleanId, clean);
+          active.railBadges.set(cleanId, next);
           notifyUi();
         },
         setRailHeaderActions: (pageId, actions) => {
