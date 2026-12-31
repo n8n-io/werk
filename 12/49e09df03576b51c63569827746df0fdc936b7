@@ -1,0 +1,24 @@
+apps/desktop/src/renderer/src/features/artifacts/orphan-drafts.ts
+  h_8a472ace01776f 15,18,108,149-153,165
+apps/desktop/test/orphan-drafts.test.ts
+  h_8a472ace01776f 57-58,88,93-97,104-113,305,323-324,344,357,359,363,369
+packages/host/src/app-context.ts
+  h_8a472ace01776f 1380
+packages/host/test/existing-threads.test.ts
+  h_8a472ace01776f 49-76
+packages/protocol/src/host-api/ipc-channels.ts
+  h_8a472ace01776f 434
+packages/protocol/src/host-api/ipc.ts
+  h_8a472ace01776f 2009-2010
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1249e09df03576b51c63569827746df0fdc936b7",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
