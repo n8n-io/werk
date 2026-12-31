@@ -1,0 +1,16 @@
+apps/desktop/src/renderer/src/features/artifacts/file-drafts.ts
+  h_8a472ace01776f 43-45,60,83-89,95,101,103
+apps/desktop/test/file-drafts.test.ts
+  h_8a472ace01776f 123-165
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f6a083a802a8b013fb68c801862a5769a068c70d",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
