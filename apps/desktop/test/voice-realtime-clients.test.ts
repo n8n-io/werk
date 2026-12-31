@@ -266,9 +266,12 @@ test('talking over a reply, or turning replies off, ends it and what is still be
 test('letting go of push-to-talk and pressing it again at once is one recording', async () => {
   const {client, internal, sent} = await talker();
   const heard: string[] = [];
+  let microphone = false;
   internal.mode = 'ptt';
 
-  internal.audio.setCaptureEnabled = () => {};
+  internal.audio.setCaptureEnabled = (on: boolean) => {
+    microphone = on;
+  };
 
   internal.ws = {readyState: 1, close: () => {}};
 
@@ -281,7 +284,10 @@ test('letting go of push-to-talk and pressing it again at once is one recording'
   internal.sendAudio(new Uint8Array(100));
   client.pttEnd();
   await soon();
+  // The connection was made just now, while nobody held the key.
+  microphone = false;
   client.pttStart();
+  assert.ok(microphone, 'it hears the rest');
   internal.sendAudio(new Uint8Array(100));
   await new Promise(resolve => setTimeout(resolve, 260));
   assert.deepEqual(sent, ['clear', 'append', 'append'], 'nothing was cut off');
