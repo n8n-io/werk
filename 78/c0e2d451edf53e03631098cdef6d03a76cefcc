@@ -1,0 +1,32 @@
+examples/mods/vim-marks/README.md
+  h_8a472ace01776f 1-48
+examples/mods/vim-marks/build.mjs
+  h_8a472ace01776f 1-41
+examples/mods/vim-marks/mod.json
+  h_8a472ace01776f 1-8
+examples/mods/vim-marks/src/find.ts
+  h_8a472ace01776f 1-149
+examples/mods/vim-marks/src/main.ts
+  h_8a472ace01776f 1-253
+examples/mods/vim-marks/src/place.ts
+  h_8a472ace01776f 1-126
+examples/mods/vim-marks/src/style.ts
+  h_8a472ace01776f 1-16
+examples/mods/vim-marks/test/place.test.ts
+  h_8a472ace01776f 1-24
+examples/mods/vim-marks/test/window.test.mjs
+  h_8a472ace01776f 1-58
+examples/mods/vim-marks/window.js
+  h_8a472ace01776f 1-487
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "78c0e2d451edf53e03631098cdef6d03a76cefcc",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
