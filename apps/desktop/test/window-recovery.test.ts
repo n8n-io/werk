@@ -26,6 +26,8 @@ function setup() {
   const loads: boolean[] = [];
   const counts = {killed: 0, gone: 0, quit: 0};
 
+  let cancelQuit = () => {};
+
   const contents = Object.assign(new EventEmitter(), {
     isDestroyed: () => false,
     isDevToolsOpened: () => page.devtools,
@@ -60,7 +62,10 @@ function setup() {
       }),
     load: noWindowMods => loads.push(noWindowMods),
     onPageGone: () => counts.gone++,
-    quit: () => counts.quit++,
+    quit: stayed => {
+      counts.quit++;
+      cancelQuit = stayed;
+    },
   });
 
   const tick = async (ms: number) => {
@@ -82,6 +87,7 @@ function setup() {
     },
     loads,
     counts,
+    cancelQuit: () => cancelQuit(),
     stop,
     tick,
     open: () => dialogs.filter(d => !d.options.signal?.aborted),
@@ -235,6 +241,14 @@ test('a page that keeps crashing is loaded again only on the user’s word', asy
   t.dialog(1).answer(2);
   await settle();
   assert.equal(t.counts.quit, 1);
+
+  // A command is still running, and the user would rather not stop it: there's no page to go back to.
+  t.cancelQuit();
+  assert.equal(t.dialogs.length, 3);
+  t.dialog(2).answer(0);
+  await settle();
+  await settle();
+  assert.deepEqual(t.loads, [false, false, true, false]);
 });
 
 test('crashes more than a minute apart are each just loaded again', async () => {

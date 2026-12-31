@@ -730,7 +730,10 @@ app.whenReady().then(async () => {
         find.close();
         for (const tab of browser.list()) browser.setBounds(tab.id, null);
       },
-      quit: () => app.quit(),
+      quit: stayed => {
+        onStayed = stayed;
+        app.quit();
+      },
     });
 
     win.once('closed', stop);
@@ -894,6 +897,8 @@ let quitReady = false;
 let quitting = false;
 /** The quit dialog is up (or about to be); another Cmd+Q meanwhile is the same request. */
 let askingToQuit = false;
+/** What asked to quit and has to go on when the user cancels it. */
+let onStayed: (() => void) | undefined;
 
 /** Longest a quit may take in all; past it the app exits anyway rather than linger as an invisible process. */
 const QUIT_HARD_MS = QUIT_SNAPSHOT_MS + 4000;
@@ -937,6 +942,9 @@ app.on('before-quit', event => {
   askingToQuit = true;
   void confirmStopJobs().then(go => {
     askingToQuit = false;
+    const stayed = onStayed;
+    onStayed = undefined;
+    if (!go) stayed?.();
     if (!go || quitting) return;
     quitting = true;
     // MCP servers and terminals have no deadline of their own; a hung one mustn't keep the app alive.

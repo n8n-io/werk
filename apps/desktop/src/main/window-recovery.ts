@@ -20,7 +20,8 @@ export interface WindowRecoveryDeps {
   load(noWindowMods: boolean): void;
   /** The page's process is gone: takes down what was drawn over the window for it. */
   onPageGone(): void;
-  quit(): void;
+  /** Asks the app to quit; `stayed` runs if the user then cancels that, as quitting would stop a running command. */
+  quit(stayed: () => void): void;
 }
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
@@ -132,8 +133,12 @@ export function recoverWindow({
       noLink: true,
     });
 
-    if (response === 2) quit();
-    else loadAgain(response === 1);
+    if (response !== 2) loadAgain(response === 1);
+    // The window has no page to go back to.
+    else
+      quit(() => {
+        if (!contents.isDestroyed()) void askAfterCrashes();
+      });
   };
 
   const onGone = (_e: unknown, {reason}: {reason: string}) => {
