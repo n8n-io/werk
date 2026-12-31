@@ -42,9 +42,11 @@ function show() {
 
   // While the keyboard is in here, other mods don't get its keys.
   panel.onkeydown = event => {
-    if (event.key === 'Escape') hide();
-    else if (event.key > '0' && event.key <= '9')
-      /** @type {HTMLElement} */ (panel?.children[+event.key - 1])?.click();
+    const row = /^[1-9]$/.test(event.key) && panel?.children[+event.key - 1];
+    if (!row && event.key !== 'Escape') return;
+    event.preventDefault(); // or the number is typed where the keyboard goes
+    if (row instanceof HTMLElement) row.click();
+    else hide();
   };
 
   werk.ui.root().append(panel);

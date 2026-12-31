@@ -97,9 +97,11 @@ function show() {
 
   // While the keyboard is in here, other mods don't get its keys.
   panel.onkeydown = event => {
-    if (event.key === 'Escape') hide();
-    else if (event.key > '0' && event.key <= '9')
-      /** @type {HTMLElement} */ (panel?.children[+event.key - 1])?.click();
+    const row = /^[1-9]$/.test(event.key) && panel?.children[+event.key - 1];
+    if (!row && event.key !== 'Escape') return;
+    event.preventDefault(); // or the number is typed where the keyboard goes
+    if (row instanceof HTMLElement) row.click();
+    else hide();
   };
 
   werk.ui.root().append(panel);
@@ -125,13 +127,13 @@ With a file in front there's no message box, so nothing is written.
 
 ### 4. Change it
 
-After each change of `window.js` the mod stops and waits for you to approve it again. While you work on it, that's in
-the way: on the mod's page press **Allow changes until I quit**. From then on, saving the file runs it at once, whoever
-changed it, until you quit n8n Werk.
+A changed `window.js` is read when you press **Rescan folders** (or start n8n Werk), and then waits for you to approve it
+again. That's in the way while you work on it, so on the mod's page press **Allow changes until I quit**. From then on,
+saving the file runs it at once, whoever changed it, until you quit n8n Werk.
 
 Try it: change `width: 420px` to `width: 600px`, save, and press `Cmd+Shift+P`.
 
-A change of `mod.json` is read with **Rescan folders**. Other `permissions` need your approval again.
+A change of `mod.json` always needs **Rescan folders**, and other `permissions` in it your approval again.
 
 ### 5. Use its setting
 
