@@ -1,0 +1,16 @@
+apps/desktop/src/preload/window-mod-kit.ts
+  h_8a472ace01776f 273-276,280-281,442
+apps/desktop/test/window-mod-kit.test.ts
+  h_8a472ace01776f 629-631,634
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b0afd0dace48b7d16ccbe7520523dc05b318b49b",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
