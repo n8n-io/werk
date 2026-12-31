@@ -700,7 +700,7 @@ export class AccountHosts {
         for (const id of ids) {
           ctx.threads.savedElsewhere(id);
           if (!ctx.threads.running(id) && ctx.store.activeThreadId === id)
-            void ctx.broadcastSession();
+            void ctx.broadcastSession(true);
         }
 
         ctx.broadcastWorkspace();
@@ -945,7 +945,7 @@ export class AccountHosts {
         !ctx.threads.running(threadId) &&
         ctx.store.activeThreadId === threadId
       )
-        ctx.broadcastSession();
+        ctx.broadcastSession(true);
     }
 
     ctx?.broadcastWorkspace();

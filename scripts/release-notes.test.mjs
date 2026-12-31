@@ -155,6 +155,7 @@ test('generateReleaseNotes calls gemini-4-neon, ignores thought parts, and appen
   );
 
   assert.equal(captured.options.headers['x-goog-api-key'], 'test-key');
+  assert.equal(captured.body.generationConfig.maxOutputTokens, undefined);
   assert.match(
     captured.body.contents[0].parts[0].text,
     /Cuts download time in half/,

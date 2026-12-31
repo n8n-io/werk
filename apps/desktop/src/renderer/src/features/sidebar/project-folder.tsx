@@ -41,6 +41,7 @@ import {
   openGroupPage,
   selectGroup,
 } from '@/features/workspace-groups/state';
+import {GroupGlyph} from '@/features/workspaces/project-icon';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {showNotice} from '@/lib/notify';
@@ -74,9 +75,12 @@ export function ProjectFolders({
   worktrees = false,
   canWorktree = false,
   onNewThread,
+  after,
   children,
 }: {
   project: Workspace;
+  /** Drawn under the folders, where their rows can still be dragged onto one. */
+  after?: () => ReactNode;
   sections: FolderSection[];
   folders: FolderState;
   /** A Git workspace: its projects hold worktrees, so + offers one beside a thread. */
@@ -148,6 +152,7 @@ export function ProjectFolders({
           </ProjectFolder>
         );
       })}
+      {after?.()}
     </ProjectDropZone>
   );
 }
@@ -239,6 +244,7 @@ function ProjectFolder({
   const name = unassigned ? defaultGroup.name : group.name;
   const label = (
     <>
+      {!unassigned && group.icon && <GroupGlyph icon={group.icon} size={18} />}
       <span className="truncate">{name}</span>
       {!open && visibleThreads.some(t => t.unread) && (
         <span

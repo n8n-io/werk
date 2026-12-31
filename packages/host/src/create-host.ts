@@ -348,6 +348,7 @@ export async function createHost({
         .filter(
           c =>
             c.authKind === 'claude-subscription' ||
+            c.authKind === 'claude-cli-config' ||
             c.authKind === 'chatgpt-subscription',
         )
         .map(async c => handlers.discoverCredentialModels(c.id)),
@@ -370,6 +371,7 @@ export async function createHost({
             c.providerId !== BIFROST_PROVIDER_ID &&
             c.authKind !== 'chatgpt-subscription' &&
             c.authKind !== 'claude-subscription' &&
+            c.authKind !== 'claude-cli-config' &&
             c.baseURL &&
             !isLocalProvider(c.providerId),
         )
@@ -546,7 +548,7 @@ export async function createHost({
         context.threadRoutines.stop();
         context.todos.dispose();
         const queued = context.queue.flush();
-        context.goals.dispose();
+        const goalNotes = context.goals.dispose();
         context.queue.dispose();
         context.fileWatch.stop();
         context.fileIndex.dispose();
@@ -558,7 +560,10 @@ export async function createHost({
             context.mods.stop(),
             context.follows?.close(),
             context.botEvents?.close(),
-            context.threads.shutdown(),
+            // It takes nothing more once it shuts down, such as that a goal was just met.
+            goalNotes
+              ? bounded(goalNotes, 300).then(() => context.threads.shutdown())
+              : context.threads.shutdown(),
             queued,
           ]),
           Math.min(1_000, snapshotMs),

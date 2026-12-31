@@ -41,6 +41,13 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {Input} from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {host, local, subscriptionSignIn} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -52,6 +59,7 @@ import {ChatGptManualReconnectPanel} from './chatgpt-manual-sign-in';
 import {
   credentialStatus,
   hasCredentialAuth,
+  isClaudeCliConfigCredential,
   isKeylessCredential,
   isLocalProviderId,
   isSubscriptionCredential,
@@ -111,9 +119,15 @@ export function ProviderPage({
     : null;
 
   /** Reconnect signs in on the host's machine; a pasted callback URL reconnects in the panel below instead. */
-  const canSignInHere = signIn === 'host';
+  const isClaudeCliConfig = isClaudeCliConfigCredential(c);
+  const canSignInHere =
+    signIn === 'host' ||
+    (isClaudeCliConfig && subscriptionSignIn('anthropic') === 'host');
+
   const canDiscoverSubscription =
-    c.authKind === 'claude-subscription' && canSignInHere && c.hasKey;
+    (c.authKind === 'claude-subscription' || isClaudeCliConfig) &&
+    canSignInHere &&
+    c.hasKey;
 
   const isKeylessOpenAICompatible = isKeylessCredential(c);
 
@@ -133,7 +147,8 @@ export function ProviderPage({
   const {status: cliStatus, updating: updatingCli} = useClaudeCliUpdateState();
   const [cliUpdateError, setCliUpdateError] = useState<string | null>(null);
   const isLocalClaudeSubscription =
-    c.authKind === 'claude-subscription' && canSignInHere;
+    (c.authKind === 'claude-subscription' || isClaudeCliConfig) &&
+    canSignInHere;
 
   const [query, setQuery] = useState('');
   const [adding, setAdding] = useState(false);
@@ -149,6 +164,7 @@ export function ProviderPage({
       void (async () => {
         await Promise.resolve();
         if (cancelled) return;
+        setCatalog([]);
         setDiscovering(true);
         setDiscoveryError(null);
 
@@ -191,6 +207,7 @@ export function ProviderPage({
     c.id,
     c.providerId,
     c.baseURL,
+    c.configDir,
     c.hasKey,
     headersKey,
     isBifrost,
@@ -259,7 +276,7 @@ export function ProviderPage({
   );
 
   const catalogModelId = (id: string) =>
-    isSubscriptionCredential(c)
+    isSubscriptionCredential(c) || isClaudeCliConfig
       ? `${c.authKind}/${id}`
       : c.providerId === 'custom'
         ? `custom/${c.id}/${c.providerId}/${id}`
@@ -271,14 +288,17 @@ export function ProviderPage({
   const hasCredentialChoice = (m: ModelSummary) => {
     const modelSubKind = m.id.startsWith('claude-subscription/')
       ? 'claude-subscription'
-      : m.id.startsWith('chatgpt-subscription/')
-        ? 'chatgpt-subscription'
-        : null;
+      : m.id.startsWith('claude-cli-config/')
+        ? 'claude-cli-config'
+        : m.id.startsWith('chatgpt-subscription/')
+          ? 'chatgpt-subscription'
+          : null;
 
     return (
       settings.credentials.filter(o => {
         if (modelSubKind) return o.authKind === modelSubKind;
-        if (isSubscriptionCredential(o)) return false;
+        if (isSubscriptionCredential(o) || isClaudeCliConfigCredential(o))
+          return false;
 
         return (
           o.adapter === m.adapter ||
@@ -477,6 +497,73 @@ export function ProviderPage({
                 />
               )}
             </>
+          ) : isClaudeCliConfig ? (
+            <>
+              <SettingsRow
+                title="Claude Code configuration"
+                description={
+                  !c.hasKey
+                    ? 'Connected on a desktop device and not available here.'
+                    : 'Reads ANTHROPIC_BASE_URL, credentials, and apiKeyHelper from your local Claude Code settings.'
+                }
+              />
+              <EditableRow
+                title="Config directory"
+                description={
+                  c.configDir ?? 'Default (~/.claude or CLAUDE_CONFIG_DIR)'
+                }
+                action="Edit"
+                initial={c.configDir ?? ''}
+                allowEmpty
+                onSave={configDir =>
+                  run(() => onCredentials.update(c.id, {configDir}))
+                }
+              />
+              {isLocalClaudeSubscription && cliStatus?.installedVersion && (
+                <SettingsRow
+                  title="Claude CLI"
+                  description={
+                    cliUpdateError ? (
+                      <span className="text-destructive">{cliUpdateError}</span>
+                    ) : cliStatus.updateAvailable && cliStatus.latestVersion ? (
+                      `v${cliStatus.installedVersion} · Update to v${cliStatus.latestVersion} for the latest models`
+                    ) : cliStatus.latestVersion ? (
+                      `v${cliStatus.installedVersion} · Up to date`
+                    ) : (
+                      `v${cliStatus.installedVersion}`
+                    )
+                  }
+                >
+                  {cliStatus.updateAvailable && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={updatingCli}
+                      onClick={updateCli}
+                    >
+                      {updatingCli && (
+                        <Loader2Icon className="size-3.5 animate-spin" />
+                      )}
+                      {updatingCli ? 'Updating…' : 'Update'}
+                    </Button>
+                  )}
+                </SettingsRow>
+              )}
+            </>
+          ) : c.adapter === 'amazon-bedrock' ? (
+            <BedrockAuthRows
+              credential={c}
+              onUpdate={async update => {
+                let ok = false;
+
+                await run(async () => {
+                  await onCredentials.update(c.id, update);
+                  ok = true;
+                });
+
+                return ok;
+              }}
+            />
           ) : c.adapter === 'google-vertex' && !c.hasKey ? (
             <>
               <EditableRow
@@ -595,18 +682,21 @@ export function ProviderPage({
               </Button>
             </SettingsRow>
           )}
-          {(c.adapter === 'openai-compatible' || c.baseURL) && (
-            <EditableRow
-              title={isBifrost ? 'Gateway URL' : 'Base URL'}
-              description={c.baseURL ?? 'The provider’s default endpoint.'}
-              action="Edit"
-              initial={c.baseURL ?? ''}
-              onSave={baseURL =>
-                run(() => onCredentials.update(c.id, {baseURL}))
-              }
-            />
-          )}
-          {!isSubscriptionCredential(c) && (
+          {!subscriptionProvider &&
+            !isClaudeCliConfig &&
+            !(c.adapter === 'google-vertex' && !c.hasKey) && (
+              <EditableRow
+                title={isBifrost ? 'Gateway URL' : 'Base URL'}
+                description={c.baseURL ?? 'The provider’s default endpoint.'}
+                action="Edit"
+                initial={c.baseURL ?? ''}
+                allowEmpty={c.adapter !== 'openai-compatible'}
+                onSave={baseURL =>
+                  run(() => onCredentials.update(c.id, {baseURL}))
+                }
+              />
+            )}
+          {!isSubscriptionCredential(c) && !isClaudeCliConfig && (
             <CustomHeadersRow
               headers={c.headers}
               onSave={headers => onCredentials.update(c.id, {headers})}
@@ -930,6 +1020,444 @@ export function ProviderPage({
   );
 }
 
+type BedrockAuthMode = 'bedrock-api-key' | 'bedrock-iam' | 'bedrock-profile';
+
+/** Auth mode selector, region, and credential editors for an Amazon Bedrock connection. */
+function BedrockAuthRows({
+  credential: c,
+  onUpdate,
+}: {
+  credential: CredentialSummary;
+  onUpdate: (update: {
+    authKind?: BedrockAuthMode;
+    region?: string;
+    awsProfile?: string;
+    apiKey?: string;
+    accessKeyId?: string;
+    secretAccessKey?: string;
+    sessionToken?: string;
+  }) => Promise<boolean>;
+}) {
+  const savedMode: BedrockAuthMode =
+    c.authKind === 'bedrock-iam' || c.authKind === 'bedrock-profile'
+      ? c.authKind
+      : 'bedrock-api-key';
+
+  const [pendingMode, setPendingMode] = useState<BedrockAuthMode | null>(null);
+  const effectivePending = pendingMode === savedMode ? null : pendingMode;
+  const activeMode = effectivePending ?? savedMode;
+
+  const authOptions = [
+    {value: 'bedrock-api-key', label: 'Bedrock API key'},
+    {value: 'bedrock-iam', label: 'AWS access keys'},
+    ...(local() || savedMode === 'bedrock-profile'
+      ? [{value: 'bedrock-profile', label: 'AWS credential chain / profile'}]
+      : []),
+  ];
+
+  const handleModeChange = (value: string | null) => {
+    if (!value) return;
+    const next = value as BedrockAuthMode;
+
+    if (next === savedMode) {
+      setPendingMode(null);
+
+      return;
+    }
+
+    setPendingMode(next);
+  };
+
+  return (
+    <>
+      <SettingsRow
+        title="Authentication"
+        description={
+          activeMode === 'bedrock-profile'
+            ? 'Uses your local AWS credential chain (~/.aws, aws sso login, or env).'
+            : activeMode === 'bedrock-iam'
+              ? 'Signs requests with AWS SigV4 using IAM access keys.'
+              : 'Authenticates with an Amazon Bedrock API key (bearer token).'
+        }
+      >
+        <Select
+          value={activeMode}
+          onValueChange={handleModeChange}
+          items={authOptions}
+        >
+          <SelectTrigger
+            aria-label="Bedrock authentication mode"
+            className="h-8 min-w-52 type-small"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent align="end">
+            {authOptions.map(opt => (
+              <SelectItem key={opt.value} value={opt.value}>
+                {opt.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </SettingsRow>
+      <EditableRow
+        title="AWS Region"
+        description={c.region ?? 'us-east-1'}
+        action="Edit"
+        initial={c.region ?? 'us-east-1'}
+        onSave={async region => {
+          await onUpdate({region});
+        }}
+      />
+      {activeMode === 'bedrock-profile' ? (
+        <BedrockProfileRow
+          key={effectivePending ?? savedMode}
+          profile={c.awsProfile}
+          switching={effectivePending === 'bedrock-profile'}
+          onCancel={() => setPendingMode(null)}
+          onSave={async awsProfile => {
+            const ok = await onUpdate({
+              authKind: 'bedrock-profile',
+              awsProfile,
+            });
+
+            if (ok) setPendingMode(null);
+
+            return ok;
+          }}
+        />
+      ) : activeMode === 'bedrock-iam' ? (
+        <BedrockIamRow
+          key={effectivePending ?? savedMode}
+          hasKey={savedMode === 'bedrock-iam' && c.hasKey}
+          defaultOpen={effectivePending === 'bedrock-iam'}
+          onCancel={() => setPendingMode(null)}
+          onSave={async update => {
+            const ok = await onUpdate({authKind: 'bedrock-iam', ...update});
+
+            if (ok) setPendingMode(null);
+
+            return ok;
+          }}
+        />
+      ) : (
+        <BedrockApiKeyRow
+          key={effectivePending ?? savedMode}
+          hasKey={savedMode === 'bedrock-api-key' && c.hasKey}
+          defaultOpen={effectivePending === 'bedrock-api-key'}
+          onCancel={() => setPendingMode(null)}
+          onSave={async apiKey => {
+            const ok = await onUpdate({authKind: 'bedrock-api-key', apiKey});
+
+            if (ok) setPendingMode(null);
+
+            return ok;
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** Inline editor for Amazon Bedrock local AWS profile (keeps mode switch pending until Save). */
+function BedrockProfileRow({
+  profile,
+  switching = false,
+  onCancel,
+  onSave,
+}: {
+  profile?: string;
+  switching?: boolean;
+  onCancel?: () => void;
+  onSave: (awsProfile: string) => Promise<boolean>;
+}) {
+  const [editing, setEditing] = useState(switching);
+  const [value, setValue] = useState(profile ?? '');
+  const [busy, setBusy] = useState(false);
+
+  const save = async () => {
+    if (busy) return;
+    setBusy(true);
+
+    try {
+      const ok = await onSave(value.trim());
+
+      if (ok) setEditing(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <SettingsRow
+      title="AWS profile"
+      description={
+        switching
+          ? 'Save to switch to your local AWS credential chain (this removes the stored key). Leave blank for the default profile.'
+          : (profile ??
+            'Default credential chain (~/.aws, aws sso login, or env).')
+      }
+    >
+      {editing ? (
+        <form
+          className="flex items-center gap-1.5"
+          onSubmit={e => {
+            e.preventDefault();
+            void save();
+          }}
+        >
+          <Input
+            className="h-8 w-52 font-mono type-small"
+            placeholder="default (optional)"
+            value={value}
+            onChange={e => setValue(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+            autoFocus
+          />
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={() => {
+              setEditing(false);
+              onCancel?.();
+            }}
+          >
+            Cancel
+          </Button>
+          <Button type="submit" size="sm" disabled={busy}>
+            Save
+          </Button>
+        </form>
+      ) : (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            setValue(profile ?? '');
+            setEditing(true);
+          }}
+        >
+          Edit
+        </Button>
+      )}
+    </SettingsRow>
+  );
+}
+
+/** Inline editor for Amazon Bedrock API key (with auto-open when switching auth modes). */
+function BedrockApiKeyRow({
+  hasKey,
+  defaultOpen = false,
+  onCancel,
+  onSave,
+}: {
+  hasKey: boolean;
+  defaultOpen?: boolean;
+  onCancel?: () => void;
+  onSave: (apiKey: string) => Promise<boolean>;
+}) {
+  const [editing, setEditing] = useState(defaultOpen);
+  const [value, setValue] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const save = async () => {
+    if (!value.trim() || busy) return;
+    setBusy(true);
+
+    try {
+      const ok = await onSave(value.trim());
+
+      if (ok) setEditing(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <SettingsRow
+      title="Bedrock API key"
+      description={
+        hasKey
+          ? local()
+            ? 'Encrypted with your OS keychain. It never leaves this computer.'
+            : 'Saved encrypted in your account.'
+          : 'Enter a Bedrock API key to switch to bearer token authentication.'
+      }
+    >
+      {editing ? (
+        <form
+          className="flex items-center gap-1.5"
+          onSubmit={e => {
+            e.preventDefault();
+            void save();
+          }}
+        >
+          <Input
+            type="password"
+            className="h-8 w-56 font-mono type-small"
+            placeholder="ABSK..."
+            value={value}
+            onChange={e => setValue(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+            autoFocus
+          />
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={() => {
+              setEditing(false);
+              onCancel?.();
+            }}
+          >
+            Cancel
+          </Button>
+          <Button type="submit" size="sm" disabled={!value.trim() || busy}>
+            Save
+          </Button>
+        </form>
+      ) : (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            setValue('');
+            setEditing(true);
+          }}
+        >
+          {hasKey ? 'Replace' : 'Add key'}
+        </Button>
+      )}
+    </SettingsRow>
+  );
+}
+
+/** Inline editor for Amazon Bedrock IAM access keys (Access Key ID, Secret Access Key, optional Session Token). */
+function BedrockIamRow({
+  hasKey,
+  defaultOpen = false,
+  onCancel,
+  onSave,
+}: {
+  hasKey: boolean;
+  defaultOpen?: boolean;
+  onCancel?: () => void;
+  onSave: (update: {
+    accessKeyId: string;
+    secretAccessKey: string;
+    sessionToken?: string;
+  }) => Promise<boolean>;
+}) {
+  const [editing, setEditing] = useState(defaultOpen);
+  const [accessKeyId, setAccessKeyId] = useState('');
+  const [secretAccessKey, setSecretAccessKey] = useState('');
+  const [sessionToken, setSessionToken] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const open = () => {
+    setAccessKeyId('');
+    setSecretAccessKey('');
+    setSessionToken('');
+    setEditing(true);
+  };
+
+  const valid = Boolean(accessKeyId.trim() && secretAccessKey.trim());
+
+  const save = async () => {
+    if (!valid || busy) return;
+    setBusy(true);
+
+    try {
+      const ok = await onSave({
+        accessKeyId: accessKeyId.trim(),
+        secretAccessKey: secretAccessKey.trim(),
+        sessionToken: sessionToken.trim(),
+      });
+
+      if (ok) setEditing(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <SettingsRow
+      title="AWS access keys"
+      description={
+        hasKey
+          ? local()
+            ? 'Encrypted with your OS keychain. It never leaves this computer.'
+            : 'Saved encrypted in your account.'
+          : 'No AWS access keys saved yet.'
+      }
+    >
+      {editing ? (
+        <form
+          className="flex flex-col gap-2 sm:min-w-72"
+          onSubmit={e => {
+            e.preventDefault();
+            void save();
+          }}
+        >
+          <Input
+            className="h-8 font-mono type-small"
+            placeholder="AWS Access Key ID (AKIA...)"
+            value={accessKeyId}
+            onChange={e => setAccessKeyId(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+            autoFocus
+          />
+          <Input
+            type="password"
+            className="h-8 font-mono type-small"
+            placeholder="AWS Secret Access Key"
+            value={secretAccessKey}
+            onChange={e => setSecretAccessKey(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+          />
+          <Input
+            type="password"
+            className="h-8 font-mono type-small"
+            placeholder="Session token (optional)"
+            value={sessionToken}
+            onChange={e => setSessionToken(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+          />
+          <div className="flex justify-end gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => {
+                setEditing(false);
+                onCancel?.();
+              }}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" size="sm" disabled={!valid || busy}>
+              Save
+            </Button>
+          </div>
+        </form>
+      ) : (
+        <Button size="sm" variant="outline" onClick={open}>
+          {hasKey ? 'Replace' : 'Add keys'}
+        </Button>
+      )}
+    </SettingsRow>
+  );
+}
+
 /** A setting with an inline field that opens when you click its button. */
 function EditableRow({
   title,
@@ -937,6 +1465,7 @@ function EditableRow({
   action,
   initial = '',
   secret,
+  allowEmpty,
   onSave,
 }: {
   title: string;
@@ -944,14 +1473,17 @@ function EditableRow({
   action: string;
   initial?: string;
   secret?: boolean;
+  allowEmpty?: boolean;
   onSave: (value: string) => Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(initial);
 
+  const canSave = allowEmpty ? true : Boolean(value.trim());
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!value.trim()) return;
+    if (!canSave) return;
     void onSave(value.trim()).then(() => {
       setEditing(false);
       if (secret) setValue('');
@@ -1009,7 +1541,7 @@ function EditableRow({
         >
           Cancel
         </Button>
-        <Button type="submit" size="sm" disabled={!value.trim()}>
+        <Button type="submit" size="sm" disabled={!canSave}>
           Save
         </Button>
       </form>

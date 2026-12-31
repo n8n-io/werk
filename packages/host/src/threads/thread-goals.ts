@@ -637,10 +637,14 @@ export class ThreadGoals {
     return this.deps.now?.() ?? Date.now();
   }
 
-  dispose(): void {
+  /** Stops going on with goals. Returns what's left to put in transcripts, if anything, which closing must wait for. */
+  dispose(): Promise<void> | undefined {
     this.started = false;
     for (const id of new Set([...this.timers.keys(), ...this.checks.keys()]))
       this.stopWaiting(id);
+    if (this.recording.size === 0) return undefined;
+
+    return Promise.allSettled(this.recording.values()).then(() => {});
   }
 }
 

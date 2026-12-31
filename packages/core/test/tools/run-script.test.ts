@@ -14,11 +14,15 @@ import {
   toolFromDef,
 } from '../../src/control/capabilities/tools/define-tool.ts';
 import {runScriptTool} from '../../src/control/capabilities/tools/run-script.ts';
+import {runInIsolatedWorker} from '../../src/control/capabilities/tools/script/worker-runner.ts';
 import type {ToolNamespace} from '../../src/control/capabilities/tools/tool-catalog.ts';
 import {Session} from '../../src/control/loop/session.ts';
 import {decideMcp} from '../../src/control/policy/approval-policy.ts';
 import {Jobs} from '../../src/execution/jobs.ts';
-import {scriptModeProvider} from '../../src/harness/script-mode.ts';
+import {
+  SCRIPT_MODE_SECTION,
+  scriptModeProvider,
+} from '../../src/harness/script-mode.ts';
 import {harnessTools} from '../../src/harness/tools.ts';
 import {callsStep, tempSandbox, textStep} from '../helpers.ts';
 
@@ -3902,6 +3906,1046 @@ test('run_script exposes cwd, remainingMs(), sh({background: true}), fs.list dot
     );
   } finally {
     jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script appends one-line sandbox hints on blocked globals and rejects no-op edits', async () => {
+  const {dir, sandbox} = tempSandbox();
+  writeFileSync(path.join(dir, 'sample.txt'), 'hello world\n');
+  const tool = runScriptTool();
+  const ctx = {
+    sandbox,
+    callId: 'c-invariants',
+    signal: new AbortController().signal,
+    onOutput: () => {},
+    authorizeTool: async () => ({}),
+  };
+
+  try {
+    const typeofRes = await tool.run(
+      {
+        title: 'typeof blocked globals',
+        code: 'return {f: typeof fetch, p: typeof process, r: typeof require};',
+      },
+      ctx,
+    );
+
+    assert.equal(typeofRes.ok, true);
+    assert.deepEqual(JSON.parse(typeofRes.output).result, {
+      f: 'undefined',
+      p: 'undefined',
+      r: 'undefined',
+    });
+
+    const fetchRes = await tool.run(
+      {
+        title: 'fetch blocked',
+        code: 'return await fetch("https://example.com");',
+      },
+      ctx,
+    );
+
+    assert.equal(fetchRes.ok, false);
+    assert.match(fetchRes.output, /fetch is not defined/);
+    assert.match(fetchRes.output, /sh\(\["curl"/);
+
+    const procRes = await tool.run(
+      {title: 'process blocked', code: 'return process.env.HOME;'},
+      ctx,
+    );
+
+    assert.equal(procRes.ok, false);
+    assert.match(procRes.output, /process is not defined/);
+    assert.match(procRes.output, /use cwd/);
+
+    const reqRes = await tool.run(
+      {title: 'require blocked', code: 'return require("node:fs");'},
+      ctx,
+    );
+
+    assert.equal(reqRes.ok, false);
+    assert.match(reqRes.output, /require is not defined/);
+    assert.match(reqRes.output, /use fs\.\*, sh\(\)/);
+
+    const noopRes = await tool.run(
+      {
+        title: 'no-op edits rejected',
+        code: `
+          const e1 = await fs.edit('sample.txt', 'hello', 'hello');
+          const e2 = await fs.batchEdit([{path: 'sample.txt', edits: [{old_string: 'world', new_string: 'world'}]}]);
+          return {e1, e2};
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(noopRes.ok, true);
+    const {result} = JSON.parse(noopRes.output) as {
+      result: {
+        e1: {ok: boolean; error?: string};
+        e2: {ok: boolean; failed: Array<{error: string}>};
+      };
+    };
+
+    assert.equal(result.e1.ok, false);
+    assert.match(result.e1.error ?? '', /identical/i);
+    assert.equal(result.e2.ok, false);
+    assert.match(result.e2.failed[0]?.error ?? '', /identical/i);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script isolates uncaught setTimeout exceptions and post-await infinite loops from the host process', async () => {
+  const {dir, sandbox} = tempSandbox();
+  await sandbox.writeFile('a', 'hello');
+  const tool = runScriptTool();
+  const baseCtx = {
+    sandbox,
+    signal: new AbortController().signal,
+    onOutput: () => {},
+    authorizeTool: async () => ({}),
+  };
+
+  let hostUncaught: unknown = null;
+
+  const onHostUncaught = (err: unknown) => {
+    hostUncaught = err;
+  };
+
+  process.on('uncaughtExceptionMonitor', onHostUncaught);
+
+  try {
+    // 1. Issue #416 crash repro: uncaught throw inside setTimeout callback fails the script without crashing host.
+    const crashRes = await tool.run(
+      {
+        title: 'setTimeout uncaught throw',
+        code: "await new Promise(r => setTimeout(() => { JSON.parse('nope'); r(); }, 10));",
+      },
+      baseCtx,
+    );
+
+    assert.equal(crashRes.ok, false);
+    assert.match(crashRes.output, /Unexpected token|not valid JSON/i);
+    assert.match(crashRes.output, /\(at line 1:/);
+    assert.equal(hostUncaught, null);
+    assert.equal(
+      crashRes.meta?.scriptTelemetry?.worker?.exitReason,
+      'uncaught_async',
+    );
+
+    assert.ok((crashRes.meta?.scriptTelemetry?.worker?.heapUsedMb ?? 0) > 0);
+
+    // 2. Late timer scheduled before return is torn down with the worker and never fires.
+    const lateRes = await tool.run(
+      {
+        title: 'late timer after return',
+        code: "setTimeout(() => { throw new Error('late boom'); }, 20); return 'ok';",
+      },
+      baseCtx,
+    );
+
+    assert.equal(lateRes.ok, true, lateRes.output);
+    await new Promise(r => setTimeout(r, 60));
+    assert.equal(hostUncaught, null);
+
+    // 3. Issue #416 freeze repro: infinite loop after an await keeps host event loop responsive and honors timeout_ms.
+    let hostTicks = 0;
+    const ticker = setInterval(() => {
+      hostTicks++;
+    }, 50);
+
+    const t0 = Date.now();
+    const freezeRes = await tool.run(
+      {
+        title: 'post-await infinite loop',
+        timeout_ms: 400,
+        code: "log('before loop'); await fs.read('a'); while (true) {}",
+      },
+      baseCtx,
+    );
+
+    const elapsed = Date.now() - t0;
+    clearInterval(ticker);
+
+    assert.equal(freezeRes.ok, true, freezeRes.output);
+    const freezePayload = JSON.parse(freezeRes.output) as {
+      timedOut?: boolean;
+      logs?: string[];
+    };
+
+    assert.equal(freezePayload.timedOut, true);
+    assert.deepEqual(freezePayload.logs, ['before loop']);
+    assert.equal(
+      freezeRes.meta?.scriptTelemetry?.worker?.exitReason,
+      'timeout',
+    );
+
+    assert.ok(
+      elapsed < 2_000,
+      `expected timeout well under 2000ms, got ${elapsed}ms`,
+    );
+
+    assert.ok(
+      hostTicks >= 3,
+      `expected host event loop to keep ticking during worker loop, got ${hostTicks} ticks`,
+    );
+
+    // 4. Aborting ctx.signal terminates a worker stuck in a post-await infinite loop promptly.
+    const ac = new AbortController();
+    const abortTimer = setTimeout(() => ac.abort(), 150);
+    const tAbort = Date.now();
+    const abortRes = await tool.run(
+      {
+        title: 'abort post-await infinite loop',
+        timeout_ms: 10_000,
+        code: "await fs.read('a'); while (true) {}",
+      },
+      {...baseCtx, signal: ac.signal},
+    );
+
+    clearTimeout(abortTimer);
+    const abortElapsed = Date.now() - tAbort;
+    assert.equal(abortRes.ok, false);
+    assert.match(abortRes.output, /aborted/i);
+    assert.equal(abortRes.meta?.scriptTelemetry?.worker?.exitReason, 'aborted');
+    assert.ok(
+      abortElapsed < 1_500,
+      `expected abort well under 1500ms, got ${abortElapsed}ms`,
+    );
+
+    // 5. Non-cloneable values in state and return value are handled gracefully without losing cloneable state.
+    const stateRes = await tool.run(
+      {
+        title: 'non-cloneable state and return',
+        code: 'state.keep = 42; state.fn = () => 1; return {ok: true, fn: () => 2};',
+      },
+      baseCtx,
+    );
+
+    assert.equal(stateRes.ok, true, stateRes.output);
+    assert.equal(stateRes.meta?.scriptTelemetry?.worker?.exitReason, 'ok');
+    assert.ok((stateRes.meta?.scriptTelemetry?.worker?.heapUsedMb ?? 0) > 0);
+    assert.ok((stateRes.meta?.scriptTelemetry?.worker?.startMs ?? -1) >= 0);
+    const statePayload = JSON.parse(stateRes.output) as {
+      result: {ok: boolean; fn?: unknown};
+    };
+
+    assert.deepEqual(statePayload.result, {ok: true});
+
+    const nextRes = await tool.run(
+      {
+        title: 'verify preserved state',
+        code: 'return {keep: state.keep, hasFn: "fn" in state};',
+      },
+      baseCtx,
+    );
+
+    assert.equal(nextRes.ok, true, nextRes.output);
+    const nextPayload = JSON.parse(nextRes.output) as {
+      result: {keep: number; hasFn: boolean};
+    };
+
+    assert.deepEqual(nextPayload.result, {keep: 42, hasFn: false});
+  } finally {
+    process.off('uncaughtExceptionMonitor', onHostUncaught);
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script background scripts isolate setTimeout crashes and stop immediately on bg.stop even in infinite loops', async () => {
+  const {dir, sandbox} = tempSandbox();
+  await sandbox.writeFile('a', 'hello');
+  const tool = runScriptTool();
+  const ctx = {
+    sandbox,
+    signal: new AbortController().signal,
+    onOutput: () => {},
+    authorizeTool: async () => ({}),
+  };
+
+  try {
+    // 1. Background script with uncaught setTimeout throw fails cleanly without crashing host.
+    const crashStart = await tool.run(
+      {
+        title: 'bg setTimeout crash',
+        background: true,
+        code: "await new Promise(r => setTimeout(() => { JSON.parse('nope'); r(); }, 10));",
+      },
+      ctx,
+    );
+
+    assert.equal(crashStart.ok, true, crashStart.output);
+    const {scriptId: crashId} = JSON.parse(crashStart.output) as {
+      scriptId: string;
+    };
+
+    const crashWait = await tool.run(
+      {
+        title: 'wait for bg crash',
+        code: `return await bg.wait(${JSON.stringify(crashId)}, 5000);`,
+      },
+      ctx,
+    );
+
+    assert.equal(crashWait.ok, true, crashWait.output);
+    const {result: crashStatus} = JSON.parse(crashWait.output) as {
+      result: {status: string; error?: string};
+    };
+
+    assert.equal(crashStatus.status, 'failed');
+    assert.match(crashStatus.error ?? '', /Unexpected token|not valid JSON/i);
+
+    // 2. Background script stuck in post-await infinite loop is terminated immediately by bg.stop().
+    const loopStart = await tool.run(
+      {
+        title: 'bg infinite loop',
+        background: true,
+        code: "await fs.read('a'); while (true) {}",
+      },
+      ctx,
+    );
+
+    assert.equal(loopStart.ok, true, loopStart.output);
+    const {scriptId: loopId} = JSON.parse(loopStart.output) as {
+      scriptId: string;
+    };
+
+    await new Promise(r => setTimeout(r, 100));
+    const tStop = Date.now();
+    const stopRes = await tool.run(
+      {
+        title: 'stop bg infinite loop',
+        code: `return await bg.stop(${JSON.stringify(loopId)});`,
+      },
+      ctx,
+    );
+
+    const stopElapsed = Date.now() - tStop;
+    assert.equal(stopRes.ok, true, stopRes.output);
+    const {result: stopped} = JSON.parse(stopRes.output) as {
+      result: {status: string};
+    };
+
+    assert.equal(stopped.status, 'stopped');
+    assert.ok(
+      stopElapsed < 1_500,
+      `expected bg.stop to terminate infinite-loop worker promptly (<1500ms), got ${stopElapsed}ms`,
+    );
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script worker preserves concurrent state updates, supports delete state.k, and handles unhandledRejection', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const tool = runScriptTool();
+  const ctx = {
+    sandbox,
+    signal: new AbortController().signal,
+    onOutput: () => {},
+    authorizeTool: async () => ({}),
+  };
+
+  try {
+    // Seed initial state
+    const seed = await tool.run(
+      {
+        title: 'seed state',
+        code: 'state.shared = "v1"; state.toDelete = "bye"; return state;',
+      },
+      ctx,
+    );
+
+    assert.equal(seed.ok, true, seed.output);
+
+    // Start a slow background script that READS state.shared (read-only) and writes state.bgDone
+    const bgStart = await tool.run(
+      {
+        title: 'bg state writer',
+        background: true,
+        code: 'const seen = state.shared; await new Promise(r => setTimeout(r, 120)); state.bgDone = seen === "v1"; return "bg-ok";',
+      },
+      ctx,
+    );
+
+    assert.equal(bgStart.ok, true, bgStart.output);
+    const {scriptId} = JSON.parse(bgStart.output) as {scriptId: string};
+
+    // While background script is running, foreground script updates state.shared, adds state.fgAdded, and deletes state.toDelete
+    const fg = await tool.run(
+      {
+        title: 'fg state update',
+        code: 'state.shared = "v2"; state.fgAdded = 123; delete state.toDelete; return "fg-ok";',
+      },
+      ctx,
+    );
+
+    assert.equal(fg.ok, true, fg.output);
+
+    // Wait for background script to finish and verify it did NOT clobber foreground state changes
+    const waited = await tool.run(
+      {
+        title: 'wait bg and inspect state',
+        code: `
+          const done = await bg.wait(${JSON.stringify(scriptId)}, 5000);
+          return {
+            doneStatus: done.status,
+            shared: state.shared,
+            fgAdded: state.fgAdded,
+            bgDone: state.bgDone,
+            hasDeleted: 'toDelete' in state,
+          };
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(waited.ok, true, waited.output);
+    // Note: state.bgDone is applied to sessionState when bg finishes, visible to the NEXT run_script call
+    const after = await tool.run(
+      {
+        title: 'verify merged state',
+        code: 'return {shared: state.shared, fgAdded: state.fgAdded, bgDone: state.bgDone, hasDeleted: "toDelete" in state};',
+      },
+      ctx,
+    );
+
+    assert.equal(after.ok, true, after.output);
+    const {result} = JSON.parse(after.output) as {
+      result: {
+        shared: string;
+        fgAdded: number;
+        bgDone: boolean;
+        hasDeleted: boolean;
+      };
+    };
+
+    assert.deepEqual(result, {
+      shared: 'v2',
+      fgAdded: 123,
+      bgDone: true,
+      hasDeleted: false,
+    });
+
+    // Unhandled promise rejection inside a script fails cleanly without crashing host
+    const rejRes = await tool.run(
+      {
+        title: 'unhandled rejection',
+        code: 'Promise.reject(new Error("unhandled-boom")); await new Promise(r => setTimeout(r, 40)); return "nope";',
+      },
+      ctx,
+    );
+
+    assert.equal(rejRes.ok, false);
+    assert.match(rejRes.output, /unhandled-boom/);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('runInIsolatedWorker enforces resourceLimits and terminates only the worker on OOM', async () => {
+  const ac = new AbortController();
+  let capturedExitReason: string | undefined;
+
+  await assert.rejects(
+    runInIsolatedWorker({
+      code: `
+        const chunks = [];
+        for (let i = 0; i < 10_000; i++) {
+          chunks.push(new Array(100_000).fill(i));
+        }
+        return chunks.length;
+      `,
+      timeoutMs: 10_000,
+      cwd: '',
+      state: Object.create(null) as Record<string, unknown>,
+      namespaces: [],
+      handlers: {
+        fs: {},
+        sh: async () => ({}),
+        bg: {},
+        call: async () => ({}),
+      },
+      onLog: () => {},
+      signal: ac.signal,
+      maxOldGenerationSizeMb: 32,
+      onMetrics: metrics => {
+        capturedExitReason = metrics.exitReason;
+      },
+    }),
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.match(err.message, /heap limit|memory|Worker terminated/i);
+
+      return true;
+    },
+  );
+
+  assert.equal(capturedExitReason, 'oom');
+});
+
+test('run_script worker handles throwing getters, Object.create(null) throws, and sync VM timeouts cleanly', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const tool = runScriptTool();
+  const ctx = {
+    sandbox,
+    signal: new AbortController().signal,
+    onOutput: () => {},
+    authorizeTool: async () => ({}),
+  };
+
+  try {
+    // Throwing getter on returned object fails cleanly instead of hanging until timeout
+    const getterRes = await tool.run(
+      {
+        title: 'throwing return getter',
+        timeout_ms: 2_000,
+        code: 'return {get k() { throw new Error("bad getter"); }};',
+      },
+      ctx,
+    );
+
+    assert.equal(getterRes.ok, false);
+    assert.match(getterRes.output, /bad getter/);
+
+    // Throwing Object.create(null) fails cleanly in worker
+    const nullProtoRes = await tool.run(
+      {
+        title: 'throw null-proto object',
+        timeout_ms: 2_000,
+        code: 'throw Object.create(null);',
+      },
+      ctx,
+    );
+
+    assert.equal(nullProtoRes.ok, false);
+    assert.match(nullProtoRes.output, /Unprintable value/);
+
+    // Host RPC throwing Object.create(null) does not crash host or hang
+    await assert.rejects(
+      runInIsolatedWorker({
+        code: 'return await call("demo", "boom", {});',
+        timeoutMs: 2_000,
+        cwd: '',
+        state: Object.create(null) as Record<string, unknown>,
+        namespaces: [],
+        handlers: {
+          fs: {},
+          sh: async () => ({}),
+          bg: {},
+          call: async () => {
+            throw Object.create(null);
+          },
+        },
+        onLog: () => {},
+        signal: new AbortController().signal,
+      }),
+      /Unprintable value/,
+    );
+
+    // Pre-await synchronous VM timeout is classified as exitReason: 'timeout'
+    let syncExitReason: string | undefined;
+    await assert.rejects(
+      runInIsolatedWorker({
+        code: 'while (true) {}',
+        timeoutMs: 200,
+        cwd: '',
+        state: Object.create(null) as Record<string, unknown>,
+        namespaces: [],
+        handlers: {
+          fs: {},
+          sh: async () => ({}),
+          bg: {},
+          call: async () => ({}),
+        },
+        onLog: () => {},
+        signal: new AbortController().signal,
+        onMetrics: m => {
+          syncExitReason = m.exitReason;
+        },
+      }),
+      /Script execution timed out/,
+    );
+
+    assert.equal(syncExitReason, 'timeout');
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script worker preserves Buffers, shared references, concurrent nested state, state in RPC args, and message byte budgets', async () => {
+  const {dir, sandbox} = tempSandbox();
+  let receivedData: unknown;
+
+  const ns: ToolNamespace = {
+    name: 'echo',
+    summary: 'Echo namespace',
+    tools: {
+      send: toolFromDef({
+        description: 'Echo data',
+        readOnly: true,
+        schema: z.object({data: z.record(z.string(), z.unknown())}),
+        async run({data}) {
+          receivedData = data;
+
+          return ok(JSON.stringify({keys: Object.keys(data)}), 'ok');
+        },
+      }),
+    },
+  };
+
+  const tool = runScriptTool({namespaces: [ns]});
+  const ctx = {
+    sandbox,
+    signal: new AbortController().signal,
+    onOutput: () => {},
+    authorizeTool: async () => ({}),
+  };
+
+  try {
+    // 1. Saved Buffer keeps its Buffer type and methods + shared references survive across calls
+    const saveRes = await tool.run(
+      {
+        title: 'save buffer and shared refs',
+        code: `
+          state.buf = Buffer.from('abc');
+          const shared = {v: 1};
+          state.a = shared;
+          state.b = shared;
+          state.items = {};
+          return 'saved';
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(saveRes.ok, true, saveRes.output);
+
+    const checkRes = await tool.run(
+      {
+        title: 'verify buffer, shared refs, and state in call() args',
+        code: `
+          const echoed = await call('echo', 'send', {data: state});
+          return {
+            isBuf: Buffer.isBuffer(state.buf),
+            text: state.buf.toString('utf8'),
+            sameRef: state.a === state.b,
+            echoed,
+          };
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(checkRes.ok, true, checkRes.output);
+    const {result: checked} = JSON.parse(checkRes.output) as {
+      result: {
+        isBuf: boolean;
+        text: string;
+        sameRef: boolean;
+        echoed: {keys: string[]};
+      };
+    };
+
+    assert.equal(checked.isBuf, true);
+    assert.equal(checked.text, 'abc');
+    assert.equal(checked.sameRef, true);
+    assert.ok(checked.echoed.keys.includes('a'));
+    assert.ok(receivedData && typeof receivedData === 'object');
+
+    // 2. Concurrent scripts modifying different nested keys in state.items preserve both fields
+    const bgNested = await tool.run(
+      {
+        title: 'bg nested write',
+        background: true,
+        code: 'await new Promise(r => setTimeout(r, 120)); state.items.bg = 2; return "ok";',
+      },
+      ctx,
+    );
+
+    assert.equal(bgNested.ok, true, bgNested.output);
+    const {scriptId} = JSON.parse(bgNested.output) as {scriptId: string};
+
+    const fgNested = await tool.run(
+      {
+        title: 'fg nested write',
+        code: 'state.items.fg = 1; return "ok";',
+      },
+      ctx,
+    );
+
+    assert.equal(fgNested.ok, true, fgNested.output);
+
+    await tool.run(
+      {
+        title: 'wait bg nested',
+        code: `return await bg.wait(${JSON.stringify(scriptId)}, 5000);`,
+      },
+      ctx,
+    );
+
+    const mergedNested = await tool.run(
+      {
+        title: 'verify nested merge',
+        code: 'return state.items;',
+      },
+      ctx,
+    );
+
+    assert.equal(mergedNested.ok, true, mergedNested.output);
+    assert.deepEqual(JSON.parse(mergedNested.output).result, {fg: 1, bg: 2});
+
+    // 3. Worker enforces cumulative log byte budget (256 KiB)
+    const logFloodRes = await tool.run(
+      {
+        title: 'log byte budget',
+        code: 'const big = "x".repeat(50_000); for (let i = 0; i < 200; i++) log(big); return "ok";',
+      },
+      ctx,
+    );
+
+    assert.equal(logFloodRes.ok, true, logFloodRes.output);
+    const floodPayload = JSON.parse(logFloodRes.output) as {logs?: string[]};
+    const totalLogChars = (floodPayload.logs ?? []).reduce(
+      (sum, l) => sum + l.length,
+      0,
+    );
+
+    assert.ok(
+      totalLogChars <= 300_000,
+      `expected bounded logs, got ${totalLogChars} chars`,
+    );
+
+    // 4. Exceeding state/message byte budget fails explicitly instead of silently hiding keys
+    const customState: Record<string, unknown> = Object.create(null);
+    await assert.rejects(
+      runInIsolatedWorker({
+        code: 'state.huge = new Uint8Array(9 * 1024 * 1024); return "ok";',
+        timeoutMs: 5_000,
+        cwd: '',
+        state: customState,
+        namespaces: [],
+        handlers: {
+          fs: {},
+          sh: async () => ({}),
+          bg: {},
+          call: async () => ({}),
+        },
+        onLog: () => {},
+        signal: new AbortController().signal,
+        maxOldGenerationSizeMb: 32,
+      }),
+      /exceeds script worker memory limit/i,
+    );
+
+    assert.equal('huge' in customState, false);
+
+    // 5. Small TypedArray view over a large backing ArrayBuffer is counted by full backing size
+    await assert.rejects(
+      runInIsolatedWorker({
+        code: 'const buf = new ArrayBuffer(10 * 1024 * 1024); state.tinyView = new Uint8Array(buf, 0, 1); return "ok";',
+        timeoutMs: 5_000,
+        cwd: '',
+        state: customState,
+        namespaces: [],
+        handlers: {
+          fs: {},
+          sh: async () => ({}),
+          bg: {},
+          call: async () => ({}),
+        },
+        onLog: () => {},
+        signal: new AbortController().signal,
+        maxOldGenerationSizeMb: 32,
+      }),
+      /exceeds script worker memory limit/i,
+    );
+
+    assert.equal('tinyView' in customState, false);
+
+    // 6. Cyclic state object updates cleanly without stack overflow
+    const cycSeed = await tool.run(
+      {
+        title: 'seed cyclic state',
+        code: 'state.cyc = {n: 0}; state.cyc.self = state.cyc; return "ok";',
+      },
+      ctx,
+    );
+
+    assert.equal(cycSeed.ok, true, cycSeed.output);
+
+    const cycUpdate = await tool.run(
+      {
+        title: 'update cyclic state',
+        code: 'state.cyc.n++; return {n: state.cyc.n, isSelf: state.cyc.self === state.cyc};',
+      },
+      ctx,
+    );
+
+    assert.equal(cycUpdate.ok, true, cycUpdate.output);
+    assert.deepEqual(JSON.parse(cycUpdate.output).result, {n: 1, isSelf: true});
+
+    // 7. bg.wait() syncs completed background script state into the waiting foreground worker immediately
+    const bgSyncStart = await tool.run(
+      {
+        title: 'bg sync writer',
+        background: true,
+        code: 'await new Promise(r => setTimeout(r, 80)); state.fromBg = "visible-now"; return "done";',
+      },
+      ctx,
+    );
+
+    assert.equal(bgSyncStart.ok, true, bgSyncStart.output);
+    const {scriptId: syncId} = JSON.parse(bgSyncStart.output) as {
+      scriptId: string;
+    };
+
+    const fgWaitSee = await tool.run(
+      {
+        title: 'fg wait sees bg state immediately',
+        code: `
+          state.localFg = 'kept';
+          await bg.wait(${JSON.stringify(syncId)}, 5000);
+          return {fromBg: state.fromBg, localFg: state.localFg};
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(fgWaitSee.ok, true, fgWaitSee.output);
+    assert.deepEqual(JSON.parse(fgWaitSee.output).result, {
+      fromBg: 'visible-now',
+      localFg: 'kept',
+    });
+
+    // 8. bg.wait() preserves nested foreground edits and reflects background deletions
+    await tool.run(
+      {
+        title: 'seed nested + deletable',
+        code: 'state.box = {}; state.dropMe = "gone"; return "ok";',
+      },
+      ctx,
+    );
+
+    const bgDel = await tool.run(
+      {
+        title: 'bg deletes dropMe and adds box.bg',
+        background: true,
+        code: 'await new Promise(r => setTimeout(r, 80)); delete state.dropMe; state.box.bg = 2; return "ok";',
+      },
+      ctx,
+    );
+
+    const {scriptId: delId} = JSON.parse(bgDel.output) as {scriptId: string};
+
+    const fgPreserve = await tool.run(
+      {
+        title: 'fg nested edit survives bg.wait and sees deletion',
+        code: `
+          state.box.fg = 1;
+          await bg.wait(${JSON.stringify(delId)}, 5000);
+          return {box: state.box, hasDropMe: 'dropMe' in state};
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(fgPreserve.ok, true, fgPreserve.output);
+    assert.deepEqual(JSON.parse(fgPreserve.output).result, {
+      box: {fg: 1, bg: 2},
+      hasDropMe: false,
+    });
+
+    // 9. Reading a large unchanged key does not count against final result message budget
+    const bigReadState: Record<string, unknown> = Object.assign(
+      Object.create(null) as Record<string, unknown>,
+      {existing: new Uint8Array(5 * 1024 * 1024)},
+    );
+
+    const bigReadResult = await runInIsolatedWorker({
+      code: 'const n = state.existing.byteLength; return {n, fresh: new Uint8Array(5 * 1024 * 1024).byteLength};',
+      timeoutMs: 5_000,
+      cwd: '',
+      state: bigReadState,
+      namespaces: [],
+      handlers: {
+        fs: {},
+        sh: async () => ({}),
+        bg: {},
+        call: async () => ({}),
+      },
+      onLog: () => {},
+      signal: new AbortController().signal,
+      maxOldGenerationSizeMb: 32,
+    });
+
+    assert.deepEqual(bigReadResult, {
+      n: 5 * 1024 * 1024,
+      fresh: 5 * 1024 * 1024,
+    });
+
+    // 10. Splitting a shared reference (state.pair = [o, o] -> state.pair[1] = {...o}) is detected as a state change
+    await tool.run(
+      {
+        title: 'seed shared pair',
+        code: 'const o = {v: 1}; state.pair = [o, o]; return "ok";',
+      },
+      ctx,
+    );
+
+    await tool.run(
+      {
+        title: 'split shared pair',
+        code: 'state.pair[1] = {...state.pair[0]}; return "ok";',
+      },
+      ctx,
+    );
+
+    const pairCheck = await tool.run(
+      {
+        title: 'verify pair no longer aliased',
+        code: 'state.pair[1].v = 2; return {first: state.pair[0].v, second: state.pair[1].v};',
+      },
+      ctx,
+    );
+
+    assert.equal(pairCheck.ok, true, pairCheck.output);
+    assert.deepEqual(JSON.parse(pairCheck.output).result, {
+      first: 1,
+      second: 2,
+    });
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('default SCRIPT_MODE_SECTION includes batching, error isolation, shape inspection, and large-write splitting guidance', () => {
+  const body = SCRIPT_MODE_SECTION.body;
+  assert.ok(body);
+
+  assert.match(
+    body,
+    /batch independent file reads, searches, small targeted edits, shell checks, and MCP calls into a single `run_script` using `Promise\.all`/,
+  );
+
+  assert.match(body, /\{optional: true\}/);
+  assert.match(body, /\.catch\(\(\) => null\)/);
+  assert.match(body, /fs\.batchEdit/);
+  assert.match(
+    body,
+    /inspect unfamiliar MCP\/CLI return shapes before chaining `.map`\/`.slice`/i,
+  );
+
+  assert.match(body, /split large file writes/);
+  assert.doesNotMatch(body, /read_file/);
+  assert.deepEqual(scriptModeProvider().sections, [SCRIPT_MODE_SECTION]);
+});
+
+test('run_script fs.list and fs.search accept null dir and emit meta.hint on 2+ consecutive 1-op scripts', async () => {
+  const {dir, sandbox} = tempSandbox();
+  await sandbox.writeFile('alpha.txt', 'needle_one\n');
+  await sandbox.writeFile('beta.txt', 'needle_two\n');
+
+  try {
+    const tool = runScriptTool();
+    const ctx = {
+      sandbox,
+      policy: 'yolo' as const,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+      authorizeTool: async () => ({}),
+      scriptState: Object.create(null) as Record<string, unknown>,
+    };
+
+    // 1st 1-op call: fs.list(null) works and no hint yet
+    const r1 = await tool.run(
+      {title: 'list root with null dir', code: 'return await fs.list(null);'},
+      ctx,
+    );
+
+    assert.equal(r1.ok, true, r1.output);
+    const p1 = JSON.parse(r1.output) as {
+      result: string[];
+      meta: {calls: number; hint?: string};
+    };
+
+    assert.ok(p1.result.includes('alpha.txt'));
+    assert.equal(p1.meta.calls, 1);
+    assert.equal(p1.meta.hint, undefined);
+
+    // 2nd consecutive 1-op call: fs.search with null dir works and triggers meta.hint
+    const r2 = await tool.run(
+      {
+        title: 'search with null dir',
+        code: "return await fs.search('needle_', null, {filesOnly: true});",
+      },
+      ctx,
+    );
+
+    assert.equal(r2.ok, true);
+    const p2 = JSON.parse(r2.output) as {
+      result: string[];
+      meta: {calls: number; hint?: string};
+    };
+
+    assert.equal(p2.result.length, 2);
+    assert.equal(p2.meta.calls, 1);
+    assert.match(p2.meta.hint ?? '', /2 consecutive 1-op scripts/);
+
+    // Batched call resets the streak
+    const r3 = await tool.run(
+      {
+        title: 'batched reads',
+        code: "return await Promise.all([fs.read('alpha.txt'), fs.read('beta.txt')]);",
+      },
+      ctx,
+    );
+
+    assert.equal(r3.ok, true);
+    const p3 = JSON.parse(r3.output) as {meta: {calls: number; hint?: string}};
+    assert.equal(p3.meta.calls, 2);
+    assert.equal(p3.meta.hint, undefined);
+
+    // Next single 1-op call after reset has no hint
+    const r4 = await tool.run(
+      {
+        title: 'single read after reset',
+        code: "return await fs.read('alpha.txt');",
+      },
+      ctx,
+    );
+
+    assert.equal(r4.ok, true);
+    const p4 = JSON.parse(r4.output) as {meta: {calls: number; hint?: string}};
+    assert.equal(p4.meta.calls, 1);
+    assert.equal(p4.meta.hint, undefined);
+
+    // Failed script resets the streak so the following 1-op call does not emit a hint
+    const rFail = await tool.run(
+      {
+        title: 'failed batch resets streak',
+        code: "await Promise.all([fs.read('alpha.txt'), fs.read('missing.txt')]);",
+      },
+      ctx,
+    );
+
+    assert.equal(rFail.ok, false);
+
+    const r5 = await tool.run(
+      {
+        title: 'single read after failure',
+        code: "return await fs.read('alpha.txt');",
+      },
+      ctx,
+    );
+
+    assert.equal(r5.ok, true);
+    const p5 = JSON.parse(r5.output) as {meta: {calls: number; hint?: string}};
+    assert.equal(p5.meta.calls, 1);
+    assert.equal(p5.meta.hint, undefined);
+  } finally {
     rmSync(dir, {recursive: true, force: true});
   }
 });

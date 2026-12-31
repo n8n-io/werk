@@ -100,12 +100,14 @@ async function checkJobs(api, run, required) {
   }
 }
 
-export async function requireCI(api, source, attempts = 180, cwd) {
+export async function requireCI(api, source, attempts = 180, cwd, signal) {
   const runs = `/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=${source}&per_page=1`;
   const required = requiredCiJobs(cwd, source);
 
   for (let i = 0; i < attempts; i++) {
-    if (i) await sleep(10_000);
+    if (signal?.aborted) return;
+    if (i) await sleep(10_000, undefined, {signal});
+    if (signal?.aborted) return;
     const [run] = (await api.get(runs)).workflow_runs;
     if (!run) continue;
     checkRun(run, 'ci');
@@ -288,6 +290,11 @@ export async function planRelease(api, env, cwd, legacy) {
 
   let plan;
 
+  // Non-nightly dispatches always require CI on head. Start polling in parallel
+  // with candidate selection (which can spend ~30s generating release notes).
+  let headCiController;
+  let headCiPromise;
+
   if (resume) {
     plan = await recoverPlan(api, cwd, env);
   } else if (mode !== 'rehearse' && mode !== 'cloud') {
@@ -296,17 +303,36 @@ export async function planRelease(api, env, cwd, legacy) {
       'Missing draft version list from the protected lookup.',
     );
 
-    const candidate = await selectCandidate(
-      api,
-      cwd,
-      head,
-      mode,
-      await history(api, legacy, JSON.parse(env.DRAFT_TAGS)),
-      env.COMBINED_ENABLED === 'true',
-      env,
-    );
+    if (!nightly) {
+      headCiController = new AbortController();
+      headCiPromise = requireCI(api, head, 180, cwd, headCiController.signal);
+      // Prevent unhandled rejection if selectCandidate throws or skips before we await headCiPromise.
+      headCiPromise.catch(() => {});
+    }
 
-    if (candidate.skip) return {operation: 'skip', reason: candidate.skip};
+    let candidate;
+
+    try {
+      candidate = await selectCandidate(
+        api,
+        cwd,
+        head,
+        mode,
+        await history(api, legacy, JSON.parse(env.DRAFT_TAGS)),
+        env.COMBINED_ENABLED === 'true',
+        env,
+      );
+    } catch (error) {
+      headCiController?.abort();
+      throw error;
+    }
+
+    if (candidate.skip) {
+      headCiController?.abort();
+
+      return {operation: 'skip', reason: candidate.skip};
+    }
+
     plan = {
       repository,
       mode,
@@ -322,7 +348,9 @@ export async function planRelease(api, env, cwd, legacy) {
   // also checks the current workflow commit before using old artifacts.
   const [ci] = await Promise.all(
     [...new Set(nightly ? [source] : [source, head])].map(sha =>
-      requireCI(api, sha, 180, cwd),
+      sha === head && headCiPromise
+        ? headCiPromise
+        : requireCI(api, sha, 180, cwd),
     ),
   );
 

@@ -3,6 +3,7 @@ import type {LanguageModel, streamText} from 'ai';
 
 import {DEFAULT_MODEL_INPUTS} from '../../shared/constants.ts';
 import type {ModelInputs} from '../attachments.ts';
+import {type BedrockAuth, DEFAULT_BEDROCK_REGION} from './bedrock-auth.ts';
 import {BIFROST_PROVIDER_ID, bifrostModelLookup} from './bifrost.ts';
 import {
   type AdapterId,
@@ -59,7 +60,12 @@ export interface ModelConfig {
 
 /** Subscription transport for models backed by a user's Claude or ChatGPT plan. */
 export type ModelSubscription =
-  | {kind: 'claude-cli'; configDir?: string; accountId?: string}
+  | {
+      kind: 'claude-cli';
+      mode?: 'plan' | 'user-config';
+      configDir?: string;
+      accountId?: string;
+    }
   | {
       kind: 'chatgpt-oauth';
       getAccessToken: (forceRefresh?: boolean) => Promise<string>;
@@ -125,6 +131,8 @@ export interface ModelKeys {
   /** Google Cloud project and region for Vertex AI Application Default Credentials. */
   project?: string;
   location?: string;
+  /** Amazon Bedrock authentication and AWS region. */
+  bedrock?: BedrockAuth;
   /** Subscription transport (Claude Code CLI or ChatGPT OAuth). */
   subscription?: ModelSubscription;
   /** Explicit opt-in for keyless custom OpenAI-compatible endpoints (e.g. local Ollama/LM Studio). */
@@ -138,6 +146,8 @@ export interface ResolvedModel {
   /** "Provider: Model name" */
   label: string;
   contextWindow: number;
+  /** Maximum output tokens per reply, or 0 when unset (provider default). */
+  maxOutput: number;
   providerOptions?: ProviderOptions;
   /** How to shape each call for this model; pass it to the session with the model. */
   modelHarness: ModelHarness;
@@ -165,6 +175,11 @@ export function findApiKey(
     }
   | {
       key?: undefined;
+      bedrock: BedrockAuth;
+      source: 'model' | 'env';
+    }
+  | {
+      key?: undefined;
       subscription: ModelSubscription;
       source: 'model';
     }
@@ -184,6 +199,10 @@ export function findApiKey(
     return {subscription: keys.subscription, source: 'model'};
   }
 
+  if (config.adapter === 'amazon-bedrock' && keys.bedrock) {
+    return {bedrock: keys.bedrock, source: 'model'};
+  }
+
   if (keys.model) return {key: keys.model, source: 'model'};
 
   if (config.adapter === 'google-vertex' && keys.project && keys.location) {
@@ -199,6 +218,42 @@ export function findApiKey(
     const project = env.GOOGLE_VERTEX_PROJECT;
     const location = env.GOOGLE_VERTEX_LOCATION;
     if (project && location) return {project, location, source: 'env'};
+
+    return undefined;
+  }
+
+  if (config.adapter === 'amazon-bedrock') {
+    const region =
+      env.AWS_REGION?.trim() ||
+      env.AWS_DEFAULT_REGION?.trim() ||
+      DEFAULT_BEDROCK_REGION;
+
+    const bearer = env.AWS_BEARER_TOKEN_BEDROCK?.trim();
+
+    if (bearer) {
+      return {
+        bedrock: {kind: 'api-key', apiKey: bearer, region},
+        source: 'env',
+      };
+    }
+
+    const accessKeyId = env.AWS_ACCESS_KEY_ID?.trim();
+    const secretAccessKey = env.AWS_SECRET_ACCESS_KEY?.trim();
+
+    if (accessKeyId && secretAccessKey) {
+      const sessionToken = env.AWS_SESSION_TOKEN?.trim() || undefined;
+
+      return {
+        bedrock: {
+          kind: 'iam',
+          accessKeyId,
+          secretAccessKey,
+          ...(sessionToken ? {sessionToken} : {}),
+          region,
+        },
+        source: 'env',
+      };
+    }
 
     return undefined;
   }
@@ -227,6 +282,22 @@ export function findApiKey(
 }
 
 /**
+ * Whether a model without declared reasoning levels accepts an explicit thread effort override (e.g. CLI `--effort`).
+ * Limited to providers served by the generic `@ai-sdk/openai-compatible` adapter (custom gateways, Ollama, LM Studio),
+ * excluding OpenRouter and DeepSeek which use their own SDKs and option builders.
+ */
+export function acceptsUnlistedEffort(
+  config: Pick<ModelConfig, 'adapter' | 'providerId' | 'reasoning'>,
+): boolean {
+  return (
+    config.adapter === 'openai-compatible' &&
+    !config.reasoning &&
+    config.providerId !== 'openrouter' &&
+    config.providerId !== 'deepseek'
+  );
+}
+
+/**
  * The context window a thread gets: the model's, lowered by the model's cap and then the thread's, if set.
  * A cap can never raise the window above what the model accepts.
  */
@@ -240,17 +311,7 @@ export function effectiveContextWindow(
   );
 }
 
-/** The context window a newly added model is capped at; the user can raise it up to the model's full window. */
-const DEFAULT_CONTEXT_LIMIT = 200_000;
-
-/** The cap a newly added model starts with: `DEFAULT_CONTEXT_LIMIT`, or none when the model's window is no larger. */
-function defaultContextLimit(contextWindow: number): {contextLimit?: number} {
-  return contextWindow > DEFAULT_CONTEXT_LIMIT
-    ? {contextLimit: DEFAULT_CONTEXT_LIMIT}
-    : {};
-}
-
-/** Builds a config for a catalog or discovered model, starting at its default effort and context cap. */
+/** Builds a config for a catalog or discovered model, starting at its default effort and full context window. */
 export function configFromCatalogModel(
   provider: {
     id: string;
@@ -273,7 +334,6 @@ export function configFromCatalogModel(
     baseURL: provider.baseURL,
     envKey: provider.env?.[0],
     contextWindow: model.contextWindow,
-    ...defaultContextLimit(model.contextWindow),
     maxOutput: model.maxOutput,
     reasoning: model.reasoning,
     effort: defaultEffort(model.reasoning),
@@ -282,7 +342,7 @@ export function configFromCatalogModel(
   };
 }
 
-/** Builds a config for a catalog model, starting at its default effort and context cap. */
+/** Builds a config for a catalog model, starting at its default effort and full context window. */
 export function configFromCatalog(
   catalog: Catalog,
   providerId: string,
@@ -301,6 +361,8 @@ export interface CustomModelInput {
   adapter: AdapterId;
   baseURL?: string;
   contextWindow: number;
+  /** Maximum output tokens per reply, or 0 / omitted for provider default. */
+  maxOutput?: number;
   /** Reasoning levels the model accepts, lowest first; empty for none. `toggle` for an on/off switch. */
   reasoning: string[] | 'toggle';
   price?: CustomModelPrice;
@@ -329,8 +391,10 @@ export function configFromCustom(
     adapter: input.adapter,
     baseURL: input.baseURL || undefined,
     contextWindow: input.contextWindow,
-    ...defaultContextLimit(input.contextWindow),
-    maxOutput: 0,
+    maxOutput:
+      input.maxOutput && Number.isFinite(input.maxOutput) && input.maxOutput > 0
+        ? Math.floor(input.maxOutput)
+        : 0,
     reasoning,
     effort: defaultEffort(reasoning),
     ...(input.price ? {price: input.price} : {}),
@@ -385,6 +449,7 @@ export const DEFAULT_MODELS: Record<string, string> = {
   openai: 'gpt-5.5',
   google: 'gemini-4-hydrogen',
   'google-vertex': 'gemini-4-hydrogen',
+  'amazon-bedrock': 'global.anthropic.claude-sonnet-5-6',
 };
 
 /**
@@ -396,6 +461,7 @@ export const DEFAULT_SMALL_MODELS: Record<string, string> = {
   openai: 'gpt-6-luna',
   google: 'gemini-3.8-flash',
   'google-vertex': 'gemini-3.8-flash',
+  'amazon-bedrock': 'global.anthropic.claude-haiku-5-5',
 };
 
 /**

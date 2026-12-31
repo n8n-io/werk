@@ -28,12 +28,18 @@ function workspace(files: Record<string, string | Uint8Array>) {
 }
 
 test('an image comes back as the image, not its bytes as text', async () => {
-  const png = new Uint8Array([...PNG_HEADER, 0, 0, 0, 13, 1, 2, 3]);
+  const png = new Uint8Array(
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64',
+    ),
+  );
+
   const {read} = workspace({'shot.png': png});
   const result = await read({path: 'shot.png'});
 
   assert.ok(result.ok);
-  assert.equal(result.output, 'shot.png (image/png, 15 B)');
+  assert.equal(result.output, `shot.png (image/png, ${png.byteLength} B)`);
   assert.equal(result.images?.length, 1);
   assert.equal(result.images[0]!.mediaType, 'image/png');
   assert.deepEqual([...result.images[0]!.data], [...png]);

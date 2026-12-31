@@ -4,12 +4,17 @@ import type {
 } from '@n8n-werk/protocol/host-api/types';
 
 import type {StatusTone as Tone} from '@/components/status-dot';
+import {local} from '@/lib/host';
 
 export function isSubscriptionCredential(c: CredentialSummary): boolean {
   return (
     c.authKind === 'claude-subscription' ||
     c.authKind === 'chatgpt-subscription'
   );
+}
+
+export function isClaudeCliConfigCredential(c: CredentialSummary): boolean {
+  return c.authKind === 'claude-cli-config';
 }
 
 export function subscriptionProviderFor(
@@ -55,13 +60,19 @@ export function modelAuthBadge(
 
   if (cred.isLocal) return 'Local';
   if (cred.authKind === 'claude-subscription') return 'Claude plan';
+  if (cred.authKind === 'claude-cli-config') return 'Claude Code';
   if (cred.authKind === 'chatgpt-subscription') return 'ChatGPT plan';
 
   const sameProviderCount = credentials.filter(
     c => c.providerId === cred.providerId,
   ).length;
 
-  if (sameProviderCount > 1) return 'API key';
+  if (sameProviderCount > 1) {
+    if (cred.authKind === 'bedrock-profile') return 'AWS profile';
+    if (cred.authKind === 'bedrock-iam') return 'IAM keys';
+
+    return 'API key';
+  }
 
   return null;
 }
@@ -79,10 +90,14 @@ export function modelGroupLabel(
   if (!cred) return model.providerName;
 
   if (cred.authKind === 'claude-subscription') return 'Claude plan';
+  if (cred.authKind === 'claude-cli-config')
+    return 'Claude Code (local config)';
   if (cred.authKind === 'chatgpt-subscription') return 'ChatGPT plan';
 
   const hasSiblingSubscription = credentials.some(
-    c => c.providerId === cred.providerId && isSubscriptionCredential(c),
+    c =>
+      c.providerId === cred.providerId &&
+      (isSubscriptionCredential(c) || isClaudeCliConfigCredential(c)),
   );
 
   if (hasSiblingSubscription) return `${model.providerName} (API key)`;
@@ -100,10 +115,13 @@ export function credentialAuthBadge(
 ): string | null {
   if (cred.isLocal) return 'Local';
   if (cred.authKind === 'claude-subscription') return 'Claude plan';
+  if (cred.authKind === 'claude-cli-config') return 'Claude Code';
   if (cred.authKind === 'chatgpt-subscription') return 'ChatGPT plan';
 
   const hasSiblingSubscription = credentials.some(
-    c => c.providerId === cred.providerId && isSubscriptionCredential(c),
+    c =>
+      c.providerId === cred.providerId &&
+      (isSubscriptionCredential(c) || isClaudeCliConfigCredential(c)),
   );
 
   return hasSiblingSubscription ? 'API key' : null;
@@ -113,6 +131,10 @@ export function hasCredentialAuth(c: CredentialSummary): boolean {
   return (
     c.hasKey ||
     (c.adapter === 'google-vertex' && Boolean(c.project && c.location)) ||
+    (c.adapter === 'amazon-bedrock' &&
+      c.authKind === 'bedrock-profile' &&
+      Boolean(c.region) &&
+      Boolean(local())) ||
     isKeylessCredential(c)
   );
 }
@@ -128,9 +150,12 @@ export function credentialStatus(c: CredentialSummary): {
       tone: 'warn',
       label: isSubscriptionCredential(c)
         ? 'Reconnect required'
-        : c.adapter === 'google-vertex'
-          ? 'Not configured'
-          : 'No key',
+        : isClaudeCliConfigCredential(c) ||
+            (c.authKind === 'bedrock-profile' && !local())
+          ? 'Desktop only'
+          : c.adapter === 'google-vertex' || c.adapter === 'amazon-bedrock'
+            ? 'Not configured'
+            : 'No key',
     };
   }
 

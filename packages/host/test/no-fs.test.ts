@@ -42,6 +42,8 @@ const ALLOWED: Record<string, string> = {
     'git and local folders: clones skill repositories and scans local skill folders on disk',
   'mods/mod-manager.ts':
     "the user's and workspace's mod folders on disk: scans, loads, and removes local mods",
+  'mods/mod-types-file.ts':
+    'writes the types for mod authors beside the mods in those folders',
   'mods/mod-bundle.ts':
     "the user's mod folders on disk: packs and inspects .werkmod archives",
   'mods/mod-icon.ts':
@@ -84,6 +86,10 @@ const ALLOWED: Record<string, string> = {
   'workspace/workspace-fs.ts':
     "the project's folders: LocalWorkspaceFS reads and writes project files",
   'handlers/file-handlers.ts': "the project's folders",
+  'workspace-icon/icon-image.ts':
+    "the project's folders: an image file read to be a workspace's icon",
+  'workspace-icon/repo-logo.ts':
+    "the project's folders: looks for the repository's logo, only read",
   'dir-watch.ts':
     "the project's folders: watched so the explorer shows changes",
   'dir-watch-thread.ts':

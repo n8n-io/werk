@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict';
-import {mkdirSync, mkdtempSync, rmSync} from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {dirname, join} from 'node:path';
 import {test, type TestContext} from 'node:test';
 import {setTimeout as wait} from 'node:timers/promises';
 
 import type {GoalVerdict} from '@n8n-werk/core';
-import type {CoreEvent} from '@n8n-werk/protocol';
+import type {CoreEvent, GoalUpdate} from '@n8n-werk/protocol';
 import {RESUME_MESSAGE} from '@n8n-werk/protocol/constants';
 import {LocalSandbox} from '@n8n-werk/sandbox';
 import {MockLanguageModelV4} from 'ai/test';
@@ -160,8 +167,10 @@ async function setup(t: TestContext) {
     host: () => host,
     goal: (id: string) => host.context.store.thread(id)?.goal,
     events: (id: string) => host.context.threads.peekEvents(id),
-    restart: async () => {
+    data: join(dir, 'data'),
+    restart: async (whileClosed?: () => void) => {
       await host.dispose();
+      whileClosed?.();
       await boot();
     },
   };
@@ -243,6 +252,22 @@ test('a goal comes back paused after a restart, and archiving its thread clears 
 
 const changes = (events: readonly CoreEvent[]) =>
   events.flatMap(e => (e.type === 'goal.updated' ? [e.change] : []));
+
+/** Waits until the transcript says so: it's saved a moment after the goal itself. */
+async function noted(
+  s: {events: (id: string) => Promise<readonly CoreEvent[]>},
+  id: string,
+  change: GoalUpdate['change'],
+) {
+  const deadline = Date.now() + 7000;
+
+  for (;;) {
+    const events = await s.events(id);
+    if (changes(events).includes(change)) return events;
+    assert.ok(Date.now() < deadline, `No note: ${change}`);
+    await wait(15);
+  }
+}
 
 test('resuming with a message still queued sends it, then goes on to the end', async t => {
   const s = await setup(t);
@@ -510,9 +535,7 @@ test('a goal whose first message waits for a git change starts after it', async 
   s.git.held = false;
   s.ctx.queue.resume(s.id);
   await until(() => !s.goal(s.id));
-  // Its end is saved just after.
-  await wait(50);
-  assert.deepEqual(changes(await s.events(s.id)), ['set', 'met']);
+  assert.deepEqual(changes(await noted(s, s.id, 'met')), ['set', 'met']);
 });
 
 test('a goal whose first message is taken out of the queue pauses', async t => {
@@ -520,7 +543,7 @@ test('a goal whose first message is taken out of the queue pauses', async t => {
   s.ctx.queue.remove(s.id, s.ctx.queue.list(s.id)[0]!.id);
   await until(() => s.goal(s.id)?.state === 'paused');
   assert.equal(s.goal(s.id)?.pausedBy, 'user');
-  await wait(50);
+  // At once: closing the app waits for what the transcript is still to say.
   await s.restart();
   assert.deepEqual(changes(await s.events(s.id)), ['set', 'paused']);
 });
@@ -539,8 +562,7 @@ test('a goal is not paused while its first message is slow to go out', async t =
   s.git.held = false;
   s.ctx.queue.resume(s.id);
   await until(() => !s.goal(s.id));
-  await wait(50);
-  assert.deepEqual(changes(await s.events(s.id)), ['set', 'met']);
+  assert.deepEqual(changes(await noted(s, s.id, 'met')), ['set', 'met']);
 });
 
 test('a goal whose first message cannot start pauses', async t => {
@@ -555,8 +577,7 @@ test('a goal whose first message cannot start pauses', async t => {
   await until(() => s.goal(s.id)?.state === 'paused');
   assert.equal(s.goal(s.id)?.pausedBy, 'error');
   assert.equal(s.ctx.queue.list(s.id).length, 1);
-  await wait(50);
-  assert.deepEqual(changes(await s.events(s.id)), ['set', 'paused']);
+  assert.deepEqual(changes(await noted(s, s.id, 'paused')), ['set', 'paused']);
 });
 
 test('resuming while a queued message is slow to go out goes on with the goal after it', async t => {
@@ -597,12 +618,17 @@ test('resuming while a queued message is slow to go out goes on with the goal af
 test('a goal note keeps what is saved with the thread at the same moment', async t => {
   const s = await setup(t);
   const id = await s.sendAndPause('x');
-  await wait(50);
   const {threads} = s.host().context;
   const inner = threads as unknown as {
     deps: {store: {threadVersion: (id: string) => Promise<unknown>}};
     current: (...args: unknown[]) => Promise<boolean>;
+    live: Map<string, {writing: boolean}>;
+    runs: {owner: (id: string) => unknown};
   };
+
+  await noted(s, id, 'paused');
+  // The stopped turn is let go of a moment after it ends.
+  await until(() => !inner.live.get(id)?.writing && !inner.runs.owner(id));
 
   const {store} = inner.deps;
   const {threadVersion} = store;
@@ -617,6 +643,8 @@ test('a goal note keeps what is saved with the thread at the same moment', async
     elapsedMs: 0,
   });
 
+  let third: Promise<void> | undefined;
+
   // While the first note compares, another one is saved and a third is on its way.
   inner.current = (...args) => {
     inner.current = current;
@@ -625,7 +653,7 @@ test('a goal note keeps what is saved with the thread at the same moment', async
       store.threadVersion = threadVersion;
       await threads.recordGoal(id, note('second'));
       const version = await threadVersion.call(store, threadId);
-      void threads.recordGoal(id, note('third'));
+      third = threads.recordGoal(id, note('third'));
 
       return version;
     };
@@ -634,7 +662,8 @@ test('a goal note keeps what is saved with the thread at the same moment', async
   };
 
   await threads.recordGoal(id, note('first'));
-  await wait(100);
+  assert.ok(third);
+  await third;
   await s.restart();
   assert.deepEqual(
     (await s.events(id))
@@ -643,6 +672,83 @@ test('a goal note keeps what is saved with the thread at the same moment', async
       .sort(),
     ['first', 'second', 'third'],
   );
+});
+
+test('a goal adds nothing to a damaged history until it is repaired', async t => {
+  const s = await setup(t);
+  const id = await s.sendAndPause('x');
+  let log = '';
+
+  const step = {
+    entries: [
+      {
+        kind: 'message',
+        messageId: 'bad',
+        checkpoint: {
+          at: 99,
+          messages: [{role: 'user', content: 'bad'}],
+          pending: [],
+        },
+        events: [],
+      },
+    ],
+    kept: {
+      run: {state: 'idle', nextSeq: 99, foldedSeq: 1, inbox: [], seq: 1},
+      log: [],
+      rev: 99,
+      gen: 1,
+    },
+  };
+
+  await s.restart(() => {
+    const saved = readdirSync(s.data, {recursive: true, encoding: 'utf8'}).find(
+      file => file.endsWith(`${id}.json`),
+    );
+
+    assert.ok(saved);
+    const runs = join(s.data, dirname(saved), 'runs');
+    mkdirSync(runs, {recursive: true});
+    log = join(runs, `${id}.log.jsonl`);
+    writeFileSync(log, JSON.stringify(step) + '\n');
+  });
+
+  const before = readFileSync(log, 'utf8');
+  const {handlers, context: ctx} = s.host();
+  await assert.rejects(
+    async () => handlers.resumeGoal(id),
+    /incomplete history/,
+  );
+
+  assert.equal(s.goal(id)?.state, 'paused');
+  const {deps} = ctx.threads as unknown as {
+    deps: {onEvent: (event: CoreEvent) => void};
+  };
+
+  const {onEvent} = deps;
+  const shown: CoreEvent[] = [];
+
+  deps.onEvent = event => {
+    shown.push(event);
+    onEvent(event);
+  };
+
+  await ctx.threads.recordGoal(id, {
+    goalId: 'g',
+    condition: 'x',
+    change: 'cleared',
+    turns: 1,
+    tokens: 0,
+    elapsedMs: 0,
+  });
+
+  assert.equal(readFileSync(log, 'utf8'), before);
+  // Nor is it shown, only to be gone the next time.
+  assert.deepEqual(changes(shown), []);
+
+  await handlers.repairThreadHistory(id);
+  s.verdicts.push({verdict: 'met', reason: 'Yes.'});
+  await handlers.resumeGoal(id);
+  await until(() => !s.goal(id));
 });
 
 test('pressing Resume twice while a git change runs goes on once', async t => {

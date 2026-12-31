@@ -1383,10 +1383,10 @@ export async function executeVoiceTool(
       const tab =
         typeof rawArgs.tab === 'string' ? rawArgs.tab.trim() : undefined;
 
-      const panelTab =
-        typeof rawArgs.panel_tab === 'string'
-          ? (rawArgs.panel_tab as VoicePanelTab)
-          : undefined;
+      const rawPanelTab =
+        typeof rawArgs.panel_tab === 'string' ? rawArgs.panel_tab.trim() : '';
+
+      const panelTab = rawPanelTab ? (rawPanelTab as VoicePanelTab) : undefined;
 
       if (action === 'open_file' && !path) {
         return {
@@ -1454,6 +1454,7 @@ export async function executeVoiceTool(
         close_panel: 'Closed side panel',
         set_panel_tab: panelTab ? `Opened ${panelTab} panel` : 'Switched panel',
         dock_panel_right: 'Docked panel to right',
+        dock_panel_left: 'Docked panel to left',
         dock_panel_bottom: 'Docked panel to bottom',
         open_file: path ? `Opened ${path}` : 'Opened file',
         create_file: 'Opened new file prompt',

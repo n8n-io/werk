@@ -83,7 +83,8 @@ export type Grouped =
 
 /**
  * Splits finished turns so everything before the last assistant message folds into one "Worked for…" block,
- * leaving that message (and any closing notice) visible. Turns still running are grouped as usual.
+ * leaving that message (and any closing notice) visible, with the messages that steered the turn and the answers they
+ * came after. Turns still running are grouped as usual.
  * `finishedBefore`: turns finished before `items` starts, when grouping only the tail of a transcript.
  */
 export function groupItems(items: Item[], finishedBefore = 0): Grouped[] {
@@ -116,7 +117,7 @@ export function groupItems(items: Item[], finishedBefore = 0): Grouped[] {
   return out;
 }
 
-/** A message that steered a turn is part of that turn's work, so it folds with it. */
+/** A message that steered a turn is part of that turn, not the start of one. */
 export const startsTurn = (i: Item) => i.kind === 'user' && !i.steered;
 
 export interface GroupCache {
@@ -217,7 +218,9 @@ function foldTurn(
       : turn.slice(0, lastReply);
 
   // Previews, and threads started or moved (they go on after the turn), stay in view with the calls drawing them.
+  // So does what the user said meanwhile, and what they had been told by then.
   const kept = keptInView(before);
+  for (const i of steersAndAnswers(before)) kept.add(i);
   const inView = before.filter(i => kept.has(i));
   // What the user did with the thread's goal isn't the agent's work.
   const goals = before.filter(i => i.kind === 'goal');
@@ -287,6 +290,38 @@ export function keptInView(items: Item[]): Set<Item> {
   return kept;
 }
 
+/**
+ * The messages that steered a turn, and the answer each came right after. An agent that says something and goes on
+ * working has a tool call next, so a reply with a message straight after it was the agent's last word until then. Not so
+ * when a call after the message had started before it: the agent was writing that call, which a saved thread only has
+ * from when it ran.
+ */
+export function steersAndAnswers(items: Item[]): Item[] {
+  const out: Item[] = [];
+  let answer: Item | undefined;
+
+  for (const [n, i] of items.entries()) {
+    if (i.kind === 'user' && i.steered) {
+      const at = i.steeredAt ?? 0;
+      const callBegun = (later: Item) =>
+        later.kind === 'tool' && (later.startedAt ?? Infinity) <= at;
+
+      if (answer && !items.slice(n + 1).some(callBegun)) out.push(answer);
+      out.push(i);
+      answer = undefined;
+    } else if (isAssistantReply(i)) answer = i;
+    // Neither is work: empty text, and what the app notes between the reply and the message.
+    else if (
+      i.kind !== 'assistant' &&
+      i.kind !== 'memory' &&
+      i.kind !== 'notice'
+    )
+      answer = undefined;
+  }
+
+  return out;
+}
+
 /** An assistant item with visible text; whitespace-only deltas before tool calls are ignored. */
 export const isAssistantReply = (i: Item): boolean =>
   i.kind === 'assistant' && i.text.trim().length > 0;
@@ -298,6 +333,12 @@ const isPreview = (i: Item): boolean =>
   i.status === 'ok';
 
 /** "1m 23s", "45s", "2h 5m". */
+/** The last message that brings the reader back to the end. A goal sends its own, whatever they're reading then. */
+export function lastSentId(items: readonly Item[]): string | undefined {
+  return items.findLast(i => i.kind === 'user' && i.intent?.kind !== 'goal')
+    ?.id;
+}
+
 export function formatDuration(ms: number): string {
   const s = Math.max(1, Math.round(ms / 1000));
   if (s < 60) return `${s}s`;

@@ -580,6 +580,9 @@ export async function sessionView(
     sandbox: null,
     error: loadError,
     errorSource: loadError ? 'thread' : null,
+    ...(threadId &&
+      typeof ctx.threads.historyIncomplete === 'function' &&
+      ctx.threads.historyIncomplete(threadId) && {historyIncomplete: true}),
     events,
     ...(withEvents ? {} : {eventsOmitted: true}),
     ...(hasEarlierEvents && {

@@ -33,6 +33,16 @@ const ELECTRON_ARGS = (
   .split(' ')
   .filter(Boolean);
 
+/** What the test app is started with: its own data folder, and muted unless asked for sound. */
+export function appArgs({sound = false} = {}) {
+  return [
+    `--user-data-dir=${paths.data}`,
+    // Every test thread that finishes chimes, which the user would take for their own app's.
+    ...(sound ? [] : ['--mute-audio']),
+    ...ELECTRON_ARGS,
+  ];
+}
+
 const LAUNCH_TIMEOUT = Number(process.env.LOOPCTL_LAUNCH_TIMEOUT ?? 120_000);
 
 /** The user's real data folder: doctor checks our fake endpoint never shows up there. */
@@ -726,7 +736,12 @@ function wipe() {
 }
 
 /** Starts the fake model and the dev build, waits for the window. Seeding is done by the caller. */
-export async function launch({fresh = false, show = false, script} = {}) {
+export async function launch({
+  fresh = false,
+  show = false,
+  sound = false,
+  script,
+} = {}) {
   const previous = readState();
 
   if (previous?.app?.pid && alive(previous.app.pid)) {
@@ -829,8 +844,7 @@ export async function launch({fresh = false, show = false, script} = {}) {
       '--remoteDebuggingPort',
       String(debugPort),
       '--',
-      `--user-data-dir=${paths.data}`,
-      ...ELECTRON_ARGS,
+      ...appArgs({sound}),
     ],
     {
       cwd: desktop,

@@ -185,6 +185,43 @@ test('parseCliArgs rejects invalid flag values', () => {
     () => parseCliArgs(['-p', 'hi', '--context-limit', 'lots']),
     /Invalid --context-limit/,
   );
+
+  assert.throws(
+    () => parseCliArgs(['-p', 'hi', '--context-window', '500']),
+    /--context-window must be at least 1000/,
+  );
+
+  assert.throws(
+    () => parseCliArgs(['-p', 'hi', '--max-output', '0']),
+    /Invalid --max-output/,
+  );
+});
+
+test('parseCliArgs parses --context-window, --max-output, and --reasoning', () => {
+  const opts = parseCliArgs([
+    '-p',
+    'hi',
+    '--context-window',
+    '131_072',
+    '--max-output',
+    '65536',
+    '--reasoning',
+    'low,medium,high',
+  ]);
+
+  assert.equal(opts.contextWindow, 131_072);
+  assert.equal(opts.maxOutput, 65_536);
+  assert.deepEqual(opts.reasoning, ['low', 'medium', 'high']);
+
+  assert.equal(
+    parseCliArgs(['-p', 'hi', '--reasoning', 'toggle']).reasoning,
+    'toggle',
+  );
+
+  assert.deepEqual(
+    parseCliArgs(['-p', 'hi', '--reasoning', 'none']).reasoning,
+    [],
+  );
 });
 
 test('werk --version prints the release version and exits without a host', async () => {

@@ -159,6 +159,8 @@ export interface SubagentModel {
   modelHarness?: ModelHarness;
   /** Its context window in tokens. */
   contextWindow?: number;
+  /** Maximum output tokens per reply, or 0 when unset. */
+  maxOutput?: number;
 }
 
 export interface AgentToolsOptions {
@@ -173,6 +175,8 @@ export interface AgentToolsOptions {
   modelHarness?: ModelHarness;
   /** The default subagent's effective window; otherwise inherited from the parent session. */
   contextWindow?: number;
+  /** The default subagent's max output tokens; otherwise inherited from the parent session. */
+  maxOutput?: number;
   /**
    * Resolves the model, effort or context limit the main agent asked one subagent to run on, starting from this
    * thread's; throws, saying why, when it can't. Without it, asking for them fails.
@@ -593,6 +597,7 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
                 providerOptions: runOn.providerOptions,
                 modelHarness: runOn.modelHarness,
                 contextWindow: runOn.contextWindow,
+                maxOutput: runOn.maxOutput,
               }
             : opts,
           type,
@@ -800,6 +805,7 @@ async function runAgent(
     ...(opts.providerOptions ? {providerOptions: opts.providerOptions} : {}),
     ...(opts.modelHarness ? {modelHarness: opts.modelHarness} : {}),
     ...(opts.contextWindow ? {contextWindow: opts.contextWindow} : {}),
+    ...(opts.maxOutput ? {maxOutput: opts.maxOutput} : {}),
     ...(opts.sandbox ? {sandbox: opts.sandbox} : {}),
     ...(childJobs ? {jobs: childJobs} : {}),
     policy: type.policy ?? 'read-only',

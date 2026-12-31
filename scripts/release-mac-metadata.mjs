@@ -57,10 +57,12 @@ export async function finalizeMacMetadata({manifest, version, dmg, zip}) {
 
   const dmgIndex = info.files.findIndex(file => file?.url === basename(dmg));
   const zipEntry = info.files.find(file => file?.url === basename(zip));
+  const hasOnlyZip = info.files.length === 1 && zipEntry && dmgIndex < 0;
+  const hasZipAndDmg = info.files.length === 2 && zipEntry && dmgIndex >= 0;
 
-  if (dmgIndex < 0 || !zipEntry || info.files.length !== 2) {
+  if (!hasOnlyZip && !hasZipAndDmg) {
     throw new Error(
-      `Expected one DMG and one ZIP for ${version} in ${manifest}`,
+      `Expected one ZIP (and optional DMG) for ${version} in ${manifest}`,
     );
   }
 
@@ -77,7 +79,17 @@ export async function finalizeMacMetadata({manifest, version, dmg, zip}) {
   }
 
   const stapled = await fileMetadata(dmg);
-  document.setIn(['files', dmgIndex, 'size'], stapled.size);
-  document.setIn(['files', dmgIndex, 'sha512'], stapled.sha512);
+
+  if (hasZipAndDmg) {
+    document.setIn(['files', dmgIndex, 'size'], stapled.size);
+    document.setIn(['files', dmgIndex, 'sha512'], stapled.sha512);
+  } else {
+    document.addIn(['files'], {
+      url: basename(dmg),
+      sha512: stapled.sha512,
+      size: stapled.size,
+    });
+  }
+
   await writeFile(manifest, document.toString({lineWidth: 0}));
 }

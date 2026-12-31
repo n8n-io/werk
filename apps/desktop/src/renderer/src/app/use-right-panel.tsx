@@ -16,7 +16,7 @@ import {SourceControl} from '@/features/changes';
 import type {useFileDiffs} from '@/features/changes/use-file-diffs';
 import type {useGitState} from '@/features/changes/use-git-state';
 import {IssuePanel} from '@/features/issues/issue-panel';
-import {ModSlotRenderer} from '@/features/mods';
+import {ModSlotRenderer, slotHeading} from '@/features/mods';
 import type {Edge} from '@/features/panes';
 import {PortsPanel} from '@/features/ports/ports-panel';
 import {ScriptsPanel} from '@/features/scripts/scripts-panel';
@@ -54,7 +54,12 @@ export interface UseRightPanelOptions {
   onAskedNewFile: () => void;
   createFile: (path: string) => Promise<string | null>;
   selectedTreePath: string | null;
-  onSelectTreeFile: (path: string, newTab?: boolean, split?: Edge) => void;
+  onSelectTreeFile: (
+    path: string,
+    newTab?: boolean,
+    split?: Edge,
+    line?: number,
+  ) => void;
   fileSearch: number;
   place: Place | null;
   localTerminalRunner: ((command: string, split?: Edge) => void) | undefined;
@@ -250,6 +255,7 @@ export function useRightPanel(opts: UseRightPanelOptions) {
             kind="panel"
             slotId={p.id}
             title={p.title}
+            heading={slotHeading(p)}
             context={modContext}
           />,
         ]),

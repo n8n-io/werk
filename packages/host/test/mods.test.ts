@@ -2467,6 +2467,53 @@ test('sets, updates and clears composer banners, leaving out ones that cannot be
   await h.manager.stop();
 });
 
+test('worktree items use the clicked checkout, respect workspace scope and unregister independently', async () => {
+  const h = await startUiMod(`
+    ctx.ui.registerThreadMenu({id: 'open', label: 'Thread', run: () => 'thread'});
+    const off = ctx.ui.registerWorktreeMenu({id: 'open', label: 'Checkout', run: c => c});
+    ctx.rpc.handle('remove', () => off());
+  `);
+
+  h.manager.setWorkspaces('probe', ['p1']);
+  const action = {
+    modId: 'probe',
+    kind: 'worktree-menu' as const,
+    itemId: 'open',
+    context: {
+      workspaceId: 'p1',
+      workspacePath: '/trees/other',
+      branch: 'feat/other',
+    },
+  };
+
+  assert.deepEqual(
+    h.manager.uiSnapshot().worktreeMenus.map(m => m.label),
+    ['Checkout'],
+  );
+
+  assert.deepEqual(await h.manager.runUiAction(action), {
+    ...action.context,
+    projectId: 'p1',
+  });
+
+  await assert.rejects(
+    h.manager.runUiAction({
+      ...action,
+      context: {...action.context, workspaceId: 'p2'},
+    }),
+    /not enabled in this workspace/,
+  );
+
+  await h.manager.callRpc('probe', 'remove', null);
+  assert.deepEqual(h.manager.uiSnapshot().worktreeMenus, []);
+  assert.equal(
+    await h.manager.runUiAction({...action, kind: 'thread-menu'}),
+    'thread',
+  );
+
+  await h.manager.stop();
+});
+
 test('adds items to the workspace and Source Control menus and runs the one that was picked', async () => {
   const h = await startUiMod(`
     ctx.ui.registerWorkspaceMenu({id: 'same', label: 'Workspace', icon: 'rocket', run: c => ['workspace', c]});
@@ -3521,6 +3568,415 @@ test('Mod Tasks API supports workspaceId and deprecated projectId aliases across
   assert.equal(out.updated.projectId, 'ws-2');
   assert.equal(out.byWs.length, 1);
   assert.equal(out.byProj.length, 1);
+
+  await h.manager.stop();
+});
+
+test('a picked icon overrides the manifest icon until it is reset', async () => {
+  const h = await createHarness();
+  const modDir = join(h.userDir, 'icon-mod');
+  mkdirSync(modDir, {recursive: true});
+  writeFileSync(
+    join(modDir, 'mod.json'),
+    JSON.stringify({
+      id: 'icon-mod',
+      name: 'Icon Mod',
+      description: 'Has an icon.',
+      icon: 'bell',
+    }),
+  );
+
+  await h.manager.start();
+  const first = h.manager.view().mods[0]!;
+  assert.equal(first.icon, 'bell');
+  assert.equal(first.customIcon, undefined);
+
+  const picked = h.manager.setIcon('icon-mod', 'rocket').mods[0]!;
+  assert.equal(picked.icon, 'rocket');
+  assert.equal(picked.customIcon, 'rocket');
+  assert.equal(h.store.record('icon-mod')?.icon, 'rocket');
+
+  assert.throws(
+    () => h.manager.setIcon('icon-mod', 'not-an-icon-xyz'),
+    /Lucide/,
+  );
+
+  assert.throws(() => h.manager.setIcon('missing', 'rocket'), /not found/);
+
+  const reset = h.manager.setIcon('icon-mod', null).mods[0]!;
+  assert.equal(reset.icon, 'bell');
+  assert.equal(reset.customIcon, undefined);
+
+  await h.manager.stop();
+});
+
+test('a rename changes the mod name but not the titles of its pages and panels', async () => {
+  const h = await createHarness();
+  const dir = join(h.userDir, 'pulse');
+  mkdirSync(dir, {recursive: true});
+  writeFileSync(
+    join(dir, 'mod.json'),
+    JSON.stringify({
+      id: 'pulse',
+      name: 'Workspace Pulse',
+      description: 'Shows activity.',
+      icon: 'activity',
+      host: 'host.ts',
+      permissions: ['ui.slots'],
+    }),
+  );
+
+  writeFileSync(
+    join(dir, 'host.ts'),
+    `export default {
+    onStart(ctx) {
+      ctx.ui.registerRailPage({id: 'main', title: 'Workspace Pulse', icon: 'activity', renderHtml: () => '<p>x</p>'});
+    }
+  }`,
+  );
+
+  await h.manager.start();
+  const renamed = h.manager.setName('pulse', '  Team pulse ').mods[0]!;
+  assert.equal(renamed.name, 'Team pulse');
+  assert.equal(renamed.officialName, 'Workspace Pulse');
+  h.manager.setIcon('pulse', 'heart-pulse');
+
+  const page = h.manager.uiSnapshot().railPages[0]!;
+  assert.deepEqual(
+    [page.modName, page.title, page.icon],
+    ['Team pulse', 'Workspace Pulse', 'activity'],
+  );
+
+  // Typing the official name again, or nothing, is the same as resetting.
+  assert.equal(
+    h.manager.setName('pulse', 'Workspace Pulse').mods[0]!.officialName,
+    undefined,
+  );
+
+  h.manager.setName('pulse', 'Other');
+  const reset = h.manager.setName('pulse', '   ').mods[0]!;
+  assert.equal(reset.name, 'Workspace Pulse');
+  assert.equal(h.store.record('pulse')?.name, undefined);
+  assert.throws(() => h.manager.setName('missing', 'x'), /not found/);
+
+  await h.manager.stop();
+});
+
+test('a page or panel can get its own name and icon, each reset on its own', async () => {
+  const h = await createHarness();
+  const dir = join(h.userDir, 'demo');
+  mkdirSync(dir, {recursive: true});
+  writeFileSync(
+    join(dir, 'mod.json'),
+    JSON.stringify({
+      id: 'demo',
+      name: 'Icon demo',
+      description: 'Demo.',
+      host: 'host.ts',
+      permissions: ['ui.slots'],
+    }),
+  );
+
+  writeFileSync(
+    join(dir, 'host.ts'),
+    `export default {
+    onStart(ctx) {
+      ctx.ui.registerRailPage({id: 'page', title: 'Rabbit', icon: 'rabbit', renderHtml: () => '<p>x</p>'});
+      ctx.ui.registerPanel({id: 'main', title: 'Palm', icon: 'tree-palm', renderHtml: () => '<p>y</p>'});
+    }
+  }`,
+  );
+
+  await h.manager.start();
+  const snap = h.manager.setSlotLabel({
+    modId: 'demo',
+    kind: 'rail',
+    slotId: 'page',
+    title: ' Bunny ',
+    icon: 'carrot',
+  });
+
+  assert.deepEqual(snap.railPages[0], {
+    ...snap.railPages[0],
+    title: 'Bunny',
+    officialTitle: 'Rabbit',
+    icon: 'carrot',
+    customIcon: 'carrot',
+  });
+
+  // The panel with the same id space but another kind is untouched.
+  assert.equal(snap.panels[0]!.title, 'Palm');
+  assert.equal(snap.panels[0]!.officialTitle, undefined);
+
+  // Leaving a field out keeps it; null resets only that one.
+  const titleReset = h.manager.setSlotLabel({
+    modId: 'demo',
+    kind: 'rail',
+    slotId: 'page',
+    title: null,
+  }).railPages[0]!;
+
+  assert.equal(titleReset.title, 'Rabbit');
+  assert.equal(titleReset.officialTitle, undefined);
+  assert.equal(titleReset.icon, 'carrot');
+
+  h.manager.setSlotLabel({
+    modId: 'demo',
+    kind: 'rail',
+    slotId: 'page',
+    icon: null,
+  });
+
+  assert.equal(h.manager.uiSnapshot().railPages[0]!.icon, 'rabbit');
+  assert.equal(h.store.record('demo')?.slots, undefined);
+
+  assert.throws(
+    () =>
+      h.manager.setSlotLabel({
+        modId: 'demo',
+        kind: 'panel',
+        slotId: 'main',
+        icon: 'nope-xyz',
+      }),
+    /Lucide/,
+  );
+
+  await h.manager.stop();
+});
+
+test('a pill can get another icon or be hidden, but not renamed', async () => {
+  const h = await createHarness();
+  const dir = join(h.userDir, 'timer');
+  mkdirSync(dir, {recursive: true});
+  writeFileSync(
+    join(dir, 'mod.json'),
+    JSON.stringify({
+      id: 'timer',
+      name: 'Focus timer',
+      description: 'Demo.',
+      host: 'host.ts',
+      permissions: ['ui.slots'],
+    }),
+  );
+
+  writeFileSync(
+    join(dir, 'host.ts'),
+    `export default {
+    onStart(ctx) {
+      ctx.ui.setStatusPill('focus', {slot: 'windowbar', label: 'Focus', icon: 'timer'});
+    }
+  }`,
+  );
+
+  await h.manager.start();
+  const pill = h.manager.setSlotLabel({
+    modId: 'timer',
+    kind: 'pill',
+    slotId: 'focus',
+    icon: 'hourglass',
+    hidden: true,
+  }).statusPills[0]!;
+
+  assert.equal(pill.label, 'Focus');
+  assert.equal(pill.icon, 'hourglass');
+  assert.equal(pill.customIcon, 'hourglass');
+  assert.equal(pill.officialIcon, 'timer');
+  assert.equal(pill.hidden, true);
+
+  assert.throws(
+    () =>
+      h.manager.setSlotLabel({
+        modId: 'timer',
+        kind: 'pill',
+        slotId: 'focus',
+        title: 'Deep work',
+      }),
+    /live status/,
+  );
+
+  const shown = h.manager.setSlotLabel({
+    modId: 'timer',
+    kind: 'pill',
+    slotId: 'focus',
+    hidden: false,
+    icon: null,
+  }).statusPills[0]!;
+
+  assert.equal(shown.hidden, undefined);
+  assert.equal(shown.icon, 'timer');
+  assert.equal(h.store.record('timer')?.slots, undefined);
+
+  await h.manager.stop();
+});
+
+test('removing a mod forgets its renames, so a reinstall starts fresh', async () => {
+  const h = await createHarness();
+  const dir = join(h.userDir, 'demo');
+  mkdirSync(dir, {recursive: true});
+  writeFileSync(
+    join(dir, 'mod.json'),
+    JSON.stringify({
+      id: 'demo',
+      name: 'Icon demo',
+      description: 'Demo.',
+      icon: 'rabbit',
+      host: 'host.ts',
+      permissions: ['ui.slots'],
+    }),
+  );
+
+  writeFileSync(
+    join(dir, 'host.ts'),
+    `export default {
+    onStart(ctx) {
+      ctx.ui.registerRailPage({id: 'page', title: 'Rabbit', icon: 'rabbit', renderHtml: () => '<p>x</p>'});
+      ctx.ui.setStatusPill('state', {slot: 'windowbar', label: 'Ready'});
+    }
+  }`,
+  );
+
+  await h.manager.start();
+  h.manager.setName('demo', 'Bunnies');
+  h.manager.setIcon('demo', 'carrot');
+  h.manager.setSlotLabel({
+    modId: 'demo',
+    kind: 'rail',
+    slotId: 'page',
+    title: 'Hop',
+  });
+
+  h.manager.setSlotLabel({
+    modId: 'demo',
+    kind: 'pill',
+    slotId: 'state',
+    hidden: true,
+  });
+
+  assert.equal(h.store.record('demo')?.name, 'Bunnies');
+
+  await h.manager.remove('demo');
+  assert.equal(h.store.record('demo'), undefined);
+
+  await h.manager.stop();
+});
+
+test('only pills can be hidden', async () => {
+  const h = await createHarness();
+  const dir = join(h.userDir, 'demo');
+  mkdirSync(dir, {recursive: true});
+  writeFileSync(
+    join(dir, 'mod.json'),
+    JSON.stringify({
+      id: 'demo',
+      name: 'Icon demo',
+      description: 'Demo.',
+      host: 'host.ts',
+      permissions: ['ui.slots'],
+    }),
+  );
+
+  writeFileSync(
+    join(dir, 'host.ts'),
+    `export default {
+    onStart(ctx) {
+      ctx.ui.registerRailPage({id: 'page', title: 'Rabbit', icon: 'rabbit', renderHtml: () => '<p>x</p>'});
+      ctx.ui.registerPanel({id: 'main', title: 'Palm', icon: 'tree-palm', renderHtml: () => '<p>y</p>'});
+    }
+  }`,
+  );
+
+  await h.manager.start();
+
+  for (const [kind, slotId] of [
+    ['rail', 'page'],
+    ['panel', 'main'],
+  ] as const) {
+    assert.throws(
+      () => h.manager.setSlotLabel({modId: 'demo', kind, slotId, hidden: true}),
+      /Only pills can be hidden/,
+    );
+  }
+
+  assert.equal(h.store.record('demo')?.slots, undefined);
+
+  await h.manager.stop();
+});
+
+test('a page or panel the mod stops adding, or adds late, keeps its name and icon', async () => {
+  const h = await createHarness();
+  const dir = join(h.userDir, 'demo');
+  mkdirSync(dir, {recursive: true});
+  writeFileSync(
+    join(dir, 'mod.json'),
+    JSON.stringify({
+      id: 'demo',
+      name: 'Icon demo',
+      description: 'Demo.',
+      host: 'host.ts',
+      permissions: ['ui.slots'],
+    }),
+  );
+
+  const host = (pages: string) =>
+    writeFileSync(
+      join(dir, 'host.ts'),
+      `export default {
+    onStart(ctx) {
+      ${pages}
+    }
+  }`,
+    );
+
+  host(`ctx.ui.registerRailPage({id: 'page', title: 'Rabbit', icon: 'rabbit', renderHtml: () => '<p>x</p>'});
+      ctx.ui.registerPanel({id: 'main', title: 'Palm', icon: 'tree-palm', renderHtml: () => '<p>y</p>'});
+      ctx.ui.registerPanel({id: 'old', title: 'Old', icon: 'archive', renderHtml: () => '<p>z</p>'});
+      ctx.ui.setStatusPill('state', {slot: 'windowbar', label: 'Ready'});`);
+
+  await h.manager.start();
+  h.manager.setSlotLabel({
+    modId: 'demo',
+    kind: 'rail',
+    slotId: 'page',
+    title: 'Bunny',
+  });
+
+  h.manager.setSlotLabel({
+    modId: 'demo',
+    kind: 'panel',
+    slotId: 'main',
+    icon: 'sun',
+  });
+
+  h.manager.setSlotLabel({
+    modId: 'demo',
+    kind: 'panel',
+    slotId: 'old',
+    title: 'Attic',
+  });
+
+  h.manager.setSlotLabel({
+    modId: 'demo',
+    kind: 'pill',
+    slotId: 'state',
+    hidden: true,
+  });
+
+  // An update drops the rail page and the old panel, and registers its main panel only after onStart has finished.
+  host(
+    `setTimeout(() => ctx.ui.registerPanel({id: 'main', title: 'Palm', icon: 'tree-palm', renderHtml: () => '<p>y</p>'}), 20);`,
+  );
+
+  await h.manager.refresh();
+  await new Promise(r => setTimeout(r, 80));
+
+  assert.deepEqual(Object.keys(h.store.record('demo')?.slots ?? {}).sort(), [
+    'panel:main',
+    'panel:old',
+    'pill:state',
+    'rail:page',
+  ]);
+
+  assert.equal(h.manager.uiSnapshot().panels[0]!.icon, 'sun');
 
   await h.manager.stop();
 });

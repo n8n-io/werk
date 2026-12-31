@@ -10,6 +10,7 @@ import type {
 
 import {DEFAULT_MODEL_INPUTS, OUTPUT, PART, ROLE} from '../shared/constants.ts';
 import {formatBytes, looksBinary} from '../shared/file-kind.ts';
+import {validateImage} from '../shared/image-validation.ts';
 
 /** Reads an attachment's stored bytes. Each host keeps them its own way, outside the saved history. */
 export type AttachmentReader = (id: string) => Promise<Uint8Array>;
@@ -150,7 +151,22 @@ async function resolveAttachments(
             };
           }
 
-          return {...(p as FilePart), data: bytes};
+          const file = p as FilePart;
+
+          if (IMAGE_TYPES.has(file.mediaType)) {
+            const checked = validateImage(bytes, file.mediaType);
+
+            if (!checked.ok) {
+              return {
+                type: PART.text,
+                text: `[An attached image${file.filename ? ` (${file.filename})` : ''} was left out: ${checked.reason}.]`,
+              };
+            }
+
+            return {...file, mediaType: checked.mediaType, data: bytes};
+          }
+
+          return {...file, data: bytes};
         }),
       );
 
@@ -417,14 +433,31 @@ async function resolveToolOutput(
           text: "[An image this tool returned is left out: this model doesn't take images.]",
         };
 
+      let bytes: Uint8Array;
+
       try {
-        return {...item, data: {type: 'data', data: await read(id)}};
+        bytes = await read(id);
       } catch {
         return {
           type: PART.text,
           text: '[An image this tool returned is no longer available.]',
         };
       }
+
+      const checked = validateImage(bytes, item.mediaType);
+
+      if (!checked.ok) {
+        return {
+          type: PART.text,
+          text: `[An image this tool returned was left out: ${checked.reason}.]`,
+        };
+      }
+
+      return {
+        ...item,
+        mediaType: checked.mediaType,
+        data: {type: 'data', data: bytes},
+      };
     }),
   );
 

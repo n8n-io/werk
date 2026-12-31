@@ -13,7 +13,10 @@ import {
   goalStatus,
   type GoalView,
 } from '../src/renderer/src/features/goals/goal-text.ts';
-import {groupItems} from '../src/renderer/src/features/transcript/group-items.ts';
+import {
+  groupItems,
+  lastSentId,
+} from '../src/renderer/src/features/transcript/group-items.ts';
 
 const update = (u: Partial<GoalUpdate>): GoalUpdate => ({
   goalId: 'g',
@@ -125,6 +128,25 @@ test('what the user did with the goal stays out of the folded work', () => {
     grouped.map(i => i.kind),
     ['user', 'goal', 'worked', 'assistant', 'fork-point'],
   );
+});
+
+test("a goal's own message doesn't take the reader back to the end", () => {
+  const user = {
+    kind: 'user' as const,
+    text: 'x',
+    threadId: 't',
+    attachments: [],
+  };
+
+  const sent = {...user, id: 'mine'};
+  const auto = {
+    ...user,
+    id: 'auto',
+    intent: {kind: 'goal' as const, goalId: 'g'},
+  };
+
+  assert.equal(lastSentId([sent, auto]), 'mine');
+  assert.equal(lastSentId([sent, auto, {...user, id: 'next'}]), 'next');
 });
 
 test("the bar lists only this goal's checks", () => {

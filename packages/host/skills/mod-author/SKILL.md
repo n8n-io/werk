@@ -14,7 +14,7 @@ A **mod** is a folder containing a `mod.json` manifest and a `host.ts` entrypoin
 3. Call `werk_mods` with `action: "reload"` (and optional `id`) right after writing or editing files. n8n Werk rescans disk, hot-reloads changed or previously errored mods, and returns the live status, registered UI slots, and any load/runtime error.
 4. If the mod is `disabled`, call `werk_mods` with `action: "enable"` and `id` (optionally pass `workspaceIds: ["<id>", ...]` to scope to specific workspaces, or `null` for all workspaces; workspace mods require user approval in Settings → Mods).
 5. Smoke-test any RPC handler with `werk_mods` `action: "rpc"` (`id`, `method`, `payload`).
-6. Verify any panel, rail page, or artefact tab with `werk_mods` `action: "check"` (`id`, optional `kind: "panel" | "rail" | "artifact"`, `slotId`, `theme: "dark" | "light" | "both"`, and interactive `steps: [{click?, fill?, waitFor?, eval?}]`). It wires a live RPC bridge to your mod's real `ctx.rpc` handlers, waits for initial RPCs to settle, runs any interactive steps, checks for JS/asset errors, and captures dark/light PNG screenshots — never spin up a throwaway localhost server.
+6. Verify any panel, rail page, or artefact tab with `werk_mods` `action: "check"` (`id`, optional `kind: "panel" | "rail" | "artifact"`, `slotId`, `theme: "dark" | "light" | "both"`, and interactive `steps: [{click?, fill?, waitFor?, eval?}]`). It wires a live RPC bridge to your mod's real `ctx.rpc` handlers, waits for initial RPCs to settle, runs any interactive steps, checks for JS/asset errors and unknown `<werk-icon>` fallbacks, and captures dark/light PNG screenshots — inspect the screenshots to verify native visual fit in both themes, and never spin up a throwaway localhost server.
 7. Read runtime logs and HTML iframe errors with `werk_mods` `action: "logs"` (`id`, optional `limit`, `clear`) instead of adding temporary debug RPC methods.
 8. Once verified, you can open a rail page or panel directly for the user with `werk_mods` `action: "open"` (`id`, optional `kind`, `slotId`). If reload, RPC, check, or logs report an error, fix the file and reload again in the same turn.
 
@@ -51,13 +51,15 @@ A **mod** is a folder containing a `mod.json` manifest and a `host.ts` entrypoin
 
 ## Host entrypoint (`host.ts`)
 
-Export a default object with `onStart(ctx)` and optional `onStop()`. Always clean up timers, child processes, and subscriptions in `onStop()`. Standard Node built-ins (`node:child_process`, `node:fs`, `node:path`, `fetch`, etc.) are available.
+Export a default object with `onStart(ctx)` and optional `onStop()`, typed as below so an editor completes `ctx` and marks mistakes. Always clean up timers, child processes, and subscriptions in `onStop()`. Standard Node built-ins (`node:child_process`, `node:fs`, `node:path`, `fetch`, etc.) are available.
 
 ```ts
+import type {HostModDefinition} from '../.types/werk.d.ts';
+
 export default {
   async onStart(ctx) {
     // Persistent key-value state (scoped to this mod)
-    const saved = ctx.storage.get('count') ?? 0;
+    const saved = ctx.storage.get<number>('count') ?? 0;
     ctx.storage.set('count', saved);
 
     // RPC methods callable from ViewSpec buttons, sandboxed HTML, or werk_mods
@@ -121,8 +123,16 @@ export default {
   onStop() {
     // Clean up intervals, watchers, or child processes here
   },
-};
+} satisfies HostModDefinition;
 ```
+
+### Types
+
+- n8n Werk writes `.types/werk.d.ts` beside the mods in `<userDir>`, and in a workspace's mods folder once it holds a mod (after a `reload`). It updates them with the app. Don't edit, copy or commit them; git ignores the folder.
+- They are for editors and type checks only: a mod runs the same without them. Always write `import type`, as a plain `import` of that file stops the mod from loading.
+- `werk.d.ts` beside this skill is the same file. Look there for the exact shape of an argument, result or event.
+- What `ctx.storage` and an RPC payload hold is `unknown` until you say: `ctx.storage.get<number>('count')`.
+- Without an editor, check a mod with TypeScript when it's available: `npx -y -p typescript@5 tsc --noEmit --strict --target es2022 --module esnext --moduleResolution bundler --allowImportingTsExtensions <mod folder>/host.ts`. Errors about `node:` modules or `process` only mean Node's own types (`@types/node`) aren't installed there; the mod still runs.
 
 ## Available `ctx` API
 
@@ -142,6 +152,7 @@ export default {
   - `registerCommand({id, title, subtitle?, icon?, group?, run})`: also what a key can run. A mod can't take keys itself; with Vim-style navigation on, the user gives the command one in `keymap.json` (Settings → Editor → Keyboard): `"map": {"Space m r": "mod:<mod id>/<command id>"}`
   - `registerThreadMenu({id, label, icon?, run})`: a thread's right-click menu
   - `registerWorkspaceMenu({id, label, icon?, run})`: the workspace's ••• menu; `run` gets `{workspaceId, workspacePath}` (`projectId` is also provided as a deprecated alias)
+  - `registerWorktreeMenu({id, label, icon?, run})`: the local worktree header’s ••• menu below Reveal in Finder/file manager. `run` gets `{workspaceId, workspacePath, branch}` for the clicked worktree (first repository for multi-repo worktrees), plus the deprecated `projectId` alias, without a `threadId`. Needs `ui.slots`. Use `ctx.ui.registerWorktreeMenu?.(...)` to support older builds.
   - `registerSourceControlMenu({id, label, run})`: the menu beside Commit in Source Control, without an icon; `run` gets `{workspaceId, threadId?, branch?}` (`projectId` is also provided as a deprecated alias). For the folder, use `ctx.threads.workspaceDirs(threadId)`, since a thread can work in a worktree. It can't stop or change a commit
   - `setThreadBadge(threadId, {id?, label, icon?, tone?, tooltip?} | null)`: on the thread's sidebar row and its board card. The sidebar has room for one, the most urgent by `tone`, then "+2", so keep labels short
   - `setStatusPill(id, {slot, label, detail?, icon?, tone?, workspaceId?, rpcMethod?, rpcPayload?} | null)` (pass `workspaceId` to target a single workspace)
@@ -153,7 +164,7 @@ export default {
 - `ctx.mcp` (needs `mcp.read`, plus `mcp.write` for approval-gated writes): `servers()`, `slot(slotId)` (resolves server names bound to a portable `mcpSlots` entry), `status(server)`, `call(server, tool, args?, {timeoutMs?, signal?})`, `listResources(server)`, `readResource(server, uri)`, `onChange(fn)`
 - `ctx.onThreadEvent(fn)`, `ctx.onTurnFinished(fn)`, `ctx.onBotEvent(fn)`, `ctx.extendBotPrompt(fn)`, `ctx.extendThreadPrompt(fn)` (needs `threads.prompt`: injects dynamic context into threads)
 - `ctx.bots`: `all()`, `get(id)`, `ofThread(threadId)`, `deliver(threadId, {text, attachments?, external?})`
-- `ctx.threads`: `events(threadId)`, `running(threadId)`, `owner(threadId)`, `respondApproval(threadId, msg)`, `saveAttachment(threadId, input)`, `workspaceDirs(threadId)`, `create({title?, workspaceId?, groupKey?, modelId?, mcpServers?, systemPrompt?})` (needs `threads.create`), `listMine(groupKey?)`, `draft({prompt, workspaceId?, threadId?, modelId?, mcpServers?})` (defaults to the most recent workspace when `workspaceId`/`threadId` are omitted; legacy `projectId` also accepted) (needs `threads.draft`: opens a new thread's page with `prompt` in its box; the user reads, edits and sends it, so it runs with their usual model and access. Pass the command/menu `context.threadId` to open it where that thread works, or a `workspaceId` for that workspace's main checkout. Only works while handling a command, menu item or RPC call. It returns nothing, as no thread exists until the user sends. Does nothing in the CLI)
+- `ctx.threads`: `events(threadId)`, `running(threadId)`, `owner(threadId)`, `respondApproval(threadId, msg)`, `saveAttachment(threadId, input)`, `workspaceDirs(threadId)`, `create({title?, workspaceId?, groupKey?, modelId?, mcpServers?, systemPrompt?})` (needs `threads.create`), `listMine(groupKey?)`, `draft({prompt, workspaceId?, threadId?})` (defaults to the most recent workspace when `workspaceId`/`threadId` are omitted; legacy `projectId` also accepted) (needs `threads.draft`: opens a new thread's page with `prompt` in its box; the user reads, edits and sends it, so it runs with their usual model and access. Pass the command/menu `context.threadId` to open it where that thread works, or a `workspaceId` for that workspace's main checkout. Only works while handling a command, menu item or RPC call. It returns nothing, as no thread exists until the user sends. Does nothing in the CLI)
 - `ctx.tasks` (needs `tasks.read`, plus `tasks.write` for mutations; linked `thread.summary` requires `threads.events`): `list(filter?)`, `get(id)`, `forThread(threadId)`, `create(input)` (`runInLoop` is rejected; use `ctx.threads.create` + `ctx.tasks.linkThread`), `update(id, patch)`, `linkThread(taskId, threadId)`, `unlinkThread(taskId)`, `onChange(fn)`
 - `ctx.log`: `info(...)`, `warn(...)`, `error(...)`
 
@@ -168,8 +179,54 @@ export default {
     - `await window.n8nWerkMod.openBrowserTab(url)` requires `browser.open`. Use it on a user action: it opens or focuses a tab in the current local desktop thread using the signed-in browser session without another prompt. Only HTTP(S) URLs on `localhost`, `127.0.0.1` or `[::1]` without credentials are accepted. Feature-detect the method and handle navigation errors.
     - `window.n8nWerkMod.onEvent((event, data) => { ... })`
   - **Web links just work**: write `<a href="https://...">` with no click handler and no `browser.open`. A click or Enter opens it where the user's "Open web links in" setting says, like a link in the chat; a modifier key, middle click or `download` uses their default browser. Only absolute http(s) addresses without credentials open, and only after a real press in your frame: one press opens one link, and `link.click()` from a timer or event is refused (logged in the frame's console). To handle a click yourself, call `event.preventDefault()`. `#anchors` and relative links stay in your frame.
-  - **Built-in Werk UI Kit & Lucide icons**: HTML slots automatically include `.werk-btn`, `.werk-btn-primary`, `.werk-btn-ghost`, `.werk-btn-danger`, `.werk-input`, `.werk-select`, `.werk-textarea`, `.werk-card`, `.werk-badge`, `.werk-tabs`, `.werk-tab`, `.werk-modal`, `.werk-empty`, `.werk-skeleton`, `.werk-kbd`, plus `window.n8nWerkMod.icon(name, {size?})` and `<werk-icon name="workflow"></werk-icon>` — no need to bundle giant icon packs or hand-roll basic form chrome.
-  - Style using n8n Werk's injected CSS variables so light and dark themes work automatically: `--color-canvas`, `--color-floor`, `--color-surface`, `--color-surface-soft`, `--color-surface-card`, `--color-surface-strong`, `--color-ink`, `--color-body`, `--color-muted`, `--color-muted-soft`, `--color-hairline`, `--color-hairline-soft`, `--color-hairline-strong`, `--color-primary`, `--color-on-primary`, `--color-attention-ink`, `--color-selected`, `--color-danger`, `--color-success-ink`, `--color-success-soft`, `--color-info-ink`, `--color-info-soft`, `--color-warning-ink`, `--color-warning-soft`, `--color-error-ink`, `--color-error-soft`, `--radius-xs`, `--radius-control`, `--radius-card`, `--radius-pill`, `--font-sans`, `--font-mono`. Never hardcode light-only or dark-only colours.
+  - **Built-in Werk UI Kit, Inter Variable font & Lucide icons**: HTML slots automatically load the bundled `Inter Variable` font and include `.werk-page`, `.werk-toolbar`, `.werk-title`, `.werk-eyebrow`, `.werk-caption`, `.werk-stats`, `.werk-stat`, `.werk-stat-value`, `.werk-stat-label`, `.werk-list`, `.werk-row`, `.werk-row-actions`, `.werk-btn`, `.werk-btn-primary`, `.werk-btn-ghost`, `.werk-btn-danger`, `.werk-btn-sm`, `.werk-btn-icon`, `.werk-input`, `.werk-select`, `.werk-textarea`, `.werk-card`, `.werk-badge`, `.werk-badge-good`, `.werk-badge-info`, `.werk-badge-warn`, `.werk-badge-bad`, `.werk-tabs`, `.werk-tabs-line`, `.werk-tab`, `.werk-modal`, `.werk-empty`, `.werk-skeleton`, `.werk-kbd`, `.werk-divider`, plus `window.n8nWerkMod.icon(name, {size?})` and `<werk-icon name="workflow"></werk-icon>` (160+ Lucide icons built in; `werk_mods check` flags unknown icon names).
+  - Style using n8n Werk's injected CSS variables so light and dark themes work automatically: `--color-canvas`, `--color-floor`, `--color-floor-hover`, `--color-surface`, `--color-surface-soft`, `--color-surface-card`, `--color-surface-strong`, `--color-ink`, `--color-body`, `--color-prose`, `--color-muted`, `--color-muted-soft`, `--color-hairline`, `--color-hairline-soft`, `--color-hairline-strong`, `--color-focus-ring`, `--color-primary`, `--color-on-primary`, `--color-attention-ink`, `--color-selected`, `--color-on-selected`, `--color-danger`, `--color-success-ink`, `--color-success-soft`, `--color-info-ink`, `--color-info-soft`, `--color-warning-ink`, `--color-warning-soft`, `--color-error-ink`, `--color-error-soft`, `--shadow-sm`, `--shadow-card-edge`, `--radius-xs`, `--radius-control`, `--radius-card`, `--radius-pill`, `--text-h3-size`, `--text-body-size`, `--text-small-size`, `--text-caption-size`, `--font-sans`, `--font-mono`. Never hardcode colours.
+
+### Designing native-fitting HTML mods
+
+Mods should look indistinguishable from built-in n8n Werk panels — quiet, minimal, hairline-based chrome:
+
+1. **Monochrome primary actions, quiet brand accent**: Primary buttons use `.werk-btn-primary` (monochrome ink on surface). Reserve `--color-attention-ink` / `--color-primary` for tiny accents or active indicators, never for big fills, hero headers, or buttons.
+2. **Flat, hairline-based hierarchy**: Prefer `.werk-list` + `.werk-row` (borderless hover rows separated by `--color-hairline-soft`) over wrapping every item in a bordered `.werk-card`. Use an inline `.werk-stats` strip for summary metrics instead of boxed KPI tiles. Avoid gradients, heavy drop shadows, and glassmorphism.
+3. **Zero hardcoded colours**: Never write hex, `rgb()`, `hsl()`, or raw colour names in CSS or HTML — use only Werk's semantic `var(--color-*)` tokens so light and dark modes stay balanced.
+4. **Quiet typography & visual restraint**: Use the inherited `Inter Variable` font everywhere (reserve `--font-mono` strictly for code, hashes, ports, or SHAs — never for UI labels or section headings). Keep font sizes restrained (`13px` body, `12px` `.werk-caption`, `11px` `.werk-eyebrow`, max `20–24px` medium weight for key figures — avoid giant bold hero numbers or crowded multi-section dashboards in narrow sidebars). Prefer whitespace and `.werk-tabs-line` (underline tabs matching built-in panels) over stacked horizontal divider lines and chunky boxed controls. Always use `<werk-icon name="..." size="14"></werk-icon>` — never emojis.
+5. **Match the host slot's chrome and layout**:
+   - **Right-sidebar panels** (~260–280px wide, flush edge-to-edge): keep headers, stat strips, and placeholders concise so nothing wraps or clips.
+   - **Full-page rail views**: wrap content in `.werk-page` (centered `max-width: 920px` with generous padding and whitespace between sections instead of stacked full-width horizontal divider bars). Never repeat the page icon/title below Werk's window bar — put tabs, search, or primary actions on one quiet top bar (or use `registerRailPage`'s `headerActions`). Prefer switching between distinct datasets with `.werk-tabs` in a clean single-column list rather than cramming two dense lists side by side, and put per-row action buttons inside `.werk-row-actions` so they appear quietly on hover instead of cluttering every row.
+6. **Compose from `.werk-*` primitives first**: Keep custom CSS minimal (layout only) rather than re-inventing buttons, badges, tabs, or rows:
+
+```html
+<header class="werk-toolbar">
+  <div style="display:flex;align-items:center;gap:6px;min-width:0">
+    <werk-icon name="git-branch" size="14"></werk-icon>
+    <span class="werk-title">main</span>
+  </div>
+  <button class="werk-btn werk-btn-ghost werk-btn-icon" title="Refresh">
+    <werk-icon name="refresh-cw" size="13"></werk-icon>
+  </button>
+</header>
+
+<div class="werk-stats">
+  <div class="werk-stat">
+    <span class="werk-stat-value">4</span
+    ><span class="werk-stat-label">Open</span>
+  </div>
+  <div class="werk-stat">
+    <span class="werk-stat-value" style="color:var(--color-error-ink)">1</span
+    ><span class="werk-stat-label">Failing</span>
+  </div>
+</div>
+
+<div class="werk-list" style="padding:4px">
+  <div class="werk-row">
+    <div style="flex:1;min-width:0">
+      <div class="werk-title">Fix webhook retry backoff</div>
+      <div class="werk-caption">#412 · anna · 14m ago</div>
+    </div>
+    <span class="werk-badge werk-badge-good">Passed</span>
+  </div>
+</div>
+```
 
 ## Runtime & Sandbox Constraints
 

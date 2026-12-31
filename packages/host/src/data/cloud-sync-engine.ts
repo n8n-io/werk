@@ -101,6 +101,8 @@ export interface CloudSyncEngineOptions {
   onRemoteApplied: (scope: RemoteSyncScope) => Promise<void>;
   /** Logs that sync replaced with the server's longer copy, e.g. a month of usage; called before `onRemoteApplied`. */
   onLogsApplied?: (streams: string[]) => Promise<void>;
+  /** Override the local-write debounce window (defaults to 2,500ms). */
+  flushDebounceMs?: number;
   fetch?: typeof fetch;
 }
 
@@ -418,7 +420,7 @@ export class CloudSyncEngine {
     this.flushTimer = setTimeout(() => {
       this.flushTimer = undefined;
       void this.flushDirty();
-    }, FLUSH_DEBOUNCE_MS);
+    }, this.opts.flushDebounceMs ?? FLUSH_DEBOUNCE_MS);
 
     this.flushTimer.unref?.();
   }

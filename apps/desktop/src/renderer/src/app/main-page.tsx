@@ -163,7 +163,12 @@ interface Props {
   onStartTaskDraftThread(task: TodoItem, workspaceId: string): Promise<void>;
   mods: ModsState;
   onAskLoopMod(prompt: string): void;
-  modPage?: {modId: string; pageId: string; title: string} | null;
+  modPage?: {
+    modId: string;
+    pageId: string;
+    title: string;
+    heading?: {title?: string; icon?: string};
+  } | null;
   /** The mod panels that can be opened now. */
   modPanels: readonly ModPanelContribution[];
   modArtifacts?: readonly ModArtifactContribution[];
@@ -179,6 +184,9 @@ interface Props {
   scratchpad: ScratchpadState;
   usage: ReturnType<typeof useUsage>;
   bots: BotsView | null;
+  botsStatus?: 'loading' | 'ready' | 'error';
+  botsError?: string | null;
+  onRetryBots?: () => void;
   botThreads: readonly ThreadSummary[];
   botWaitingMap: ReadonlyMap<string, BotWaitingSummary>;
   onSelectBot: (bot: Bot) => void;
@@ -320,6 +328,9 @@ export function MainPage(props: Props): ReactNode {
       return (
         <BotsOverviewPage
           botsView={props.bots}
+          status={props.botsStatus}
+          error={props.botsError}
+          onRetry={props.onRetryBots}
           threads={props.botThreads}
           maxDepth={settings.botTeamMaxDepth}
           waitingMap={props.botWaitingMap}
@@ -360,6 +371,7 @@ export function MainPage(props: Props): ReactNode {
           kind="rail"
           slotId={props.modPage.pageId}
           title={props.modPage.title}
+          heading={props.modPage.heading}
           context={props.modContext}
         />
       ) : null;
@@ -887,7 +899,7 @@ export function NewArtifact({
         }
       })}
       modPanels={modPanels.map(p => {
-        const Icon = modIcon(p.icon);
+        const Icon = modIcon(p);
 
         return {
           id: `${p.modId}:${p.id}`,

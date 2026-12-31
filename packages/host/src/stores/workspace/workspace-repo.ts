@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 
 import type {WorkspaceInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
@@ -14,6 +15,8 @@ import type {
   Workspace,
   RepoIdentity,
   WorkspaceGroup,
+  WorkspaceGroupInput,
+  WorkspaceIcon,
   WorktreeCopy,
 } from '@n8n-werk/protocol/host-api/types';
 import {randomWorkspaceIcon} from '@n8n-werk/protocol/host-api/workspace-icons';
@@ -42,6 +45,11 @@ export class WorkspaceRepo {
   private indexedArray: readonly StoredWorkspace[] | null = null;
   private indexedLength = -1;
   private byId = new Map<string, StoredWorkspace>();
+  /**
+   * The random icons of new workspaces a better one is being looked for. Kept from windows meanwhile, which show the
+   * default, so nobody sees a random icon turn into another.
+   */
+  private readonly startingIcons = new Map<string, WorkspaceIcon>();
 
   constructor(private readonly file: WorkspaceRecords) {}
 
@@ -84,13 +92,14 @@ export class WorkspaceRepo {
   }
 
   toPublic(p: StoredWorkspace): Workspace {
-    const {cloud, worktreeCopy, dismissedWorktrees, ...rest} = p;
+    const {cloud, worktreeCopy, dismissedWorktrees, icon, ...rest} = p;
     const dismissed = dismissedWorktrees?.length
       ? new Set(dismissedWorktrees)
       : null;
 
     return {
       ...rest,
+      ...(icon && !this.startingIcons.has(p.id) && {icon}),
       // Projects saved a plain list before there was an account-wide setting, and it replaced the default.
       ...(worktreeCopy && {
         worktreeCopy: Array.isArray(worktreeCopy)
@@ -130,8 +139,14 @@ export class WorkspaceRepo {
     };
   }
 
-  /** A project made without saying anything about its icon gets a random one; a null icon keeps the default. */
-  create(input: WorkspaceInput, opts?: {botId?: string}): StoredWorkspace {
+  /**
+   * A project made without saying anything about its icon gets a random one; a null icon keeps the default. With
+   * `findsIcon`, the caller looks for a better one than random and ends with `settleIcon`.
+   */
+  create(
+    input: WorkspaceInput,
+    opts?: {botId?: string; findsIcon?: boolean},
+  ): StoredWorkspace {
     this.file.refresh();
     const sources = normalizeSources(input.sources, []);
     const icon =
@@ -160,8 +175,35 @@ export class WorkspaceRepo {
 
     this.file.data.workspaces.push(workspace);
     this.file.save();
+    if (icon && input.icon === undefined && opts?.findsIcon)
+      this.startingIcons.set(workspace.id, {...icon});
 
     return workspace;
+  }
+
+  awaitsIcon(id: string): boolean {
+    return this.startingIcons.has(id);
+  }
+
+  /**
+   * Shows `image` instead of the icon a new project started with, unless the user picked one since: here, or in
+   * another copy of the app on the same data. Null keeps the icon. Returns whether the project was waiting for this, so
+   * windows have an icon to be told about either way.
+   */
+  settleIcon(id: string, image: string | null): boolean {
+    const started = this.startingIcons.get(id);
+    this.startingIcons.delete(id);
+    if (!started) return false;
+    if (!image) return true;
+    this.file.refresh();
+    const workspace = this.get(id);
+
+    if (workspace && isDeepStrictEqual(workspace.icon, started)) {
+      workspace.icon = {...started, image};
+      this.file.save();
+    }
+
+    return true;
   }
 
   /** Stamps a bot's id onto its backing project; saves only when it changed. */
@@ -188,6 +230,7 @@ export class WorkspaceRepo {
       input.name.trim() || sources[0]?.name.trim() || workspace.name;
 
     workspace.sources = sources;
+    if (input.icon !== undefined) this.startingIcons.delete(id);
     if (input.icon) workspace.icon = input.icon;
     else if (input.icon === null) delete workspace.icon;
     if (input.warnSharedCommits) workspace.warnSharedCommits = true;
@@ -450,7 +493,7 @@ export class WorkspaceRepo {
     this.file.save();
   }
 
-  saveWorkspaceGroup(workspaceId: string, group: WorkspaceGroup): void {
+  saveWorkspaceGroup(workspaceId: string, group: WorkspaceGroupInput): void {
     this.file.refresh();
     const workspace = this.get(workspaceId);
     if (!workspace) throw new Error('Project not found');
@@ -466,8 +509,13 @@ export class WorkspaceRepo {
 
     // Older clients omit taskIds. Only an explicit empty list clears the links.
     const taskIds = group.taskIds ?? existing?.taskIds;
-    const saved = {
-      ...group,
+    // Older clients omit the icon too. Only an explicit null removes it.
+    const {icon: pickedIcon, ...fields} = group;
+    const icon = pickedIcon === undefined ? existing?.icon : pickedIcon;
+
+    const saved: WorkspaceGroup = {
+      ...fields,
+      ...(icon && {icon}),
       ...(taskIds && {taskIds: [...new Set(taskIds)]}),
       worktreeIds: [...selected],
       issueIds: [...new Set(group.issueIds)],

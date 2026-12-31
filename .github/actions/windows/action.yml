@@ -25,12 +25,13 @@ runs:
         key: electron-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
         restore-keys: |
           electron-${{ runner.os }}-
-    - name: Run native Windows unit tests (host platform/WSL/ports, sandbox, desktop)
+    - name: Run native Windows unit tests (host platform/WSL/ports, sandbox, Windows desktop)
       if: inputs.run-tests == 'true'
       shell: bash
       run: |
         node --import tsx --test packages/host/test/platform.test.ts packages/host/test/wsl.test.ts packages/host/test/ports-handlers.test.ts packages/sandbox/test/windows-compat.test.ts
-        pnpm --filter @n8n-werk/desktop test
+        node --import tsx --test --test-name-pattern="startEmbeddedPostgres .* port " packages/host/test/local-pg.test.ts
+        pnpm --filter @n8n-werk/desktop exec node --import tsx --import @n8n-werk/host/raw-loader --experimental-test-module-mocks --test test/wsl-picker.test.ts test/paths.test.ts test/updater.test.ts test/cli-install.test.ts test/terminals.test.ts test/window-chrome.test.ts test/terminal-appearance.test.ts test/claude-cli-problem.test.ts
     - name: Build Windows NSIS installer and verify updater metadata
       shell: bash
       env:
@@ -38,7 +39,14 @@ runs:
         NODE_OPTIONS: --max-old-space-size=5120
         WERK_SIGNED: ${{ inputs.sign == 'true' && '1' || '0' }}
       run: |
-        pnpm --filter @n8n-werk/desktop ${{ inputs.sign == 'true' && 'dist:win:signed' || 'dist:win' }}
+        if [[ "${{ inputs.sign }}" == "true" ]]; then
+          pnpm --filter @n8n-werk/desktop dist:win:signed
+        elif [[ "${{ inputs.upload }}" == "true" ]]; then
+          pnpm --filter @n8n-werk/desktop dist:win
+        else
+          pnpm --filter @n8n-werk/desktop exec electron-vite build
+          pnpm --filter @n8n-werk/desktop exec electron-builder --win nsis --x64 --publish never --config.npmRebuild=false --config.compression=store
+        fi
         node scripts/release-win.mjs
     - name: Install silently, check signatures, launch twice and verify Postgres persistence and terminal
       shell: bash

@@ -1,16 +1,37 @@
 import type {Bot, BotsView} from '@n8n-werk/protocol/host-api/bots';
 import type {Workspace} from '@n8n-werk/protocol/host-api/types';
-import {useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {host, HOST_RECONNECTED_EVENT} from '@/lib/host';
+import {ipcErrorMessage} from '@/lib/ipc-error';
 
 import {collectBotProjectIds} from './bot-project-ids';
+import {
+  type BotsDisplayState,
+  botsDisplayState,
+  type BotsLoadStatus,
+} from './bots-display-state';
+
+export {type BotsDisplayState, botsDisplayState, type BotsLoadStatus};
 
 const BOTS_RETRY_DELAYS_MS = [500, 1500, 3000, 5000] as const;
 
-/** Every bot, kept current as the host pushes changes, with bounded startup retry and reconnect recovery. */
-export function useBots(): BotsView | null {
-  const [view, setView] = useState<BotsView | null>(null);
+export interface BotsState {
+  view: BotsView | null;
+  status: BotsLoadStatus;
+  error: string | null;
+  retry: () => void;
+}
+
+/** Every bot plus load/error state, kept current as the host pushes changes, with bounded startup retry and reconnect recovery. */
+export function useBotsState(): BotsState {
+  const [state, setState] = useState<{
+    view: BotsView | null;
+    status: BotsLoadStatus;
+    error: string | null;
+  }>({view: null, status: 'loading', error: null});
+
+  const retryRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     let live = true;
@@ -32,7 +53,7 @@ export function useBots(): BotsView | null {
         .then(v => {
           if (!live) return;
           attempt = 0;
-          setView(v);
+          setState({view: v, status: 'ready', error: null});
         })
         .catch((err: unknown) => {
           console.error(err);
@@ -45,15 +66,29 @@ export function useBots(): BotsView | null {
               retryTimer = null;
               if (live) load();
             }, delay);
+
+            return;
           }
+
+          const message = ipcErrorMessage(err).trim() || "Couldn't load bots.";
+          setState(prev => ({
+            view: prev.view,
+            status: prev.view ? 'ready' : 'error',
+            error: message,
+          }));
         });
     };
 
     const refresh = () => {
       attempt = 0;
+      setState(prev =>
+        prev.view ? prev : {view: null, status: 'loading', error: null},
+      );
+
       load();
     };
 
+    retryRef.current = refresh;
     refresh();
     const off = host.onBotsChanged(refresh);
     window.addEventListener(HOST_RECONNECTED_EVENT, refresh);
@@ -66,7 +101,24 @@ export function useBots(): BotsView | null {
     };
   }, []);
 
-  return view;
+  const retry = useCallback(() => {
+    retryRef.current();
+  }, []);
+
+  return useMemo(
+    () => ({
+      view: state.view,
+      status: state.status,
+      error: state.error,
+      retry,
+    }),
+    [state.view, state.status, state.error, retry],
+  );
+}
+
+/** Every bot, kept current as the host pushes changes, with bounded startup retry and reconnect recovery. */
+export function useBots(): BotsView | null {
+  return useBotsState().view;
 }
 
 const LAST_BOT_KEY = 'rokura.lastBot';

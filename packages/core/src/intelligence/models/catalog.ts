@@ -20,6 +20,7 @@ const ADAPTER_BY_NPM: Record<string, AdapterId> = {
   '@ai-sdk/openai': 'openai',
   '@ai-sdk/google': 'google',
   '@ai-sdk/google-vertex': 'google-vertex',
+  '@ai-sdk/amazon-bedrock': 'amazon-bedrock',
   '@ai-sdk/openai-compatible': 'openai-compatible',
   '@ai-sdk/deepseek': 'openai-compatible',
   // OpenRouter's own SDK wraps an OpenAI-compatible API (models.dev lists its endpoint).
@@ -32,6 +33,7 @@ const PINNED_PROVIDERS = [
   'openai',
   'google',
   'google-vertex',
+  'amazon-bedrock',
   'openrouter',
   'bifrost',
   'ollama',
@@ -72,6 +74,8 @@ export interface CatalogModel {
   name: string;
   providerId: string;
   contextWindow: number;
+  /** Set when live endpoint discovery explicitly reported a context window (as opposed to falling back to a default). */
+  reportedContextWindow?: number;
   /** Maximum output tokens, 0 when unknown. */
   maxOutput: number;
   /** Null when the model has no reasoning control n8n Werk can drive. */

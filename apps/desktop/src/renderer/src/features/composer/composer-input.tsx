@@ -827,6 +827,12 @@ export const ComposerInput = forwardRef<
 
         return false;
       },
+      handleDOMEvents: {
+        // ProseMirror marks every Escape as taken, even one it does nothing with. With no list open here the key is
+        // the window's: to dismiss a side question, leave for Vim's normal mode, or stop the agent (pressed twice).
+        keydown: (_view, event) =>
+          event.key === 'Escape' && !event.isComposing && !slashRef.current,
+      },
       handleKeyDown(view, event) {
         if (event.isComposing) return false;
 

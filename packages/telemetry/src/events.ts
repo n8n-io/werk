@@ -245,6 +245,22 @@ export interface TelemetryEventMap {
     script_step_count?: number;
     /** Number of catalog/MCP `call(...)` invocations inside a `run_script` run, when > 0. */
     script_call_tool_count?: number;
+    /** V8 heap used in MB inside the `run_script` worker right before exit. */
+    script_worker_heap_used_mb?: number;
+    /** V8 total heap allocated in MB inside the `run_script` worker right before exit. */
+    script_worker_heap_total_mb?: number;
+    /** Whether the `run_script` call claimed the pre-warmed spare worker. */
+    script_worker_warm?: boolean;
+    /** Milliseconds from worker acquire until the worker began executing user code. */
+    script_worker_start_ms?: number;
+    /** How the isolated `run_script` worker terminated. */
+    script_worker_exit_reason?:
+      | 'ok'
+      | 'error'
+      | 'oom'
+      | 'timeout'
+      | 'aborted'
+      | 'uncaught_async';
   };
   tool_failed: {
     tool_name: string;

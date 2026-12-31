@@ -448,10 +448,20 @@ export function worktreePlaces(ctx: AppContext) {
   }
 
   /** Sessions rebuild so their sandbox points at the right folders; the sidebar and open thread follow. */
-  function changed(threadIds: readonly string[]): void {
+  function changed(
+    threadIds: readonly string[],
+    opts?: {workspaceId?: string; broadcast?: boolean},
+  ): void {
     for (const id of threadIds) ctx.threads.invalidate(id);
+    if (opts?.broadcast === false) return;
     ctx.broadcastWorkspace();
-    ctx.broadcastSession();
+
+    const active = store.activeThreadId;
+    const sessionAffected = active
+      ? threadIds.includes(active)
+      : !opts?.workspaceId || store.activeWorkspaceId === opts.workspaceId;
+
+    if (sessionAffected) ctx.broadcastSession(false);
   }
 
   return {
@@ -691,14 +701,17 @@ export function worktreeService(ctx: AppContext) {
     await ctx.mcp?.closeWorktree?.(workspaceId, worktreeId);
     store.removeWorktree(workspaceId, worktreeId);
 
-    if (
-      input.threads === 'archive' &&
-      threads.some(t => t.id === activeThread)
-    ) {
+    const activated =
+      input.threads === 'archive' && threads.some(t => t.id === activeThread);
+
+    if (activated) {
       ctx.activate(workspaceId, null, null, m.placement);
     }
 
-    changed(threads.map(t => t.id));
+    changed(
+      threads.map(t => t.id),
+      {workspaceId, broadcast: !activated},
+    );
 
     return {...removed, trashPaths, g: m.g};
   }
@@ -903,36 +916,37 @@ export function worktreeService(ctx: AppContext) {
     const roots = await m.roots();
     const root = repo ? roots.find(r => basename(r) === repo) : roots[0];
     if (!root) return [];
-    // git lists the main checkout first; a branch another checkout has can't be checked out in the main one too.
+    // A branch checked out in any other checkout (including the primary repo when this workspace is a linked worktree)
+    // can't be checked out in Local too.
     const held = new Map<string, string>();
-    const [checkouts, fallback, branchNames] = await refsOf(
-      m,
-      root,
-      'local-branches',
-      () =>
+    const [realRoot, [checkouts, fallback, branchNames]] = await Promise.all([
+      m.g.host.realpath(root).catch(() => root),
+      refsOf(m, root, 'local-branches', () =>
         Promise.all([
           m.g.listWorktrees(root),
           m.g.defaultBranch(root),
           m.g.localBranches(root, 500),
         ]),
-    );
+      ),
+    ]);
 
+    const localKey = pathKey(realRoot);
     const worktreesByPath = new Map<string, StoredWorktree>();
 
     await Promise.all(
       (p.worktrees ?? []).flatMap(w =>
         w.repos.map(async r => {
           if (!r.path) return;
-          worktreesByPath.set(r.path, w);
+          worktreesByPath.set(pathKey(r.path), w);
           const real = await m.g.host.realpath(r.path).catch(() => r.path);
-          worktreesByPath.set(real, w);
+          worktreesByPath.set(pathKey(real), w);
         }),
       ),
     );
 
-    for (const c of checkouts.slice(1)) {
-      if (!c.branch) continue;
-      const ours = worktreesByPath.get(c.path);
+    for (const c of checkouts) {
+      if (!c.branch || pathKey(c.path) === localKey) continue;
+      const ours = worktreesByPath.get(pathKey(c.path));
 
       held.set(c.branch, ours ? nameOf(ours) : basename(c.path));
     }
@@ -1121,7 +1135,22 @@ export function worktreeService(ctx: AppContext) {
     }
   };
 
-  /** The real paths of the checkouts the project's worktrees on this computer have, to tell its own from others. */
+  /** Normalizes a real path for equality checks (case-insensitive on native Windows, case-sensitive on POSIX/WSL). */
+  function pathKey(p: string): string {
+    return process.platform === 'win32' && !p.startsWith('\\\\wsl')
+      ? p.toLowerCase()
+      : p;
+  }
+
+  /** True when `child` is equal to or nested inside `parent` (both normalized via `pathKey`). */
+  function isSameOrInside(child: string, parent: string): boolean {
+    if (child === parent) return true;
+    const trimmed = parent.replace(/[\\/]+$/, '');
+
+    return child.startsWith(`${trimmed}/`) || child.startsWith(`${trimmed}\\`);
+  }
+
+  /** The normalized real paths of the checkouts this workspace's worktrees on this computer have. */
   async function trackedPaths(
     workspaceId: string,
     m: PlaceMachine,
@@ -1132,14 +1161,62 @@ export function worktreeService(ctx: AppContext) {
 
     return new Set(
       await Promise.all(
-        paths.map(path => m.g.host.realpath(path).catch(() => path)),
+        paths.map(async path =>
+          pathKey(await m.g.host.realpath(path).catch(() => path)),
+        ),
       ),
     );
   }
 
   /**
-   * A worktree made outside n8n Werk, as one to track: the checkout git lists at `path`, on the branch it has. Not the
-   * main checkout, which is Local, and not one the sidebar has already.
+   * Checkouts owned by any n8n Werk workspace on this computer: any local tracked worktree of any workspace, or any
+   * checkout that is (or contains) any workspace's folder source. None of these are "external" to n8n Werk.
+   */
+  async function werkOwnedCheckouts(
+    m: PlaceMachine,
+  ): Promise<(checkoutPath: string) => boolean> {
+    const worktreePaths: string[] = [];
+    const folderPaths: string[] = [];
+
+    for (const ws of store.workspaces) {
+      for (const s of ws.sources) {
+        if (s.kind === 'folder') folderPaths.push(s.path);
+      }
+
+      for (const w of ws.worktrees ?? []) {
+        if (placementOf(w) !== 'local') continue;
+        for (const r of w.repos) worktreePaths.push(r.path);
+      }
+    }
+
+    const [trackedKeys, folderKeys] = await Promise.all([
+      Promise.all(
+        worktreePaths.map(async p =>
+          pathKey(await m.g.host.realpath(p).catch(() => p)),
+        ),
+      ),
+      Promise.all(
+        folderPaths.map(async p =>
+          pathKey(await m.g.host.realpath(p).catch(() => p)),
+        ),
+      ),
+    ]);
+
+    const trackedSet = new Set(trackedKeys);
+
+    return (checkoutPath: string) => {
+      const key = pathKey(checkoutPath);
+
+      return (
+        trackedSet.has(key) ||
+        folderKeys.some(folder => isSameOrInside(folder, key))
+      );
+    };
+  }
+
+  /**
+   * A worktree made outside n8n Werk, as one to track: the checkout git lists at `path`, on the branch it has. Not this
+   * workspace's own Local checkout, not the repository's primary checkout, and not one the sidebar has already.
    */
   async function adoptCheckout(
     workspaceId: string,
@@ -1152,17 +1229,27 @@ export function worktreeService(ctx: AppContext) {
         'Adding a worktree from disk only works in workspaces with one git repository.',
       );
     const root = roots[0]!;
-    const real = await m.g.host.realpath(path).catch(() => path);
-    const checkouts = await m.g.listWorktrees(root);
-    const at = checkouts.findIndex(c => c.path === real);
-    if (at < 0) throw new Error(`${path} isn't a worktree of this repository.`);
-    if (at === 0) throw new Error(`That's the main checkout, which is Local.`);
-    const branch = checkouts[at]!.branch;
+    const [realRoot, real, checkouts, tracked] = await Promise.all([
+      m.g.host.realpath(root).catch(() => root),
+      m.g.host.realpath(path).catch(() => path),
+      m.g.listWorktrees(root),
+      trackedPaths(workspaceId, m),
+    ]);
+
+    const key = pathKey(real);
+    const checkout = checkouts.find(c => pathKey(c.path) === key);
+    if (!checkout)
+      throw new Error(`${path} isn't a worktree of this repository.`);
+    if (key === pathKey(realRoot))
+      throw new Error("That's this workspace's own checkout, which is Local.");
+    if (checkout.isMain)
+      throw new Error("That's the repository's main checkout, which is Local.");
+    const branch = checkout.branch;
     if (!branch)
       throw new Error(
         'That worktree has no branch checked out. Check one out first.',
       );
-    if ((await trackedPaths(workspaceId, m)).has(real))
+    if (tracked.has(key))
       throw new Error('That worktree is in the sidebar already.');
     const main = await m.g.defaultBranch(root);
 
@@ -1339,28 +1426,38 @@ export function worktreeService(ctx: AppContext) {
   };
 
   /**
-   * Worktrees of the project's one repository on this computer that the sidebar doesn't have, ones whose folder is gone
-   * and ones with no branch checked out left out. None for a workspace of several repositories, which can't add them.
+   * Worktrees of the project's one repository on this computer that no n8n Werk workspace owns, ones whose folder is
+   * gone and ones with no branch checked out left out. None for a workspace of several repositories, which can't add
+   * them.
    */
   const outside: Handlers['listOutsideWorktrees'] = async workspaceId => {
     if (ctx.env.cloudOnly) return [];
     const m = machineFor(workspaceId, 'local');
     const roots = await m.roots();
     if (roots.length !== 1) return [];
-    const [checkouts, tracked] = await Promise.all([
-      m.g.listWorktrees(roots[0]!),
-      trackedPaths(workspaceId, m),
+    const root = roots[0]!;
+    const [realRoot, checkouts, isOwned] = await Promise.all([
+      m.g.host.realpath(root).catch(() => root),
+      m.g.listWorktrees(root),
+      werkOwnedCheckouts(m),
     ]);
 
-    return checkouts
-      .slice(1)
-      .filter(
-        w =>
-          w.branch &&
-          !tracked.has(w.path) &&
-          !isInternalWorktreePath(w.path) &&
-          existsSync(w.path),
-      )
+    const localKey = pathKey(realRoot);
+    const candidates = checkouts.filter(
+      w =>
+        !w.isMain &&
+        pathKey(w.path) !== localKey &&
+        w.branch &&
+        !isOwned(w.path) &&
+        !isInternalWorktreePath(w.path),
+    );
+
+    const existing = await Promise.all(
+      candidates.map(async w => ((await m.g.host.exists(w.path)) ? w : null)),
+    );
+
+    return existing
+      .filter((w): w is NonNullable<typeof w> => w !== null)
       .map(w => ({branch: w.branch!, path: w.path}));
   };
 
@@ -1434,16 +1531,18 @@ export function worktreeService(ctx: AppContext) {
         gitForTrash = m.g;
         const roots = await requireRoots(m);
         const found = new Map(
-          (await outside(workspaceId)).map(w => [w.path, w.branch]),
+          (await outside(workspaceId)).map(w => [pathKey(w.path), w]),
         );
 
         const warnings: string[] = [];
         let deleted = 0;
 
         for (const path of paths) {
-          const branch = found.get(path);
+          // Match the submitted path directly against the refreshed canonical paths — never re-resolve symlinks
+          // on the caller's path, or a stale path replaced with a symlink to another worktree would delete the target.
+          const match = found.get(pathKey(path));
 
-          if (!branch) {
+          if (!match) {
             warnings.push(
               `${basename(path)}: It isn't a worktree outside n8n Werk any more.`,
             );
@@ -1452,7 +1551,20 @@ export function worktreeService(ctx: AppContext) {
           }
 
           try {
-            if ((await m.g.changedFiles(path)).length) {
+            // Re-verify right before removal so a path swapped for a symlink mid-batch can't redirect deletion.
+            const currentReal = await m.g.host
+              .realpath(match.path)
+              .catch(() => null);
+
+            if (!currentReal || pathKey(currentReal) !== pathKey(match.path)) {
+              warnings.push(
+                `${basename(path)}: It isn't a worktree outside n8n Werk any more.`,
+              );
+
+              continue;
+            }
+
+            if ((await m.g.changedFiles(match.path)).length) {
               warnings.push(
                 `${basename(path)}: It has uncommitted changes, so it was kept.`,
               );
@@ -1461,10 +1573,18 @@ export function worktreeService(ctx: AppContext) {
             }
 
             const report = await wt.removeWorktrees(
-              [{repoRoot: roots[0]!, path, branch, baseBranch: null}],
+              [
+                {
+                  repoRoot: roots[0]!,
+                  path: match.path,
+                  branch: match.branch,
+                  baseBranch: null,
+                },
+              ],
               {
                 deleteBranch: true,
                 force: false,
+                expectCanonical: true,
                 trashRoot: trashRootFor('local'),
                 onTrash: paths => trashPaths.push(...paths),
               },
@@ -1618,37 +1738,44 @@ export function worktreeService(ctx: AppContext) {
     const root = (await m.roots())[0];
     if (!root) return [];
     // Side by side: each is its own git process.
-    const [checkouts, main, all, remotes] = await refsOf(
-      m,
-      root,
-      'all-branches',
-      () =>
+    const [realRoot, [checkouts, main, all, remotes]] = await Promise.all([
+      m.g.host.realpath(root).catch(() => root),
+      refsOf(m, root, 'all-branches', () =>
         Promise.all([
           m.g.listWorktrees(root),
           m.g.defaultBranch(root),
           m.g.allBranches(root),
           m.g.remoteNames(root),
         ]),
-    );
+      ),
+    ]);
 
-    // git lists the main checkout first: its branch is the main checkout's, the others are in worktrees.
+    const localKey = pathKey(realRoot);
+
     const where = new Map(
-      checkouts.map((w, i) => [
-        w.branch,
-        i === 0 ? `in ${m.label}` : 'has a worktree',
-      ]),
+      checkouts
+        .filter(w => w.branch)
+        .map(w => [
+          w.branch!,
+          pathKey(w.path) === localKey ? `in ${m.label}` : 'has a worktree',
+        ]),
     );
 
-    // Worktrees on this computer that n8n Werk didn't make (or no longer tracks) can be added as they are.
+    // Worktrees on this computer that no n8n Werk workspace owns can be added as they are.
     const outside = new Map<string, string>();
 
     if (effective === 'local') {
-      const tracked = await trackedPaths(workspaceId, m);
+      const isOwned = await werkOwnedCheckouts(m);
 
-      checkouts.forEach((w, i) => {
-        if (i > 0 && w.branch && !tracked.has(w.path))
+      for (const w of checkouts) {
+        if (
+          !w.isMain &&
+          pathKey(w.path) !== localKey &&
+          w.branch &&
+          !isOwned(w.path)
+        )
           outside.set(w.branch, w.path);
-      });
+      }
     }
 
     const locals = new Set(

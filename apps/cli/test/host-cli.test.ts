@@ -575,6 +575,126 @@ test('werk reuses a saved loop --base-url connection and its model', async () =>
   }
 });
 
+test('CLI --effort forwards on unlisted OpenAI-compatible models without mutating saved defaults or bypassing declared levels', async () => {
+  // 1. An unlisted --base-url OpenAI-compatible model forwards explicit --effort on the thread.
+  await script([{say: 'Done.'}]);
+  const {result: withEffort} = await ephemeral(
+    'say hi',
+    join(dataDir, 'effort-custom.jsonl'),
+    '--effort',
+    'max',
+  );
+
+  assert.equal(withEffort.status, 'completed');
+  const startedWith = withEffort.events.find(
+    (e: {type: string; runtime?: {effort?: string | null}}) =>
+      e.type === 'turn.started',
+  ) as {runtime?: {effort?: string | null}} | undefined;
+
+  assert.equal(startedWith?.runtime?.effort, 'max');
+
+  // 2. Running a saved custom model with --effort high does not mutate its saved default for later runs without --effort.
+  const fresh = realpathSync(mkdtempSync(join(tmpdir(), 'loop-cli-effort-')));
+  const host = await connectHost({dataDir: fresh, env, loadCatalog: false});
+  let savedId = '';
+  let restrictedId = '';
+
+  try {
+    let settings = await host.client.invoke('addCredential', {
+      name: `werk --base-url ${fakeUrl}`,
+      providerId: 'custom',
+      adapter: 'openai-compatible',
+      baseURL: fakeUrl,
+      apiKey: 'test',
+    });
+
+    const credId = settings.credentials[0]!.id;
+    settings = await host.client.invoke('addModels', [
+      {
+        kind: 'custom',
+        name: 'custom/saved-local',
+        modelId: 'saved-local',
+        credentialId: credId,
+        contextWindow: 64_000,
+        reasoning: [],
+      },
+      {
+        kind: 'custom',
+        name: 'custom/restricted-effort',
+        modelId: 'restricted-effort',
+        credentialId: credId,
+        contextWindow: 64_000,
+        reasoning: ['low', 'high'],
+      },
+    ]);
+
+    savedId = settings.models.find(m => m.name === 'custom/saved-local')!.id;
+    restrictedId = settings.models.find(
+      m => m.name === 'custom/restricted-effort',
+    )!.id;
+  } finally {
+    await host.close();
+  }
+
+  const runOnFresh = async (model: string, extra: string[] = []) => {
+    const stdout = capture();
+    const stderr = capture();
+    const code = await main(
+      [
+        '-p',
+        'hello',
+        '--model',
+        model,
+        '--policy',
+        'yolo',
+        '--output',
+        'json',
+        '--data-dir',
+        fresh,
+        ...extra,
+      ],
+      {
+        stdin: new PassThrough(),
+        stdout: stdout.stream,
+        stderr: stderr.stream,
+        env,
+        cwd: work,
+        connect: options => connectHost({...options, loadCatalog: false}),
+      },
+    );
+
+    return {
+      code,
+      json: JSON.parse(stdout.text) as {
+        status: string;
+        error?: string;
+        events?: Array<{type: string; runtime?: {effort?: string | null}}>;
+      },
+    };
+  };
+
+  await script([{say: 'First.'}, {say: 'First.'}]);
+  const r1 = await runOnFresh(savedId, ['--effort', 'high']);
+  assert.equal(r1.code, 0);
+  assert.equal(
+    r1.json.events?.find(e => e.type === 'turn.started')?.runtime?.effort,
+    'high',
+  );
+
+  await script([{say: 'Second.'}, {say: 'Second.'}]);
+  const r2 = await runOnFresh(savedId);
+  assert.equal(r2.code, 0);
+  assert.equal(
+    r2.json.events?.find(e => e.type === 'turn.started')?.runtime?.effort,
+    null,
+  );
+
+  // 3. A custom model with declared levels ['low', 'high'] rejects unsupported --effort max.
+  const r3 = await runOnFresh(restrictedId, ['--effort', 'max']);
+  assert.equal(r3.code, 2);
+  assert.match(r3.json.error ?? '', /low, high/);
+});
+
 test('ephemeral Bifrost models share one connection without changing the parent or child default', async () => {
   const opus = 'bifrost/anthropic/claude-opus-5-5';
   const astra = 'bifrost/openai/gpt-6.3-astra';

@@ -167,6 +167,8 @@ interface LiveThread {
   updating?: Promise<void>;
   /** The thread's catch-up as it was before the running turn started, put back if that turn is withdrawn. */
   catchUpBefore?: ThreadMeta['catchUp'];
+  /** True when an out-of-range checkpoint was skipped while loading this thread; writes stay blocked until repaired. */
+  historyIncomplete?: boolean;
 }
 
 export interface ThreadRegistryDeps {
@@ -963,9 +965,18 @@ export class ThreadRegistry {
             void this.backfillContextBreakdown(id, t);
             this.evict(id);
           } else if (tail.version !== undefined) {
-            // Reconcile any background jobs still marked running after a restart by promoting through get() so the fix persists.
+            const saved = tail.events.length;
+
+            // Commands that ran when the app last stopped show as ended at once. Keeping that takes the whole thread,
+            // which a long one needn't wait for to be shown.
             if (await this.jobsLost(id, tail.events)) {
-              return this.sliceEventTail((await this.get(id)).events, limit);
+              this.keepLostJobs(id, tail.events.slice(saved));
+
+              return {
+                events: tail.events,
+                total: tail.total + tail.events.length - saved,
+                omittedFinishedTurns: tail.omittedFinishedTurns,
+              };
             }
 
             this.tailCache.delete(id);
@@ -1000,6 +1011,29 @@ export class ThreadRegistry {
     this.tailLoading.set(id, load);
 
     return load;
+  }
+
+  /** Loads the whole thread, which ends and saves its lost commands. `shown` are the endings shown meanwhile. */
+  private keepLostJobs(id: string, shown: readonly CoreEvent[]): void {
+    if (shown.length === 0) return;
+
+    const same = (a: CoreEvent, b: CoreEvent | undefined) =>
+      a.seq === b?.seq &&
+      a.type === 'job.updated' &&
+      b.type === 'job.updated' &&
+      a.jobId === b.jobId;
+
+    setImmediate(() => {
+      void this.get(id).then(
+        ({events}) => {
+          // Match at the shown seqs rather than the very end so a follow-up turn started immediately doesn't trigger a spurious reload.
+          const at = events.findIndex(e => e.seq === shown[0]!.seq);
+          if (at < 0 || !shown.every((e, i) => same(e, events[at + i])))
+            this.deps.onThreadChanged(id);
+        },
+        err => console.error(`Couldn't load thread ${id}:`, err),
+      );
+    });
   }
 
   private sliceEventTail(
@@ -1317,6 +1351,64 @@ export class ThreadRegistry {
     return {attachments: target.attachments ?? []};
   }
 
+  /** Whether the loaded thread skipped an out-of-range checkpoint and needs repair before further writes. */
+  historyIncomplete(threadId: string): boolean {
+    return Boolean(this.live.get(threadId)?.historyIncomplete);
+  }
+
+  /** Rejects mutating operations when a thread's history skipped an out-of-range checkpoint. */
+  async assertHistoryWritable(threadId: string): Promise<void> {
+    const t = this.live.get(threadId) ?? (await this.get(threadId));
+
+    if (t.historyIncomplete) {
+      throw new Error(
+        'This thread has an incomplete history checkpoint. Restore valid history before sending.',
+      );
+    }
+  }
+
+  /**
+   * Restores a thread with a missing/out-of-range checkpoint to its last valid prefix,
+   * archiving any unapplied step log on disk and unblocking future writes.
+   */
+  async repairHistory(threadId: string): Promise<void> {
+    const t = await this.get(threadId);
+    if (t.session?.running)
+      throw new Error('Wait for the agent to finish before repairing.');
+
+    await t.writeQueue;
+
+    if (t.session) {
+      t.session.dispose();
+      t.session = null;
+    }
+
+    t.sandbox = undefined;
+    t.stale = false;
+    t.open = t.openOptions = t.shownEnd = undefined;
+    t.asking.clear();
+
+    if (this.runs.owner(threadId)) {
+      await this.runs.quitOne(threadId, 'user');
+      this.runs.drop(threadId);
+    }
+
+    this.parked.delete(threadId);
+    this.lastStatus.delete(threadId);
+
+    const loaded = await this.deps.store.loadThread(threadId);
+    const hasOpenTurn =
+      loaded.events.findLastIndex(e => e.type === 'turn.started') >
+      loaded.events.findLastIndex(e => e.type === 'turn.finished');
+
+    const repaired = hasOpenTurn ? closeTurn(loaded, []) : loaded;
+
+    await this.deps.store.saveThread(threadId, repaired);
+    this.live.delete(threadId);
+    this.tailCache.delete(threadId);
+    this.deps.onThreadChanged(threadId);
+  }
+
   /** The thread's session if already loaded in memory; null otherwise. */
   liveSession(threadId: string): Session | null {
     return this.live.get(threadId)?.session ?? null;
@@ -1433,6 +1525,7 @@ export class ThreadRegistry {
       sandbox,
       inputs,
       contextWindow,
+      maxOutput,
       memoryModel,
       placement,
       effort,
@@ -1452,6 +1545,7 @@ export class ThreadRegistry {
         modelHarness,
         inputs,
         contextWindow,
+        maxOutput,
       },
       // Agent reviews always stay read-only; bots keep the policy they were given; other threads follow the app's.
       policy: meta.reviewOf
@@ -1727,6 +1821,8 @@ export class ThreadRegistry {
     }
 
     if (this.quitting || this.live.get(id) !== t) return;
+    // Nothing is added to a damaged history until it's repaired; the goal itself is kept apart from it.
+    if (t.historyIncomplete) return;
 
     // It takes no changes until somebody goes on with it.
     if (this.isCutOff(id, t)) {
@@ -2090,7 +2186,9 @@ export class ThreadRegistry {
 
     const load = (async (): Promise<LiveThread> => {
       const data = await this.deps.store.openThread(id);
-      const {events, history, open, options, run, version, size} = data;
+      const {events, history, open, options, run, version, size, incomplete} =
+        data;
+
       const mine = this.runs.owner(id) !== undefined;
       const left =
         open !== undefined &&
@@ -2121,6 +2219,7 @@ export class ThreadRegistry {
         bytes: size,
         writeQueue: Promise.resolve(),
         writing: false,
+        ...(incomplete && {historyIncomplete: true}),
       };
 
       if (waiting) this.parked.add(id);

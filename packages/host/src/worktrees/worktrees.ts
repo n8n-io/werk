@@ -1282,7 +1282,18 @@ async function detachWorktree(
   repoRoot: string,
   targetPath: string,
   trashRoot?: string,
+  expectCanonical?: boolean,
 ): Promise<string | null> {
+  if (expectCanonical) {
+    const real = await g.host.realpath(targetPath).catch(() => null);
+
+    if (!real || !sameWorktreePath(real, targetPath)) {
+      throw new Error(
+        'The worktree path changed on disk and no longer points to the same folder.',
+      );
+    }
+  }
+
   const info = await inspectRegisteredWorktree(g, repoRoot, targetPath);
 
   if (info.locked) {
@@ -1331,7 +1342,7 @@ async function detachWorktree(
     !(await g.exists(targetPath)) ||
     (await isLinkedCheckoutOf(g, repoRoot, targetPath))
   ) {
-    await g.removeWorktree(repoRoot, targetPath);
+    await g.removeWorktree(repoRoot, targetPath, {expectCanonical});
     await removeEmptyWorktreeParent(g, targetPath, trashRoot);
   } else {
     // Something else now occupies targetPath: prune any stale git metadata without deleting the unrelated folder.
@@ -1400,6 +1411,7 @@ export async function removeWorktrees(
   options: {
     deleteBranch: boolean;
     force: boolean;
+    expectCanonical?: boolean;
     trashRoot?: string;
     /** Called after pre-removal validation succeeds and right before detaching folders (e.g. to close Windows terminal handles). */
     onBeforeDetach?: () => void;
@@ -1455,6 +1467,7 @@ export async function removeWorktrees(
       r.repoRoot,
       r.path,
       options.trashRoot,
+      options.expectCanonical,
     );
 
     if (trashed) trashPaths.push(trashed);

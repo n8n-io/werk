@@ -416,12 +416,13 @@ export async function discoverOllamaModels(
       const reasoning: ReasoningControl | null =
         match?.reasoning?.via === 'effort' ? match.reasoning : null;
 
-      const contextWindow =
+      const contextFromServer =
         activeContext.get(id) ??
         parseNumCtx(show?.parameters) ??
-        parseModelInfoContext(show?.model_info) ??
-        match?.contextWindow ??
-        DEFAULT_LOCAL_CONTEXT;
+        parseModelInfoContext(show?.model_info);
+
+      const contextWindow =
+        contextFromServer ?? match?.contextWindow ?? DEFAULT_LOCAL_CONTEXT;
 
       const capabilities: ModelCapabilities = {
         ...(hasTools !== undefined ? {tools: hasTools} : {}),
@@ -437,6 +438,9 @@ export async function discoverOllamaModels(
         name: friendlyLocalName(id),
         providerId: OLLAMA_PROVIDER_ID,
         contextWindow,
+        ...(contextFromServer !== undefined
+          ? {reportedContextWindow: contextFromServer}
+          : {}),
         maxOutput: match?.maxOutput ?? 0,
         reasoning,
         releaseDate: match?.releaseDate ?? '',
@@ -560,8 +564,9 @@ export async function discoverLMStudioModels(
         ? item.max_context_length
         : undefined;
 
+    const contextFromServer = loadedCtx ?? maxCtx;
     const contextWindow =
-      loadedCtx ?? maxCtx ?? match?.contextWindow ?? DEFAULT_LOCAL_CONTEXT;
+      contextFromServer ?? match?.contextWindow ?? DEFAULT_LOCAL_CONTEXT;
 
     const hasThinking =
       Boolean(match?.reasoning) ||
@@ -588,6 +593,9 @@ export async function discoverLMStudioModels(
       name: friendlyLocalName(id),
       providerId: LMSTUDIO_PROVIDER_ID,
       contextWindow,
+      ...(contextFromServer !== undefined
+        ? {reportedContextWindow: contextFromServer}
+        : {}),
       maxOutput: match?.maxOutput ?? 0,
       reasoning,
       releaseDate: match?.releaseDate ?? '',

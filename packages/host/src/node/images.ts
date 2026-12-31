@@ -40,9 +40,9 @@ async function sizeOf(
 export const sharpImages: ImageCodec = {
   async downscale(bytes, mediaType, {edge, maxBytes}) {
     const {default: sharp} = await import('sharp');
-    if (!bytes.length) return {bytes, mediaType};
+    if (!bytes.length) throw new Error(`Empty ${mediaType} image.`);
     const size = await sizeOf(sharp(bytes));
-    if (!size) return {bytes, mediaType};
+    if (!size) throw new Error(`Could not decode ${mediaType} image.`);
     const longest = Math.max(size.width, size.height);
     if (longest <= edge && bytes.length <= maxBytes) return {bytes, mediaType};
 

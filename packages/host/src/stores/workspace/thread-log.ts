@@ -660,7 +660,7 @@ class FileRunStore implements LocalRunStore {
 
     if (options?.replaced) {
       this.blockedRecovery.delete(id);
-      rmSync(this.stepsFile(id), {force: true});
+      this.setAside(id);
     }
 
     this.loaded.set(id, finalNext);

@@ -3,18 +3,18 @@
 
   <h1>n8n Werk</h1>
 
-  <p>An open-source agent workspace for work.</p>
+  <p>Your open-source workspace for AI work</p>
 
   <p>
     <a href="https://github.com/n8n-io/werk/releases/latest/download/n8n-Werk-mac.dmg"><img src="docs/assets/readme-download.svg" alt="Download for Mac" height="40"></a>
     &nbsp;
     <a href="#linux-x86_64"><img src="docs/assets/readme-download-linux.svg" alt="Download for Linux" height="40"></a>
     &nbsp;
-    <a href="#windows-x64-experimental"><img src="docs/assets/readme-download-windows.svg" alt="Download for Windows (Experimental)" height="40"></a>
+    <a href="#windows-x64"><img src="docs/assets/readme-download-windows.svg" alt="Download for Windows" height="40"></a>
   </p>
 
   <p>
-    <sub>Apple Silicon (macOS 12+) · Linux (x86_64 AppImage) · Windows (x64, Experimental) · Apache 2.0 · Research preview from n8n Labs</sub>
+    <sub>Apple Silicon (macOS 12+) · Linux (x86_64 AppImage) · Windows (x64) · Apache 2.0 · Research preview from n8n Labs</sub>
   </p>
 </div>
 
@@ -91,9 +91,7 @@ case "$APP" in
 esac
 ```
 
-### Windows (x64, Experimental)
-
-> **Experimental — very early development.** Windows support is in a very early development state and has rough edges. We're actively working to make it better and would really appreciate it if you [open an issue](https://github.com/n8n-io/werk/issues) for any bugs, crashes, or unexpected behavior you hit.
+### Windows (x64)
 
 1. Download the [latest Windows installer](https://github.com/n8n-io/werk/releases/latest/download/n8n-Werk-setup.exe).
 2. Run it. The installer is signed by **n8n GmbH**. Windows Defender SmartScreen can still show **"Windows protected your PC"** for a new release — check the publisher under **More info**, then click **Run anyway** to continue.
@@ -103,7 +101,7 @@ esac
 
 It's very easy to get started with n8n Werk:
 
-1. [Install n8n Werk](#install) for macOS, Linux, or Windows (Experimental)
+1. [Install n8n Werk](#install) for macOS, Linux, or Windows
 2. Connect a model provider
 3. Import from existing ADEs
 4. You're good to go!
@@ -117,6 +115,12 @@ It's very easy to get started with n8n Werk:
 ## Reviews
 
 <img width="2320" height="3205" alt="n8n-werk-reviews" src="docs/assets/readme-reviews.png" />
+
+## Community mods
+
+> **Third-party mods.** Community mods are built by third parties and have not been reviewed, verified, or checked by n8n. Because mods can run code on your machine, review the source code and permissions before installing and use them at your own risk.
+
+- **[Pocketwerk](https://github.com/stephan1994w/werk-mods)** by [@stephan1994w](https://github.com/stephan1994w). Use n8n Werk from your phone while your Mac keeps doing the work. Check running threads, open previews, send messages, and handle approvals straight from your phone browser with no separate app needed. It runs as a local macOS mod and connects your phone over a private VPN ([Tailscale](https://tailscale.com/download) or [WireGuard](https://www.wireguard.com/install/)), paired via a QR code with read-only or full access. _(Official mobile support is coming soon.)_
 
 ## Feedback and contributing
 

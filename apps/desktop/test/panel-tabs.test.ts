@@ -9,6 +9,7 @@ import {
   resolveBotPanelTab,
   visibleBotPanelTabs,
   visiblePanelTabs,
+  whyNoPanelTab,
 } from '../src/renderer/src/app/panel-state';
 
 const panel = (
@@ -135,5 +136,32 @@ describe('mod panels by conversation', () => {
     assert.equal(modPanelSurface(panels[2], 'thread'), 'thread');
     assert.equal(modPanelSurface(panels[3], 'thread'), 'bot');
     assert.equal(modPanelSurface(undefined, 'bot'), 'bot');
+  });
+});
+
+describe('whyNoPanelTab', () => {
+  it('opens a tab the panel in front has', () => {
+    assert.equal(whyNoPanelTab('ports', visiblePanelTabs(true)), null);
+  });
+
+  it("names a thread's own tabs when one isn't there now", () => {
+    assert.equal(
+      whyNoPanelTab('ports', visiblePanelTabs(false)),
+      'This panel has no ports tab. It has files, agents, scripts.',
+    );
+  });
+
+  it("doesn't take a thread's tab for one of a bot chat's, and leaves out mods' ids", () => {
+    assert.equal(
+      whyNoPanelTab(
+        'files',
+        visibleBotPanelTabs(true, [panel('notes', {surfaces: ['bot']})]),
+      ),
+      'This panel has no files tab. It has requests, folders.',
+    );
+  });
+
+  it('says no for a panel without tabs, such as a task beside its list', () => {
+    assert.equal(whyNoPanelTab('files', []), 'This panel has no files tab.');
   });
 });

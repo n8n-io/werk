@@ -238,7 +238,10 @@ test('a custom read keeps its result across restarts and checks each new respons
 
   for (const part of results ?? []) {
     assert.equal(part.type, 'tool-result');
-    assert.equal(part.output.type, 'text');
+    assert.equal(
+      part.output.type,
+      part.toolCallId === 'error' ? 'error-text' : 'text',
+    );
 
     if (part.toolCallId === 'again') {
       assert.match(part.output.value, /toolCallId="first"/);

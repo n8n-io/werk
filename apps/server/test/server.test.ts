@@ -718,17 +718,25 @@ test('POST /api/call gzips large responses when Accept-Encoding: gzip is sent, a
     threadId: 't-1',
     projectId: 'p-1',
     events: [{type: 'turn.started', seq: 0, sessionId: 't-1'}],
+    eventsChanged: true,
     queued: [],
   } as never);
 
   const msg = (await nextData()) as {
     name: string;
-    payload: {events: unknown[]; eventsOmitted?: boolean; threadId: string};
+    payload: {
+      events: unknown[];
+      eventsOmitted?: boolean;
+      eventsChanged?: boolean;
+      threadId: string;
+    };
   };
 
   assert.equal(msg.name, 'sessionChanged');
   assert.equal(msg.payload.threadId, 't-1');
   assert.deepEqual(msg.payload.events, []);
   assert.equal(msg.payload.eventsOmitted, true);
+  // What tells the client that the events it already has aren't right any more.
+  assert.equal(msg.payload.eventsChanged, true);
   await reader.cancel();
 });

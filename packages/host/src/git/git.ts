@@ -555,34 +555,60 @@ export class Git {
   }
 
   /** Removes a worktree whatever it holds, or just forgets one whose folder is already gone. */
-  async removeWorktree(cwd: string, path: string): Promise<void> {
-    const real = await this.host.realpath(path).catch(() => path);
+  async removeWorktree(
+    cwd: string,
+    path: string,
+    options?: {expectCanonical?: boolean},
+  ): Promise<void> {
+    const [realCwd, real] = await Promise.all([
+      this.host.realpath(cwd).catch(() => cwd),
+      this.host.realpath(path).catch(() => path),
+    ]);
+
+    const key = (p: string) =>
+      process.platform === 'win32' && !p.startsWith('\\\\wsl')
+        ? p.toLowerCase()
+        : p;
+
+    if (options?.expectCanonical && key(real) !== key(path)) {
+      throw new Error(
+        'The worktree path changed on disk and no longer points to the same folder.',
+      );
+    }
+
+    const target = options?.expectCanonical ? path : real;
+
+    if (key(real) === key(realCwd) || key(target) === key(realCwd)) {
+      throw new Error("Can't remove the checkout that git is running from.");
+    }
 
     try {
-      await this.git(cwd, ['worktree', 'remove', '--force', real]);
+      await this.git(cwd, ['worktree', 'remove', '--force', target]);
     } catch (err) {
       await this.git(cwd, ['worktree', 'prune']);
 
       if (
         (await this.listWorktrees(cwd)).some(
-          w => w.path === real || w.path === path,
+          w => key(w.path) === key(target) || key(w.path) === key(path),
         )
       )
         throw err;
     }
   }
 
-  /** Every checkout of the repository: the main one and its worktrees. */
+  /** Every checkout of the repository: the main one (always first, `isMain: true`) and its linked worktrees. */
   async listWorktrees(
     cwd: string,
-  ): Promise<{path: string; branch: string | null}[]> {
-    const out = await this.git(cwd, ['worktree', 'list', '--porcelain']);
+  ): Promise<{path: string; branch: string | null; isMain: boolean}[]> {
+    const out = (
+      await this.git(cwd, ['worktree', 'list', '--porcelain'])
+    ).replace(/\r\n/g, '\n');
 
     return Promise.all(
       out
         .split('\n\n')
         .filter(b => b.trim())
-        .map(async block => {
+        .map(async (block, index) => {
           const lines = block.split('\n');
           const path =
             lines.find(l => l.startsWith('worktree '))?.slice(9) ?? '';
@@ -592,6 +618,7 @@ export class Git {
           return {
             path: await this.host.realpath(path),
             branch: ref?.replace(/^refs\/heads\//, '') ?? null,
+            isMain: index === 0,
           };
         }),
     );

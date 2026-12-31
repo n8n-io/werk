@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -629,6 +631,76 @@ test('new steps started immediately after an explicit replacement survive restar
       reloaded.events.map(e => e.seq),
       [0, 1, 2],
     );
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('replacing a blockedRecovery thread archives the unapplied step log instead of deleting it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'werk-checkpoint-archive-'));
+
+  try {
+    const log = new FileThreadLog(dir);
+    await log.write('t1', {
+      history: [user('valid')],
+      events: [started(0, 'valid'), finished(1)],
+    });
+
+    const runsDir = join(dir, 'runs');
+    mkdirSync(runsDir, {recursive: true});
+    const step = {
+      entries: [
+        {
+          kind: 'message',
+          messageId: 'm-bad',
+          checkpoint: {at: 99, messages: [user('bad')], pending: []},
+          events: [started(2, 'bad')],
+        },
+      ],
+      kept: {
+        run: {
+          state: 'idle',
+          nextSeq: 1,
+          foldedSeq: 1,
+          inbox: [],
+          seq: 1,
+        },
+        log: [],
+        rev: 5,
+        gen: 1,
+      },
+    };
+
+    writeFileSync(
+      join(runsDir, 't1.log.jsonl'),
+      JSON.stringify(step) + '\n',
+      'utf8',
+    );
+
+    const restarted = new FileThreadLog(dir);
+    const files = new ThreadFiles(dir, restarted);
+    const loaded = await files.load('t1');
+    assert.equal(loaded.incomplete, true);
+    assert.equal(loaded.history.length, 1);
+
+    await restarted.write('t1', {
+      history: loaded.history,
+      events: loaded.events,
+    });
+
+    assert.equal(existsSync(join(runsDir, 't1.log.jsonl')), false);
+    const archived = readdirSync(runsDir).filter(
+      name => name.startsWith('t1.replaced-') && name.endsWith('.jsonl'),
+    );
+
+    assert.equal(archived.length, 1);
+    assert.ok(
+      readFileSync(join(runsDir, archived[0]!), 'utf8').includes('m-bad'),
+    );
+
+    const clean = await new ThreadFiles(dir, new FileThreadLog(dir)).load('t1');
+    assert.equal(clean.incomplete, undefined);
+    assert.equal(clean.history.length, 1);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

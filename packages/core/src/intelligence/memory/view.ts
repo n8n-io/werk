@@ -14,6 +14,37 @@ import {collapseRepeatedReads} from './repeated-reads.ts';
 import {withoutLeakedSections} from './sections.ts';
 import type {Observation, Resume} from './types.ts';
 
+/** The ledger as rendered for the messages before a resume point, by the last of them. */
+const ledgers = new WeakMap<
+  ModelMessage,
+  {messages: readonly ModelMessage[]; text: string | undefined}
+>();
+
+/**
+ * The coding ledger of everything before `from`. Each step builds the request several times, from the same messages up
+ * to the resume point, and going through all of a long conversation's tool results takes a while: so it's kept for as
+ * long as they are the same ones.
+ */
+function ledgerBefore(
+  messages: readonly ModelMessage[],
+  from: number,
+): string | undefined {
+  const last = messages[from - 1];
+  const kept = last && ledgers.get(last);
+  if (
+    kept &&
+    kept.messages.length === from &&
+    kept.messages.every((m, i) => m === messages[i])
+  )
+    return kept.text;
+
+  const before = messages.slice(0, from);
+  const text = renderCodingLedger(reduceCodingLedger(before));
+  if (last) ledgers.set(last, {messages: before, text});
+
+  return text;
+}
+
 /**
  * Build the request from the saved history. A resume starts with the observations.
  * Collapse repeated reads only after the resume point so every reference has a visible source.
@@ -36,9 +67,7 @@ function visibleHistory(
   const first = messages[resume.from];
   if (first?.role !== ROLE.user) return messages;
 
-  const codingLedger = renderCodingLedger(
-    reduceCodingLedger(messages.slice(0, resume.from)),
-  );
+  const codingLedger = ledgerBefore(messages, resume.from);
 
   const memory = {
     type: PART.text,
@@ -78,9 +107,7 @@ function midTurnView(
 
   // Once a later turn has started, the request the observations stopped partway through is finished.
   const midTurn = !turnStarts(messages).some(s => s > resume.from);
-  const codingLedger = renderCodingLedger(
-    reduceCodingLedger(messages.slice(0, resume.from)),
-  );
+  const codingLedger = ledgerBefore(messages, resume.from);
 
   const memory = {
     type: PART.text,

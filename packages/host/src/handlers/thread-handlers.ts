@@ -101,6 +101,7 @@ type ThreadHandlers = Pick<
   | 'pauseGoal'
   | 'resumeGoal'
   | 'clearGoal'
+  | 'repairThreadHistory'
   | 'archiveThreads'
   | 'getSession'
   | 'threadEventsSince'
@@ -395,7 +396,7 @@ export function threadHandlers(
         throw new Error('A bot has just the one conversation.');
       ctx.store.batch(() => store.setOverview(workspaceId));
       ctx.broadcastWorkspace();
-      void ctx.broadcastSession();
+      void ctx.broadcastSession(true);
     },
 
     openBoard(workspaceId) {
@@ -404,7 +405,7 @@ export function threadHandlers(
         throw new Error('A bot has just the one conversation.');
       ctx.store.batch(() => store.setBoard(workspaceId));
       ctx.broadcastWorkspace();
-      void ctx.broadcastSession();
+      void ctx.broadcastSession(true);
     },
 
     prefetchThread(id) {
@@ -475,6 +476,7 @@ export function threadHandlers(
       if (!meta) throw new Error('Thread not found.');
       if (ctx.threads.busy(id))
         throw new Error('Wait for the agent to finish before editing.');
+      await ctx.threads.assertHistoryWritable(id);
 
       await claim(id);
       btwRuns.get(id)?.abort();
@@ -536,6 +538,7 @@ export function threadHandlers(
 
     async resumeGoal(id) {
       assertCanHaveGoal(ctx, id);
+      await ctx.threads.assertHistoryWritable(id);
       await claim(id);
       // It may be what goes on with the turn, or be back in the queue.
       await ctx.queue.sent(id);
@@ -566,6 +569,24 @@ export function threadHandlers(
 
     clearGoal(id) {
       ctx.goals.clear(id);
+    },
+
+    async repairThreadHistory(id) {
+      const meta = store.thread(id);
+      if (!meta) throw new Error('Thread not found.');
+      if (ctx.threads.busy(id))
+        throw new Error('Wait for the agent to finish before repairing.');
+      if (await store.runsElsewhere(id))
+        throw new Error('This thread is running on another device.');
+
+      store.claimThreadOwnership(id);
+      btwRuns.get(id)?.abort();
+      btwRuns.delete(id);
+
+      await ctx.threads.repairHistory(id);
+      ctx.broadcastWorkspace();
+      if (store.activeThreadId === id) await ctx.broadcastSession(true);
+      if (ctx.bots.ofThread(id)) ctx.events.push('botsChanged', null);
     },
 
     archiveThreads(ids, archived, next) {
@@ -690,6 +711,7 @@ export function threadHandlers(
     async sendMessage({text, attachments, intent, freshWorktree, typed, goal}) {
       // Read before waiting on images or worktree creation, so the message goes where the user sent it even if they switch meanwhile.
       let threadId = store.activeThreadId;
+      if (threadId) await ctx.threads.assertHistoryWritable(threadId);
       // The guess at this message is used up (or wasn't it); one still coming back is stale.
       if (threadId) ctx.promptSuggestions.clear(threadId);
       const workspaceId = store.activeWorkspaceId;
@@ -891,6 +913,7 @@ export function threadHandlers(
       // Only a thread with a turn running has anything to wait for, so a blank one never queues.
       if (!threadId || !store.thread(threadId))
         throw new Error('There is no thread to queue the message in.');
+      await ctx.threads.assertHistoryWritable(threadId);
       ctx.promptSuggestions.clear(threadId);
       const saved = saveAttachments(
         threadId,
@@ -1061,10 +1084,11 @@ export function threadHandlers(
     },
 
     async messageThread(threadId, {text, attachments, intent, typed, source}) {
-      const prepared = await prepareAttachments(attachments);
       if (!store.thread(threadId)) throw new Error('Thread not found.');
       if (ctx.threads.busy(threadId))
         throw new Error('The agent is still working.');
+      await ctx.threads.assertHistoryWritable(threadId);
+      const prepared = await prepareAttachments(attachments);
       const message = {
         text,
         attachments: saveAttachments(threadId, prepared),

@@ -105,6 +105,7 @@ function sameSessionMeta(a: SessionInfo | null, b: SessionInfo): boolean {
     a.sandbox === b.sandbox &&
     a.error === b.error &&
     a.errorSource === b.errorSource &&
+    a.historyIncomplete === b.historyIncomplete &&
     a.promptSuggestion === b.promptSuggestion &&
     sameGoal(a.goal, b.goal) &&
     a.hasEarlierEvents === b.hasEarlierEvents &&
@@ -113,9 +114,12 @@ function sameSessionMeta(a: SessionInfo | null, b: SessionInfo): boolean {
     a.omittedFinishedTurns === b.omittedFinishedTurns &&
     a.botQueuePaused === b.botQueuePaused &&
     a.botQueuePauseReason === b.botQueuePauseReason &&
+    a.pricing?.input === b.pricing?.input &&
+    a.pricing?.output === b.pricing?.output &&
     a.spend?.cost === b.spend?.cost &&
     a.spend?.calls === b.spend?.calls &&
     a.spend?.planCost === b.spend?.planCost &&
+    a.spend?.unpriced === b.spend?.unpriced &&
     sameQueued(a.queued, b.queued)
   );
 }
@@ -311,6 +315,11 @@ export function useAppState(callbacks: Callbacks) {
     // mid-turn, or a getSession raced the stream): the gap is fetched from the host before anything newer is applied.
     let lastSeq = -1;
     let catchingUp: CoreEvent[] | null = null;
+    // For each session being fetched after a push, the events that came meanwhile: it may have been read before them.
+    const cameMeanwhile = new Set<{
+      threadId: string | null;
+      events: CoreEvent[];
+    }>();
 
     const sessionCache = new SessionCache();
     sessionCacheRef.current = sessionCache;
@@ -334,13 +343,17 @@ export function useAppState(callbacks: Callbacks) {
 
     let coldBlankTimer: ReturnType<typeof setTimeout> | undefined;
 
+    /** Gives whether the transcript was built again from the session's events, rather than kept. */
     const showSession = (
       info: SessionInfo,
       navigated: boolean,
       replaced = false,
-    ) => {
+      forceReload = false,
+    ): boolean => {
       const incomingLastSeq = info.events.at(-1)?.seq ?? -1;
       const cachedHit =
+        !forceReload &&
+        !info.eventsChanged &&
         opening.current !== null &&
         opening.current.thread === info.threadId &&
         opening.current.cachedCount === info.events.length &&
@@ -386,11 +399,13 @@ export function useAppState(callbacks: Callbacks) {
 
       if (!metaUnchanged) {
         // Don't retain 10k-100k raw CoreEvents in React state once reduced into Transcript.
-        setSession(
+        const nextSession =
           effectiveInfo.events.length > 0
             ? {...effectiveInfo, events: [], eventsOmitted: true}
-            : effectiveInfo,
-        );
+            : effectiveInfo;
+
+        shownSession.current = nextSession;
+        setSession(nextSession);
 
         setHasEarlierEvents(Boolean(effectiveInfo.hasEarlierEvents));
         setQueued(effectiveInfo.queued);
@@ -431,6 +446,8 @@ export function useAppState(callbacks: Callbacks) {
         setRestored(restoreOnShow.current);
         restoreOnShow.current = null;
       }
+
+      return !cachedHit;
     };
 
     let disposed = false;
@@ -611,7 +628,7 @@ export function useAppState(callbacks: Callbacks) {
         });
     };
 
-    const offEvent = host.onEvent(event => {
+    const receive = (event: CoreEvent) => {
       if (event.sessionId !== openThread.current) return;
 
       if (catchingUp) {
@@ -628,6 +645,15 @@ export function useAppState(callbacks: Callbacks) {
       }
 
       apply(event);
+    };
+
+    const offEvent = host.onEvent(event => {
+      for (const buf of cameMeanwhile) {
+        if (buf.threadId === null || buf.threadId === event.sessionId)
+          buf.events.push(event);
+      }
+
+      receive(event);
     });
 
     function apply(event: CoreEvent) {
@@ -697,55 +723,92 @@ export function useAppState(callbacks: Callbacks) {
         (!before || !!before.archivedAt);
 
       // Only settings changed, or a remote SSE push omitted a large event log: reuse the transcript when we already
-      // have this thread loaded without a load error, otherwise fetch the full session over gzipped HTTP.
+      // have this thread loaded without a load error, otherwise fetch the full session over gzipped HTTP. So too when
+      // the events it was made from are no longer the thread's.
       if (info.eventsOmitted) {
         const expectedThread = opening.current?.thread ?? info.threadId;
         const canReuseTranscript =
           !navigated &&
+          !info.eventsChanged &&
           seenSession.current &&
           !opening.current &&
           shownSession.current?.errorSource !== 'thread';
 
         if (canReuseTranscript) {
-          setSession(prev =>
+          const prev = shownSession.current;
+          const merged: SessionInfo =
             prev && prev.threadId === info.threadId
               ? {
                   ...info,
-                  hasEarlierEvents:
-                    info.hasEarlierEvents ?? prev.hasEarlierEvents,
-                  earliestSeq: info.earliestSeq ?? prev.earliestSeq,
-                  totalEventCount: info.totalEventCount ?? prev.totalEventCount,
-                  omittedFinishedTurns:
-                    info.omittedFinishedTurns ?? prev.omittedFinishedTurns,
+                  hasEarlierEvents: prev.hasEarlierEvents,
+                  earliestSeq: prev.earliestSeq,
+                  totalEventCount: prev.totalEventCount ?? info.totalEventCount,
+                  omittedFinishedTurns: prev.omittedFinishedTurns,
                 }
-              : info,
-          );
+              : info;
 
-          setQueued(info.queued);
-          setBotQueueState({
-            paused: Boolean(info.botQueuePaused),
-            reason: info.botQueuePauseReason,
-          });
+          if (merged.threadId) {
+            const cached = sessionCache.get(merged.threadId);
+
+            if (cached) {
+              cached.info = {
+                ...merged,
+                events: [],
+                eventsOmitted: true,
+                hasEarlierEvents: cached.info.hasEarlierEvents,
+                earliestSeq: cached.info.earliestSeq,
+                totalEventCount:
+                  cached.info.totalEventCount ?? merged.totalEventCount,
+                omittedFinishedTurns: cached.info.omittedFinishedTurns,
+              };
+            }
+          }
+
+          if (!sameSessionMeta(prev, merged)) {
+            shownSession.current = merged;
+            setSession(merged);
+            setQueued(merged.queued);
+            setBotQueueState({
+              paused: Boolean(merged.botQueuePaused),
+              reason: merged.botQueuePauseReason,
+            });
+          }
         } else {
           // Not the thread shown here, just switched to it, or retrying after a thread load error: fetch full events.
-          void host.getSession().then(full => {
-            if (disposed) return;
-            if (opening.current && full.threadId !== opening.current.thread)
-              return;
-            if (
-              !opening.current &&
-              (full.threadId !== expectedThread ||
-                (!navigated && openThread.current !== expectedThread))
-            )
-              return;
-            showSession(full, navigated, replaced);
-          });
+          const meanwhile = {
+            threadId: expectedThread,
+            events: [] as CoreEvent[],
+          };
+
+          cameMeanwhile.add(meanwhile);
+          const forceReload = Boolean(info.eventsChanged);
+
+          void host
+            .getSession()
+            .finally(() => cameMeanwhile.delete(meanwhile))
+            .then(
+              full => {
+                if (disposed) return;
+                if (opening.current && full.threadId !== opening.current.thread)
+                  return;
+                if (
+                  !opening.current &&
+                  (full.threadId !== expectedThread ||
+                    (!navigated && openThread.current !== expectedThread))
+                )
+                  return;
+                // As if they came now, so one that was missed among them is asked for too.
+                if (showSession(full, navigated, replaced, forceReload))
+                  meanwhile.events.forEach(receive);
+              },
+              err => console.error("Couldn't refresh session:", err),
+            );
         }
 
         return;
       }
 
-      showSession(info, navigated, replaced);
+      showSession(info, navigated, replaced, Boolean(info.eventsChanged));
     });
 
     // Opening a thread switches everything to it in one step: the sidebar, rail, header and tabs show it straight away

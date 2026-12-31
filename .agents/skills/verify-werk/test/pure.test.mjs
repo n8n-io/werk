@@ -67,6 +67,13 @@ test('parseArgs: --show takes no value, so --fresh after it is still read', () =
   assert.equal(flags.fresh, true);
 });
 
+test('parseArgs: --sound takes no value, so --fresh after it is still read', () => {
+  const {flags} = parseArgs(['launch', '--sound', '--fresh']);
+
+  assert.equal(flags.sound, true);
+  assert.equal(flags.fresh, true);
+});
+
 test('shotLabel refuses a --shot with no label, or with the next flag taken for one', () => {
   const flagsOf = (...argv) => parseArgs(['drag', ...argv]).flags;
 
@@ -281,6 +288,14 @@ test('realDataDir resolves macOS, Linux, and Windows user data folders', async (
     }),
     join('/Users/dev/AppData/Roaming', 'n8n Werk'),
   );
+});
+
+test('the test app starts muted unless sound is asked for', async () => {
+  const {appArgs} = await import('../lib/instance.mjs');
+
+  assert.ok(appArgs().includes('--mute-audio'));
+  assert.ok(appArgs({sound: false}).includes('--mute-audio'));
+  assert.ok(!appArgs({sound: true}).includes('--mute-audio'));
 });
 
 test('prependPath uses the given delimiter and updates case-insensitive Path keys', async () => {

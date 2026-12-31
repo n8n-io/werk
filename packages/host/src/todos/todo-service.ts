@@ -1417,7 +1417,6 @@ export class TodoService {
       this.ctx.activate(target.id, threadId);
     } else {
       this.ctx.broadcastWorkspace();
-      this.ctx.broadcastSession();
     }
 
     this.emitChanged();

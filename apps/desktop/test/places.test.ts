@@ -2,15 +2,19 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import type {
+  BranchPr,
   Workspace,
   ThreadSummary,
+  Worktree,
   WorktreeStatus,
 } from '@n8n-werk/protocol/host-api/types';
 
 import {
+  appendListedThreads,
   cloudFallbackThreads,
   cloudSidebarView,
   emptyLast,
+  finishedWorktreeIds,
   groupDraftPlace,
   groupPlaces,
   groupThreadWorktree,
@@ -19,6 +23,7 @@ import {
   placesSignature,
   reposOpenKey,
   showMainPlaceHeader,
+  withoutWorktrees,
 } from '../src/renderer/src/features/sidebar/project-places.ts';
 import {
   usesLocalCheckout,
@@ -690,4 +695,79 @@ test('mainRepoView handles single-repo, shared-branch multi-repo expansion, and 
   // Persistent fold keys are distinct per placement.
   assert.equal(reposOpenKey('local'), 'local:repos-open');
   assert.equal(reposOpenKey('cloud'), 'cloud:repos-open');
+});
+
+test('worktrees listed in the shared Closed section leave their folder, with their threads', () => {
+  const sections = [
+    {
+      visibleWorktrees: [{id: 'open'}, {id: 'merged'}] as Worktree[],
+      visibleThreads: [
+        {id: 'main', worktreeId: null},
+        {id: 'a', worktreeId: 'open'},
+        {id: 'b', worktreeId: 'merged', unread: true},
+      ] as ThreadSummary[],
+    },
+  ];
+
+  const [folder] = withoutWorktrees(sections, new Set(['merged']));
+
+  assert.deepEqual(
+    folder?.visibleWorktrees.map(w => w.id),
+    ['open'],
+  );
+
+  assert.deepEqual(
+    folder?.visibleThreads.map(t => t.id),
+    ['main', 'a'],
+  );
+
+  assert.equal(withoutWorktrees(sections, new Set()), sections);
+});
+
+test('finishedWorktreeIds selects only visible finished worktrees on the active placement', () => {
+  const wt = (id: string, placement: 'local' | 'cloud'): Worktree =>
+    ({id, placement, repos: [], createdAt: 1}) as unknown as Worktree;
+
+  const worktrees = [
+    wt('open', 'local'),
+    wt('merged', 'local'),
+    wt('hidden', 'local'),
+    wt('cloud-merged', 'cloud'),
+  ];
+
+  const mergedPr = (number: number) =>
+    ({
+      number,
+      state: 'merged',
+      url: `https://example.com/${number}`,
+    }) as BranchPr;
+
+  const prs: Record<string, BranchPr> = {
+    merged: mergedPr(1),
+    hidden: mergedPr(2),
+    'cloud-merged': mergedPr(3),
+  };
+
+  const ids = finishedWorktreeIds(
+    worktrees,
+    null,
+    prs,
+    [],
+    'local',
+    new Set(['hidden']),
+  );
+
+  assert.deepEqual(ids, ['merged']);
+});
+
+test('appendListedThreads appends visible closed threads in display order and skips missing ids', () => {
+  const t1 = {id: 't1'} as ThreadSummary;
+  const t2 = {id: 't2'} as ThreadSummary;
+  const t3 = {id: 't3'} as ThreadSummary;
+
+  assert.equal(appendListedThreads([t1], '', [t1, t2, t3]).length, 1);
+  assert.deepEqual(
+    appendListedThreads([t1], 't3\nmissing\nt2', [t1, t2, t3]).map(t => t.id),
+    ['t1', 't3', 't2'],
+  );
 });
