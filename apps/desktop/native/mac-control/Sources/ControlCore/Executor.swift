@@ -39,6 +39,26 @@ public final class Executor {
     if stopped() { throw ControlError("The person stopped it.") }
   }
 
+  /// Whether the window a step was planned on is still the one in front. A cell being edited has a window of its own.
+  func inFront(_ snapshot: Snapshot) -> Bool {
+    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == snapshot.pid else { return false }
+    let root = AXUIElementCreateApplication(snapshot.pid)
+    let window =
+      AX.element(AX.copy(root, kAXFocusedWindowAttribute)) ?? AX.element(AX.copy(root, kAXMainWindowAttribute))
+    guard let meant = snapshot.windowElement, let window else { return true }
+    return CFEqual(meant, window) || AX.string(window, kAXSubroleAttribute) == "AXFormulaEditingWindow"
+  }
+
+  /// Keys go wherever the focus is by now. People, shortcuts and Tab all move it, so this is asked before every piece.
+  func landing(_ snapshot: Snapshot) throws {
+    try proceed()
+    guard inFront(snapshot) else { throw ControlError("Another window came to the front, so it stopped there.") }
+    let root = AXUIElementCreateApplication(snapshot.pid)
+    if let field = AX.element(AX.copy(root, kAXFocusedUIElementAttribute)), Reader.describe(field).secure {
+      throw ControlError("A password field has the cursor. Passwords are for them to type.")
+    }
+  }
+
   public func run(_ step: Step, _ snapshot: Snapshot, confirmed: Bool = false) async throws -> Outcome {
     try proceed()
     let node = try target(step, snapshot)
@@ -74,9 +94,11 @@ public final class Executor {
           }
         }
       }
+      try replaces(step, snapshot, confirmed)
       return try await type(step.text, snapshot)
     case "key":
-      try key(step.text, snapshot.pid)
+      try replaces(step, snapshot, confirmed)
+      try key(step.text, snapshot)
       await pause(90)
       return .done("pressed")
     case "menu":
@@ -112,7 +134,6 @@ public final class Executor {
       return nil
     }
     guard let node = snapshot.node(step.target), let element = node.element else {
-      if !needed { return nil }
       throw ControlError("There is no control \(step.target) in this window.")
     }
     var raw: CFTypeRef?
@@ -191,9 +212,46 @@ public final class Executor {
     try press(node, snapshot)
   }
 
+  /// Typing, deleting and pasting take the place of whatever is selected, which can be a whole document.
+  func replaces(_ step: Step, _ snapshot: Snapshot, _ confirmed: Bool) throws {
+    let keys = Policy.normalise(step.text)
+    guard !confirmed, step.op == "type" || ["delete", "cmd+x", "cmd+v"].contains(keys) || keys.count == 1 else { return }
+    let root = AXUIElementCreateApplication(snapshot.pid)
+    guard let field = AX.element(AX.copy(root, kAXFocusedUIElementAttribute)),
+      let picked = AX.string(field, kAXSelectedTextAttribute), picked.count > 400
+    else { return }
+    throw NeedsYes(what: "Replace the text that is selected")
+  }
+
+  /// Changes only the part that differs, so the rest keeps its formatting and can't be changed by mistake.
+  func change(_ element: AXUIElement, from old: String, to new: String) -> Bool {
+    let (a, b) = (Array(old.utf16), Array(new.utf16))
+    var start = 0
+    while start < min(a.count, b.count), a[start] == b[start] { start += 1 }
+    var end = 0
+    while end < min(a.count, b.count) - start, a[a.count - 1 - end] == b[b.count - 1 - end] { end += 1 }
+    if start > 0, UTF16.isLeadSurrogate(a[start - 1]) { start -= 1 }
+    if end > 0, UTF16.isTrailSurrogate(a[a.count - end]) { end -= 1 }
+    var range = CFRange(location: start, length: a.count - start - end)
+    let words = String(decoding: b[start..<(b.count - end)], as: UTF16.self)
+    guard let place = AXValueCreate(.cfRange, &range),
+      AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, place) == .success
+    else { return false }
+    return AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, words as CFString) == .success
+  }
+
   func setText(_ node: Node, _ text: String, _ snapshot: Snapshot, _ confirmed: Bool) async throws -> Outcome {
     let element = node.element!
+    let old = AX.string(element, kAXValueAttribute) ?? ""
+    if node.role == "textarea", old != node.value ?? "" {
+      throw ControlError("The text changed since it was read. Look at it again.")
+    }
     AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+    if node.role == "textarea", !old.isEmpty, change(element, from: old, to: text) {
+      await pause(40)
+      if AX.string(element, kAXValueAttribute) == text { return .done("changed and checked") }
+    }
+    try proceed()
     AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, text as CFString)
     await pause(40)
     if AX.string(element, kAXValueAttribute) == text { return .done("filled and checked") }
@@ -205,17 +263,14 @@ public final class Executor {
     case .ask, .allow: break
     }
     try focus(node, snapshot)
-    try key("cmd+a", snapshot.pid)
+    try key("cmd+a", snapshot)
     return try await type(text, snapshot)
   }
 
-  func insert(_ text: String, _ pid: pid_t) async throws {
+  func insert(_ text: String, _ snapshot: Snapshot) async throws {
     var units = Array(text.utf16)[...]
     while !units.isEmpty {
-      try proceed()
-      guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
-        throw ControlError("Another app came to the front while typing, so typing stopped partway.")
-      }
+      try landing(snapshot)
       var size = min(18, units.count)
       if size < units.count, UTF16.isLeadSurrogate(units[units.startIndex + size - 1]) { size -= 1 }
       let chunk = Array(units.prefix(size))
@@ -227,7 +282,7 @@ public final class Executor {
         event.flags = []
         event.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
         event.setIntegerValueField(.eventSourceUserData, value: Executor.mark)
-        event.postToPid(pid)
+        event.postToPid(snapshot.pid)
       }
       await pause(4)
     }
@@ -236,13 +291,16 @@ public final class Executor {
   func type(_ text: String, _ snapshot: Snapshot) async throws -> Outcome {
     let root = AXUIElementCreateApplication(snapshot.pid)
     let field = AX.element(AX.copy(root, kAXFocusedUIElementAttribute))
-    if let field, Reader.describe(field).secure { throw ControlError("A password field has focus.") }
     let lines = text.components(separatedBy: "\n")
     for (index, line) in lines.enumerated() {
-      if index > 0 { try key("return", snapshot.pid) }
+      if index > 0 { try key("return", snapshot) }
       for (column, part) in line.components(separatedBy: "\t").enumerated() {
-        if column > 0 { try key("tab", snapshot.pid) }
-        try await insert(part, snapshot.pid)
+        if column > 0 {
+          try key("tab", snapshot)
+          // The app moves the cursor a moment later, and what it lands in decides whether typing goes on.
+          await pause(60)
+        }
+        try await insert(part, snapshot)
       }
     }
     guard let field else { return .done("typed, not confirmed") }
@@ -283,7 +341,7 @@ public final class Executor {
       return (field, over || window == "AXFormulaEditingWindow")
     }
     if typing().field {
-      try key("esc", snapshot.pid)
+      try key("esc", snapshot)
       await pause(40)
     }
     if !clicking { try select(cell, snapshot) }
@@ -296,7 +354,7 @@ public final class Executor {
     }
     if state.field && !state.here { throw ControlError("Cell \(cell.label) would not take the cursor.") }
     if state.field {
-      try key("esc", snapshot.pid)
+      try key("esc", snapshot)
       await pause(40)
     }
   }
@@ -304,7 +362,7 @@ public final class Executor {
   func enter(_ cell: Node, _ clicking: Bool, _ snapshot: Snapshot) async throws {
     try await settle(cell, clicking, snapshot)
     if !(cell.value ?? "").isEmpty || Reader.cellText(cell.element!, Reader.attributes(cell.element!)) != nil {
-      try key("delete", snapshot.pid)
+      try key("delete", snapshot)
       await pause(40)
     }
   }
@@ -331,9 +389,9 @@ public final class Executor {
       }
       guard let node else { throw ControlError("The sheet has no cell \(place) yet.") }
       try await enter(node, clicking, sheet)
-      try await insert(value, snapshot.pid)
+      try await insert(value, snapshot)
       await pause(value.hasPrefix("=") ? 120 : 15)
-      try key("return", snapshot.pid)
+      try key("return", snapshot)
       await pause(40)
     }
     for (place, value) in values { try await write(place, value, false) }
@@ -360,8 +418,8 @@ public final class Executor {
     return .refresh(([note] + formulas).joined(separator: ". "))
   }
 
-  func key(_ keys: String, _ pid: pid_t) throws {
-    try proceed()
+  func key(_ keys: String, _ snapshot: Snapshot) throws {
+    try landing(snapshot)
     let parts = Policy.normalise(keys).split(separator: "+").map(String.init)
     guard let name = parts.last, let code = Executor.keyCodes[name] else {
       throw ControlError("“\(keys)” isn't a key n8n Werk knows.")
@@ -376,7 +434,7 @@ public final class Executor {
       else { throw ControlError("macOS refused a key event.") }
       event.flags = flags
       event.setIntegerValueField(.eventSourceUserData, value: Executor.mark)
-      event.postToPid(pid)
+      event.postToPid(snapshot.pid)
     }
   }
 
@@ -449,17 +507,7 @@ public final class Executor {
 
   /// A click lands on whatever is on screen at that point, so the app and window it was meant for have to be there still.
   func aim(_ point: CGPoint, _ snapshot: Snapshot) throws {
-    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == snapshot.pid else {
-      throw ControlError("Another app came to the front, so nothing was clicked.")
-    }
-    let root = AXUIElementCreateApplication(snapshot.pid)
-    let window =
-      AX.element(AX.copy(root, kAXFocusedWindowAttribute)) ?? AX.element(AX.copy(root, kAXMainWindowAttribute))
-    if let meant = snapshot.windowElement, let window, !CFEqual(meant, window),
-      AX.string(window, kAXSubroleAttribute) != "AXFormulaEditingWindow"
-    {
-      throw ControlError("Another window came to the front, so nothing was clicked.")
-    }
+    guard inFront(snapshot) else { throw ControlError("Another window came to the front, so nothing was clicked.") }
     let listed =
       CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
       as? [[String: Any]] ?? []

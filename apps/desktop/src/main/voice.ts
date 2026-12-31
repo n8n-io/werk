@@ -81,7 +81,10 @@ export function voiceHandlers(voiceOn: () => boolean): VoiceMainHandlers {
     voiceRecordingSave: input => recordings.save(input),
     voiceRecordings: input => recordings.manage(input),
     macControl: input => {
-      if (!voiceOn()) {
+      // Turning voice off has to end what it is doing, so these two still get through.
+      const ends = input.method === 'stop' || input.method === 'finish';
+
+      if (!ends && !voiceOn()) {
         throw new Error(
           'Voice control is disabled. Turn on the Voice control feature flag in Settings → Feature flags.',
         );

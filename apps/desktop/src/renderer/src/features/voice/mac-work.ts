@@ -15,6 +15,10 @@ import {createVoiceWork, type VoiceWorkDeps} from './voice-work';
 /** How soon a stop reaches a step that is under way. */
 const STOP_CHECK_MS = 100;
 
+/** Models add the control's words to its id. */
+const idOf = (target: string): string =>
+  /^#\d+/.exec(target.trim())?.[0] ?? target.trim();
+
 export interface MacWorkDeps {
   /** Undefined where there is no desktop app to do it. */
   call: (input: MacControlInput) => Promise<MacControlReply> | undefined;
@@ -65,19 +69,24 @@ export function createMacWork(
 
         return seen;
       },
-      act: async (step, {turn, confirmed}) => {
-        const target = step.target.trim();
+      act: async (planned, {turn, confirmed}) => {
+        const target = idOf(planned.target);
+        const step = {...planned, target};
 
-        const line = seen
-          .split('\n')
-          .find(l => l.trim().startsWith(`${target} `));
+        if (target.startsWith('#')) {
+          const line = seen
+            .split('\n')
+            .find(l => l.trim().startsWith(`${target} `));
 
-        if (target.startsWith('#') && line && !isNamed(line, step.name)) {
-          return {
-            ok: false,
-            note: `${target} is ${line.trim().slice(target.length + 1, 90)}, not "${step.name}", so it was left alone`,
-            changed: false,
-          };
+          if (!line || !isNamed(line, step.name)) {
+            return {
+              ok: false,
+              note: line
+                ? `${target} is ${line.trim().slice(target.length + 1, 90)}, not "${step.name}", so it was left alone`
+                : `there is no control ${target}`,
+              changed: false,
+            };
+          }
         }
 
         const result = await act(step);

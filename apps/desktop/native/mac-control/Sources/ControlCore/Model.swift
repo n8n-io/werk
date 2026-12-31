@@ -39,17 +39,29 @@ public struct Node {
     return text
   }
 
-  public var line: String {
+  public var line: String { line(showing: 0) }
+
+  /// `showing` is how much of a text area is written out. Exactly as it is, quotes and all, since it may be written back.
+  func line(showing limit: Int) -> String {
     var text = String(repeating: "  ", count: min(depth, 8))
     if let id { text += id + " " }
     text += role
     if secure { return text + " [password, hidden]" }
     if !label.isEmpty { text += " \"\(Node.clean(label, 140))\"" }
-    if let value, !value.isEmpty, value != label {
-      text += " = \"\(Node.clean(value, role == "textarea" ? 6000 : 400))\""
+    if let value, !value.isEmpty, role == "textarea" {
+      text += " = " + Node.quoted(String(value.prefix(limit)))
+      if value.count > limit { text += " [only the first \(limit) of \(value.count) characters]" }
+    } else if let value, !value.isEmpty, value != label {
+      text += " = \"\(Node.clean(value, 400))\""
     }
     if !states.isEmpty { text += " (\(states.joined(separator: ", ")))" }
     return text
+  }
+
+  static func quoted(_ text: String) -> String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .withoutEscapingSlashes
+    return (try? encoder.encode(text)).map { String(decoding: $0, as: UTF8.self) } ?? "\"\""
   }
 
   static func clean(_ text: String, _ limit: Int) -> String {
@@ -91,14 +103,37 @@ public struct Snapshot {
     nodes.first { $0.id == id } ?? nodes.first { $0.gridRow != nil && $0.label == id }
   }
 
+  /// How much of one text area is shown, and of all in a window: a plan is made from a limited amount of text.
+  static let textLimit = 6000
+  static let textTotal = 12_000
+
+  /// By place in `nodes`, first come first served.
+  func showing() -> [Int: Int] {
+    var left = Snapshot.textTotal
+    var found: [Int: Int] = [:]
+    for (index, node) in nodes.enumerated() where node.role == "textarea" && !node.secure {
+      let count = min(node.value?.count ?? 0, Snapshot.textLimit, left)
+      found[index] = count
+      left -= count
+    }
+    return found
+  }
+
+  /// Not all of this text was shown, so whoever only read the window can't write it back whole.
+  public func isCut(_ id: String) -> Bool {
+    guard let index = nodes.firstIndex(where: { $0.id == id }), nodes[index].role == "textarea" else { return false }
+    return (nodes[index].value?.count ?? 0) > showing()[index] ?? 0
+  }
+
   public func render() -> String {
+    let texts = showing()
     var lines = ["app: \(app)  window: \"\(Node.clean(window, 120))\""]
     if !menus.isEmpty { lines.append("menus: " + menus.joined(separator: ", ")) }
     var index = 0
     var empty = 0
     while index < nodes.count {
       guard let row = nodes[index].gridRow else {
-        lines.append(nodes[index].line)
+        lines.append(nodes[index].line(showing: texts[index] ?? 0))
         index += 1
         continue
       }
@@ -139,11 +174,6 @@ public struct Step: Codable, Equatable {
   ]
 
   public var repaired: Step {
-    if let id = target.range(of: #"^#\d+\b"#, options: .regularExpression) {
-      var step = self
-      step.target = String(target[id])
-      return step
-    }
     guard ["open_app", "key", "menu", "type", "scroll"].contains(op), text.isEmpty, !target.isEmpty
     else { return self }
     return Step(op: op, text: target, commits: commits)

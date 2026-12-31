@@ -73,6 +73,7 @@ import {findHandlers} from './ipc/find-handlers';
 import {ipcAdapter} from './ipc/register';
 import {terminalHandlers} from './ipc/terminal-handlers';
 import {KeepAwake} from './keep-awake';
+import {stopMacControl} from './mac-control';
 import {registerMcpInstalls, takePendingMcpInstall} from './mcp-install';
 import {handlePreviews, registerPreviewScheme} from './preview-scheme';
 import {
@@ -865,6 +866,7 @@ app.whenReady().then(async () => {
 
     if (typeof flags?.voiceControl === 'boolean') {
       syncVoiceShortcut(flags.voiceControl);
+      if (!flags.voiceControl) stopMacControl();
     }
   });
 

@@ -100,6 +100,14 @@ public enum Policy {
       }
       return .ask(what)
     }
+    // No yes makes these all right, so they come before anything that asks.
+    if step.op == "key", systemKeys.contains(normalise(step.text)) {
+      return .refuse("\(step.text) is a system shortcut.")
+    }
+    if step.op == "set_text", snapshot.isCut(step.target) {
+      return .refuse(
+        "Only a part of this text was shown, so replacing it would lose the rest. Add to its end with type, or leave this change to them.")
+    }
     let action = step.describe(snapshot)
     if step.commits { return ask(action) }
     if step.op == "set_text", let value = node?.value, value.count > 400, !keeps(value, in: step.text) {
@@ -114,7 +122,6 @@ public enum Policy {
     let returns = (step.op == "type" && step.text.contains("\n"))
     if step.op == "key" {
       let keys = normalise(step.text)
-      if systemKeys.contains(keys) { return .refuse("\(step.text) is a system shortcut.") }
       if ["cmd+q", "cmd+delete", "cmd+shift+d", "cmd+return"].contains(keys) { return .ask(action) }
       if keys.hasSuffix("return") { return enter(action, snapshot, focused) }
     }
@@ -122,14 +129,41 @@ public enum Policy {
     return .allow
   }
 
-  /// Whether new text still has what was there, give or take the odd line that was meant to change.
+  /// Whether new text only adds to what was there, or changes a little of it. A line that is gone with nothing in its
+  /// place was more likely forgotten than meant.
   static func keeps(_ old: String, in new: String) -> Bool {
     func lines(_ text: String) -> [String] {
       text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
-    let before = lines(old)
-    let after = Set(lines(new))
-    return before.filter { !after.contains($0) }.count * 10 <= before.count
+    let (before, after) = (lines(old), lines(new))
+    var gone: Set<Int> = []
+    var added: Set<Int> = []
+    for change in after.difference(from: before) {
+      switch change {
+      case .remove(let offset, _, _): gone.insert(offset)
+      case .insert(let offset, _, _): added.insert(offset)
+      }
+    }
+    var (i, j, lost) = (0, 0, 0)
+    while i < before.count || j < after.count {
+      var (was, now): ([String], [String]) = ([], [])
+      while gone.contains(i) {
+        was.append(before[i])
+        i += 1
+      }
+      while added.contains(j) {
+        now.append(after[j])
+        j += 1
+      }
+      if was.count > now.count { return false }
+      let (a, b) = (was.joined(separator: "\n"), now.joined(separator: "\n"))
+      let start = a.commonPrefix(with: b).count
+      let rest = String(a.dropFirst(start).reversed())
+      lost += rest.count - rest.commonPrefix(with: String(b.dropFirst(start).reversed())).count
+      if i < before.count { i += 1 }
+      if j < after.count { j += 1 }
+    }
+    return lost <= max(80, old.count / 10)
   }
 
   public static func guardsDocument(

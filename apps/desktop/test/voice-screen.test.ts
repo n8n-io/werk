@@ -418,6 +418,56 @@ test('a yes is only for the conversation it was asked in', async () => {
   );
 });
 
+test('a step in another app is refused unless its id and words belong together', async () => {
+  for (const [target, name, ok] of [
+    ['#1', 'Send', true],
+    ['#1 Send', 'Send', true],
+    ['#1 Cancel', 'Cancel', false],
+    ['#1', 'Cancel', false],
+    ['#7', 'Send', false],
+  ] as const) {
+    const acted: MacControlInput[] = [];
+
+    const run = createMacWork({
+      call: async input => {
+        if (input.method === 'act') acted.push(input);
+
+        return {
+          ok: true,
+          note: '',
+          changed: false,
+          stopped: false,
+          trusted: true,
+          text: input.method === 'look' ? '#1 button "Send"' : undefined,
+        };
+      },
+      plan: async () => ({
+        steps: [{...step('press', target), name}],
+        finished: true,
+        say: '',
+      }),
+      check: async () => ({status: 'done', say: ''}),
+    });
+
+    await run({
+      outcome: 'send it',
+      confirmed: false,
+      turn: 1,
+      threadId: null,
+      places: [],
+      go: async () => ({ok: true, summary: ''}),
+      active: () => true,
+      onStep: () => {},
+    });
+
+    assert.deepEqual(
+      [...new Set(acted.map(a => a.target))],
+      ok ? ['#1'] : [],
+      `${target} called ${name}`,
+    );
+  }
+});
+
 test('stopping reaches a step that is under way in another app', async () => {
   let active = true;
   const methods: string[] = [];

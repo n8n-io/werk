@@ -63,7 +63,8 @@ Steps:
 - press: press a control or select a row. target is its id, such as #12.
 - fill: replace everything in a field with text. type: add text at the end of target, or at the cursor when target is \
 empty. To add or change something in the middle of a document, fill it with the whole new text and keep every other \
-line exactly as it is.
+line exactly as it is. The window shows such text as JSON, so \\n there is a line break: give the text itself. Text \
+marked [only the first ...] can't be filled, only added to with type.
 - Spreadsheet cells go by name, such as B3. To fill any number of them, use one fill step with the first cell as \
 target: a tab goes right, a new line starts the next row, and formulas start with =. It replaces what they had.
 - key: a shortcut in text, such as cmd+n, return or esc. menubar: a path in text, such as File > New.

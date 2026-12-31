@@ -159,11 +159,10 @@ public final class Session {
       ])
   }
 
-  private func sameApp(_ step: Step, _ snapshot: Snapshot) throws {
-    if !["open_app", "wait"].contains(step.op),
-      NSWorkspace.shared.frontmostApplication?.processIdentifier != snapshot.pid
-    {
-      throw ControlError("Another app came to the front.")
+  /// The plan was made for the window in the snapshot. Guards against changing the wrong document rely on it too.
+  private func sameWindow(_ step: Step, _ snapshot: Snapshot) throws {
+    if !["open_app", "wait"].contains(step.op), !executor.inFront(snapshot) {
+      throw ControlError("Another window came to the front. Look at it first.")
     }
   }
 
@@ -173,7 +172,7 @@ public final class Session {
     _ command: Command, _ step: Step, _ snapshot: Snapshot, _ what: String, _ reply: inout Reply
   ) throws -> Bool {
     let seen = try current()
-    try sameApp(step, seen)
+    try sameWindow(step, seen)
     var here = step
     if let element = snapshot.node(step.target)?.element {
       guard let node = seen.nodes.first(where: { $0.element.map { CFEqual($0, element) } ?? false }) else {
@@ -214,8 +213,11 @@ public final class Session {
       try await Task.sleep(nanoseconds: 120_000_000)
       try halt()
     }
-    // After the wait: that is when people switch to another app.
-    try sameApp(step, snapshot)
+    // After the wait: that is when people switch to something else.
+    try sameWindow(step, snapshot)
+    if step.op != "open_app", !step.target.isEmpty, snapshot.node(step.target) == nil {
+      throw ControlError("There is no control \(step.target) in this window. Look at it again.")
+    }
     let wasOpen = snapshot.windowElement.map { already.contains($0) } ?? false
     if Policy.guardsDocument(step, in: snapshot, wasOpen: wasOpen, request: asked) {
       throw ControlError(
@@ -244,6 +246,11 @@ public final class Session {
       reply.note = note
       reply.changed = true
     case .picture: break
+    }
+    // A shortcut or button can bring up another window. The steps after it were planned without seeing that one.
+    if step.op != "open_app", !executor.inFront(snapshot) {
+      reply.note += ", and another window is in front now"
+      reply.changed = true
     }
   }
 }

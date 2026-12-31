@@ -44,6 +44,21 @@ const unavailable = (note: string): MacControlReply => ({
   stopped: false,
 });
 
+/** Behind another app the window's timers would run once a second, and the work with them. */
+function keepAwake(on: boolean): void {
+  for (const window of BrowserWindow.getAllWindows()) {
+    window.webContents.setBackgroundThrottling(!on);
+  }
+}
+
+/** Ends whatever is under way in another app: voice was turned off. */
+export function stopMacControl(): void {
+  if (process.platform !== 'darwin') return;
+  keepAwake(false);
+  // A helper that is gone already has nothing left to stop.
+  helper({method: 'stop'}).catch(() => {});
+}
+
 /** Sends one call to the helper that uses other apps, starting it when needed. */
 export async function macControl(
   input: MacControlInput,
@@ -58,12 +73,8 @@ export async function macControl(
     );
   }
 
-  // Behind another app the window's timers would run once a second, and the work with them.
-  if (input.method === 'start' || input.method === 'finish') {
-    for (const window of BrowserWindow.getAllWindows()) {
-      window.webContents.setBackgroundThrottling(input.method === 'finish');
-    }
-  }
+  if (input.method === 'start') keepAwake(true);
+  if (input.method === 'finish') keepAwake(false);
 
   return helper(input);
 }

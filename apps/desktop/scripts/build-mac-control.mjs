@@ -1,6 +1,8 @@
 // Builds n8n Werk Control, the helper voice uses in other Mac apps, into native/mac-control/dist. The release build
-// signs it again with the app. macOS ties the Accessibility permission to the signature, so set
-// WERK_CONTROL_IDENTITY (and WERK_CONTROL_KEYCHAIN) to a certificate of yours to keep the permission between dev builds.
+// signs it again with the app. macOS ties the Accessibility permission to the signature. To keep the permission between
+// dev builds, set WERK_CONTROL_IDENTITY (and WERK_CONTROL_KEYCHAIN) to a self-signed certificate. One from an Apple
+// developer team doesn't work here: the helper then answers only to an n8n Werk signed by the same team, and a dev
+// build runs in a stock Electron.
 import {execFileSync} from 'node:child_process';
 import {
   copyFileSync,
