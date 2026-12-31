@@ -42,7 +42,6 @@ import {VirtualRows} from '@/components/virtual-rows';
 import {useArtifacts} from '@/features/artifacts/context';
 import {ContentSearch} from '@/features/explorer/content-search';
 import {RowMenuContent} from '@/features/explorer/row-menu';
-import {matchModArtifactForFile, useModUiContext} from '@/features/mods';
 import type {Edge} from '@/features/panes';
 import {SidebarAction, SidebarScroll} from '@/features/sidebar';
 import {host, local} from '@/lib/host';
@@ -138,6 +137,7 @@ export function ProjectTree({
   refresh,
   askNew,
   selected,
+  hasModFileViewer,
   onSelect,
   search,
   onCreate,
@@ -154,6 +154,8 @@ export function ProjectTree({
   /** A new file was asked for elsewhere (the palette): the name field opens as New file's does, once the tree is read. */
   askNew?: boolean;
   selected: string | null;
+  /** Whether a mod artifact viewer claims the given file path. */
+  hasModFileViewer?: (path: string) => boolean;
   /** A file was clicked. */
   onSelect: (
     path: string,
@@ -181,7 +183,6 @@ export function ProjectTree({
     listingsRef.current = listings;
   });
 
-  const modUi = useModUiContext();
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [cursor, setCursor] = useState<string | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -868,7 +869,7 @@ export function ProjectTree({
               canReveal={!!local()}
               onOpen={e.dir ? undefined : () => onSelect(path, false)}
               onOpenAsText={
-                !e.dir && matchModArtifactForFile(modUi.snapshot, path)
+                !e.dir && hasModFileViewer?.(path)
                   ? () => onSelect(path, false, undefined, undefined, true)
                   : undefined
               }

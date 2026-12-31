@@ -54,6 +54,7 @@ export interface UseRightPanelOptions {
   onAskedNewFile: () => void;
   createFile: (path: string) => Promise<string | null>;
   selectedTreePath: string | null;
+  hasModFileViewer?: (path: string) => boolean;
   onSelectTreeFile: (
     path: string,
     newTab?: boolean,
@@ -119,6 +120,7 @@ export function useRightPanel(opts: UseRightPanelOptions) {
     onAskedNewFile,
     createFile,
     selectedTreePath,
+    hasModFileViewer,
     onSelectTreeFile,
     fileSearch,
     place,
@@ -170,6 +172,7 @@ export function useRightPanel(opts: UseRightPanelOptions) {
           onAskedNew={onAskedNewFile}
           onCreate={createFile}
           selected={selectedTreePath}
+          hasModFileViewer={hasModFileViewer}
           onSelect={onSelectTreeFile}
           search={fileSearch}
         />
@@ -276,6 +279,7 @@ export function useRightPanel(opts: UseRightPanelOptions) {
       onAskedNewFile,
       createFile,
       selectedTreePath,
+      hasModFileViewer,
       onSelectTreeFile,
       fileSearch,
       place,

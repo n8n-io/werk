@@ -120,3 +120,20 @@ test('respects workspace scoping, when guards, order, and pattern specificity', 
     ['spine-view'],
   );
 });
+
+test('bounds pathological wildcard patterns without catastrophic backtracking', () => {
+  const pathological = makeArtifact({
+    filePatterns: ['*a*a*a*a*a*a*a*a*a*a*b', 'a/**/b/**/c/**/d/**/e.step'],
+  });
+
+  const longName = `/proj/${'a'.repeat(200)}`;
+
+  const start = performance.now();
+  assert.equal(artifactMatchesFile(pathological, longName), false);
+  const elapsedMs = performance.now() - start;
+
+  assert.ok(
+    elapsedMs < 100,
+    `expected bounded match time (<100ms), took ${elapsedMs.toFixed(1)}ms`,
+  );
+});

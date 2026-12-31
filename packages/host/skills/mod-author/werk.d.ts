@@ -1207,7 +1207,12 @@ export interface ModArtifactDef {
   icon?: string;
   order?: number;
   when?: ModPanelWhen;
-  /** Optional file-open hook patterns (e.g. ['.gltf', '.step', 'spine.yaml', '*.kicad_pcb']). Matched files open in this artifact with `{filePath, path}` in `context.params`. */
+  /**
+   * Optional file-open hook: files matching any pattern open in this artifact viewer instead of the
+   * default file editor, receiving `{filePath, path}` in `context.params`.
+   * Patterns are case-insensitive: extensions starting with `.` (e.g. `'.step'`), exact filenames
+   * (e.g. `'spine.yaml'`), or simple `*`/`?` wildcards (e.g. `'*.kicad_pcb'`, `'cad/*.yaml'`).
+   */
   filePatterns?: string[];
   render?: (
     context: ModRenderContext,
