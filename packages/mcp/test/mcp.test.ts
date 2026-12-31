@@ -178,7 +178,7 @@ test('a server under its catalog ID carries the catalog spelling, and one the us
       n8n: server(),
       github: server(),
       'incident-io': server(),
-      'n8n-sasha': server(),
+      'n8n-staging': server(),
     },
   });
 
@@ -190,7 +190,7 @@ test('a server under its catalog ID carries the catalog spelling, and one the us
       n8n: 'n8n',
       github: 'GitHub',
       'incident-io': 'incident.io',
-      'n8n-sasha': undefined,
+      'n8n-staging': undefined,
     },
   );
 });

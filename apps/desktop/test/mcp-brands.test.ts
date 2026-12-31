@@ -7,11 +7,11 @@ test('brandsByServer keys each logo and catalog name by server', () => {
   assert.deepEqual(
     brandsByServer([
       {name: 'github', icon: 'github.svg', catalogName: 'GitHub'},
-      {name: 'n8n-sasha', icon: 'n8n.svg'},
+      {name: 'n8n-staging', icon: 'n8n.svg'},
     ]),
     {
       github: {icon: 'github.svg', catalogName: 'GitHub'},
-      'n8n-sasha': {icon: 'n8n.svg', catalogName: undefined},
+      'n8n-staging': {icon: 'n8n.svg', catalogName: undefined},
     },
   );
 });

@@ -54,15 +54,15 @@ const summary = (servers: string[], brands: Record<string, McpBrand>) =>
   );
 
 test('the activity summary spells catalog servers like the catalog and others as the user named them', () => {
-  const html = summary(['n8n', 'github', 'n8n-sasha'], {
+  const html = summary(['n8n', 'github', 'n8n-staging'], {
     n8n: {catalogName: 'n8n'},
     github: {catalogName: 'GitHub'},
-    'n8n-sasha': {},
+    'n8n-staging': {},
   });
 
   assert.match(html, />n8n</);
   assert.match(html, />GitHub</);
-  assert.match(html, />n8n-sasha</);
+  assert.match(html, />n8n-staging</);
   assert.doesNotMatch(html, /\bcapitalize\b/);
 });
 
