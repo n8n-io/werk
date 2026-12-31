@@ -547,6 +547,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     actions.push({
       id: `mod-cmd:${cmd.modId}:${cmd.id}`,
       group: cmd.group ?? 'Mods',
+      mod: {id: cmd.modId, name: cmd.modName},
       label: cmd.title,
       meta: cmd.subtitle ?? cmd.modName,
       keywords: `mod ${cmd.modName} ${cmd.subtitle ?? ''}`,
@@ -564,6 +565,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     actions.push({
       id: windowCommandId(cmd),
       group: 'Mods',
+      mod: {id: cmd.modId, name: cmd.modName},
       label: cmd.title,
       meta: cmd.modName,
       keywords: `mod ${cmd.modName} ${cmd.keywords ?? ''}`,
@@ -579,6 +581,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     actions.push({
       id: `mod-panel:${panel.modId}:${panel.id}`,
       group: 'Mods',
+      mod: {id: panel.modId, name: panel.modName},
       label: `Open ${panel.title} panel`,
       meta: panel.modName,
       keywords: `mod panel sidebar ${panel.modName} ${panel.title}`,
@@ -594,6 +597,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     actions.push({
       id: `mod-rail:${page.modId}:${page.id}`,
       group: 'Mods',
+      mod: {id: page.modId, name: page.modName},
       label: `Open ${page.title}`,
       meta: page.modName,
       keywords: `mod page rail ${page.modName} ${page.title}`,

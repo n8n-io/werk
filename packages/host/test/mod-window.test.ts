@@ -363,6 +363,44 @@ test('what the script stores is kept apart from its host, and goes with the mod'
   assert.deepEqual(next.windowCode('vim').storage, {});
 });
 
+test('its settings reach the script, and changing one needs no new approval', async t => {
+  const h = await harness(t);
+  writeMod(h.userDir, '1', {
+    settings: [
+      {key: 'leader', type: 'string', label: 'Leader', default: 'Space'},
+      {key: 'map', type: 'string', label: 'Keys', multiline: true},
+      {key: 'on', type: 'boolean', label: 'On', default: false},
+    ],
+  });
+
+  const m = await h.open();
+  await m.approve('vim', true, m.windowCode('vim').hash);
+  const [before] = m.windowRuns();
+  // One with neither a value nor a default is left out.
+  assert.deepEqual(before?.settings, {leader: 'Space', on: false});
+
+  m.setSettings('vim', {
+    leader: ',',
+    on: true,
+    map: 'H = nav-back\nL = nav-forward',
+  });
+
+  const [after] = m.windowRuns();
+  assert.equal(after?.run, before.run);
+  assert.deepEqual(after?.settings, {
+    leader: ',',
+    map: 'H = nav-back\nL = nav-forward',
+    on: true,
+  });
+
+  // One workspace's own value isn't the window's, which shows them all.
+  m.setSettings('vim', {leader: ';'}, 'w1');
+  assert.equal(m.windowRuns()[0]?.settings.leader, ',');
+
+  m.setSettings('vim', {leader: null});
+  assert.equal(m.windowRuns()[0]?.settings.leader, 'Space');
+});
+
 test("the skill's window example type-checks", async t => {
   const h = await harness(t);
   const example = readFileSync(SKILL, 'utf8')

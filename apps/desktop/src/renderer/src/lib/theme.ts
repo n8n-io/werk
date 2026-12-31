@@ -130,6 +130,23 @@ export function subscribeTheme(listener: () => void): () => void {
   };
 }
 
+/** For whoever changed the page's colours another way, such as a mod: editors and terminals read them again. */
+export function colorsChanged(): void {
+  for (const listener of listeners) listener();
+}
+
+/** Calls `fn` when the app goes from light to dark or back, whatever else about its theme changes. */
+export function watchColorMode(fn: (mode: ColorMode) => void): () => void {
+  let last = getColorMode();
+
+  return subscribeTheme(() => {
+    const mode = getColorMode();
+    if (mode === last) return;
+    last = mode;
+    fn(mode);
+  });
+}
+
 /**
  * Shows `id` with the CSS the themes folder has for it, and caches both for the next start. A theme that's gone shows
  * as n8n; the host keeps the choice, so it comes back if the folder does.

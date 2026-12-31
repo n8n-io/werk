@@ -1,5 +1,6 @@
 /** Where the app and mods' window scripts meet: what the app offers them now, and what they added to it. */
 import type {Question, QuestionAnswer} from '@n8n-werk/protocol';
+import {APP_ACTIONS_NOT_FOR_MODS} from '@n8n-werk/protocol/host-api/app-actions';
 import type {
   WerkCommand,
   WerkCommandResult,
@@ -13,7 +14,10 @@ import {type AskedQuestions, toAnswers, toWerkQuestion} from './questions';
 /** A row of the command palette, as much of it as this needs. */
 export interface CommandRow {
   id: string;
+  group: string;
   label: string;
+  /** The mod it's from. */
+  mod?: {id: string; name: string};
   keywords?: string;
   shortcut?: string;
   unavailable?: string;
@@ -28,7 +32,11 @@ export interface WindowModApp {
   rows(): CommandRow[];
   /** Opens the app's own palette at a row that has a list under it. */
   openRow(id: string): void;
+  /** Opens the app's own palette with something typed already. */
+  openPalette(query: string): boolean;
   focus(region: WerkRegion): boolean;
+  /** What had the keyboard before the app's palette took it. */
+  focusBeforePalette(): HTMLElement | null;
   /** Sends the user's answers to a question the agent asked. */
   answer(
     id: string,
@@ -51,7 +59,9 @@ export interface WindowCommand {
 const IDLE: WindowModApp = {
   rows: () => [],
   openRow: () => {},
+  openPalette: () => false,
   focus: () => false,
+  focusBeforePalette: () => null,
   answer: async () => {},
 };
 
@@ -106,15 +116,25 @@ export const listCommands = (): WerkCommand[] =>
     .map(row => ({
       id: row.id,
       title: row.label,
+      group: row.group,
+      ...(row.mod ? {mod: {id: row.mod.id, name: row.mod.name}} : {}),
+      ...(row.items ? {opensList: true} : {}),
       ...(row.keywords ? {keywords: row.keywords} : {}),
       ...(row.shortcut ? {shortcut: row.shortcut} : {}),
       ...(row.unavailable ? {unavailable: row.unavailable} : {}),
     }));
 
-export function runCommand(id: string): WerkCommandResult {
+/** `pressing`: whether the user is pressing something right now, without which nothing that can end work runs. */
+export function runCommand(id: string, pressing: boolean): WerkCommandResult {
   const row = app.rows().find(r => r.id === id);
   if (!row) return {ok: false, reason: `There is no command "${id}" here.`};
   if (row.unavailable) return {ok: false, reason: row.unavailable};
+
+  if (!pressing && (APP_ACTIONS_NOT_FOR_MODS as readonly string[]).includes(id))
+    return {
+      ok: false,
+      reason: `“${row.label}” only runs from your own key press or click.`,
+    };
 
   if (row.items) {
     app.openRow(row.id);
@@ -155,6 +175,46 @@ export function windowCommandRun(command: WindowCommand) {
           : undefined;
     },
     finalFocus: () => (moved?.isConnected ? moved : undefined),
+  };
+}
+
+// ---- Focus ----
+
+/** Remembers what has the keyboard and what's selected in it. What it returns puts both back, or says it can't. */
+export function saveFocus(): () => boolean {
+  const active = document.activeElement;
+  const inPalette = active?.closest('[data-command-palette]');
+  const at = inPalette ? app.focusBeforePalette() : active;
+  const selection = window.getSelection();
+  // An editor (the message box) would otherwise put the cursor at its start. A field keeps its own.
+  const range =
+    !inPalette &&
+    at instanceof HTMLElement &&
+    at.isContentEditable &&
+    selection?.rangeCount
+      ? selection.getRangeAt(0).cloneRange()
+      : null;
+
+  return () => {
+    // Nothing had it: a key then goes to the page itself.
+    if (at === document.body) {
+      if (document.activeElement instanceof HTMLElement)
+        document.activeElement.blur();
+
+      return true;
+    }
+
+    if (!(at instanceof HTMLElement) || !at.isConnected) return false;
+    if (at.closest('[inert], [hidden]')) return false;
+    at.focus({preventScroll: true});
+    if (!at.contains(document.activeElement)) return false;
+
+    if (range && at.contains(range.startContainer)) {
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+    }
+
+    return true;
   };
 }
 
@@ -229,4 +289,26 @@ export function answerQuestion(
   });
 
   return true;
+}
+
+// ---- Approvals ----
+
+let waiting = false;
+const approvalListeners = new Set<(waiting: boolean) => void>();
+
+export const isApprovalWaiting = (): boolean => waiting;
+
+/** Whether the thread on screen waits for the user to allow something. Mods hear no more of it than that. */
+export function setApprovalWaiting(next: boolean): void {
+  if (next === waiting) return;
+  waiting = next;
+  for (const listener of approvalListeners) listener(next);
+}
+
+export function watchApproval(listener: (waiting: boolean) => void) {
+  approvalListeners.add(listener);
+
+  return () => {
+    approvalListeners.delete(listener);
+  };
 }

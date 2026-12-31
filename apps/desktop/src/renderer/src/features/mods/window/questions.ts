@@ -39,6 +39,14 @@ export const askedIn = (
     return questions ? [{id: item.id, questions}] : [];
   });
 
+/** Whether the agent waits for the user to allow what this item would do: a command, a tool, a change to the app. */
+export const isApprovalAsked = (item: TranscriptItem): boolean =>
+  item.kind === 'approval' &&
+  item.status === 'pending' &&
+  item.action?.kind !== 'question';
+
+export const isAny = (items: readonly unknown[]): boolean => items.length > 0;
+
 export const NOTHING_ASKED: readonly AskedQuestions[] = [];
 
 function toItem(q: Question, index: number): WerkQuestionItem {

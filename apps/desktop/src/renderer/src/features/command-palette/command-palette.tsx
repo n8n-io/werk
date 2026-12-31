@@ -33,6 +33,8 @@ export interface PaletteCommand {
   id: string;
   group: string;
   label: string;
+  /** The mod it's from. */
+  mod?: {id: string; name: string};
   labelClassName?: string;
   icon?: ReactNode;
   /** Shown on the right: a shortcut, a project name, the current value. */
@@ -117,8 +119,12 @@ function giveFocus(el: HTMLElement): HTMLElement | false {
 export interface PaletteHandle {
   /** Opens it, or what a mod put in its place; with `startAt`, always this one, on that row's list. */
   open(startAt?: string): void;
+  /** Opens this one, whatever a mod put in its place, with `query` typed. */
+  openOwn(query: string): void;
   close(): void;
   toggle(startAt?: string): void;
+  /** What had the keyboard before this took it. */
+  focusBefore(): HTMLElement | null;
 }
 
 export function CommandPalette({
@@ -133,28 +139,11 @@ export function CommandPalette({
 }) {
   const [open, setOpen] = useState(false);
   const [startAt, setStartAt] = useState<string>();
-
-  useImperativeHandle(
-    ref,
-    () => ({
-      open(page) {
-        if (!page && openReplacement()) return;
-        setStartAt(page);
-        setOpen(true);
-      },
-      close() {
-        setOpen(false);
-      },
-      toggle(page) {
-        if (!page && !open && openReplacement()) return;
-        setStartAt(page);
-        setOpen(value => !value);
-      },
-    }),
-    [open],
-  );
-
   const [query, setQuery] = useState('');
+  /** What an opening starts with. */
+  const [startQuery, setStartQuery] = useState('');
+  const lastFocused = useRef<HTMLElement | null>(null);
+
   const [stack, setStack] = useState<PaletteCommand[]>([]);
   // The row the user went to, by its id: rows found later can come in above it. Null for the first one.
   const [picked, setPicked] = useState<string | null>(null);
@@ -168,10 +157,45 @@ export function CommandPalette({
   // Whether the palette is still open, read when its search takes focus back: while it closes, a row's run may have
   // given focus to something of its own (the file tree's name field).
   const isOpen = useRef(open);
-  const lastFocused = useRef<HTMLElement | null>(null);
   const chosenFinalFocus = useRef<NonNullable<
     PaletteCommand['finalFocus']
   > | null>(null);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      open(page) {
+        // First, as a mod may ask for this one with something typed.
+        setStartQuery('');
+        if (!page && openReplacement()) return;
+        setStartAt(page);
+        setOpen(true);
+      },
+      openOwn(typed) {
+        setStartAt(undefined);
+        setStartQuery(typed);
+        setOpen(true);
+        if (!open) return;
+        // Open already, or closing for the command that asks: it starts again here, as nothing opens below.
+        isOpen.current = true;
+        chosenFinalFocus.current = null;
+        setQuery(typed);
+        setStack([]);
+      },
+      close() {
+        setOpen(false);
+      },
+      toggle(page) {
+        setStartQuery('');
+        if (!page && !open && openReplacement()) return;
+        setStartAt(page);
+        // Not the other way round from what it is by then: a mod may have opened this one before it said no.
+        setOpen(!open);
+      },
+      focusBefore: () => lastFocused.current,
+    }),
+    [open],
+  );
 
   useEffect(() => {
     if (open && !isOpen.current) {
@@ -223,7 +247,7 @@ export function CommandPalette({
         ? commands().find(c => c.id === startAt && c.items)
         : undefined;
 
-      setQuery('');
+      setQuery(startQuery);
       setStack(start ? [start] : []);
       setPicked(null);
       setExpanded(new Set());

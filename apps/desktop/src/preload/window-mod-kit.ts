@@ -165,8 +165,42 @@ export function windowModKit(bridge: WindowModBridge): void {
     return !root?.contains(target) && target.closest(OVERLAY) !== null;
   };
 
+  /** Whether the keyboard is in the part of the page of another mod, whose keys are its own. */
+  const inOtherMod = (e: KeyboardEvent): boolean => {
+    for (const node of e.composedPath()) {
+      if (!(node instanceof Element)) continue;
+      const own = node.closest<HTMLElement>('[data-werk-mod]');
+      if (own) return own.dataset.werkMod !== mod.id;
+    }
+
+    return false;
+  };
+
+  const isMine = (e: KeyboardEvent): boolean =>
+    !e.defaultPrevented &&
+    !e.isComposing &&
+    // What a press says while an input method is about to compose.
+    e.keyCode !== 229 &&
+    !inOtherMod(e);
+
+  const captures: ((event: KeyboardEvent) => unknown)[] = [];
+
+  const onCapture = (e: KeyboardEvent) => {
+    if (!captures.length || !isMine(e)) return;
+
+    // A copy, as one may take itself out.
+    for (const handler of captures.slice()) {
+      if (handler(e) !== true) continue;
+      under = null;
+      e.preventDefault();
+      e.stopPropagation();
+
+      return;
+    }
+  };
+
   const onKey = (e: KeyboardEvent) => {
-    if (e.defaultPrevented || e.isComposing) return;
+    if (!isMine(e)) return;
     if (/^(Shift|Control|Alt|Meta|CapsLock)$/.test(e.key)) return;
     if (bindings.length === 0) return;
 
@@ -211,8 +245,10 @@ export function windowModKit(bridge: WindowModBridge): void {
     else under = {bindings: found, at: step + 1, since: e.timeStamp};
   };
 
-  // On the document, after the app's own shortcuts, which listen on the window and keep what they take.
-  document.addEventListener('keydown', onKey, true);
+  // After the app's own shortcuts, which listen on the window and keep what they take. A press goes through every
+  // mod's listener on the document before any on the root below it, so what modes capture comes before single keys.
+  document.addEventListener('keydown', onCapture, true);
+  document.documentElement.addEventListener('keydown', onKey, true);
 
   // ---- Elements ----
 
@@ -228,6 +264,26 @@ export function windowModKit(bridge: WindowModBridge): void {
   // ---- Storage ----
 
   const stored = new Map(Object.entries(bridge.stored));
+
+  // ---- Settings ----
+
+  let settings = {...bridge.settings};
+  const settingListeners = new Set<(changed: typeof settings) => unknown>();
+
+  const settingsOff = bridge.watchSettings(next => {
+    const changed = Object.fromEntries(
+      [...new Set([...Object.keys(settings), ...Object.keys(next)])]
+        .filter(key => settings[key] !== next[key])
+        .map(key => [key, next[key]]),
+    ) as typeof settings;
+
+    settings = {...next};
+    if (!Object.keys(changed).length) return;
+    for (const tell of settingListeners) tell({...changed});
+  });
+
+  /** Whether the mod changed the page's colours, so they're read again once its styles are gone. */
+  let recolored = false;
 
   const werk: WerkWindow = {
     mod: {id: mod.id, name: mod.name},
@@ -282,8 +338,20 @@ export function windowModKit(bridge: WindowModBridge): void {
           under = null;
         });
       },
+      capture(handler) {
+        isFn(handler, 'keys.capture');
+        if (!live) return nothing;
+        const own = guard(handler);
+        captures.push(own);
+
+        return registered(() => void captures.splice(captures.indexOf(own), 1));
+      },
+      isMine: event => live && isMine(event),
     },
-    focus: {set: region => live && bridge.setFocus(region)},
+    focus: {
+      set: region => live && bridge.setFocus(region),
+      save: () => (live ? bridge.saveFocus() : () => false),
+    },
     composer: {
       text: () => (live ? bridge.composerText() : ''),
       insert: text => live && bridge.insertInComposer(String(text)),
@@ -309,7 +377,24 @@ export function windowModKit(bridge: WindowModBridge): void {
         return registered(() => style.remove());
       },
     },
+    theme: {
+      mode: () => bridge.colorMode(),
+      onChange(fn) {
+        isFn(fn, 'theme.onChange');
+        if (!live) return nothing;
+        const tell = guard(fn);
+
+        return registered(bridge.watchColorMode(mode => void tell(mode)));
+      },
+      changed() {
+        if (!live) return;
+        recolored = true;
+        bridge.colorsChanged();
+      },
+    },
     palette: {
+      open: query =>
+        live && bridge.openPalette(query === undefined ? '' : String(query)),
       replace(open) {
         isFn(open, 'palette.replace');
         if (!live) return nothing;
@@ -337,6 +422,31 @@ export function windowModKit(bridge: WindowModBridge): void {
       },
       answer: (id, answers) =>
         live && bridge.answerQuestion(String(id), {...answers}),
+    },
+    approvals: {
+      waiting: () => live && bridge.approvalWaiting(),
+      onChange(fn) {
+        isFn(fn, 'approvals.onChange');
+        if (!live) return nothing;
+        const tell = guard(fn);
+
+        return registered(bridge.watchApproval(now => void tell(now)));
+      },
+    },
+    settings: {
+      get<T>(key: string) {
+        return (Object.hasOwn(settings, key) ? settings[key] : undefined) as
+          | T
+          | undefined;
+      },
+      onChange(fn) {
+        isFn(fn, 'settings.onChange');
+        if (!live) return nothing;
+        const tell = guard(fn);
+        settingListeners.add(tell);
+
+        return registered(() => void settingListeners.delete(tell));
+      },
     },
     storage: {
       get<T>(key: string) {
@@ -419,9 +529,17 @@ export function windowModKit(bridge: WindowModBridge): void {
       }
     }
 
-    document.removeEventListener('keydown', onKey, true);
+    try {
+      if (recolored) bridge.colorsChanged();
+    } catch (err) {
+      problems.push(describe(err));
+    }
+
+    document.removeEventListener('keydown', onCapture, true);
+    document.documentElement.removeEventListener('keydown', onKey, true);
     removeEventListener('error', onError);
     removeEventListener('unhandledrejection', onRejection);
+    settingsOff();
     root?.remove();
 
     return problems;

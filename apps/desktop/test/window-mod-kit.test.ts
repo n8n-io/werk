@@ -66,15 +66,22 @@ function page() {
   const head = new FakeElement(['page']);
   const body = new FakeElement(['page']);
   const onDocument = listeners();
+  /** The page's root: a press reaches its listeners after all of the document's. */
+  const onRoot = listeners();
   let now = 0;
 
   return {
     head,
     body,
     onDocument,
+    onRoot,
     document: {
       head,
       body,
+      documentElement: {
+        addEventListener: onRoot.add,
+        removeEventListener: onRoot.remove,
+      },
       createElement: () => new FakeElement(),
       addEventListener: onDocument.add,
       removeEventListener: onDocument.remove,
@@ -88,6 +95,7 @@ function page() {
 
       for (const key of keys) {
         prevented = taken as boolean;
+        let stopped = false;
         now += 100;
         const e = {
           key,
@@ -102,7 +110,9 @@ function page() {
           preventDefault: () => {
             prevented = true;
           },
-          stopPropagation: () => {},
+          stopPropagation: () => {
+            stopped = true;
+          },
           get defaultPrevented() {
             return prevented;
           },
@@ -110,6 +120,7 @@ function page() {
         };
 
         onDocument.fire('keydown', e);
+        if (!stopped) onRoot.fire('keydown', e);
       }
 
       return prevented;
@@ -143,6 +154,8 @@ function start(
     mac: true,
     hasHost: false,
     stored: {},
+    settings: {},
+    watchSettings: () => () => {},
     ready: fn => {
       stop = fn;
     },
@@ -152,6 +165,13 @@ function start(
     runCommand: note('run', {ok: true as const}),
     addCommand: note('add', () => void calls.push(['removed'])),
     setFocus: note('focus', true),
+    saveFocus: note('save', () => true),
+    openPalette: note('open', true),
+    colorMode: () => 'dark',
+    watchColorMode: note('mode', () => {}),
+    colorsChanged: note('colors', undefined),
+    approvalWaiting: () => true,
+    watchApproval: note('approval', () => {}),
     composerText: note('text', 'hi'),
     insertInComposer: note('insert', true),
     replacePalette: note('palette', () => {}),
@@ -324,7 +344,7 @@ test('after 10 reloads one press runs one handler, and one of each element is le
   on.press(['g', 't']);
   assert.equal(runs, 1);
   assert.equal(on.body.children.length + on.head.children.length, 0);
-  assert.equal(on.onDocument.count(), 0);
+  assert.equal(on.onDocument.count() + on.onRoot.count(), 0);
   assert.equal(mod.onWindow.count(), 0);
 });
 
@@ -451,4 +471,197 @@ test('the kit leaves no way around the policy it can close', () => {
   assert.equal(runInContext('typeof RTCPeerConnection', world), 'undefined');
   assert.throws(() => runInContext('"use strict"; werk.keys.on = 1', world));
   assert.throws(() => runInContext('"use strict"; werk = 1', world));
+});
+
+/** An element inside a mod's own part of the page. */
+const partOf = (id: string) => {
+  const part = new FakeElement(['[data-werk-mod]']);
+  part.dataset.werkMod = id;
+  const child = new FakeElement();
+  child.parent = part;
+
+  return child;
+};
+
+test("keys: while the keyboard is in a mod's part of the page, only that mod gets them", () => {
+  const on = page();
+  const got: string[] = [];
+
+  for (const id of ['vim', 'ask'])
+    start(
+      on,
+      werk => {
+        werk.keys.on('x', () => got.push(`${id} on`));
+        werk.keys.capture(e => {
+          got.push(`${id} saw`);
+          assert.equal(werk.keys.isMine(e), true);
+        });
+      },
+      {mod: {id, name: id}},
+    );
+
+  on.press(['x'], {at: partOf('ask')});
+  assert.deepEqual(got.splice(0), ['ask saw', 'ask on']);
+  // A mod that isn't running, or an old one with only listeners of its own.
+  assert.equal(on.press(['x'], {at: partOf('other')}), false);
+  assert.deepEqual(got.splice(0), []);
+  on.press(['x']);
+  assert.deepEqual(got, ['vim saw', 'ask saw', 'vim on']);
+});
+
+test('keys.isMine: not what was taken, is being composed, or is for another mod', () => {
+  const on = page();
+  const {werk, stop} = start(on, () => {});
+  const press = (more: object) =>
+    werk.keys.isMine({
+      defaultPrevented: false,
+      isComposing: false,
+      keyCode: 74,
+      composedPath: () => [on.body],
+      ...more,
+    } as never);
+
+  assert.equal(press({}), true);
+  assert.equal(press({composedPath: () => [partOf('vim')]}), true);
+  assert.equal(press({composedPath: () => [partOf('ask')]}), false);
+  assert.equal(press({defaultPrevented: true}), false);
+  assert.equal(press({isComposing: true}), false);
+  assert.equal(press({keyCode: 229}), false);
+  stop();
+  assert.equal(press({}), false);
+});
+
+test('keys.capture: hears all that is left, in order, until one takes it', () => {
+  const on = page();
+  const got: string[] = [];
+  let takes = '';
+
+  let off = () => {};
+
+  const capture = (id: string) => (werk: WerkWindow) => {
+    werk.keys.on('g t', () => got.push(`${id} on`));
+    const stop = werk.keys.capture(e => {
+      got.push(`${id} ${e.key}`);
+
+      return takes === id;
+    });
+
+    off = stop;
+  };
+
+  const first = start(on, capture('a'), {mod: {id: 'a', name: 'A'}});
+  start(on, capture('b'), {mod: {id: 'b', name: 'B'}});
+
+  // In a field and a terminal too, and a key held alone.
+  for (const at of [typing, terminal])
+    assert.equal(on.press(['Escape'], {at}), false);
+  on.press(['Shift']);
+  assert.deepEqual(got.splice(0), [
+    'a Escape',
+    'b Escape',
+    'a Escape',
+    'b Escape',
+    'a Shift',
+    'b Shift',
+  ]);
+
+  // Taken by the first, neither the second nor any mod's `on` gets it.
+  takes = 'a';
+  assert.equal(on.press(['g', 't']), true);
+  assert.deepEqual(got.splice(0), ['a g', 'a t']);
+
+  // The last one before single keys, though the first mod's `on` was there before it.
+  takes = 'b';
+  assert.equal(on.press(['g', 't']), true);
+  assert.deepEqual(got.splice(0), ['a g', 'b g', 'a t', 'b t']);
+
+  // What the app took, or a character being composed, is no one's.
+  on.press(['g'], {taken: true});
+  on.press(['g'], {isComposing: true});
+  assert.deepEqual(got.splice(0), []);
+
+  off();
+  first.stop();
+  on.press(['g', 't']);
+  assert.deepEqual(got, ['b on']);
+});
+
+test('keys.capture: one that throws, or answers later, takes nothing', () => {
+  const on = page();
+  const mod = start(on, werk => {
+    werk.keys.capture(() => {
+      throw new Error('in capture');
+    });
+
+    werk.keys.capture((async () => true) as never);
+  });
+
+  assert.equal(on.press(['j']), false);
+  assert.match(mod.errors[0]!, /in capture/);
+});
+
+test('settings: what is set now, and only what changed is told', () => {
+  let tell: (all: Record<string, string | number | boolean>) => void = () => {};
+
+  const heard: unknown[] = [];
+  const {werk, stop} = start(
+    page(),
+    w => w.settings.onChange(changed => heard.push({...changed})),
+    {
+      settings: {leader: 'Space', size: 0},
+      watchSettings: fn => {
+        tell = fn;
+
+        return () => {};
+      },
+    },
+  );
+
+  assert.equal(werk.settings.get('leader'), 'Space');
+  assert.equal(werk.settings.get('size'), 0);
+  assert.equal(werk.settings.get('none'), undefined);
+  assert.equal(werk.settings.get('toString'), undefined);
+  tell({leader: 'Space', size: 0});
+  tell({leader: ',', on: false});
+  assert.equal(werk.settings.get('leader'), ',');
+  assert.equal(werk.settings.get('size'), undefined);
+  assert.deepEqual(heard, [{leader: ',', size: undefined, on: false}]);
+  stop();
+  tell({leader: ';'});
+  assert.equal(heard.length, 1);
+});
+
+test('the rest reaches the app, and nothing does after a stop', () => {
+  const {werk, calls, stop} = start(page(), () => {});
+  assert.equal(werk.palette.open('split'), true);
+  assert.equal(werk.palette.open(), true);
+  assert.equal(werk.approvals.waiting(), true);
+  assert.equal(werk.theme.mode(), 'dark');
+  assert.equal(werk.focus.save()(), true);
+  assert.deepEqual(calls.splice(0), [
+    ['open', 'split'],
+    ['open', ''],
+    ['save'],
+  ]);
+
+  stop();
+  // It never touched the colours, so nothing reads them again.
+  assert.deepEqual(calls, []);
+  assert.equal(werk.palette.open(), false);
+  assert.equal(werk.approvals.waiting(), false);
+  assert.equal(werk.focus.save()(), false);
+  assert.deepEqual(calls, []);
+});
+
+test('theme.changed: editors read the colours again, also once the mod is gone', () => {
+  const on = page();
+  const mod = start(on, werk => {
+    werk.ui.style('body {}');
+    werk.theme.changed();
+  });
+
+  assert.deepEqual(mod.calls.splice(0), [['colors']]);
+  mod.stop();
+  assert.equal(on.head.children.length, 0);
+  assert.deepEqual(mod.calls, [['colors']]);
 });

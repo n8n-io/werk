@@ -12,16 +12,21 @@ import {
   addWindowCommand,
   answerQuestion,
   type CommandRow,
+  isApprovalWaiting,
   listCommands,
   openReplacement,
   provideApp,
   replacePalette,
   runCommand,
+  saveFocus,
+  setApprovalWaiting,
   setAsked,
+  watchApproval,
   watchQuestions,
 } from '../src/renderer/src/features/mods/window/app-side.ts';
 import {
   askedIn,
+  isApprovalAsked,
   isAsked,
   toAnswers,
   toWerkQuestion,
@@ -62,6 +67,16 @@ const QUESTIONS: Question[] = [
   {type: 'confirm', prompt: 'Go on?', labels: ['Do it', 'Stop']},
   {type: 'text', prompt: 'Name?'},
 ];
+
+/** What the app offers, for a test to put its own over. */
+const APP: Parameters<typeof provideApp>[0] = {
+  rows: () => [],
+  openRow: () => {},
+  openPalette: () => false,
+  focus: () => false,
+  focusBeforePalette: () => null,
+  answer: async () => {},
+};
 
 const settle = () => new Promise(r => setTimeout(r, 20));
 
@@ -146,9 +161,8 @@ test('an answer goes out once, and again only when it failed', async () => {
   const sent: unknown[] = [];
   let fails = true;
   provideApp({
+    ...APP,
     rows: () => [],
-    openRow: () => {},
-    focus: () => false,
     answer: async (id, _questions, answers) => {
       sent.push([id, answers]);
       if (fails) throw new Error('offline');
@@ -176,26 +190,30 @@ test("commands are the palette's own rows, and say why they can't run", () => {
   const rows: CommandRow[] = [
     {
       id: 'new-thread',
+      group: 'Panels',
       label: 'New thread',
       shortcut: '⌘N',
       run: () => ran.push('new'),
     },
     {
       id: 'close-tab',
+      group: 'Panels',
       label: 'Close tab',
       unavailable: 'Only one.',
       run: () => ran.push('close'),
     },
-    {id: 'split', label: 'Split', run: () => false},
-    {id: 'model', label: 'Change model', items: () => []},
+    {id: 'split', group: 'Panels', label: 'Split', run: () => false},
+    {id: 'model', group: 'Panels', label: 'Change model', items: () => []},
     {
       id: 'settings:mods',
+      group: 'Panels',
       label: 'Mods',
       searchOnly: true,
       run: () => ran.push('mods'),
     },
     {
       id: 'breaks',
+      group: 'Panels',
       label: 'Breaks',
       run: () => {
         throw new Error('no');
@@ -204,9 +222,9 @@ test("commands are the palette's own rows, and say why they can't run", () => {
   ];
 
   provideApp({
+    ...APP,
     rows: () => rows,
     openRow: id => opened.push(id),
-    focus: () => false,
     answer: async () => {},
   });
 
@@ -216,14 +234,147 @@ test("commands are the palette's own rows, and say why they can't run", () => {
   );
 
   assert.equal(listCommands()[0]?.shortcut, '⌘N');
-  assert.deepEqual(runCommand('new-thread'), {ok: true});
-  assert.deepEqual(runCommand('close-tab'), {ok: false, reason: 'Only one.'});
-  assert.equal(runCommand('split').ok, false);
-  assert.deepEqual(runCommand('model'), {ok: true});
+  assert.deepEqual(runCommand('new-thread', false), {ok: true});
+  assert.deepEqual(runCommand('close-tab', true), {
+    ok: false,
+    reason: 'Only one.',
+  });
+
+  assert.equal(runCommand('split', false).ok, false);
+  assert.deepEqual(runCommand('model', false), {ok: true});
   assert.deepEqual(opened, ['model']);
-  assert.deepEqual(runCommand('breaks'), {ok: false, reason: 'no'});
-  assert.equal(runCommand('nope').ok, false);
+  assert.deepEqual(runCommand('breaks', false), {ok: false, reason: 'no'});
+  assert.equal(runCommand('nope', false).ok, false);
   assert.deepEqual(ran, ['new']);
+});
+
+test('commands say their group, the mod they are from, and whether they open a list', () => {
+  provideApp({
+    ...APP,
+    rows: () => [
+      {id: 'a', group: 'Panels', label: 'A', run: () => {}},
+      {
+        id: 'mod:x/b',
+        group: 'Mods',
+        label: 'B',
+        mod: {id: 'x', name: 'X'},
+        run: () => {},
+      },
+      {id: 'model', group: 'Model', label: 'Model', items: () => []},
+    ],
+  });
+
+  assert.deepEqual(listCommands(), [
+    {id: 'a', title: 'A', group: 'Panels'},
+    {id: 'mod:x/b', title: 'B', group: 'Mods', mod: {id: 'x', name: 'X'}},
+    {id: 'model', title: 'Model', group: 'Model', opensList: true},
+  ]);
+});
+
+test("what can end running work runs only in the user's own press", () => {
+  const ran: string[] = [];
+  provideApp({
+    ...APP,
+    rows: () =>
+      ['archive-thread', 'close-tab', 'new-thread'].map(id => ({
+        id,
+        group: 'Threads',
+        label: id,
+        run: () => ran.push(id),
+      })),
+  });
+
+  for (const id of ['archive-thread', 'close-tab']) {
+    const refused = runCommand(id, false);
+    assert.match(refused.ok ? '' : refused.reason, /your own key press/);
+  }
+
+  assert.deepEqual(ran, []);
+  assert.equal(runCommand('new-thread', false).ok, true);
+  assert.equal(runCommand('archive-thread', true).ok, true);
+  assert.equal(runCommand('close-tab', true).ok, true);
+  assert.deepEqual(ran, ['new-thread', 'archive-thread', 'close-tab']);
+});
+
+test('approvals: a yes or no, told only when it changes', () => {
+  const item = (kind: string, status = 'pending') =>
+    ({kind: 'approval', id: kind, status, action: {kind}}) as never;
+
+  assert.equal(isApprovalAsked(item('command')), true);
+  assert.equal(isApprovalAsked(item('command', 'approved')), false);
+  assert.equal(isApprovalAsked(item('question')), false);
+
+  const heard: boolean[] = [];
+  const stop = watchApproval(now => heard.push(now));
+  assert.equal(isApprovalWaiting(), false);
+  setApprovalWaiting(true);
+  setApprovalWaiting(true);
+  assert.equal(isApprovalWaiting(), true);
+  setApprovalWaiting(false);
+  stop();
+  setApprovalWaiting(true);
+  setApprovalWaiting(false);
+  assert.deepEqual(heard, [true, false]);
+});
+
+test('focus.save puts the keyboard back, also from the palette, or says it can not', t => {
+  class El {
+    isConnected = true;
+    isContentEditable = false;
+    inside = '';
+    closest(selector: string) {
+      return this.inside && selector.includes(this.inside) ? this : null;
+    }
+    contains(other: unknown) {
+      return other === this;
+    }
+    focus() {
+      page.activeElement = this;
+    }
+    blur() {
+      page.activeElement = page.body;
+    }
+  }
+
+  const body = new El();
+  const page = {body, activeElement: body};
+  const before = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+  };
+
+  Object.assign(globalThis, {
+    window: {getSelection: () => null},
+    document: page,
+    HTMLElement: El,
+  });
+
+  t.after(() => void Object.assign(globalThis, before));
+
+  const field = new El();
+  const search = new El();
+  search.inside = '[data-command-palette]';
+  provideApp({...APP, focusBeforePalette: () => field as never});
+
+  field.focus();
+  const toField = saveFocus();
+  search.focus();
+  const fromPalette = saveFocus();
+  body.focus();
+  const toPage = saveFocus();
+
+  search.focus();
+  assert.equal(toField(), true);
+  assert.equal(page.activeElement, field);
+  search.focus();
+  assert.equal(fromPalette(), true);
+  assert.equal(page.activeElement, field);
+  assert.equal(toPage(), true);
+  assert.equal(page.activeElement, body);
+  field.isConnected = false;
+  assert.equal(toField(), false);
+  assert.equal(page.activeElement, body);
 });
 
 test("the newest mod's palette opens, unless it won't", () => {
@@ -339,11 +490,16 @@ function browser(t: TestContext, {desktop = true} = {}) {
   };
 }
 
-const item = (run: string, id = 'vim'): ModWindowRun => ({
+const item = (
+  run: string,
+  id = 'vim',
+  settings: ModWindowRun['settings'] = {},
+): ModWindowRun => ({
   id,
   name: 'Vim',
   run,
   hasHost: false,
+  settings,
 });
 
 test('the loader runs what the host says: starts, reloads, stops, and gives up on what fails', async t => {
@@ -374,10 +530,21 @@ test('the loader runs what the host says: starts, reloads, stops, and gives up o
   await settle();
   assert.equal(b.started.length, 1);
 
+  // A setting changes what runs without starting it again.
+  const told: unknown[] = [];
+  first.watchSettings(all => told.push(all));
+  b.state.wanted = [item('one', 'vim', {leader: ','})];
+  b.state.changed();
+  await settle();
+  b.state.changed();
+  await settle();
+  assert.equal(b.started.length, 1);
+  assert.deepEqual(told, [{leader: ','}]);
+
   // Only while the user presses something.
   provideApp({
+    ...APP,
     rows: () => [],
-    openRow: () => {},
     focus: () => true,
     answer: async () => {},
   });
