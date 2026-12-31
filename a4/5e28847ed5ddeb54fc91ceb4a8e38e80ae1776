@@ -1,0 +1,14 @@
+examples/mods/ask/build.mjs
+  h_8a472ace01776f 3,28-29,31,33-41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a45e28847ed5ddeb54fc91ceb4a8e38e80ae1776",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
