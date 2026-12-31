@@ -100,6 +100,7 @@ import {
 import {registerVoiceShortcut, voiceHandlers} from './voice';
 import {APP_ICON, hiddenWindow, MainWindow} from './window';
 import {registerWindowMods} from './window-mods';
+import {recoverWindow} from './window-recovery';
 
 // Guard stdout/stderr against EPIPE when a parent terminal, launcher, or AppImage wrapper closes its pipe.
 installStdioEpipeGuard();
@@ -714,6 +715,29 @@ app.whenReady().then(async () => {
   window.onFocusChange = focused => runtime.windowFocus(focused);
   powerMonitor.on('resume', () => runtime.resume());
 
+  window.onOpened = win => {
+    const stop = recoverWindow({
+      contents: win.webContents,
+      power: powerMonitor,
+      ask: options => dialog.showMessageBox(win, options),
+      load: noWindowMods => {
+        window.noWindowMods ||= noWindowMods;
+        window.loadPage();
+      },
+      // The find bar and browser pages are views of their own, which would stay over the reloaded page.
+      onPageGone: () => {
+        find.close();
+        for (const tab of browser.list()) browser.setBounds(tab.id, null);
+      },
+      quit: stayed => {
+        onStayed = stayed;
+        app.quit();
+      },
+    });
+
+    win.once('closed', stop);
+  };
+
   // The page asks for its port when its preload runs, on every load; only the app's own window may have one.
   ipcMain.on(HOST_PORT_REQUEST, e => {
     if (!window.isTrustedSender(e)) return;
@@ -872,6 +896,8 @@ let quitReady = false;
 let quitting = false;
 /** The quit dialog is up (or about to be); another Cmd+Q meanwhile is the same request. */
 let askingToQuit = false;
+/** What asked to quit and has to go on when the user cancels it. */
+let onStayed: (() => void) | undefined;
 
 /** Longest a quit may take in all; past it the app exits anyway rather than linger as an invisible process. */
 const QUIT_HARD_MS = QUIT_SNAPSHOT_MS + 4000;
@@ -915,6 +941,9 @@ app.on('before-quit', event => {
   askingToQuit = true;
   void confirmStopJobs().then(go => {
     askingToQuit = false;
+    const stayed = onStayed;
+    onStayed = undefined;
+    if (!go) stayed?.();
     if (!go || quitting) return;
     quitting = true;
     // MCP servers and terminals have no deadline of their own; a hung one mustn't keep the app alive.

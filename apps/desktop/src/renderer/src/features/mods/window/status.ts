@@ -19,6 +19,8 @@ export function whyWindowModIdle(
     return 'It runs only in the desktop app, for mods on the same computer.';
   if (state.off === 'shift')
     return 'It doesn’t run now, as Shift was held while n8n Werk opened. Start the app again to run it.';
+  if (state.off === 'reload')
+    return 'It doesn’t run now, as the window was reloaded without mods. Start the app again to run it.';
   if (state.off === 'switch')
     return 'It doesn’t run now, as n8n Werk was started with --no-window-mods.';
 

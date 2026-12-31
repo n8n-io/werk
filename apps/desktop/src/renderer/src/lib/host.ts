@@ -124,6 +124,15 @@ export function installHost(api: N8nWerkApi): void {
   window.n8nLoop = api;
 }
 
+const threadDeleted = new Set<(threadId: string) => void>();
+
+/** Runs `fn` after a thread is deleted from this window, to drop what's kept for it here. */
+export function onThreadDeleted(fn: (threadId: string) => void): () => void {
+  threadDeleted.add(fn);
+
+  return () => void threadDeleted.delete(fn);
+}
+
 /**
  * The renderer's only way to reach the host. `host` has the calls every host serves, local or remote. `local()` has
  * the ones that need the user's own machine (native dialogs, terminals, dropped-file paths, dev tools) and returns
@@ -169,6 +178,12 @@ export const host: PortableApi = new Proxy({} as PortableApi, {
     const raw = bridgeApi();
     const value = Reflect.get(raw, key);
     if (typeof value !== 'function') return value;
+
+    if (key === 'deleteThread')
+      return async (threadId: string) => {
+        await (value as PortableApi['deleteThread']).call(raw, threadId);
+        for (const fn of threadDeleted) fn(threadId);
+      };
 
     // Opening a thread shows it at once, before main has switched and sent its session (see useAppState).
     if (key === 'openThread')

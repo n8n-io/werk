@@ -1,6 +1,7 @@
 import {contextBridge, ipcRenderer, webFrame} from 'electron';
 
 import {
+  NO_WINDOW_MODS,
   PAGE_OPENS_CHANNEL,
   WINDOW_MODS_OFF_CHANNEL,
   WINDOW_MODS_RUN_CHANNEL,
@@ -45,6 +46,8 @@ export function exposeWindowMods(): void {
   const api: WindowModsPreload = {
     off: () => {
       for (const type of EVENTS) removeEventListener(type, seen, true);
+      if (new URLSearchParams(location.search).has(NO_WINDOW_MODS))
+        return Promise.resolve('reload');
 
       return ipcRenderer.invoke(
         WINDOW_MODS_OFF_CHANNEL,

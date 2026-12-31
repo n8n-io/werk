@@ -39,7 +39,10 @@ interface Loader {
 interface Status {
   whyWindowModIdle(
     mod: ModView,
-    state: {mods: Map<string, never>; off: 'shift' | 'switch' | null},
+    state: {
+      mods: Map<string, never>;
+      off: 'shift' | 'switch' | 'reload' | null;
+    },
   ): string | null;
 }
 
@@ -499,6 +502,11 @@ test('none start with Shift held or --no-window-mods, nor on the web, and the pa
   assert.match(
     whyWindowModIdle(mod, {...none, off: 'switch'})!,
     /--no-window-mods/,
+  );
+
+  assert.match(
+    whyWindowModIdle(mod, {...none, off: 'reload'})!,
+    /reloaded without mods/,
   );
 
   // The desktop app over a host on another computer, which says so itself.

@@ -15,8 +15,14 @@ export const PAGE_OPENS_CHANNEL = 'n8n-werk:page-opens';
 /** The app's switch for running none. */
 export const NO_WINDOW_MODS_SWITCH = 'no-window-mods';
 
-/** Why none run: started with the switch, or with Shift held. */
-export type WindowModsOff = 'switch' | 'shift';
+/**
+ * In the page's address when it must start none, as chosen after the window froze or crashed. A reload can't change
+ * the preload's arguments, so this is how it's told.
+ */
+export const NO_WINDOW_MODS = 'noWindowMods';
+
+/** Why none run: started with the switch or with Shift held, or loaded again without them after a freeze. */
+export type WindowModsOff = 'switch' | 'shift' | 'reload';
 
 /**
  * What the app does for one start of one mod. Every value crosses between script contexts, so there is only plain data
