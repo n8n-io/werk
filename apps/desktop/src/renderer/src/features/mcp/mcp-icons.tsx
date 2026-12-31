@@ -3,7 +3,7 @@ import {useContext, useState} from 'react';
 
 import {cn} from '@/lib/utils';
 
-import {McpIconsContext} from './use-mcp-icons';
+import {McpBrandsContext} from './use-mcp-brands';
 
 /** A server's logo at text size, or a plug when it has none. */
 export function McpLogo({
@@ -15,7 +15,7 @@ export function McpLogo({
   size?: number;
   className?: string;
 }) {
-  const icon = useContext(McpIconsContext)[server];
+  const icon = useContext(McpBrandsContext)[server]?.icon;
   const [broken, setBroken] = useState(false);
   if (!icon || broken)
     return (

@@ -26,7 +26,7 @@ import {
 } from 'simple-icons';
 
 import {McpLogo} from '@/features/mcp/mcp-icons';
-import {McpIconsContext, useMcpIcons} from '@/features/mcp/use-mcp-icons';
+import {McpBrandsContext, useMcpBrands} from '@/features/mcp/use-mcp-brands';
 import {local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {showNotice} from '@/lib/notify';
@@ -239,7 +239,7 @@ export function ImportPicker({
   const [showAllApps, setShowAllApps] = useState(false);
   const [openKind, setOpenKind] = useState<ImportKind | null>(null);
 
-  const mcpIcons = useMcpIcons();
+  const mcpBrands = useMcpBrands();
   const [busy, setBusy] = useState(false);
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -410,7 +410,7 @@ export function ImportPicker({
     primaryLabel = `Import ${totalSelected} ${totalSelected === 1 ? 'item' : 'items'}`;
 
   return (
-    <McpIconsContext.Provider value={mcpIcons}>
+    <McpBrandsContext.Provider value={mcpBrands}>
       <div className="flex flex-col">
         {/* Scrolls on its own, so the button below stays in view however much is open. */}
         <div className="max-h-[max(220px,calc(100dvh-340px))] overflow-y-auto overscroll-contain">
@@ -665,7 +665,7 @@ export function ImportPicker({
           </button>
         </div>
       </div>
-    </McpIconsContext.Provider>
+    </McpBrandsContext.Provider>
   );
 }
 

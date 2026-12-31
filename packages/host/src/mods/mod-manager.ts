@@ -26,6 +26,7 @@ import {
   type ToolNamespace,
   type Tools,
 } from '@n8n-werk/core';
+import {catalogNameOf} from '@n8n-werk/mcp';
 import type {Attachment, ClientMsg, CoreEvent} from '@n8n-werk/protocol';
 import type {Bot} from '@n8n-werk/protocol/host-api/bots';
 import {isLucideIconName} from '@n8n-werk/protocol/host-api/icons';
@@ -2413,10 +2414,12 @@ export class ModManager {
             }
           }
 
-          const label =
-            server.charAt(0).toUpperCase() + server.slice(1).replace(/-/g, ' ');
-
-          return {server, label, tools, state};
+          return {
+            server,
+            label: catalogNameOf(server) ?? server,
+            tools,
+            state,
+          };
         });
       }
 

@@ -1,4 +1,5 @@
 export {
+  catalogNameOf,
   CURATED_MCP_SERVERS,
   McpRegistry,
   type McpRegistryOptions,

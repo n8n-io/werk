@@ -335,7 +335,11 @@ test('inspectBundle does not execute host.ts and detects identical, replace, wor
       name: 'Linear Mod',
       description: 'Shows issues',
       permissions: ['mcp.read'],
-      mcp: {linear: ['list_issues']},
+      mcp: {
+        linear: ['list_issues'],
+        n8n: ['search_workflows'],
+        'my-notes': ['search'],
+      },
     },
     {'host.ts': 'export default {};'},
   );
@@ -369,6 +373,10 @@ test('inspectBundle does not execute host.ts and detects identical, replace, wor
   });
 
   assert.equal(byId.get('linear-mod')?.mcp?.[0]?.state, 'needs-auth');
+  assert.deepEqual(
+    byId.get('linear-mod')?.mcp?.map(m => m.label),
+    ['Linear', 'n8n', 'my-notes'],
+  );
 });
 
 test('applyBundle installs mods, keeps required-secret mods off, and preserves existing secrets/settings on replace', async () => {

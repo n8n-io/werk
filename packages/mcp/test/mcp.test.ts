@@ -171,6 +171,30 @@ test('servers saved through the service connect, and turning one off writes the 
   );
 });
 
+test('a server under its catalog ID carries the catalog spelling, and one the user named does not', () => {
+  const {globalFile, service} = setup();
+  writeJson(globalFile, {
+    mcpServers: {
+      n8n: server(),
+      github: server(),
+      'incident-io': server(),
+      'n8n-staging': server(),
+    },
+  });
+
+  assert.deepEqual(
+    Object.fromEntries(
+      service.view().servers.map(s => [s.name, s.catalogName]),
+    ),
+    {
+      n8n: 'n8n',
+      github: 'GitHub',
+      'incident-io': 'incident.io',
+      'n8n-staging': undefined,
+    },
+  );
+});
+
 test('connections for picked servers start only those servers', async () => {
   const {globalFile, service} = setup();
   writeJson(globalFile, {mcpServers: {a: server(), b: server()}});
