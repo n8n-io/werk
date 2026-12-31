@@ -60,15 +60,24 @@ test('a bot with a trigger is made in one call, the way an agent would make it',
   assert.equal(twice.status, 'failed');
 });
 
-test('a bot that may do more waits for a yes, and nothing is saved before it', async t => {
+test('a bot gets another app only after a yes, and nothing is saved before it', async t => {
   const {host, run} = await world(t);
-  const more = {...watchdog, policy: 'auto'};
+  await host.handlers.mcp({
+    type: 'mcp.save',
+    name: 'weather',
+    config: {command: 'cat'},
+  });
+
+  await run('werk_bots', watchdog);
+  const more = {action: 'update', bot: 'Watchdog', apps: ['weather']};
+  const apps = async () => (await host.handlers.listBots()).bots[0]?.mcpServers;
+
   const asked = await run('werk_bots', more);
   assert.equal(asked.status, 'ask');
   assert.ok('what' in asked && asked.what.includes('Watchdog'));
-  assert.equal((await host.handlers.listBots()).bots.length, 0);
+  assert.deepEqual(await apps(), []);
   assert.equal((await run('werk_bots', more, true)).status, 'done');
-  assert.equal((await host.handlers.listBots()).bots[0]?.policy, 'auto');
+  assert.deepEqual(await apps(), ['weather']);
 });
 
 test('acting without ever asking is for the user to switch on, whatever they say', async t => {
@@ -78,9 +87,16 @@ test('acting without ever asking is for the user to switch on, whatever they say
   assert.equal((await host.handlers.listBots()).bots.length, 0);
 
   await run('werk_bots', watchdog);
-  const loose = {action: 'update', bot: 'Watchdog', policy: 'yolo'};
-  assert.equal((await run('werk_bots', loose, true)).status, 'user');
-  assert.equal((await host.handlers.listBots()).bots[0]?.policy, 'ask');
+  const change = (policy: string) =>
+    run('werk_bots', {action: 'update', bot: 'Watchdog', policy}, true);
+
+  const policy = async () => (await host.handlers.listBots()).bots[0]?.policy;
+
+  assert.equal((await change('yolo')).status, 'user');
+  assert.equal((await change('auto')).status, 'user');
+  assert.equal(await policy(), 'ask');
+  assert.equal((await change('read-only')).status, 'done');
+  assert.equal(await policy(), 'read-only', 'asking more is fine');
 });
 
 test('connections: an unknown command waits for a yes, switching one off does not', async t => {
@@ -97,10 +113,38 @@ test('connections: an unknown command waits for a yes, switching one off does no
   const off = await run('werk_mcp', {action: 'disable', name: 'weather'});
   assert.equal(off.status, 'done', JSON.stringify(off));
 
+  // Its settings and sign-in would be gone.
   assert.equal(
-    (await run('werk_mcp', {action: 'remove', name: 'weather'})).status,
-    'ask',
+    (await run('werk_mcp', {action: 'remove', name: 'weather'}, true)).status,
+    'user',
   );
+});
+
+test("removing a saved key is the user's, whatever they say", async t => {
+  const {host, run} = await world(t);
+
+  await host.handlers.addCredential({
+    providerId: 'openai',
+    name: 'My proxy',
+    adapter: 'openai-compatible',
+    baseURL: 'http://127.0.0.1:9/v1',
+    apiKey: 'sk-test-key',
+  });
+
+  const saved = async () =>
+    (await host.handlers.getSettings()).credentials.map(c => c.name);
+
+  const before = await saved();
+  assert.ok(before.includes('My proxy'));
+
+  const gone = await run(
+    'werk_settings',
+    {action: 'remove_key', provider: 'My proxy'},
+    true,
+  );
+
+  assert.equal(gone.status, 'user', JSON.stringify(gone));
+  assert.deepEqual(await saved(), before);
 });
 
 test("a key is the user's to enter, and wrong input changes nothing", async t => {

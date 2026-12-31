@@ -1,6 +1,10 @@
 import {appTools, type Tool} from '@n8n-werk/core';
 import {mcpAppTool} from '@n8n-werk/mcp';
-import {type AppProposal, describeProposal} from '@n8n-werk/protocol';
+import {
+  type AppProposal,
+  ApprovalPolicy,
+  describeProposal,
+} from '@n8n-werk/protocol';
 import type {
   VoiceAppToolInput,
   VoiceAppToolResult,
@@ -39,10 +43,8 @@ function needsYes(p: AppProposal): boolean {
   switch (p.domain) {
     case 'mcp':
       return (
-        p.request.type === 'mcp.remove' ||
-        p.request.type === 'mcp.trust' ||
         // A service from the catalog is one we know. Any other command or address could be anything.
-        (p.request.type === 'mcp.save' && !p.catalog)
+        p.request.type === 'mcp.save' && !p.catalog
       );
 
     case 'settings':
@@ -71,17 +73,36 @@ function needsYes(p: AppProposal): boolean {
   }
 }
 
-/** Letting an agent act without ever asking takes the user's own hand: a misheard word is not enough. */
+/**
+ * What takes the user's own hand, since a misheard word is not enough: what can't be brought back, such as a key, and
+ * letting an agent ask less than it does.
+ */
 function byHand(p: AppProposal, bots: AppContext['bots']): boolean {
-  if (p.domain === 'settings') {
-    return 'policy' in p.request && p.request.policy === 'yolo';
+  switch (p.domain) {
+    case 'settings':
+      return (
+        p.request.type === 'settings.removeCredential' ||
+        p.request.type === 'settings.addRule' ||
+        ('policy' in p.request && p.request.policy === 'yolo')
+      );
+
+    case 'mcp':
+      return p.request.type === 'mcp.remove' || p.request.type === 'mcp.trust';
+
+    case 'bot': {
+      const before =
+        p.action === 'update'
+          ? bots.all().find(b => b.id === p.botId)?.policy
+          : undefined;
+
+      const order = ApprovalPolicy.options;
+
+      return order.indexOf(p.input.policy) > order.indexOf(before ?? 'ask');
+    }
+
+    default:
+      return false;
   }
-
-  if (p.domain !== 'bot' || p.input.policy !== 'yolo') return false;
-  if (p.action === 'create') return true;
-  const {botId} = p;
-
-  return bots.all().find(b => b.id === botId)?.policy !== 'yolo';
 }
 
 /** The tools a thread's agent changes the app with, for the user to use by voice from that thread. */

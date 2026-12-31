@@ -564,50 +564,25 @@ test('a name that fits two threads opens one, but changes and messages ask which
   assert.equal(calls[0]?.fn, 'openThread');
 });
 
-test('manage_thread delete requires exact match and explicit confirmation', async () => {
+test('a thread is never deleted by voice, whatever was said', async () => {
   const {bridge, calls} = makeBridge(makeSnapshot());
   let turn = 1;
   bridge.consent = createConsent();
   bridge.spokenTurn = () => turn;
 
-  const fuzzyRes = await executeVoiceTool(
-    'manage_thread',
-    {action: 'delete', thread: 'Fix auth', confirmed: true},
-    bridge,
-  );
+  for (const confirmed of [false, true]) {
+    const answer = await executeVoiceTool(
+      'manage_thread',
+      {action: 'delete', thread: 'Fix auth middleware', confirmed},
+      bridge,
+    );
 
-  assert.equal(fuzzyRes.ok, false);
-  assert.equal(calls.length, 0);
+    assert.equal(answer.ok, false);
+    assert.match(answer.detail ?? '', /offer to archive/);
+    turn += 1;
+  }
 
-  const unconfirmedRes = await executeVoiceTool(
-    'manage_thread',
-    {action: 'delete', thread: 'Fix auth middleware'},
-    bridge,
-  );
-
-  assert.equal(unconfirmedRes.ok, false);
-
-  const answeredItself = await executeVoiceTool(
-    'manage_thread',
-    {action: 'delete', thread: 'Fix auth middleware', confirmed: true},
-    bridge,
-  );
-
-  assert.equal(answeredItself.ok, false);
-  assert.equal(calls.length, 0);
-  turn = 2;
-
-  const confirmedRes = await executeVoiceTool(
-    'manage_thread',
-    {action: 'delete', thread: 'Fix auth middleware', confirmed: true},
-    bridge,
-  );
-
-  assert.equal(confirmedRes.ok, true);
-  assert.deepEqual(calls[0], {
-    fn: 'manageThread',
-    args: {action: 'delete', threadId: 't2', title: undefined},
-  });
+  assert.deepEqual(calls, []);
 });
 
 test('letting the agent do everything without asking is for the user to switch, whatever they say', async () => {
