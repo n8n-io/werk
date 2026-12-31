@@ -253,6 +253,8 @@ function browser(t: TestContext, {desktop = true} = {}) {
   const started: Started[] = [];
   const reported: string[] = [];
   const stored: unknown[] = [];
+  /** What was asked of the host, and what a test adds. */
+  const order: string[] = [];
   const state = {
     wanted: [] as ModWindowRun[],
     off: null as 'shift' | 'switch' | null,
@@ -269,6 +271,7 @@ function browser(t: TestContext, {desktop = true} = {}) {
         return state.wanted;
       },
       modsWindowCode: async (id: string): Promise<ModWindowCode> => {
+        order.push('code');
         const item = state.wanted.find(w => w.id === id);
 
         return {
@@ -280,7 +283,10 @@ function browser(t: TestContext, {desktop = true} = {}) {
       },
       modsReportUiError: async (e: {message: string}) =>
         void reported.push(e.message),
-      modsWindowStore: async (e: unknown) => void stored.push(e),
+      modsWindowStore: async (e: unknown) => {
+        stored.push(e);
+        order.push('store');
+      },
       onModsChanged: (fn: () => void) => {
         state.changed = fn;
 
@@ -319,6 +325,7 @@ function browser(t: TestContext, {desktop = true} = {}) {
     started,
     reported,
     stored,
+    order,
     fire: (type: string, e: unknown) => {
       for (const fn of onWindow.get(type) ?? []) fn(e);
     },
@@ -345,9 +352,9 @@ test('the loader runs what the host says: starts, reloads, stops, and gives up o
   );
 
   const first = b.started[0]!.bridge;
-  const order: string[] = [];
+  const {order} = b;
   first.ready(() => {
-    order.push('stopped one');
+    first.store('n', '2');
 
     return [];
   });
@@ -385,7 +392,9 @@ test('the loader runs what the host says: starts, reloads, stops, and gives up o
   b.state.wanted = [item('two')];
   b.state.changed();
   await settle();
-  assert.deepEqual(order, ['stopped one']);
+  // What it stored while stopping is there for the new one.
+  assert.deepEqual(order, ['code', 'store', 'code']);
+  assert.deepEqual(b.stored, [{id: 'vim', key: 'n', value: 2}]);
   assert.equal(b.started.length, 2);
   assert.equal(first.setFocus('composer'), false);
   assert.equal(first.runCommand('x').ok, false);
@@ -401,7 +410,7 @@ test('the loader runs what the host says: starts, reloads, stops, and gives up o
 
   second.failed('Error: at start');
   second.started();
-  assert.deepEqual(order, ['stopped one', 'stopped two']);
+  assert.equal(order.at(-1), 'stopped two');
   assert.deepEqual(b.reported, ['Error: at start']);
   b.state.changed();
   await settle();

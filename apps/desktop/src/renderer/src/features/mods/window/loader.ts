@@ -270,12 +270,13 @@ async function syncOnce(isCurrent: () => boolean): Promise<void> {
   for (const item of wanted) {
     const before = running.get(item.id);
     if (before?.run === item.run || isStuck(item.id)) continue;
+    // Before the rest is asked for, as it may store something while it stops.
+    if (before) finish(item.id, before);
+    if (isStuck(item.id)) continue;
     const code = await host.modsWindowCode(item.id);
     if (!isCurrent()) return;
-    // It changed since the list was made; the host says so, and this runs again.
-    if (code.run !== item.run) continue;
-    if (before) finish(item.id, before);
-    if (!isStuck(item.id)) startOne(item, code.text, code.storage);
+    // Unless it changed since the list was made: the host says so, and this runs again.
+    if (code.run === item.run) startOne(item, code.text, code.storage);
   }
 }
 
