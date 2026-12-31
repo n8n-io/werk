@@ -1,0 +1,46 @@
+examples/mods/vim/LICENSE
+  h_8a472ace01776f 1-21
+examples/mods/vim/build.mjs
+  h_8a472ace01776f 1-18
+examples/mods/vim/mod.json
+  h_8a472ace01776f 1-8
+examples/mods/vim/src/block.ts
+  h_8a472ace01776f 1-136
+examples/mods/vim/src/config.ts
+  h_8a472ace01776f 1-435
+examples/mods/vim/src/cursor.ts
+  h_8a472ace01776f 1-901
+examples/mods/vim/src/engine.ts
+  h_8a472ace01776f 1-881
+examples/mods/vim/src/hints.ts
+  h_8a472ace01776f 1-50
+examples/mods/vim/src/keymap.ts
+  h_8a472ace01776f 1-293
+examples/mods/vim/src/keys.ts
+  h_8a472ace01776f 1-142
+examples/mods/vim/src/main.ts
+  h_8a472ace01776f 1-194
+examples/mods/vim/src/monaco.ts
+  h_8a472ace01776f 1-541
+examples/mods/vim/src/page.ts
+  h_8a472ace01776f 1-385
+examples/mods/vim/src/search.ts
+  h_8a472ace01776f 1-63
+examples/mods/vim/src/settings.js
+  h_8a472ace01776f 1-19
+examples/mods/vim/src/style.ts
+  h_8a472ace01776f 1-19
+examples/mods/vim/window.js
+  h_8a472ace01776f 1-3381
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c74b838aa3e6f249e7bd19f45f26d20a3306190d",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
