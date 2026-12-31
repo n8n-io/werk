@@ -12,6 +12,8 @@ export interface FileDraft {
   theirs?: string;
   /** A file the user is creating: nothing is on disk until it's first saved, so it's unsaved even when empty. */
   created?: boolean;
+  /** `created` by the user as a new file, not a file they were editing that went away: only with `created`. */
+  isNew?: boolean;
 }
 
 /**
@@ -40,6 +42,9 @@ let onNotKept: (path: string) => void = () => {};
 /** Drafts changed since they were last written. */
 const unwritten = new Set<string>();
 
+/** Dropped drafts the store failed to delete, which would come back with a reload. */
+const undeleted = new Set<string>();
+
 /** Drafts the user was told aren't kept, so it's said once. */
 const notKept = new Set<string>();
 let cooling: ReturnType<typeof setTimeout> | undefined;
@@ -54,6 +59,7 @@ function lose(key: string, error?: unknown) {
 /** Brings what's stored for a key in line with what's in memory. */
 function write(key: string) {
   unwritten.delete(key);
+  const retried = undeleted.delete(key);
   const draft = drafts.get(key);
 
   if (!store) {
@@ -76,21 +82,27 @@ function write(key: string) {
   }
 
   // An older, smaller version mustn't come back in this one's place.
-  store.delete(key).catch((error: unknown) => console.error(error));
+  store.delete(key).catch((error: unknown) => {
+    console.error("Couldn't drop unsaved edits:", error);
+    undeleted.add(key);
+    // Once by itself, as a store that lost its connection opens a new one; then with the next write or as the page goes.
+    if (!retried && !cooling) cool();
+  });
+
   if (draft) lose(key);
   else notKept.delete(key);
 }
 
 function writeAll() {
-  for (const key of unwritten) write(key);
+  for (const key of [...unwritten, ...undeleted]) write(key);
 }
 
 function cool() {
   cooling = setTimeout(() => {
     cooling = undefined;
-    if (unwritten.size === 0) return;
+    const typing = unwritten.size > 0;
     writeAll();
-    cool();
+    if (typing) cool();
   }, WRITE_EVERY);
 }
 
@@ -122,15 +134,17 @@ const RESTORE_WITHIN = 3000;
 
 /**
  * Brings back the drafts kept in `from`, and keeps them there from now on; called before the app renders. `notify`
- * hears of a file whose edits won't be kept. Resolves to the paths whose kept edits couldn't be read.
+ * hears of a file whose edits won't be kept. Resolves to the paths whose kept edits couldn't be read. Without `from`,
+ * edits stay in memory only, and nobody is told.
  *
  * Rejects if the store can't be read in time. Nothing is written to it then, so what it holds isn't overwritten by
  * edits made without seeing it: it's there for the next reload, and until then new edits are in memory only.
  */
 export async function restoreDrafts(
-  from: LocalStore,
+  from: LocalStore | undefined,
   notify: (path: string) => void = () => {},
 ): Promise<string[]> {
+  if (!from) return [];
   onNotKept = notify;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -192,7 +206,7 @@ export function setDraft(
 /** Starts a new file the user named: an empty draft, with nothing on disk until it's saved. A draft it has is kept. */
 export function startNewFile(scope: string, path: string): void {
   if (getDraft(scope, path)) return;
-  setDraft(scope, path, {base: '', text: '', created: true});
+  setDraft(scope, path, {base: '', text: '', created: true, isNew: true});
 }
 
 /** Moves one key's drafts to another, with the tabs: a new thread's page to the thread it started. */
@@ -290,12 +304,12 @@ export function withDisk(
 ): FileDraft | null {
   if (disk === draft.text) return null;
   const theirs = disk === null || disk === draft.base ? undefined : disk;
-  const created =
-    disk === null || (!!draft.created && !draft.base && theirs !== undefined);
+  const isNew = !!draft.isNew && (disk === null || theirs !== undefined);
+  const created = disk === null || isNew;
 
   return theirs === draft.theirs && created === !!draft.created
     ? draft
-    : {base: draft.base, text: draft.text, theirs, created};
+    : {base: draft.base, text: draft.text, theirs, created, isNew};
 }
 
 /** The lines of `after` that differ from `before`, as one range from the first change to the last; null if none. */

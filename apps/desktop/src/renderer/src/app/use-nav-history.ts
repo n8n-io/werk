@@ -152,12 +152,16 @@ export function useNavHistory(
   const backIndex = find(onCurrent ? index - 1 : index, -1);
   const forwardIndex = find(index + 1, 1);
 
-  const go = (i: number) => {
-    if (i < 0) return;
+  /** False when it stays: there's nowhere to go, or the open page asks about its unsaved changes first. */
+  const go = (i: number): boolean => {
+    if (i < 0) return false;
     const entry = stack[i]!;
     // Unsaved workspace settings ask first; the step only counts once the user lets the page go.
-    if (leavesProject(location.view, entry.view) && leaveBlocked(() => go(i)))
-      return;
+    if (
+      leavesProject(location.view, entry.view) &&
+      leaveBlocked(() => void go(i))
+    )
+      return false;
     setState(s => ({...s, index: i}));
 
     // A hub page covers whatever thread is open, so it comes back over the current one.
@@ -165,7 +169,7 @@ export function useNavHistory(
       pending.current = entry;
       void host.openThread(entry.thread);
 
-      return;
+      return true;
     }
 
     if (
@@ -176,17 +180,19 @@ export function useNavHistory(
       pending.current = entry;
       void host.openOverview(entry.overview);
 
-      return;
+      return true;
     }
 
     if (entry.board && entry.board !== location.board && !isHubPage(entry)) {
       pending.current = entry;
       void host.openBoard(entry.board);
 
-      return;
+      return true;
     }
 
     restore(entry);
+
+    return true;
   };
 
   return {
