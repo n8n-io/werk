@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -111,6 +112,10 @@ const viewOf = (m: ModManager, id: string) => {
   return mod;
 };
 
+/** Presses Approve on what is shown now. */
+const approveShown = (m: ModManager, id: string, enable = true) =>
+  m.approve(id, enable, m.view().mods.find(mod => mod.id === id)?.review?.hash);
+
 test("the user's own mod stops when it asks for something new, until the user agrees", async t => {
   const h = await harness(t);
   writeMod(h.own, 'notes', {permissions: ['ui.slots']}, HOST);
@@ -137,7 +142,7 @@ test("the user's own mod stops when it asks for something new, until the user ag
   assert.equal(enable.ok, false);
   assert.match(JSON.stringify(enable), /threads\.approvals.*Settings/);
 
-  await m.approve('notes', true);
+  await approveShown(m, 'notes', true);
   assert.equal(viewOf(m, 'notes').status, 'active');
   assert.equal(viewOf(m, 'notes').newAsks, undefined);
 });
@@ -165,7 +170,7 @@ test('asking for less, or in another order, is nothing new, and an agreement out
   writeMod(h.own, 'notes', {permissions: ['network', 'bots.read']});
   const next = await h.open();
   assert.equal(viewOf(next, 'notes').status, 'needs-review');
-  await next.approve('notes', true);
+  await approveShown(next, 'notes', true);
   await next.stop();
   assert.equal(viewOf(await h.open(), 'notes').status, 'active');
 });
@@ -250,7 +255,7 @@ test('an approval covers every folder', async t => {
   const m = await h.open();
 
   for (const file of files) {
-    await m.approve('shared', true);
+    await approveShown(m, 'shared', true);
     assert.equal(viewOf(m, 'shared').status, 'active');
     assert.equal(await m.callRpc('shared', 'a', undefined), 'one');
 
@@ -273,7 +278,7 @@ test('a mod changed since the last scan is not started', async t => {
   const h = await harness(t);
   const dir = writeMod(h.shared, 'shared', {}, HOST);
   const m = await h.open();
-  await m.approve('shared', false);
+  await approveShown(m, 'shared', false);
   assert.equal(viewOf(m, 'shared').status, 'disabled');
 
   put(join(dir, 'host.mjs'), "throw new Error('ran');");
@@ -319,7 +324,7 @@ test('a .ts mod and what a cut off start left in its folder are not taken for ch
   const dir = writeMod(h.shared, 'shared', {host: 'host.ts'});
   put(join(dir, 'host.ts'), 'export default {onStart(): void {}};');
   const m = await h.open();
-  await m.approve('shared', true);
+  await approveShown(m, 'shared', true);
   put(join(dir, '.n8n-werk-mod-cache-shared-7.mjs'), 'left behind');
   await m.refresh();
   assert.equal(viewOf(m, 'shared').status, 'active');
@@ -358,4 +363,79 @@ test('a file is read again when it changed, however its times were set, also aft
   // What it remembers can be damaged without harm.
   put(memory, '{"x": 1');
   assert.notEqual(new ModContentsReader(memory).read(dir).hash, first);
+});
+
+test('only what was shown is approved', async t => {
+  const h = await harness(t);
+  writeMod(h.own, 'notes', {}, HOST);
+  const dir = writeMod(h.shared, 'shared', {}, HOST);
+  const m = await h.open();
+  writeMod(h.own, 'notes', {permissions: ['network']});
+  await m.refresh();
+
+  for (const [id, folder] of [
+    ['shared', dir],
+    ['notes', join(h.own, 'notes')],
+  ] as const) {
+    const shown = viewOf(m, id);
+    assert.equal(shown.status, 'needs-review');
+    // Nothing named, or something else.
+    await assert.rejects(m.approve(id, true), /changed since/);
+
+    // Swapped between showing it and the press, with nothing scanned since.
+    put(join(folder, 'host.mjs'), "throw new Error('ran');");
+    await assert.rejects(
+      m.approve(id, true, shown.review?.hash),
+      /changed since/,
+    );
+
+    const next = viewOf(m, id);
+    assert.equal(next.status, 'needs-review');
+    assert.match(
+      next.files.find(file => file.name === 'host.mjs')?.content ?? '',
+      /ran/,
+    );
+
+    put(join(folder, 'host.mjs'), HOST);
+    await m.refresh();
+    await m.approve(id, true, viewOf(m, id).review?.hash);
+    assert.equal(viewOf(m, id).status, 'active');
+    assert.equal(viewOf(m, id).review, undefined);
+  }
+});
+
+test('names the files that are not shown', async t => {
+  const h = await harness(t);
+  const dir = writeMod(h.shared, 'shared', {}, HOST);
+  put(join(dir, 'big.js'), 'x'.repeat(70_000));
+  put(join(dir, '.env'), 'A=1');
+  put(join(dir, 'lib/a.mjs'), '');
+  for (let i = 0; i < 30; i++) put(join(dir, `node_modules/p/${i}.js`), '');
+
+  try {
+    symlinkSync('../../../elsewhere', join(dir, 'outside'));
+  } catch {
+    put(join(dir, 'outside'), ''); // Windows without Developer Mode has no symlinks.
+  }
+
+  const m = await h.open();
+  const {files, review} = viewOf(m, 'shared');
+  assert.deepEqual(
+    files.map(file => file.name),
+    ['mod.json', 'host.mjs'],
+  );
+
+  assert.deepEqual(
+    review?.notShown.map(line => [line.path, line.files]),
+    [
+      ['.env', 1],
+      ['big.js', 1],
+      ['outside', 1],
+      ['lib/a.mjs', 1],
+      ['node_modules/', 30],
+    ],
+  );
+
+  if (process.platform !== 'win32')
+    assert.equal(review?.notShown[2]?.leadsTo, '../../../elsewhere');
 });

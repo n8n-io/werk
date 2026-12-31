@@ -52,6 +52,7 @@ import {
 import {cn} from '@/lib/utils';
 
 import {ModCodeViewer} from './mod-code-viewer';
+import {NotShown} from './mod-not-shown';
 import {WINDOW_CONTROL_LABEL} from './window/status';
 
 const PERMISSION_META: Record<
@@ -1187,7 +1188,10 @@ function ModDetailView({
         )}
 
         {tab === 'files' ? (
-          <ModCodeViewer files={mod.files} className="max-h-[380px]" />
+          <>
+            <ModCodeViewer files={mod.files} className="max-h-[380px]" />
+            <NotShown items={mod.notShown} />
+          </>
         ) : (
           <div className="flex flex-col gap-5">
             {mod.conflict?.kind === 'replace' && (

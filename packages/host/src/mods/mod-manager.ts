@@ -57,6 +57,7 @@ import {
   type ModRailNav,
   type ModRailSidebar,
   type ModRenderContext,
+  type ModReview,
   type ModScope,
   type ModSetSlotLabelInput,
   type ModSettingSpec,
@@ -119,6 +120,7 @@ import {
   type ModMcpBridge,
   resolveModMcpSlotBindings,
 } from './mod-mcp';
+import {notShown} from './mod-not-shown';
 import {DEFAULT_GROUP_ID, ModStore} from './mod-store';
 import {placeModTypes} from './mod-types-file';
 import {
@@ -296,6 +298,8 @@ interface DiscoveredMod {
   files: ModFile[];
   /** All that is in its folder, read when first needed after a scan (`contentsOf`). */
   contents?: ModContents;
+  /** What a person is asked to approve, put together when it's first shown. */
+  review?: ModReview;
   /** Its script for the window, as read by the last scan: what a person is shown is what runs. */
   window?: WindowScript;
   parseError?: string;
@@ -1526,6 +1530,8 @@ export class ModManager {
         rpcMethods: active ? [...active.rpcHandlers.keys()].sort() : [],
         tools: active ? [...active.tools.keys()].sort() : [],
         triggerEvents: active ? [...active.triggerEvents.values()] : [],
+        ...(status === 'needs-review' ? {review: this.reviewOf(item)} : {}),
+        // After "review", which reads them again to be sure that they are what its hash names.
         files: item.files,
       });
     }
@@ -1718,20 +1724,52 @@ export class ModManager {
     return this.view();
   }
 
+  /** Reads the files that are shown between two reads of the whole folder, so all three are of the same moment. */
+  private reviewOf(item: DiscoveredMod): ModReview {
+    for (let tries = 0; !item.review && tries < 3; tries++) {
+      const {hash, entries} = this.contentsOf(item);
+      const files = readModFiles(item.folderPath);
+      item.contents = undefined;
+      if (this.contentsOf(item).hash !== hash) continue;
+
+      const paths = new Map(
+        [...entries].map(([path, entry]) => [
+          path,
+          entry.kind === 'link' ? entry.target : undefined,
+        ]),
+      );
+
+      // The window's script has a place of its own in the question, however large it is.
+      const shown = item.window ? [{name: item.window.file}] : [];
+      item.files = files;
+      item.review = {hash, notShown: notShown(paths, [...files, ...shown])};
+    }
+
+    // Written to without a pause, so there's nothing to approve yet.
+    return item.review ?? {hash: '', notShown: []};
+  }
+
   /**
-   * Approves a mod. One with a script for the window also needs `windowHash`, the code the person was shown: when
-   * that isn't what would run any more, nothing is approved.
+   * Approves a mod. `shown` names what the person was shown (`ModReview.hash`): when that isn't what would run any
+   * more, nothing is approved.
    */
   async approve(
     modId: string,
     enable = true,
-    windowHash?: string,
+    shown?: string,
   ): Promise<ModsView> {
     const item = this.discovered.get(modId);
     if (!item) throw new Error(`Mod "${modId}" not found.`);
     if (item.parseError) throw new Error(item.parseError);
 
-    if (item.window && item.window.hash !== windowHash) {
+    const waits = !this.isApproved(item, this.store.record(modId));
+    // The host's code is read from disk when it starts; the window's is the text the last scan read.
+    if (item.manifest.host) item.contents = undefined;
+
+    if (waits && this.contentsOf(item).hash !== shown) {
+      // So that what is shown next is what's there now.
+      await this.refresh();
+
       throw new Error(
         'This mod changed since its code was shown. Look at it again before you approve it.',
       );
@@ -2639,6 +2677,10 @@ export class ModManager {
         ...(entry.settings ? {settings: entry.settings} : {}),
         ...(conflict ? {conflict} : {}),
         files: entry.viewableFiles,
+        notShown: notShown(
+          new Map([...entry.files.keys()].map(path => [path, undefined])),
+          entry.viewableFiles,
+        ),
       });
     }
 

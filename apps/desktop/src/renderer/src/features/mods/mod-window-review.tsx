@@ -12,6 +12,7 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 import {byHand} from './by-hand';
 import {ModCodeViewer} from './mod-code-viewer';
 import {NewAsks} from './mod-new-asks';
+import {NotShown} from './mod-not-shown';
 import {useWindowModsState, type WindowModState} from './window/loader';
 import {WINDOW_CONTROL_LABEL, whyWindowModIdle} from './window/status';
 
@@ -23,10 +24,12 @@ export function ModWindowReview({
   mod,
   script,
   onApprove,
+  onOpenFolder,
 }: {
   mod: ModView;
   script: ModWindowView;
-  onApprove: (windowHash: string) => Promise<void>;
+  onApprove: (shown?: string) => Promise<void>;
+  onOpenFolder: () => Promise<void>;
 }) {
   const [shown, setShown] = useState<
     ({for: string} & (ModWindowCode | {error: string})) | null
@@ -71,14 +74,18 @@ export function ModWindowReview({
       ) : (
         <ModCodeViewer
           className="mt-3"
-          files={[{name: script.file, content: code?.text ?? 'Loading…'}]}
+          files={[
+            {name: script.file, content: code?.text ?? 'Loading…'},
+            ...mod.files.filter(file => file.name !== script.file),
+          ]}
         />
       )}
+      <NotShown items={mod.review?.notShown} onOpenFolder={onOpenFolder} />
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button
           size="sm"
           disabled={!code}
-          onClick={byHand(() => code && onApprove(code.hash))}
+          onClick={byHand(() => code && onApprove(mod.review?.hash))}
         >
           Approve and turn on
         </Button>

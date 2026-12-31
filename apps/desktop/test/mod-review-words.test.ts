@@ -5,6 +5,7 @@ import type {ModView} from '@n8n-werk/protocol/host-api/mods';
 
 import {
   newAskLines,
+  notShownWords,
   reviewWords,
 } from '../src/renderer/src/features/mods/mod-permissions.ts';
 
@@ -58,5 +59,22 @@ test("the user's own mod that asks for more isn't called a shared one", () => {
   assert.match(
     reviewWords(mod({scope: 'workspace', workspaceName: 'Web'})).title,
     /Shared in Web/,
+  );
+});
+
+test('names what is not shown', () => {
+  assert.deepEqual(
+    [
+      {path: 'lib/a.mjs', files: 1},
+      {path: 'node_modules/', files: 10_214},
+      {path: 'x', files: 1, leadsTo: '../y'},
+      {path: '', files: 1},
+    ].map(notShownWords),
+    [
+      'lib/a.mjs',
+      'node_modules/ (10,214 files)',
+      'x → ../y (changes there aren’t noticed)',
+      'and 1 file more',
+    ],
   );
 });

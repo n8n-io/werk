@@ -43,6 +43,7 @@ import {byHand} from './by-hand';
 import {ModCodeViewer} from './mod-code-viewer';
 import {type ModAccessLine, ModContributions} from './mod-contributions';
 import {NewAsks} from './mod-new-asks';
+import {NotShown} from './mod-not-shown';
 import {PERMISSION_LABELS, reviewWords} from './mod-permissions';
 import {NameAndIconDialog} from './mod-slot-label';
 import {ModWindowReview, ModWindowStatus} from './mod-window-review';
@@ -141,8 +142,8 @@ export function ModRightSidebar({
   onChangeWorkspaces: (workspaceIds: string[] | null) => Promise<void>;
   /** Resolves to whether the mod works now. */
   onRetry: () => Promise<boolean>;
-  /** `windowHash` is the code that was shown, for a mod with a script for the window. */
-  onApprove: (windowHash?: string) => Promise<void>;
+  /** `shown` names what the user was shown (`ModReview.hash`). */
+  onApprove: (shown?: string) => Promise<void>;
   onAllowChanges: (allow: boolean) => Promise<void>;
   onChangeGroup: (groupId: string) => Promise<void>;
   /** Null goes back to the manifest's icon. */
@@ -616,6 +617,7 @@ export function ModRightSidebar({
             mod={mod}
             script={mod.window}
             onApprove={onApprove}
+            onOpenFolder={onOpenFolder}
           />
         )}
         {(broken || (needsReview && !mod.window)) && (
@@ -631,7 +633,15 @@ export function ModRightSidebar({
                 ? `${retry === 'failed' ? 'Tried again, but it still fails. ' : ''}n8n Werk can find out why and repair it.`
                 : reviewWords(mod).detail}
             </p>
-            {!broken && <NewAsks mod={mod} />}
+            {!broken && (
+              <>
+                <NewAsks mod={mod} />
+                <NotShown
+                  items={mod.review?.notShown}
+                  onOpenFolder={onOpenFolder}
+                />
+              </>
+            )}
             {broken && mod.error && (
               <details key={mod.id} className="group/error mt-1.5 type-caption">
                 <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-(--radius-xs) text-muted-ink hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring">
@@ -672,7 +682,10 @@ export function ModRightSidebar({
                 </>
               ) : (
                 <>
-                  <Button size="sm" onClick={byHand(() => onApprove())}>
+                  <Button
+                    size="sm"
+                    onClick={byHand(() => onApprove(mod.review?.hash))}
+                  >
                     Approve and turn on
                   </Button>
                   <Button

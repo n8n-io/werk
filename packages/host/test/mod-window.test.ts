@@ -113,7 +113,7 @@ const viewOf = (m: ModManager) => {
 };
 
 const approveShown = (m: ModManager) =>
-  m.approve('vim', true, m.windowCode('vim').hash);
+  m.approve('vim', true, viewOf(m).review?.hash);
 
 test("the user's own mod waits too, and only the code that was shown is approved", async t => {
   const h = await harness(t);
@@ -127,13 +127,14 @@ test("the user's own mod waits too, and only the code that was shown is approved
 
   const shown = m.windowCode('vim');
   assert.equal(shown.text, 'one()');
+  const asked = viewOf(m).review?.hash;
   await assert.rejects(m.approve('vim', true), /changed since its code/);
   await assert.rejects(m.setEnabled('vim', true), /approve/);
 
   // Someone saves another version between showing it and the press.
   writeMod(h.userDir, 'two()');
   await m.refresh();
-  await assert.rejects(m.approve('vim', true, shown.hash), /changed since/);
+  await assert.rejects(m.approve('vim', true, asked), /changed since/);
   assert.deepEqual(m.windowRuns(), []);
 
   await approveShown(m);
@@ -145,9 +146,9 @@ test('what runs is the text that was approved, not what is on disk by then', asy
   const h = await harness(t);
   writeMod(h.userDir, 'one()');
   const m = await h.open();
-  const shown = m.windowCode('vim');
+  const asked = viewOf(m).review?.hash;
   writeMod(h.userDir, 'swapped()');
-  await m.approve('vim', true, shown.hash);
+  await m.approve('vim', true, asked);
   assert.equal(m.windowCode('vim').text, 'one()');
 
   await m.refresh();

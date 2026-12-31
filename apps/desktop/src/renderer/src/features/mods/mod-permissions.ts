@@ -1,5 +1,6 @@
 import type {
   ModNewAsks,
+  ModNotShown,
   ModPermission,
   ModView,
 } from '@n8n-werk/protocol/host-api/mods';
@@ -42,6 +43,15 @@ export function newAskLines({permissions, apps}: ModNewAsks): string[] {
         `${server === '*' ? 'Any connected app' : server}: ${tools.includes('*') ? 'all tools' : tools.join(', ')}`,
     ),
   ];
+}
+
+/** A file, folder or link that isn't shown, as its line in the list of those. */
+export function notShownWords({path, files, leadsTo}: ModNotShown): string {
+  const count = `${files.toLocaleString('en')} file${files === 1 ? '' : 's'}`;
+  if (!path) return `and ${count} more`;
+  if (leadsTo) return `${path} → ${leadsTo} (changes there aren’t noticed)`;
+
+  return path.endsWith('/') ? `${path} (${count})` : path;
 }
 
 /** Why a mod waits for the user: under its name in the list, and at the top of its page. */

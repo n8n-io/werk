@@ -1867,11 +1867,11 @@ export const invokes = {
   /** Sets which workspaces a mod is enabled for (null = all workspaces). */
   modsSetWorkspaces: returns<ModsView>()(z.tuple([ModSetWorkspacesInput])),
   /**
-   * Approves a mod shared in a workspace, or one that runs code in the window (and optionally enables it). For the
-   * latter the third argument names the code that was shown (`ModWindowCode.hash`), and nothing else is approved.
+   * Approves a mod that waits for a person (and optionally enables it). The third argument names what they were shown
+   * (`ModReview.hash`); when the mod isn't that any more, nothing is approved.
    */
   modsApprove: returns<ModsView>()(
-    z.tuple([ModId, z.boolean().optional(), z.string().max(64).optional()]),
+    z.tuple([ModId, z.boolean().optional(), z.string().max(80).optional()]),
   ),
   /** Moves a mod into another group. */
   modsSetGroup: returns<ModsView>()(z.tuple([ModSetGroupInput])),

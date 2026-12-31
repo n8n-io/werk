@@ -53,6 +53,10 @@ afterEach(() => {
   }
 });
 
+/** Presses Approve on what is shown now. */
+const approveShown = (m: ModManager, id: string, enable = true) =>
+  m.approve(id, enable, m.view().mods.find(mod => mod.id === id)?.review?.hash);
+
 async function createHarness(
   workspaceRoots: WorkspaceModRoot[] = [],
   extra: Partial<ModManagerDeps> = {},
@@ -398,7 +402,7 @@ test('workspace mods stay in needs-review until explicitly approved', async () =
   await assert.rejects(() => h.manager.setEnabled('linear-badges', true));
 
   // Approving enables and starts the mod.
-  const after = await h.manager.approve('linear-badges', true);
+  const after = await approveShown(h.manager, 'linear-badges', true);
   assert.equal(after.mods[0]!.status, 'active');
   assert.equal(after.mods[0]!.approved, true);
   assert.equal(
@@ -1229,7 +1233,7 @@ test('enforces declared permissions, re-reviews edited workspace mods, and suppo
   assert.deepEqual(badges.map(b => b.id).sort(), ['ci', 'pr']);
 
   // Approve workspace mod, verify active.
-  await h.manager.approve('ws-guarded', true);
+  await approveShown(h.manager, 'ws-guarded', true);
   assert.equal(await h.manager.callRpc('ws-guarded', 'v', undefined), 1);
 
   // A new browser grant cannot ride on the previous approval.
@@ -1244,7 +1248,7 @@ test('enforces declared permissions, re-reviews edited workspace mods, and suppo
   );
 
   assert.deepEqual(h.manager.uiSnapshot().browserOpenModIds, []);
-  await h.manager.approve('ws-guarded', true);
+  await approveShown(h.manager, 'ws-guarded', true);
   assert.deepEqual(h.manager.uiSnapshot().browserOpenModIds, ['ws-guarded']);
 
   // Mutate a helper file inside a subdirectory (like git pull) -> must require re-review.
@@ -1256,7 +1260,7 @@ test('enforces declared permissions, re-reviews edited workspace mods, and suppo
   assert.equal(guardedSub.status, 'needs-review');
 
   // Re-approve, then mutate host.mjs -> must require re-review again.
-  await h.manager.approve('ws-guarded', true);
+  await approveShown(h.manager, 'ws-guarded', true);
   writeFileSync(
     join(wsModDir, 'host.mjs'),
     `export default { onStart(ctx) { ctx.rpc.handle('v', () => 2); } };`,
@@ -1435,14 +1439,14 @@ test('retry starts a failed mod once, asks for approval after an edit, and leave
   const shared = join(wsRoot, '.n8n-werk', 'mods', 'shared');
   write(shared, 'shared', "throw new Error('three');");
   await h.manager.refresh();
-  await h.manager.approve('shared');
+  await approveShown(h.manager, 'shared');
   assert.equal(get('shared').status, 'error');
   write(shared, 'shared', '');
   counter.__modRetryStarts = 0;
   await h.manager.retry('shared');
   assert.equal(get('shared').status, 'needs-review');
   assert.equal(counter.__modRetryStarts, 0);
-  await h.manager.approve('shared');
+  await approveShown(h.manager, 'shared');
   assert.equal(get('shared').status, 'active');
 
   await h.manager.stop();
@@ -2909,7 +2913,7 @@ test('workspace mod declaring mcp requires approval and re-review when mcp tools
   assert.equal(get().status, 'needs-review');
   assert.deepEqual(get().mcp, {'google-calendar': ['list_events']});
 
-  await h.manager.approve('ws-dash');
+  await approveShown(h.manager, 'ws-dash');
   assert.equal(get().status, 'active');
 
   // Adding a new MCP tool in mod.json invalidates approval and requires re-review

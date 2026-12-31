@@ -241,6 +241,22 @@ export interface ModWindowView {
   unavailable?: string;
 }
 
+/** Something in a mod that its files as shown leave out. */
+export interface ModNotShown {
+  /** A file, or a folder ending in `/`; empty for all that didn't fit in the list. */
+  path: string;
+  files: number;
+  /** Where a link leads. What is there isn't part of the mod, so a change to it isn't noticed. */
+  leadsTo?: string;
+}
+
+/** What a person is asked to approve. */
+export interface ModReview {
+  /** Names all that is in the mod's folder. An approval says it back, and is for exactly that. */
+  hash: string;
+  notShown: ModNotShown[];
+}
+
 /** What a mod asks for that nobody agreed to yet. */
 export interface ModNewAsks {
   permissions: ModPermission[];
@@ -276,6 +292,8 @@ export interface ModView {
   permissions: ModPermission[];
   /** Present when it asks for more than a person agreed to, which stops it. */
   newAsks?: ModNewAsks;
+  /** Present while it waits for a person; `files` is what was read together with it. */
+  review?: ModReview;
   mcp?: Record<string, string[]>;
   mcpSlots?: ModMcpSlotBindingView[];
   settings: ModSettingView[];
@@ -925,6 +943,7 @@ export interface ModImportPreviewItem {
   settings?: Record<string, ModSettingValue>;
   conflict?: ModImportConflict;
   files: ModFile[];
+  notShown: ModNotShown[];
 }
 
 export interface ModImportPreview {
