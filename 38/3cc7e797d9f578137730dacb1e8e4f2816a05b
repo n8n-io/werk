@@ -1,0 +1,16 @@
+examples/mods/vim/README.md
+  h_8a472ace01776f 1-53
+examples/mods/vim/test/vim.test.ts
+  h_8a472ace01776f 1-113
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "383cc7e797d9f578137730dacb1e8e4f2816a05b",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
