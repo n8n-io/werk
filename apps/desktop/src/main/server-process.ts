@@ -136,8 +136,11 @@ export class ServerProcess {
       : {...this.config, remoteStorage: undefined};
   }
 
-  /** Tells the running server, if there is one. */
+  /** Tells the running server, if there is one. One that replaces it after a crash starts on the latest focus too. */
   push(name: MainPush, payload: unknown): void {
+    if (name === 'windowFocus' && this.config)
+      this.config = {...this.config, focused: payload as boolean};
+
     this.peer?.push(name, payload);
   }
 

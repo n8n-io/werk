@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
+import type {DesktopShell} from '../src/env.ts';
 import {
   bootHost,
   connectInMemory,
@@ -12,6 +13,14 @@ import {
   HOST_FLAG_DEFAULTS,
 } from '../src/index.ts';
 import {testEnv} from './host-env.ts';
+
+async function until(done: () => boolean): Promise<void> {
+  for (let i = 0; i < 200 && !done(); i++)
+    await new Promise(resolve => setTimeout(resolve, 10));
+  assert.ok(done());
+  // Lets what got here finish.
+  await new Promise(resolve => setTimeout(resolve, 50));
+}
 
 test('bootHost serves the portable contract through the memory transport, with no Electron', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'loop-create-host-'));
@@ -63,6 +72,69 @@ test('bootHost starts on the host flag defaults, which the shell can override', 
   assert.equal(host.context.settings.featureFlag('mods'), false);
 
   await host.dispose(100);
+});
+
+test('a mod that notifies as it starts knows whether the user is in the window', async t => {
+  const start = async (focused: boolean) => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'loop-mod-focus-'));
+    const mod = join(dataDir, 'mods', 'greeter');
+    mkdirSync(mod, {recursive: true});
+    writeFileSync(
+      join(mod, 'mod.json'),
+      JSON.stringify({
+        id: 'greeter',
+        name: 'Greeter',
+        description: 'Says hello',
+        host: 'host.mjs',
+        permissions: ['ui.slots', 'notifications'],
+      }),
+    );
+
+    writeFileSync(
+      join(mod, 'host.mjs'),
+      `export default {
+        onStart(ctx) {
+          const hello = () => ctx.ui.notify({title: 'Hello', system: true});
+          hello();
+          ctx.rpc.handle('hello', hello);
+        },
+      };`,
+    );
+
+    const notes: Array<{title: string; body: string}> = [];
+    const desktop = {
+      notify: note => void notes.push(note),
+    } as Partial<DesktopShell> as DesktopShell;
+
+    const host = await bootHost({
+      env: {...testEnv(dataDir), desktop, windowFocused: () => focused},
+      loadCatalog: false,
+    });
+
+    t.after(() => host.dispose(100));
+    const {context} = host;
+    await until(() =>
+      context.mods.view().mods.some(m => m.status === 'active'),
+    );
+
+    return {
+      context,
+      notes,
+      hello: () => context.mods.callRpc('greeter', 'hello', undefined),
+    };
+  };
+
+  const inFront = await start(true);
+  assert.deepEqual(inFront.notes, []);
+  inFront.context.windowFocus(false);
+  await inFront.hello();
+  assert.deepEqual(inFront.notes, [{title: 'Greeter', body: 'Hello'}]);
+
+  const behind = await start(false);
+  assert.deepEqual(behind.notes, [{title: 'Greeter', body: 'Hello'}]);
+  behind.context.windowFocus(true);
+  await behind.hello();
+  assert.equal(behind.notes.length, 1);
 });
 
 test('disposing the host cancels its pending MCP startup timer', async t => {
@@ -243,14 +315,6 @@ test("coming back to the app after the refresh interval finds new models, a subs
   t.after(async () => host.dispose(100));
   const {context} = host;
   const {settings} = context;
-
-  const until = async (done: () => boolean) => {
-    for (let i = 0; i < 200 && !done(); i++)
-      await new Promise(resolve => setTimeout(resolve, 10));
-    assert.ok(done());
-    // Lets the refresh that got here finish.
-    await new Promise(resolve => setTimeout(resolve, 50));
-  };
 
   await until(() => Boolean(context.catalog.openai?.models.length === 1));
   const id = settings.saveSubscriptionCredential({

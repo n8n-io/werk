@@ -9,6 +9,7 @@ import {
   ActivityIcon,
   AlertCircleIcon,
   ArrowLeftIcon,
+  BellIcon,
   BotIcon,
   CheckCircle2Icon,
   CheckIcon,
@@ -132,6 +133,12 @@ const PERMISSION_META: Record<
     title: 'App interface',
     detail: 'Add panels, pages, badges, and commands to n8n Werk',
     shortLabel: 'add UI panels and commands',
+  },
+  notifications: {
+    icon: BellIcon,
+    title: 'System notifications',
+    detail: "Send system notifications while you're in another app",
+    shortLabel: 'send system notifications',
   },
   'browser.open': {
     icon: ExternalLinkIcon,

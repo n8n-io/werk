@@ -3278,6 +3278,341 @@ test('agent tools and extendThreadPrompt: permissions, catalog namespace, approv
   await h.manager.stop();
 });
 
+test('ui.notify with system reaches a user who is in another app, within a limit per mod', async t => {
+  t.mock.timers.enable({apis: ['Date'], now: 1_000_000});
+  let focused = true;
+  const toasts: Array<Record<string, unknown>> = [];
+  const notes: Array<{title: string; body: string}> = [];
+  const h = await createHarness([], {
+    uiEffect: effect => void toasts.push({...effect}),
+    windowFocused: () => focused,
+    systemNotify: note => void notes.push(note),
+  });
+
+  for (const [id, name] of [
+    ['inbox', 'Inbox'],
+    ['deploys', 'Deploys'],
+  ] as const) {
+    const dir = join(h.userDir, id);
+    mkdirSync(dir, {recursive: true});
+    writeFileSync(
+      join(dir, 'mod.json'),
+      JSON.stringify({
+        id,
+        name,
+        description: 'Says things',
+        host: 'host.mjs',
+        permissions: ['ui.slots', 'notifications'],
+      }),
+    );
+
+    writeFileSync(
+      join(dir, 'host.mjs'),
+      `export default {
+        onStart(ctx) {
+          ctx.rpc.handle('say', input => ctx.ui.notify(input));
+        },
+      };`,
+    );
+  }
+
+  await h.manager.start();
+  t.after(() => h.manager.stop());
+  const say = (input: unknown, mod = 'inbox') =>
+    h.manager.callRpc(mod, 'say', input);
+
+  const shownError = () =>
+    h.manager.view().mods.find(m => m.id === 'inbox')?.error;
+
+  // In the app, the toast is enough, and it doesn't use up the limit.
+  for (let i = 0; i < 6; i++) await say({title: 'Here', system: true});
+  assert.equal(toasts.length, 6);
+  assert.ok(toasts.every(toast => !('heldId' in toast)));
+  assert.deepEqual(notes, []);
+
+  // In another app, only a notice that asks for it goes out, under the mod's name.
+  focused = false;
+  await say({title: 'Left out'});
+  await say({title: 'Not quite', system: 'yes'});
+  assert.deepEqual(notes, []);
+  await say({title: 'New mail', detail: 'From Ada', system: true});
+  await say({title: 'No detail', system: true});
+  assert.deepEqual(notes, [
+    {title: 'Inbox', body: 'New mail\nFrom Ada'},
+    {title: 'Inbox', body: 'No detail'},
+  ]);
+
+  assert.equal(typeof toasts.at(-1)?.heldId, 'string');
+
+  // Past the limit the toasts go on, and the mod's page says why the rest is missing.
+  assert.equal(shownError(), undefined);
+  for (let i = 0; i < 5; i++) await say({title: `More ${i}`, system: true});
+  assert.equal(notes.length, 5);
+  assert.equal(toasts.at(-1)?.title, 'More 4');
+  assert.ok(!('heldId' in toasts.at(-1)!));
+  assert.equal(
+    shownError(),
+    "Couldn't show system notification: a mod can send 5 in 10 minutes at most.",
+  );
+
+  // Each mod has its own limit, and it frees up with time.
+  await say({title: 'Deployed', system: true}, 'deploys');
+  assert.deepEqual(notes.at(-1), {title: 'Deploys', body: 'Deployed'});
+  t.mock.timers.tick(10 * 60_000);
+  await say({title: 'Later', system: true});
+  assert.deepEqual(notes.at(-1), {title: 'Inbox', body: 'Later'});
+  assert.equal(shownError(), undefined);
+});
+
+test('a notice sent with a system notification is kept until a window shows it', async t => {
+  let focused = false;
+  const sent: Array<Record<string, unknown>> = [];
+  const h = await createHarness([], {
+    uiEffect: effect => void sent.push({...effect}),
+    windowFocused: () => focused,
+    systemNotify: () => {},
+  });
+
+  const dir = join(h.userDir, 'inbox');
+  mkdirSync(dir, {recursive: true});
+  writeFileSync(
+    join(dir, 'mod.json'),
+    JSON.stringify({
+      id: 'inbox',
+      name: 'Inbox',
+      description: 'Says things',
+      host: 'host.mjs',
+      permissions: ['ui.slots', 'notifications'],
+    }),
+  );
+
+  writeFileSync(
+    join(dir, 'host.mjs'),
+    `export default {
+      onStart(ctx) {
+        ctx.rpc.handle('say', input => ctx.ui.notify(input));
+      },
+    };`,
+  );
+
+  await h.manager.start();
+  t.after(() => h.manager.stop());
+  const say = (input: unknown) => h.manager.callRpc('inbox', 'say', input);
+  const held = () => h.manager.heldNotices().map(n => n.title);
+
+  await say({title: 'Only a toast'});
+  assert.deepEqual(held(), []);
+
+  await say({
+    title: 'Mail',
+    system: true,
+    action: {label: 'Open', rpcMethod: 'say'},
+  });
+
+  await say({id: 'build', title: 'Build failed', system: true});
+  assert.deepEqual(held(), ['Mail', 'Build failed']);
+  assert.deepEqual(h.manager.heldNotices(), sent.slice(1));
+
+  // What's kept is the latest a mod said under an id, also when the update isn't a system notification itself.
+  await say({id: 'build', title: 'Build fixed'});
+  assert.deepEqual(held(), ['Mail', 'Build fixed']);
+
+  // A window that shows them ends it, and a later update is an ordinary toast again.
+  h.manager.noticesShown(h.manager.heldNotices().map(n => n.heldId!));
+  assert.deepEqual(held(), []);
+  await say({id: 'build', title: 'Build fine'});
+  assert.deepEqual(held(), []);
+
+  // In the window, nothing is kept; a mod that stops takes along what it left.
+  focused = true;
+  await say({title: 'Here', system: true});
+  assert.deepEqual(held(), []);
+  focused = false;
+  await say({title: 'Last', system: true});
+  assert.deepEqual(held(), ['Last']);
+  await h.manager.stop();
+  assert.deepEqual(held(), []);
+});
+
+test('ui.notify with system is only a toast where the host has no system notifications', async t => {
+  const toasts: unknown[] = [];
+  const h = await createHarness([], {
+    uiEffect: effect => void toasts.push(effect),
+    windowFocused: () => false,
+  });
+
+  const dir = join(h.userDir, 'cloud');
+  mkdirSync(dir, {recursive: true});
+  writeFileSync(
+    join(dir, 'mod.json'),
+    JSON.stringify({
+      id: 'cloud',
+      name: 'Cloud',
+      description: 'Says things',
+      host: 'host.mjs',
+      permissions: ['ui.slots', 'notifications'],
+    }),
+  );
+
+  writeFileSync(
+    join(dir, 'host.mjs'),
+    `export default {
+      onStart(ctx) { ctx.ui.notify({title: 'Up', system: true}); },
+    };`,
+  );
+
+  await h.manager.start();
+  t.after(() => h.manager.stop());
+  assert.deepEqual(toasts, [
+    {
+      kind: 'notify',
+      modId: 'cloud',
+      modName: 'Cloud',
+      title: 'Up',
+      tone: 'info',
+    },
+  ]);
+});
+
+test('ui.notify with system requires notifications permission, survives reload/abuse, sanitizes text, and degrades on OS failure', async t => {
+  t.mock.timers.enable({apis: ['Date'], now: 2_000_000});
+  let shouldFail = false;
+  const toasts: Array<Record<string, unknown>> = [];
+  const notes: Array<{title: string; body: string}> = [];
+  const h = await createHarness([], {
+    uiEffect: effect => void toasts.push({...effect}),
+    windowFocused: () => false,
+    systemNotify: note => {
+      if (shouldFail) throw new Error('D-Bus notification daemon unavailable');
+      notes.push(note);
+    },
+  });
+
+  const makeMod = (id: string, name: string, permissions: string[]) => {
+    const dir = join(h.userDir, id);
+    mkdirSync(dir, {recursive: true});
+    writeFileSync(
+      join(dir, 'mod.json'),
+      JSON.stringify({
+        id,
+        name,
+        description: 'Test mod',
+        host: 'host.mjs',
+        permissions,
+      }),
+    );
+
+    writeFileSync(
+      join(dir, 'host.mjs'),
+      `export default {
+        onStart(ctx) {
+          ctx.rpc.handle('say', input => ctx.ui.notify(input));
+        },
+      };`,
+    );
+  };
+
+  makeMod('toast-only', 'Toast Only', ['ui.slots']);
+  makeMod('m1', 'Mod One', ['ui.slots', 'notifications']);
+  makeMod('m2', 'Mod Two', ['ui.slots', 'notifications']);
+  makeMod('m3', 'Mod Three', ['ui.slots', 'notifications']);
+  makeMod('m4', 'Mod Four', ['ui.slots', 'notifications']);
+
+  await h.manager.start();
+  t.after(() => h.manager.stop());
+
+  // 1. Missing notifications permission throws for system: true, but ordinary toast still works.
+  await assert.rejects(
+    () =>
+      h.manager.callRpc('toast-only', 'say', {title: 'Sneaky', system: true}),
+    /requires the "notifications" permission/,
+  );
+
+  assert.equal(notes.length, 0);
+  await h.manager.callRpc('toast-only', 'say', {title: 'In-app only'});
+  assert.equal(toasts.length, 1);
+
+  // 2. OS failure degrades gracefully to toast + warning and does not burn rate-limit budget.
+  shouldFail = true;
+  await h.manager.callRpc('m1', 'say', {title: 'OS down', system: true});
+  assert.equal(notes.length, 0);
+  assert.equal(toasts.at(-1)?.title, 'OS down');
+  assert.ok(!('heldId' in toasts.at(-1)!));
+  assert.match(
+    h.manager.view().mods.find(m => m.id === 'm1')?.error ?? '',
+    /D-Bus notification daemon unavailable/,
+  );
+
+  shouldFail = false;
+
+  // 3. Renamed mod uses user's displayName and strips control/BiDi spoofing characters.
+  h.manager.setName('m1', 'My\u202eRenamed\x07\nMod');
+  await h.manager.callRpc('m1', 'say', {
+    title: 'Alert\u202e\nSpoof',
+    detail: 'Line1\x1b[31m\nLine2',
+    system: true,
+  });
+
+  assert.deepEqual(notes.at(-1), {
+    title: 'MyRenamed Mod',
+    body: 'Alert Spoof\nLine1[31m\nLine2',
+  });
+
+  // 4. Reloading / disabling+re-enabling a mod does NOT reset its 5-in-10-min rate limit.
+  for (let i = 0; i < 4; i++) {
+    await h.manager.callRpc('m1', 'say', {title: `Burst ${i}`, system: true});
+  }
+
+  assert.equal(notes.length, 5);
+  await h.manager.setEnabled('m1', false);
+  await h.manager.setEnabled('m1', true);
+  await h.manager.callRpc('m1', 'say', {title: 'After reload', system: true});
+  assert.equal(
+    notes.length,
+    5,
+    'reloading mod must not reset system notification quota',
+  );
+
+  // 5. Global cap across all mods (15 in 10 minutes) stops multi-mod storms.
+  for (const mod of ['m2', 'm3']) {
+    for (let i = 0; i < 5; i++) {
+      await h.manager.callRpc(mod, 'say', {title: `${mod}-${i}`, system: true});
+    }
+  }
+
+  assert.equal(notes.length, 15);
+  await h.manager.callRpc('m4', 'say', {
+    title: 'Over global cap',
+    system: true,
+  });
+
+  assert.equal(
+    notes.length,
+    15,
+    'global cap blocks 16th notification across mods',
+  );
+
+  assert.match(
+    h.manager.view().mods.find(m => m.id === 'm4')?.error ?? '',
+    /mods can send 15 in 10 minutes at most/,
+  );
+
+  // 6. Host heldNotices queue evicts oldest past 20 notices.
+  t.mock.timers.tick(10 * 60_000);
+
+  for (const mod of ['m1', 'm2', 'm3']) {
+    for (let i = 0; i < 5; i++) {
+      await h.manager.callRpc(mod, 'say', {
+        title: `held-${mod}-${i}`,
+        system: true,
+      });
+    }
+  }
+
+  // m2/m3 had 10 held from before + 15 new = 25 total; host queue caps at 20.
+  assert.equal(h.manager.heldNotices().length, 20);
+});
+
 test('ctx.ui navigation, notifications, and interactive prompts (confirm, pick, prompt)', async () => {
   const effects: unknown[] = [];
   const prompts: Array<{requestId: string; kind: string; title: string}> = [];

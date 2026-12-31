@@ -27,6 +27,8 @@ type ModHandlers = Pick<
   | 'modsSetSecrets'
   | 'modsSetSettings'
   | 'modsPromptRespond'
+  | 'modsHeldNotices'
+  | 'modsNoticesShown'
   | 'modsRemove'
   | 'modsSetPaused'
   | 'modsCreateGroup'
@@ -154,6 +156,9 @@ export function modHandlers(
       requireMods(ctx);
       ctx.mods.respondPrompt(input);
     },
+    modsHeldNotices: () =>
+      ctx.settings.featureFlag('mods') ? ctx.mods.heldNotices() : [],
+    modsNoticesShown: ids => ctx.mods.noticesShown(ids),
     modsRemove: id => {
       requireMods(ctx);
 

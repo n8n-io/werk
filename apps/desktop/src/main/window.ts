@@ -10,6 +10,7 @@ import type {
 import {pushChannels} from '@n8n-werk/protocol/host-api/ipc-channels';
 import {PREVIEW_SCHEME} from '@n8n-werk/protocol/host-api/preview';
 import {
+  app,
   BrowserWindow,
   clipboard,
   type IpcMainInvokeEvent,
@@ -181,9 +182,15 @@ export class MainWindow {
     return this.win;
   }
 
-  /** Whether the window is at the front now, for a host that starts after it last changed. */
+  /** Whether the window is visible and at the front now, for a host that starts after it last changed. */
   get focused(): boolean {
-    return !!this.win && !this.win.isDestroyed() && this.win.isFocused();
+    return (
+      !!this.win &&
+      !this.win.isDestroyed() &&
+      this.win.isVisible() &&
+      !this.win.isMinimized() &&
+      this.win.isFocused()
+    );
   }
 
   /** On macOS the window may have been closed while the app kept running. */
@@ -196,6 +203,7 @@ export class MainWindow {
 
     if (this.win.isMinimized()) this.win.restore();
     this.win.show();
+    if (process.platform === 'darwin') app.focus({steal: true});
     this.win.focus();
   }
 
@@ -333,6 +341,7 @@ export class MainWindow {
 
       if (reveal) {
         win.show();
+        if (process.platform === 'darwin') app.focus({steal: true});
         win.focus();
       } else if (isDev) {
         win.showInactive();
@@ -341,8 +350,14 @@ export class MainWindow {
       }
     });
 
-    win.on('focus', () => this.onFocusChange?.(true));
+    win.on('focus', () => this.onFocusChange?.(this.focused));
     win.on('blur', () => this.onFocusChange?.(false));
+    // On Windows, minimizing when no other window takes focus leaves isFocused() true; treat minimized/hidden as unfocused.
+    win.on('minimize', () => this.onFocusChange?.(false));
+    win.on('hide', () => this.onFocusChange?.(false));
+    win.on('restore', () => {
+      if (this.focused) this.onFocusChange?.(true);
+    });
 
     const resyncOverlay = () => {
       syncTitleBarOverlay(
@@ -402,9 +417,9 @@ export class MainWindow {
     syncTitleBarOverlay(this.win, appearance);
   }
 
-  /** True when the Electron BrowserWindow itself is the active OS window. */
+  /** True when the Electron BrowserWindow itself is visible and the active OS window. */
   isWindowFocused(): boolean {
-    return Boolean(this.win && !this.win.isDestroyed() && this.win.isFocused());
+    return this.focused;
   }
 
   /** True when the app's own renderer (not a child WebContentsView) currently holds keyboard focus. */

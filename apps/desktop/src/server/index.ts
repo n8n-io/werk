@@ -197,6 +197,7 @@ async function start(config: ServerStart): Promise<void> {
       ),
       telemetry,
       desktop,
+      windowFocused: () => focused,
       app: config.app,
       appSkillsDir: config.appSkillsDir,
       watchThread: config.watchThread,

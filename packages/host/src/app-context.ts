@@ -2389,15 +2389,20 @@ export class AppContext {
     this.refreshModelsIfDue?.();
   }
 
-  /** Whether the app's window is focused, as the app last said with `windowFocus`; false until it says. */
-  focused = false;
+  /** What the app last said with `windowFocus`; undefined until it says. */
+  private saidFocused?: boolean;
+
+  /** Whether the app's window is focused, as the app last said or, while the host starts, says when asked. */
+  get focused(): boolean {
+    return this.saidFocused ?? this.env.windowFocused?.() ?? false;
+  }
 
   /**
    * The app's window came to the front or went to the back. Pushed by the app rather than asked for, so the host can
    * run in another process. Coming to the front makes the open thread's finished turn seen.
    */
   windowFocus(focused: boolean): void {
-    this.focused = focused;
+    this.saidFocused = focused;
     if (focused) this.refreshModelsIfDue?.();
     if (focused && this.attention.seen(this.store.activeThreadId))
       this.broadcastWorkspace();
