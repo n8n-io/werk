@@ -1,28 +1,23 @@
-import type {McpServerStatus} from '@n8n-werk/protocol';
 import {createContext, useEffect, useState} from 'react';
 
 import {host} from '@/lib/host';
 
-export type McpBrand = Pick<McpServerStatus, 'icon' | 'catalogName'>;
+import {brandsByServer, type McpBrand} from './mcp-brands';
 
 export const McpBrandsContext = createContext<Record<string, McpBrand>>({});
+
+async function loadMcpBrands(): Promise<Record<string, McpBrand>> {
+  const {servers} = await host.mcp({type: 'mcp.list'});
+
+  return brandsByServer(servers);
+}
 
 export function useMcpBrands(): Record<string, McpBrand> {
   const [brands, setBrands] = useState<Record<string, McpBrand>>({});
   useEffect(() => {
     const refresh = () =>
-      void host
-        .mcp({type: 'mcp.list'})
-        .then(view =>
-          setBrands(
-            Object.fromEntries(
-              view.servers.map(({name, icon, catalogName}) => [
-                name,
-                {icon, catalogName},
-              ]),
-            ),
-          ),
-        )
+      void loadMcpBrands()
+        .then(setBrands)
         .catch(() => {});
 
     refresh();

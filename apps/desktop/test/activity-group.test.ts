@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
 import test, {before, mock} from 'node:test';
 
-import type {McpServerStatus} from '@n8n-werk/protocol';
 import {type ComponentType, type Context, createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 
+import type {McpBrand} from '../src/renderer/src/features/mcp/mcp-brands';
 import type {Item} from '../src/renderer/src/features/transcript/transcript-reducer';
 
 type ToolItem = Extract<Item, {kind: 'tool'}>;
-type McpBrand = Pick<McpServerStatus, 'icon' | 'catalogName'>;
 
 mock.module('@/lib/vim-mode', {
   exports: {useVimMode: () => false, setVimMode: () => {}},
