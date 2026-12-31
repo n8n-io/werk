@@ -1,0 +1,14 @@
+examples/mods/vim-jump/window.js
+  h_8a472ace01776f 13,106-107,217,219-233
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1124867a79cc6aca579a5b09d5cf5286b65ca6d9",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
