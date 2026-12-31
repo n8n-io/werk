@@ -879,12 +879,19 @@ const Rail = memo(function Rail({
                       }
                       showLabel={showNames}
                       active={isActive}
-                      dot={
+                      status={
+                        typeof page.badge === 'number' && page.badge > 0
+                          ? `${page.badge} waiting`
+                          : typeof page.badge === 'string' && page.badge
+                            ? page.badge
+                            : undefined
+                      }
+                      count={
                         page.badge !== undefined &&
                         page.badge !== '' &&
                         page.badge !== 0
-                          ? NEED_DOT.waiting
-                          : null
+                          ? page.badge
+                          : undefined
                       }
                       onClick={() => {
                         clearWorkspaceRailClick();
@@ -1086,6 +1093,7 @@ function RailButton({
   shortcut,
   dot,
   pinned = false,
+  count,
   cutout = false,
   children,
   className,
@@ -1108,6 +1116,8 @@ function RailButton({
   dot?: string | null;
   /** Shows a subtle pin icon next to the workspace name in the tooltip. */
   pinned?: boolean;
+  /** A count drawn as a red bubble in the top right corner, in place of the dot. */
+  count?: string | number;
   /** Rings the dot in the floor's colour, a gap that sets it apart from an icon that reaches the corner, like a bot's face. */
   cutout?: boolean;
   children: ReactNode;
@@ -1145,17 +1155,35 @@ function RailButton({
   const base =
     'relative flex shrink-0 items-center rounded-[9px] text-muted-ink transition-[background-color,color,box-shadow,transform] duration-(--duration-fast) ease-(--ease-out)';
 
-  const dotMark = dot && (
+  // Text too long for the bubble shows as a plain dot; the label and tooltip carry it.
+  const wide = typeof count === 'string' && count.length > 3;
+  const countMark = count !== undefined && (
     <span
       aria-hidden
       className={cn(
-        'absolute flex',
-        tile ? 'top-0.5 right-0.5' : 'top-1.5 right-1.5',
+        'absolute flex items-center justify-center rounded-full bg-danger ring-2 ring-floor',
+        wide
+          ? '-top-0.5 -right-0.5 size-2.5'
+          : '-top-1 -right-1 h-4 min-w-4 px-1 text-[10px] leading-none font-semibold text-floor',
       )}
     >
-      <span className={cn(dot, (tile || cutout) && 'ring-2 ring-floor')} />
+      {wide ? null : typeof count === 'number' && count > 99 ? '99+' : count}
     </span>
   );
+
+  const dotMark =
+    countMark ||
+    (dot && (
+      <span
+        aria-hidden
+        className={cn(
+          'absolute flex',
+          tile ? 'top-0.5 right-0.5' : 'top-1.5 right-1.5',
+        )}
+      >
+        <span className={cn(dot, (tile || cutout) && 'ring-2 ring-floor')} />
+      </span>
+    ));
 
   const focus =
     'cursor-pointer outline-none focus-visible:outline-3 focus-visible:outline-focus-ring focus-visible:outline-solid';

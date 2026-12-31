@@ -155,6 +155,24 @@ export function setNoticesPaused(next: boolean): void {
   }
 }
 
+let covered = false;
+
+/** Hides the notices while something they must not sit on is open, e.g. a mod's prompt dialog. */
+export function setNoticesCovered(next: boolean): void {
+  if (covered === next) return;
+  covered = next;
+  for (const listener of listeners) listener();
+}
+
+function getCovered(): boolean {
+  return covered;
+}
+
+/** Whether the notices are hidden for now; their timers wait meanwhile. */
+export function useNoticesCovered(): boolean {
+  return useSyncExternalStore(subscribeNotices, getCovered, getCovered);
+}
+
 export function subscribeNotices(listener: () => void): () => void {
   listeners.add(listener);
 

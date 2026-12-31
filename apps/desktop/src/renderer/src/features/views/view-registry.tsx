@@ -125,7 +125,11 @@ export const {registry: viewRegistry} = defineRegistry(viewCatalog, {
           open={props.open}
           action={
             props.button && press ? (
-              <RowAct external={external} onClick={() => emit('press')}>
+              <RowAct
+                external={external}
+                plain={props.quiet}
+                onClick={() => emit('press')}
+              >
                 {props.button}
               </RowAct>
             ) : undefined

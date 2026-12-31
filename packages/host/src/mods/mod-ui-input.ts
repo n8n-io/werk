@@ -109,6 +109,16 @@ function tone(value: unknown): ModUiTone {
   return parsed.success ? parsed.data : 'neutral';
 }
 
+/** A rail page's badge: a number or short text; undefined for none. */
+export function cleanRailBadge(badge: unknown): string | number | undefined {
+  if (badge === null || badge === undefined || badge === '' || badge === 0)
+    return undefined;
+
+  return typeof badge === 'number' && Number.isFinite(badge)
+    ? badge
+    : optionalText(badge, 12);
+}
+
 function page(def: Raw): ModRailPageDef {
   const badge = def.badge;
 

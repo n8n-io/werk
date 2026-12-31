@@ -126,6 +126,8 @@ export interface HostModContext {
     openFile(path: string, options?: ModOpenFileOptions): Promise<void>;
     /** Updates the declarative left sidebar for a registered rail page (pass null to clear). Needs `ui.slots`. */
     setRailSidebar(pageId: string, nav: ModRailNav | null): void;
+    /** Sets the badge on a registered rail page's icon (pass null to clear). Needs `ui.slots`. */
+    setRailBadge(pageId: string, badge: string | number | null): void;
     /** Updates the compact windowbar header actions for a registered rail page. Needs `ui.slots`. */
     setRailHeaderActions(pageId: string, actions: ModRailHeaderAction[]): void;
     /** Binds or clears a native Werk thread to a rail page (keeping the mod's left sidebar active while chatting). Needs `ui.slots`. */
@@ -1328,6 +1330,10 @@ export interface ModPromptInput {
   placeholder?: string;
   defaultValue?: string;
   confirmLabel?: string;
+  /** Draws a text area for longer text, such as a draft to edit. */
+  multiline?: boolean;
+  /** The text can't be sent empty: the button waits for some, and a line under the box says so. */
+  required?: boolean;
 }
 
 export interface ModWorkspaceInfo {
@@ -1780,6 +1786,8 @@ export interface ModPickOptionView {
   value: string;
   label: string;
   description?: string;
+  /** Draws the option as a button: `primary` for the main choice, `plain` for the others. */
+  tone?: 'primary' | 'plain';
 }
 
 export type McpServerState =

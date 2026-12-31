@@ -3288,11 +3288,7 @@ test('ctx.ui navigation, notifications, and interactive prompts (confirm, pick, 
       effects.push(effect);
     },
     promptRequest: req => {
-      prompts.push({
-        requestId: req.requestId,
-        kind: req.kind,
-        title: req.title,
-      });
+      prompts.push(req);
     },
     timeouts: {actionMs: 120},
   });
@@ -3363,8 +3359,10 @@ test('ctx.ui navigation, notifications, and interactive prompts (confirm, pick, 
           const note = await ctx.ui.prompt({
             title: 'Release note',
             defaultValue: 'hotfix',
+            required: true,
           });
-          return {ok, env, note};
+          const extra = await ctx.ui.prompt({title: 'Anything else?', required: 'yes'});
+          return {ok, env, note, extra};
         });
       },
     };
@@ -3451,16 +3449,29 @@ test('ctx.ui navigation, notifications, and interactive prompts (confirm, pick, 
   await new Promise(r => setTimeout(r, 15));
   assert.equal(prompts.length, 3);
   assert.equal(prompts[2]!.kind, 'prompt');
+  // A required prompt says so to the dialog, which keeps its button off while the text is empty.
+  assert.equal((prompts[2] as {required?: boolean}).required, true);
   h.manager.respondPrompt({
     requestId: prompts[2]!.requestId,
     cancelled: false,
     value: 'Shipped!',
   });
 
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(prompts.length, 4);
+  // Only `true` asks for it; a prompt without it carries no key.
+  assert.equal('required' in prompts[3]!, false);
+  h.manager.respondPrompt({
+    requestId: prompts[3]!.requestId,
+    cancelled: false,
+    value: '',
+  });
+
   assert.deepEqual(await askPromise, {
     ok: true,
     env: 'staging',
     note: 'Shipped!',
+    extra: '',
   });
 
   await h.manager.stop();
@@ -3606,6 +3617,44 @@ test('a picked icon overrides the manifest icon until it is reset', async () => 
   const reset = h.manager.setIcon('icon-mod', null).mods[0]!;
   assert.equal(reset.icon, 'bell');
   assert.equal(reset.customIcon, undefined);
+
+  await h.manager.stop();
+});
+
+test('a rail badge set by the mod replaces the registered one, and clearing it leaves none', async () => {
+  const h = await createHarness();
+  const dir = join(h.userDir, 'badge');
+  mkdirSync(dir, {recursive: true});
+  writeFileSync(
+    join(dir, 'mod.json'),
+    JSON.stringify({
+      id: 'badge',
+      name: 'Badge',
+      description: 'Counts.',
+      host: 'host.ts',
+      permissions: ['ui.slots'],
+    }),
+  );
+
+  writeFileSync(
+    join(dir, 'host.ts'),
+    `export default {
+    onStart(ctx) {
+      ctx.ui.registerRailPage({id: 'main', title: 'Badge', badge: 5, renderHtml: () => '<p>x</p>'});
+      ctx.rpc.handle('set', async badge => ctx.ui.setRailBadge('main', badge));
+    }
+  }`,
+  );
+
+  await h.manager.start();
+  const badge = () => h.manager.uiSnapshot().railPages[0]!.badge;
+  assert.equal(badge(), 5);
+  await h.manager.callRpc('badge', 'set', 2);
+  assert.equal(badge(), 2);
+  await h.manager.callRpc('badge', 'set', null);
+  assert.equal(badge(), undefined);
+  await h.manager.callRpc('badge', 'set', 'new');
+  assert.equal(badge(), 'new');
 
   await h.manager.stop();
 });

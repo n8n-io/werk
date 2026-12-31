@@ -593,16 +593,24 @@ export function Footer({
 export function RowAct({
   children,
   external,
+  plain,
   onClick,
 }: {
   children: ReactNode;
   external?: boolean;
+  /** Outlined, for a secondary action such as one on a closed row. */
+  plain?: boolean;
   onClick?: () => void;
 }) {
   return (
     <button
       type="button"
-      className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[6px] border border-hairline-soft bg-surface-soft/50 px-2 text-[11px] text-muted-ink transition-all hover:border-hairline hover:bg-ink/8 hover:text-ink"
+      className={cn(
+        'inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[6px] border px-2 text-[11px] font-medium transition-all',
+        plain
+          ? 'border-hairline-strong bg-transparent text-muted-ink hover:text-ink'
+          : 'border-primary bg-primary text-primary-foreground hover:bg-primary/85',
+      )}
       onClick={e => {
         e.stopPropagation();
         onClick?.();
@@ -614,7 +622,7 @@ export function RowAct({
       }}
     >
       {children}
-      {external && <ArrowUpRightIcon size={11} className="text-muted-soft" />}
+      {external && <ArrowUpRightIcon size={11} />}
     </button>
   );
 }
@@ -633,7 +641,9 @@ export function Act({
       size="xs"
       variant={primary ? 'default' : 'ghost'}
       className={
-        primary ? 'bg-ink text-canvas hover:bg-ink/85' : 'text-muted-ink'
+        primary
+          ? 'bg-ink text-canvas hover:bg-ink/85'
+          : 'text-primary hover:bg-primary/12 hover:text-primary'
       }
       onClick={e => {
         e.stopPropagation();
