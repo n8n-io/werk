@@ -1,7 +1,11 @@
+/** The words of a text, in any script. Accents don't count: people and transcripts leave them out. */
 export function norm(s: string): string {
   return s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .normalize('NFC')
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
     .trim();
 }
 

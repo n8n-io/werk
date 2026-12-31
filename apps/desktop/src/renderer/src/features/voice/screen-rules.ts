@@ -64,6 +64,11 @@ export function riskyWord(name: string): string | null {
   return RISKY.exec(words)?.[1] ?? null;
 }
 
+/** Switches that let agents or voice do more, and the way they do. */
+const GRANTS: readonly {name: RegExp; turns: 'on' | 'off'}[] = [
+  {name: /\bsandbox\b/, turns: 'off'},
+];
+
 const FOR_GOOD = /\b(delete|erase|reset|discard|uninstall|revoke)\b/;
 
 /**
@@ -72,7 +77,7 @@ const FOR_GOOD = /\b(delete|erase|reset|discard|uninstall|revoke)\b/;
  */
 export function byHand(
   name: string,
-  opts: {inDialog: boolean; choice?: string; turnsOff?: boolean},
+  opts: {inDialog: boolean; choice?: string; turns?: 'on' | 'off'},
 ): string | null {
   if (opts.inDialog && FOR_GOOD.test(norm(name))) {
     return 'this removes something for good, so the user presses it. It is open for them';
@@ -80,9 +85,9 @@ export function byHand(
 
   if (
     /\bfull access\b/.test(norm(opts.choice ?? name)) ||
-    (opts.turnsOff && /\bsandbox\b/.test(norm(name)))
+    GRANTS.some(g => g.turns === opts.turns && g.name.test(norm(name)))
   ) {
-    return 'only the user can let agents do more. It is on screen for them';
+    return 'only the user can allow this. It is on screen for them';
   }
 
   return null;

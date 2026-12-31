@@ -312,29 +312,40 @@ export function createVoiceRecords({
       const wait = consent(`Delete the task "${task.title}"`, ask, task.id);
       if (wait) return wait;
       await host.todosDelete(task.id);
+      let id: string | undefined;
 
       return {
         ok: true,
         summary: `Deleted the task "${task.title}"`,
         detail: canUndo(task.title, async () => {
-          const {id} = await host.todosCreate({
-            title: task.title,
-            source: 'local',
-            plannedFor: task.plannedFor,
-            workspaceId: task.workspaceId ?? null,
-            ...(task.notes ? {notes: task.notes} : {}),
-          });
+          // Kept between tries, so one that failed halfway goes on with the same task.
+          id ??= (
+            await host.todosCreate({
+              title: task.title,
+              source: 'local',
+              plannedFor: task.plannedFor,
+              workspaceId: task.workspaceId ?? null,
+              ...(task.notes ? {notes: task.notes} : {}),
+            })
+          ).id;
 
           if (task.checklist.length) {
             await host.todosUpdate({id, checklist: task.checklist});
           }
 
           if (task.linkedThreadId) {
-            await host.linkThreadTask(task.linkedThreadId, {
-              source: 'local',
-              ref: id,
-            });
+            try {
+              await host.linkThreadTask(task.linkedThreadId, {
+                source: 'local',
+                ref: id,
+              });
+            } catch {
+              // The thread may be deleted by now. The task matters more.
+              return 'It is no longer linked to its thread. Say so.';
+            }
           }
+
+          return undefined;
         }),
       };
     },
@@ -383,10 +394,14 @@ export function createVoiceRecords({
       }
 
       // Forgotten only once it is back, so a failed try can be repeated.
-      await last.restore();
+      const note = await last.restore();
       removed.pop();
 
-      return {ok: true, summary: `Brought back "${last.what}"`};
+      return {
+        ok: true,
+        summary: `Brought back "${last.what}"`,
+        ...(typeof note === 'string' ? {detail: note} : {}),
+      };
     },
     listBots: async () => {
       const {bots} = await host.listBots();

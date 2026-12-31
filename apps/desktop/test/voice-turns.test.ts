@@ -6,7 +6,10 @@ import type {
   VoiceThinkResult,
 } from '@n8n-werk/protocol/host-api/ipc';
 
-import {isEcho} from '../src/renderer/src/features/voice/voice-match.ts';
+import {
+  isEcho,
+  scoreMatch,
+} from '../src/renderer/src/features/voice/voice-match.ts';
 import {createVoiceTurns} from '../src/renderer/src/features/voice/voice-turns.ts';
 import type {
   VoiceAppSnapshot,
@@ -359,4 +362,12 @@ test('a reply that comes back through the microphone is not a request', () => {
     isEcho('open the recall benchmark', 'Recall benchmark is waiting for you.'),
     false,
   );
+});
+
+test('names match in any script, with or without accents', () => {
+  assert.equal(scoreMatch('請求書を送る', '請求書を送る'), 100);
+  assert.equal(scoreMatch('請求書を送る', '電車を予約'), 0);
+  assert.equal(scoreMatch('Счёт для Анны', 'счет для анны'), 100);
+  assert.equal(scoreMatch('Café booking', 'cafe booking'), 100);
+  assert.equal(scoreMatch('नमस्ते', 'नमस्ता'), 0);
 });

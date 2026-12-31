@@ -126,8 +126,9 @@ test('the last press that removes something for good, or lets agents loose, is t
 
   assert.ok(byHand('Approval policy', {...page, choice: 'Full access'}));
   assert.equal(byHand('Approval policy', {...page, choice: 'Auto'}), null);
-  assert.ok(byHand('Sandbox commands', {...page, turnsOff: true}));
-  assert.equal(byHand('Sandbox commands', {...page, turnsOff: false}), null);
+  assert.ok(byHand('Sandbox commands', {...page, turns: 'off'}));
+  assert.equal(byHand('Sandbox commands', {...page, turns: 'on'}), null);
+  assert.equal(byHand('Sandbox commands', page), null, 'it stays as it is');
 });
 
 test('keys and passwords count as secret', () => {
@@ -348,6 +349,17 @@ test('a yes picks up only the question before it, with what was added to it', as
   await ask('Send it to Ana', false);
   await ask('Yes, but to Ben', true);
   assert.match(outcomes.at(-1) ?? '', /Send it to Ana[^]*Yes, but to Ben/);
+
+  // In any script, and also without a word in it.
+  for (const [outcome, answer] of [
+    ['このプロジェクトを削除して', 'はい'],
+    ['Удали этот проект', 'Да'],
+    ['Send it to Ana', '👍'],
+  ] as const) {
+    await ask(outcome, false);
+    await ask(answer, true);
+    assert.ok(outcomes.at(-1)?.startsWith(`${outcome}\n`), outcome);
+  }
 
   await ask('Send it to Ana', false);
   assert.equal((await ask('x'.repeat(2001), false)).ok, false);
