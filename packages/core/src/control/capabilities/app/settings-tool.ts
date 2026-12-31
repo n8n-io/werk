@@ -1001,7 +1001,7 @@ function formatView(
     view.models.find(m => m.id === id)?.name;
 
   lines.push(
-    `Small model (thread titles): ${nameOf(view.smallModelId) ?? "automatic, the thread provider's small model"}. Changed in Settings > Models.`,
+    `Small model (thread titles, goal checks): ${nameOf(view.smallModelId) ?? "automatic, the thread provider's small model"}. Changed in Settings > Models.`,
     `Subagent model: ${nameOf(view.subagentModelId) ?? "automatic, the thread's own model"}. Changed in Settings > Models.`,
     `Memory model (condenses long threads): ${nameOf(view.observerModelId) ?? 'automatic, the small model'}. Changed in Settings > Models.`,
     `Decision model (powers Auto approvals): ${nameOf(view.decisionModelId) ?? 'automatic, the small model'}. Changed in Settings > Models.`,

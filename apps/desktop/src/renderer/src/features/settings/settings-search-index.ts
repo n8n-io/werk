@@ -507,8 +507,14 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
     section: 'Default models',
     title: 'Small model',
     description:
-      'Quick background jobs, such as naming new threads, with minimal reasoning.',
-    keywords: ['fast model', 'title model', 'cheap model', 'background'],
+      'Quick background jobs, such as naming new threads and checking goals, with minimal reasoning.',
+    keywords: [
+      'fast model',
+      'title model',
+      'cheap model',
+      'background',
+      'goal',
+    ],
   },
   {
     id: 'models-subagent',

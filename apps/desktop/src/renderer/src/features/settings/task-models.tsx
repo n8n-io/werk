@@ -33,7 +33,7 @@ export function TaskModels({
       <SettingsCard>
         <TaskModelRow
           name="Small model"
-          detail="Quick background jobs, such as naming new threads. Runs with as little reasoning as the model allows."
+          detail="Quick background jobs, such as naming new threads and checking whether a thread's goal is met. Runs with as little reasoning as the model allows."
           autoLabel="Automatic"
           autoDetail="Claude Haiku for Anthropic threads, GPT nano for OpenAI, else the thread's model."
           value={settings.smallModelId}
