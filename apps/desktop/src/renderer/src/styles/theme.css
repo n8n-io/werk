@@ -419,6 +419,51 @@
   }
 }
 
+/*
+ * The steam over CoffeeIcon's full cup: it drifts up twice when it appears, then rests. Hovering or focusing the button
+ * adds a second animation instead of replacing the first, so leaving the button doesn't play the first one again.
+ */
+.coffee-steam path {
+  --steam: 2s ease-in-out var(--steam-delay, 0s) 2;
+  animation: steam-rise var(--steam);
+}
+.coffee-steam path:nth-child(2) {
+  --steam-delay: 0.25s;
+}
+.coffee-steam path:nth-child(3) {
+  --steam-delay: 0.5s;
+}
+button:is(:hover, :focus-visible) .coffee-steam path {
+  animation:
+    steam-rise var(--steam),
+    steam-rise-again var(--steam);
+}
+@keyframes steam-rise {
+  40% {
+    opacity: 0;
+    transform: translateY(-2.2px);
+  }
+  41% {
+    opacity: 0;
+    transform: translateY(1.8px);
+  }
+}
+@keyframes steam-rise-again {
+  40% {
+    opacity: 0;
+    transform: translateY(-2.2px);
+  }
+  41% {
+    opacity: 0;
+    transform: translateY(1.8px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .coffee-steam path {
+    animation: none !important;
+  }
+}
+
 /* Pause all CSS animations (including SpinnerIcon's .animate-spinner) while the Electron window is hidden/minimized. */
 html[data-window-hidden] *,
 html[data-window-hidden] *::before,

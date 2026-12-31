@@ -128,13 +128,32 @@ export const BrainIcon = (p: IconProps) => (
   </Svg>
 );
 
-/** A cup, with steam over it when `steam` is set, e.g. while the computer is kept awake. */
+/**
+ * A cup: empty, with short steam over it (`steam`), or filled with taller steam (`full`). The tall steam drifts briefly
+ * when it appears and when its button is hovered or focused (`.coffee-steam` in theme.css), then rests.
+ */
 export const CoffeeIcon = ({
   steam = false,
+  full = false,
+  className,
   ...p
-}: IconProps & {steam?: boolean}) => (
-  <Svg {...p}>
-    {steam && <path d="M6 2v2M10 2v2M14 2v2" />}
+}: IconProps & {steam?: boolean; full?: boolean}) => (
+  <Svg {...p} className={cn(full && 'overflow-visible', className)}>
+    {full ? (
+      <>
+        <g className="coffee-steam">
+          <path d="M6 4.4c-1.5-1.5 1.5-2.7 0-4.2" />
+          <path d="M10 4.4c-1.5-1.5 1.5-2.7 0-4.2" />
+          <path d="M14 4.4c-1.5-1.5 1.5-2.7 0-4.2" />
+        </g>
+        <path
+          fill="currentColor"
+          d="M4 8h12a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1Z"
+        />
+      </>
+    ) : (
+      steam && <path d="M6 2v2M10 2v2M14 2v2" />
+    )}
     <path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1" />
   </Svg>
 );
