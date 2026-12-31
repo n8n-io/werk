@@ -196,6 +196,8 @@ export class TurnVoiceClient extends BaseWsRealtimeClient {
       window.clearTimeout(this.releaseTimer);
       this.releaseTimer = null;
       this.pttHeld = true;
+      // Connecting in between turned the microphone off, as nobody held the key at that moment.
+      this.syncCaptureEnabled();
       this.cb.onStatus('listening');
 
       return;

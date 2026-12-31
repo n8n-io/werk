@@ -15,7 +15,10 @@ import type {
   ScreenStepResult,
   VoiceWorkRequest,
 } from '../src/renderer/src/features/voice/voice-types.ts';
-import {createVoiceWork} from '../src/renderer/src/features/voice/voice-work.ts';
+import {
+  createVoiceWork,
+  fitScreen,
+} from '../src/renderer/src/features/voice/voice-work.ts';
 
 const press = {
   word: 'delete',
@@ -265,6 +268,20 @@ test('a failed step ends the plan and is told to the next one', async () => {
   assert.match(
     w.planned[1]?.history.join() ?? '',
     /did not work, there is no control/,
+  );
+});
+
+test('a very full screen is cut in whole lines, and says so', () => {
+  assert.equal(fitScreen('a\nb'), 'a\nb');
+  const text = `#1 textarea = "${'x'.repeat(9000)}"`;
+  const controls = Array.from({length: 50}, (_, i) => `#${i + 2} button "B"`);
+  const cut = fitScreen([text, text, text, ...controls].join('\n'));
+  assert.ok(cut.length <= 20_000);
+  assert.ok(cut.includes('#51 button "B"'), 'what comes after long text stays');
+  assert.match(cut, /\[1 lines not shown\]$/);
+  assert.ok(
+    cut.split('\n').every(l => /"$|\]$/.test(l)),
+    'no half lines',
   );
 });
 
