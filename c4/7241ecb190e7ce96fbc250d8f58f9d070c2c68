@@ -1,0 +1,16 @@
+examples/mods/vim/src/monaco.ts
+  h_8a472ace01776f 425-430,432-433,437,439,443-451,463
+examples/mods/vim/window.js
+  h_8a472ace01776f 2740-2749,2753,2755,2758-2766,2775
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c47241ecb190e7ce96fbc250d8f58f9d070c2c68",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
