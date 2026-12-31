@@ -1,0 +1,52 @@
+apps/desktop/src/renderer/src/app/app.tsx
+  h_8a472ace01776f 8959-8960
+apps/desktop/src/renderer/src/features/mods/mod-permissions.ts
+  h_8a472ace01776f 70,73-88,90-93
+apps/desktop/src/renderer/src/features/mods/mod-right-sidebar.tsx
+  h_8a472ace01776f 49-53,150,695-701,786-787
+apps/desktop/src/renderer/src/features/mods/mod-share-dialogs.tsx
+  h_8a472ace01776f 54,1036-1037,1039-1040
+apps/desktop/src/renderer/src/features/mods/mod-window-review.tsx
+  h_8a472ace01776f 97-98,105-107,112-113,121,123,127-148,154,164
+apps/desktop/src/renderer/src/features/mods/use-mods.ts
+  h_8a472ace01776f 26-31,184-189
+apps/desktop/test/mod-review-words.test.ts
+  h_8a472ace01776f 21,82-94
+apps/desktop/test/mod-slot-catalog.test.ts
+  h_8a472ace01776f 34
+apps/desktop/test/window-mods.test.ts
+  h_8a472ace01776f 459
+packages/host/skills/mod-author/SKILL.md
+  h_8a472ace01776f 12,15,343
+packages/host/src/mods/mod-contents.ts
+  h_8a472ace01776f 44-53,76-79,83,85-87,90,99,204-207,259
+packages/host/src/mods/mod-manager.ts
+  h_8a472ace01776f 108,146,308,890-891,1530,1743-1747,1751,1811-1812,1824-1836,1843,2860,2862-2864,3898-3901,3903,3907,3975,3980-3991,4000-4004,4109-4110,4114-4115
+packages/host/src/mods/mod-store.ts
+  h_8a472ace01776f 31,61-62,218,245-254
+packages/host/src/mods/mod-tool.ts
+  h_8a472ace01776f 153-156,166,209
+packages/host/src/mods/mod-window.ts
+  h_8a472ace01776f 23
+packages/host/test/mod-authoring-dx.test.ts
+  h_8a472ace01776f 436-438
+packages/host/test/mod-protection.test.ts
+  h_8a472ace01776f 166,442-550
+packages/host/test/mod-window.test.ts
+  h_8a472ace01776f 192,215
+packages/host/test/mods.test.ts
+  h_8a472ace01776f 498-500,682-684,969,1078-1089,1402-1403,1424,2636,3989-3991
+packages/protocol/src/host-api/mods.ts
+  h_8a472ace01776f 255-256,295-296
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8e408f8fa38bcca43fdf0e93a4ae5824cb0bf5e1",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
