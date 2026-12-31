@@ -1,0 +1,8 @@
+{
+  "id": "palette",
+  "name": "My palette",
+  "description": "Cmd+K opens a compact palette with pins, hidden commands, aliases and a ranking that learns from use.",
+  "icon": "command",
+  "window": "window.js",
+  "permissions": ["window.control"]
+}
