@@ -64,7 +64,7 @@ export function reviewWords(mod: ModView): {
     return {
       row: 'Asks for something new. Review it to run it again.',
       title: 'It asks for something new',
-      detail: 'It stopped until you agree. It now also wants to:',
+      detail: 'It changed, and stopped until you agree. It now also wants to:',
     };
 
   const shared = mod.scope === 'workspace';

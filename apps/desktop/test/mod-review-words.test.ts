@@ -55,7 +55,7 @@ test("the user's own mod that asks for more isn't called a shared one", () => {
   );
 
   assert.match(words.row, /something new/);
-  assert.match(words.detail, /stopped until you agree/);
+  assert.match(words.detail, /changed, and stopped until you agree/);
 
   assert.match(
     reviewWords(mod({scope: 'workspace', workspaceName: 'Web'})).title,
