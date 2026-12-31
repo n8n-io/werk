@@ -66,6 +66,17 @@ test('a store that never answers is given up on, and nothing in it is overwritte
   store.all = allEntries;
 });
 
+test('with no store, as in a browser, edits are only in memory and nobody is warned', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const told: string[] = [];
+  assert.deepEqual(await restoreDrafts(undefined, p => told.push(p)), []);
+  setDraft('t8', 'a.txt', edit('two'));
+  settle(t);
+  assert.equal(getDraft('t8', 'a.txt')?.text, 'two');
+  assert.deepEqual(told, []);
+  setDraft('t8', 'a.txt', null);
+});
+
 test('drafts kept before a reload come back, and one that cannot be read is named', async () => {
   saved.set('t0\na.txt', edit('two'));
   saved.set('t0\nnew.txt', {base: '', text: '', created: true});
@@ -107,6 +118,49 @@ test('saved or discarded edits are forgotten at once, a waiting write too', t =>
 
   settle(t);
   assert.equal(saved.has('t2\na.txt'), false);
+});
+
+test("discarded edits the store fails to delete are deleted by the next try, unless there's a newer edit", async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  t.mock.method(console, 'error', () => {});
+  const remove = store.delete;
+  let tries = 0;
+
+  const failing = () => {
+    tries++;
+
+    return Promise.reject(new Error('aborted'));
+  };
+
+  const answered = () => new Promise(resolve => setImmediate(resolve));
+  setDraft('t5', 'a.txt', edit('two'));
+  settle(t);
+
+  store.delete = failing;
+  setDraft('t5', 'a.txt', null);
+  await answered();
+  assert.equal(saved.has('t5\na.txt'), true);
+  store.delete = remove;
+  settle(t);
+  assert.equal(saved.has('t5\na.txt'), false);
+
+  // A store that keeps failing isn't asked over and over.
+  setDraft('t5', 'a.txt', edit('three'));
+  settle(t);
+  store.delete = failing;
+  tries = 0;
+  setDraft('t5', 'a.txt', null);
+
+  for (let i = 0; i < 5; i++) {
+    await answered();
+    settle(t);
+  }
+
+  assert.equal(tries, 2);
+  store.delete = remove;
+  setDraft('t5', 'a.txt', edit('newer'));
+  settle(t);
+  assert.deepEqual(saved.get('t5\na.txt'), edit('newer'));
 });
 
 test("a new thread's drafts move with its tabs, and a deleted thread's go", t => {
@@ -175,8 +229,27 @@ test('a file that goes away under unsaved edits and comes back is the same file'
   assert.ok(!changed?.created);
 });
 
+test('an empty file that goes away under unsaved edits is not taken for a new one', () => {
+  const gone = withDisk({base: '', text: 'mine'}, null);
+  assert.equal(gone?.created, true);
+  assert.ok(!gone.isNew);
+  assert.ok(!withDisk(gone, 'other')?.created);
+
+  startNewFile('t7', 'n.txt');
+  const made = getDraft('t7', 'n.txt');
+  assert.ok(made?.isNew);
+  assert.ok(withDisk({...made, text: 'mine'}, 'other')?.isNew);
+  setDraft('t7', 'n.txt', null);
+});
+
 test('a new file the agent made too asks which to keep, as one it created', () => {
-  const made: FileDraft = {base: '', text: 'mine', created: true};
+  const made: FileDraft = {
+    base: '',
+    text: 'mine',
+    created: true,
+    isNew: true,
+  };
+
   const conflict = withDisk(made, 'theirs');
   assert.equal(conflict?.theirs, 'theirs');
   assert.equal(conflict?.created, true);
