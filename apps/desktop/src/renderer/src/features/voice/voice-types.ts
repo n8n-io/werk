@@ -324,7 +324,9 @@ export interface VoiceRecords {
     title: string,
     changes: {title?: string; day?: string; notes?: string},
   ) => Promise<VoiceToolResult>;
+  /** Takes it out of every list. It stays the same task, so it can come back whole. */
   deleteTask: (title: string, ask: VoiceAsk) => Promise<VoiceToolResult>;
+  restoreTask: (title: string) => Promise<VoiceToolResult>;
   forget: (about: string, ask: VoiceAsk) => Promise<VoiceToolResult>;
   listBots: () => Promise<VoiceToolResult>;
   getBot: (name: string) => Promise<VoiceToolResult>;

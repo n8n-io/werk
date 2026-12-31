@@ -357,6 +357,48 @@ test('push-to-talk let go of while the connection was down is still written down
   assert.deepEqual(sent, []);
 });
 
+test('a connection that never comes back ends voice once, with a reason', async t => {
+  const {TurnVoiceClient} =
+    await import('../src/renderer/src/features/voice/turn-voice-client.ts');
+
+  const {cb, errors} = makeCallbacks();
+  let closed = 0;
+  let tries = 0;
+
+  const internal = new TurnVoiceClient({
+    ...cb,
+    onClosed: () => {
+      closed += 1;
+    },
+  }) as unknown as {
+    open: () => Promise<void>;
+    reopen: () => void;
+    unheard: unknown[];
+  };
+
+  internal.unheard = [{}];
+
+  internal.open = async () => {
+    tries += 1;
+    throw new Error('offline');
+  };
+
+  t.mock.timers.enable({apis: ['setTimeout']});
+  internal.reopen();
+
+  for (let i = 0; i < 12; i++) {
+    t.mock.timers.tick(5000);
+    await Promise.resolve();
+    await Promise.resolve();
+  }
+
+  assert.equal(tries, 5);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0] ?? '', /connection dropped/);
+  assert.equal(closed, 1);
+  assert.deepEqual(internal.unheard, [], 'nothing is kept to be sent later');
+});
+
 test('OpenAIRealtimeClient.connect suppresses late error after disconnect()', async t => {
   let rejectMic!: (err: Error) => void;
   const origNavigator = globalThis.navigator;

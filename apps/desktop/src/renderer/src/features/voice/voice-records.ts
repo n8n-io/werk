@@ -15,11 +15,9 @@ type Host = Pick<
   PortableApi,
   | 'todosCreate'
   | 'todosUpdate'
-  | 'todosDelete'
   | 'todosSnapshot'
   | 'memoryApply'
   | 'memoryFind'
-  | 'linkThreadTask'
   | 'listBots'
   | 'mcp'
 >;
@@ -216,7 +214,9 @@ export function createVoiceRecords({
     completeTask: async (title, done = true) => {
       const tasks = done
         ? await openTasks()
-        : (await host.todosSnapshot()).tasks.filter(t => t.completed);
+        : (await host.todosSnapshot()).tasks.filter(
+            t => t.completed && !t.dismissed,
+          );
 
       const task = pickOption(tasks, title, t => t.title);
 
@@ -298,56 +298,35 @@ export function createVoiceRecords({
       const task = await findTask(title);
       if ('ok' in task) return task;
 
-      // It belongs to another service and other people may use it there, so it only leaves this list.
-      if (task.source !== 'local') {
-        await host.todosUpdate({id: task.id, dismissed: true});
-
-        return {
-          ok: true,
-          summary: `Hid "${task.title}" here`,
-          detail: `It is still in the service it comes from. Say so. ${canUndo(task.title, () => host.todosUpdate({id: task.id, dismissed: false}))}`,
-        };
-      }
-
       const wait = consent(`Delete the task "${task.title}"`, ask, task.id);
       if (wait) return wait;
-      await host.todosDelete(task.id);
-      let id: string | undefined;
+      await host.todosUpdate({id: task.id, dismissed: true});
+
+      const undo = canUndo(task.title, () =>
+        host.todosUpdate({id: task.id, dismissed: false}),
+      );
 
       return {
         ok: true,
-        summary: `Deleted the task "${task.title}"`,
-        detail: canUndo(task.title, async () => {
-          // Kept between tries, so one that failed halfway goes on with the same task.
-          id ??= (
-            await host.todosCreate({
-              title: task.title,
-              source: 'local',
-              plannedFor: task.plannedFor,
-              workspaceId: task.workspaceId ?? null,
-              ...(task.notes ? {notes: task.notes} : {}),
-            })
-          ).id;
-
-          if (task.checklist.length) {
-            await host.todosUpdate({id, checklist: task.checklist});
-          }
-
-          if (task.linkedThreadId) {
-            try {
-              await host.linkThreadTask(task.linkedThreadId, {
-                source: 'local',
-                ref: id,
-              });
-            } catch {
-              // The thread may be deleted by now. The task matters more.
-              return 'It is no longer linked to its thread. Say so.';
-            }
-          }
-
-          return undefined;
-        }),
+        summary: `Removed the task "${task.title}"`,
+        detail:
+          task.source === 'local'
+            ? `It is under Dismissed on the Tasks page, where it can be deleted for good. ${undo}`
+            : `It is only gone here, and still in the service it comes from. Say so. ${undo}`,
       };
+    },
+    restoreTask: async title => {
+      const task = onlyOne(
+        (await host.todosSnapshot()).tasks.filter(t => t.dismissed),
+        title,
+        t => t.title,
+        `No removed task matches "${title}"`,
+      );
+
+      if ('ok' in task) return task;
+      await host.todosUpdate({id: task.id, dismissed: false});
+
+      return {ok: true, summary: `Brought back "${task.title}"`};
     },
     forget: async (about, ask) => {
       const entries = (
@@ -389,19 +368,15 @@ export function createVoiceRecords({
           ok: false,
           summary: 'There is nothing to bring back',
           detail:
-            'Only tasks and memories removed by voice in this session can be.',
+            'It knows what was removed by voice in this session. For an older task use app.tasks.restore(title); an older memory is under Archived on the Memory page.',
         };
       }
 
       // Forgotten only once it is back, so a failed try can be repeated.
-      const note = await last.restore();
+      await last.restore();
       removed.pop();
 
-      return {
-        ok: true,
-        summary: `Brought back "${last.what}"`,
-        ...(typeof note === 'string' ? {detail: note} : {}),
-      };
+      return {ok: true, summary: `Brought back "${last.what}"`};
     },
     listBots: async () => {
       const {bots} = await host.listBots();

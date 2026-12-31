@@ -824,7 +824,8 @@ function TodoRightSidebarBody({
             <Trash2Icon size={12} />
             Delete task
           </button>
-        ) : (
+        ) : null}
+        {task.dismissed || !canDelete ? (
           <button
             type="button"
             disabled={busyAction === 'dismiss'}
@@ -840,7 +841,7 @@ function TodoRightSidebarBody({
               'Dismiss from n8n Werk'
             )}
           </button>
-        )}
+        ) : null}
       </div>
     </div>
   );

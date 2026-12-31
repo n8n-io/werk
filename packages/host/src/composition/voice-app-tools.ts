@@ -46,10 +46,7 @@ function needsYes(p: AppProposal): boolean {
       );
 
     case 'settings':
-      return (
-        p.request.type.startsWith('settings.remove') ||
-        ('policy' in p.request && p.request.policy === 'yolo')
-      );
+      return p.request.type.startsWith('settings.remove');
 
     case 'bot':
       return Boolean(p.sensitive);
@@ -72,6 +69,19 @@ function needsYes(p: AppProposal): boolean {
     default:
       return true;
   }
+}
+
+/** Letting an agent act without ever asking takes the user's own hand: a misheard word is not enough. */
+function byHand(p: AppProposal, bots: AppContext['bots']): boolean {
+  if (p.domain === 'settings') {
+    return 'policy' in p.request && p.request.policy === 'yolo';
+  }
+
+  if (p.domain !== 'bot' || p.input.policy !== 'yolo') return false;
+  if (p.action === 'create') return true;
+  const {botId} = p;
+
+  return bots.all().find(b => b.id === botId)?.policy !== 'yolo';
 }
 
 /** The tools a thread's agent changes the app with, for the user to use by voice from that thread. */
@@ -178,6 +188,7 @@ export async function runVoiceAppTool(
 
       // Asking to sign in is what the card's button does. A key or a secret is never said out loud.
       if (gate.needsUser && !signingIn) return {status: 'user', what};
+      if (byHand(proposal, ctx.bots)) return {status: 'user', what};
       if (needsYes(proposal) && !confirmed) return {status: 'ask', what};
       run.approved = gate.action;
     }

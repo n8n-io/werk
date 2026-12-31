@@ -553,7 +553,7 @@ export function voiceAppApi(snapshot: VoiceAppSnapshot): string {
     '- app.composer: get(), setDraft(text), appendDraft(text), clearDraft()',
     '- app.git: status(), stageAll(), commit(message), push(), pull()',
     '- app.approval: respond(approvedOrDecision, {note?, remember?}), answerQuestion(answers?, {skip?})',
-    "- app.tasks: add({title, day?: 'today'|'tomorrow'|'YYYY-MM-DD', notes?}), update(title, {title?, day?: ... or 'none', notes?}), complete(title), delete(title, confirmed?), list()",
+    "- app.tasks: add({title, day?: 'today'|'tomorrow'|'YYYY-MM-DD', notes?}), update(title, {title?, day?: ... or 'none', notes?}), complete(title), delete(title, confirmed?), restore(title) -> brings back one that was deleted by voice or dismissed, also long ago, list()",
     '- app.memory: remember(text), forget(about, confirmed?), list() -> what is saved about the user',
     '- app.undo() -> brings back the last task or memory that was deleted by voice ("undo that", "bring it back")',
     "- app.bots: list(), get(name) -> {name, job, apps, routines, triggers}, create({name, job, apps, routines?, triggers?}), update(name, {name?, job?, apps?, routines?, triggers?, model?, muted?}), delete(name) -> says why the user does that themselves. job says who the bot is. apps lists every app or service the job needs, connected or not: ['Linear'] for issues in Linear, ['GitHub'] for pull requests, [] for none. The result says which are not connected: tell the user.",
@@ -561,7 +561,7 @@ export function voiceAppApi(snapshot: VoiceAppSnapshot): string {
     `  triggers: [{event, match?, prompt}], for "whenever" and "when ... happens" in n8n Werk. event and match: ${TRIGGER_GUIDE}`,
     '  update replaces a whole list: get the bot, change its routines or triggers, and pass them back with their ids, all in one script. enabled: false pauses one.',
     '- app.worktrees: create(project?), manage(project?)',
-    "- app.settings, for the open thread and the look of the app: setModel({model?, effort?, subagentModel?, subagentEffort?}), update({policy?: 'read-only'|'ask'|'auto'|'yolo', network?: 'off'|'git'|'full', theme?: 'light'|'dark'|'system', voiceInputMode?: 'live'|'ptt', voiceSpokenReplies?: boolean, featureFlag?: {id, enabled}, confirmed?}). policy is what the agent may do by itself: read-only changes nothing, ask asks first, auto asks for risky steps, yolo never asks",
+    "- app.settings, for the open thread and the look of the app: setModel({model?, effort?, subagentModel?, subagentEffort?}), update({policy?: 'read-only'|'ask'|'auto'|'yolo', network?: 'off'|'git'|'full', theme?: 'light'|'dark'|'system', voiceInputMode?: 'live'|'ptt', voiceSpokenReplies?: boolean, featureFlag?: {id, enabled}, confirmed?}). policy is what the agent may do by itself: read-only changes nothing, ask asks first, auto asks for risky steps, yolo, called Full access, never asks, and only the user can switch that on, by hand",
     ...(snapshot.settingsGuide
       ? [
           `- app.settings, for everything on the Settings page: get(name?) and set({name: value, ...}, confirmed?). It takes several at once and says what is saved. Names and values: ${snapshot.settingsGuide}`,

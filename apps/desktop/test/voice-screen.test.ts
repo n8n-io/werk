@@ -115,6 +115,8 @@ test('the last press that removes something for good, or lets agents loose, is t
   assert.ok(byHand('Discard changes', dialog));
   assert.ok(byHand('Reset to factory settings', dialog));
   assert.equal(byHand('Delete…', page), null, 'it may open that dialog');
+  assert.ok(byHand('Delete task', page), 'this one acts at once');
+  assert.equal(byHand('Reset filters', page), null);
   assert.equal(byHand('Cancel', dialog), null);
   assert.equal(byHand('Merge', dialog), null);
 

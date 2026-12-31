@@ -70,16 +70,21 @@ const GRANTS: readonly {name: RegExp; turns: 'on' | 'off'}[] = [
 ];
 
 const FOR_GOOD = /\b(delete|erase|reset|discard|uninstall|revoke)\b/;
+/** Outside a dialog these act at once, unless the name ends in "…": that one asks first. */
+const AT_ONCE = /\b(delete|erase|uninstall)\b/;
 
 /**
- * What voice leaves to the user's own hand: the last button of a dialog that removes something for good, and letting
- * agents loose. It gets them there, and a misheard word goes no further. Null when voice may do it.
+ * What voice leaves to the user's own hand: the press that removes something for good, and letting agents loose. It gets them there, and a misheard word goes no further. Null when voice may do it.
  */
 export function byHand(
   name: string,
   opts: {inDialog: boolean; choice?: string; turns?: 'on' | 'off'},
 ): string | null {
-  if (opts.inDialog && FOR_GOOD.test(norm(name))) {
+  const lastPress = opts.inDialog
+    ? FOR_GOOD.test(norm(name))
+    : AT_ONCE.test(norm(name)) && !/(…|\.\.\.)$/.test(name.trim());
+
+  if (lastPress) {
     return 'this removes something for good, so the user presses it. It is open for them';
   }
 

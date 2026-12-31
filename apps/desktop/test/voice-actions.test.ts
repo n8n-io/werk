@@ -610,7 +610,7 @@ test('manage_thread delete requires exact match and explicit confirmation', asyn
   });
 });
 
-test('letting the agent do everything without asking waits for a yes', async () => {
+test('letting the agent do everything without asking is for the user to switch, whatever they say', async () => {
   const {bridge} = makeBridge(makeSnapshot());
   const seen: unknown[] = [];
   let turn = 1;
@@ -624,12 +624,11 @@ test('letting the agent do everything without asking waits for a yes', async () 
   const set = (args: Record<string, unknown>) =>
     executeVoiceTool('update_settings', args, bridge);
 
-  assert.match((await set({policy: 'yolo'})).summary, /needs a yes/);
-  assert.equal((await set({policy: 'yolo', confirmed: true})).ok, false);
+  assert.match((await set({policy: 'yolo'})).summary, /Only the user/);
   assert.equal((await set({policy: 'ask'})).ok, true);
   turn = 2;
-  assert.equal((await set({policy: 'yolo', confirmed: true})).ok, true);
-  assert.deepEqual(seen, ['ask', 'yolo']);
+  assert.equal((await set({policy: 'yolo', confirmed: true})).ok, false);
+  assert.deepEqual(seen, ['ask']);
 });
 
 test('navigate_view validates capabilities and resolves settings aliases', async () => {

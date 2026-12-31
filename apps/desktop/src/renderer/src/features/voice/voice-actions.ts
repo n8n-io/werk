@@ -1705,14 +1705,13 @@ export async function executeVoiceTool(
       }
 
       if (policy === 'yolo') {
-        const wait = askFirst(
-          bridge,
-          'Let the agent do everything without asking',
-          rawArgs.confirmed,
-          anchor.activeThreadId,
-        );
-
-        if (wait) return wait;
+        return {
+          ok: false,
+          summary:
+            'Only the user can do this: let the agent do everything without asking',
+          detail:
+            'Nothing was changed. Say that they switch it themselves, in the approval menu under the message box.',
+        };
       }
 
       const res = await bridge.updateSettings({

@@ -57,7 +57,14 @@ import {
 import {SourcesDialog} from './sources-dialog';
 import type {TodosState, TodosView} from './use-todos';
 
-type StatusFilter = 'active' | 'with-loop' | 'completed';
+type StatusFilter = 'active' | 'with-loop' | 'completed' | 'dismissed';
+
+const STATUS_FILTERS: {value: StatusFilter; label: string}[] = [
+  {value: 'active', label: 'Active'},
+  {value: 'with-loop', label: 'With n8n Werk'},
+  {value: 'completed', label: 'Completed'},
+  {value: 'dismissed', label: 'Dismissed'},
+];
 
 const TASKS_PAGE_SIZE = 10;
 const EMPTY_TASKS: TodoItem[] = [];
@@ -376,6 +383,10 @@ function TasksEmptyState({
     title = 'No completed tasks';
     detail = 'Tasks you finish will show up here.';
     action = {label: 'Show active tasks', onClick: onShowActive};
+  } else if (filter === 'dismissed') {
+    title = 'No dismissed tasks';
+    detail = 'Tasks you dismiss stay here, so you can restore them.';
+    action = {label: 'Show active tasks', onClick: onShowActive};
   } else if (filter === 'with-loop') {
     icon = <PlayIcon size={20} className="mb-2.5 text-muted-soft" />;
     title = 'No tasks running in n8n Werk';
@@ -674,9 +685,11 @@ export function TodosPage({
     const q = search.trim().toLowerCase();
 
     return tasks.filter(t => {
-      if (t.dismissed) return false;
+      if (Boolean(t.dismissed) !== (filter === 'dismissed')) return false;
 
-      if (filter === 'completed') {
+      if (filter === 'dismissed') {
+        // Finished or not, it is here to be restored.
+      } else if (filter === 'completed') {
         if (!t.completed) return false;
       } else {
         if (t.completed) return false;
@@ -739,7 +752,11 @@ export function TodosPage({
     const bySource = new Map<TodoSourceId, TodoItem[]>();
 
     for (const t of visible) {
-      if (filter !== 'completed' && taskNeedsAttention(t)) {
+      if (
+        filter !== 'completed' &&
+        filter !== 'dismissed' &&
+        taskNeedsAttention(t)
+      ) {
         attention.push(t);
         continue;
       }
@@ -989,20 +1006,10 @@ export function TodosPage({
 
             <SettingsSelect
               small
-              label={
-                filter === 'active'
-                  ? 'Active'
-                  : filter === 'with-loop'
-                    ? 'With n8n Werk'
-                    : 'Completed'
-              }
+              label={STATUS_FILTERS.find(f => f.value === filter)?.label}
               value={filter}
               onValueChange={v => setFilter(v as StatusFilter)}
-              options={[
-                {value: 'active', label: 'Active'},
-                {value: 'with-loop', label: 'With n8n Werk'},
-                {value: 'completed', label: 'Completed'},
-              ]}
+              options={STATUS_FILTERS}
               aria-label="Status filter"
             />
           </div>
