@@ -1,0 +1,22 @@
+apps/desktop/src/renderer/src/features/mods/mod-notice.ts
+  h_8a472ace01776f 1-43
+apps/desktop/src/renderer/src/features/mods/use-mod-notices.ts
+  h_8a472ace01776f 8-10,28,30,35-36,48,53-56
+apps/desktop/test/mod-review-words.test.ts
+  h_8a472ace01776f 6,85,96-118
+packages/host/src/mods/mod-manager.ts
+  h_8a472ace01776f 1754,1760
+packages/protocol/src/host-api/mods.ts
+  h_8a472ace01776f 257-258
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9f24e850dcdbeb9d72e863be76bccd55073d048d",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
