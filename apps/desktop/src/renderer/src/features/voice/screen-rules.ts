@@ -75,13 +75,22 @@ const FOR_GOOD =
 /** Outside a dialog these act at once, unless the name ends in "…": that one asks first. */
 const AT_ONCE = /\b(delete|erase|uninstall)\b/;
 
+/** Pickers that decide when something is deleted for good. A shorter time deletes it at the next cleanup. */
+const DELETES_LATER = /\barchive window\b/;
+
 /**
- * What voice leaves to the user's own hand: the press that removes something for good, and letting agents loose. It gets
- * them there, and a misheard word goes no further. Null when voice may do it.
+ * What voice leaves to the user's own hand: the press that removes something for good, now or at the next cleanup, and
+ * letting agents loose. It gets them there, and a misheard word goes no further. Null when voice may do it.
  */
 export function byHand(
   name: string,
-  opts: {inDialog: boolean; choice?: string; turns?: 'on' | 'off'},
+  opts: {
+    inDialog: boolean;
+    choice?: string;
+    /** What the open menu or list this is an option of belongs to. */
+    pickedFor?: string;
+    turns?: 'on' | 'off';
+  },
 ): string | null {
   const lastPress = opts.inDialog
     ? FOR_GOOD.test(norm(name))
@@ -89,6 +98,12 @@ export function byHand(
 
   if (lastPress) {
     return 'this removes something for good, so the user presses it. It is open for them';
+  }
+
+  const picker = opts.choice === undefined ? opts.pickedFor : name;
+
+  if (picker && DELETES_LATER.test(norm(picker))) {
+    return 'this decides when archived threads are deleted for good, so the user picks it. It is on screen for them';
   }
 
   if (

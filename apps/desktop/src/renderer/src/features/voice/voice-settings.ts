@@ -88,8 +88,11 @@ interface VoiceSetting {
   write: (value: never) => unknown;
   /** What to ask before setting this value, or null to just do it. */
   risk?: (value: Value) => string | null;
-  /** What this value would allow in every thread from now on, which nobody should do with a misheard word. Or null. */
-  byHand?: (value: Value) => string | null;
+  /**
+   * What going from the current value to this one would do that a misheard word must never do: allow more in every
+   * thread from now on, or delete something for good. Or null.
+   */
+  byHand?: (value: Value, current: Value) => string | null;
 }
 
 type Host = Pick<PortableApi, 'getSettings'>;
@@ -119,6 +122,9 @@ const plain = (...values: readonly string[]): readonly Choice[] =>
   values.map(value => ({value, label: value}));
 
 const SWITCH: Kind = {type: 'switch'};
+
+/** How long an archive window keeps threads, in days: 0 is forever, and so is a value we can't read, to be safe. */
+const keepsFor = (days: Value): number => Number(days) || Infinity;
 
 function settingsFor(save: VoiceSettingsDeps['save']): readonly VoiceSetting[] {
   /** A setting the host keeps under one key. */
@@ -436,7 +442,15 @@ function settingsFor(save: VoiceSettingsDeps['save']): readonly VoiceSetting[] {
       'archiveRetentionDays',
       'Archive window',
       {type: 'number', min: 0, max: 365, unit: 'days, 0 keeps them forever'},
-      {entry: 'agent-archive'},
+      {
+        entry: 'agent-archive',
+        note: 'you can only make it longer',
+        // The next cleanup deletes what a shorter window leaves out, and setting it back doesn't bring that back.
+        byHand: (value, current) =>
+          keepsFor(value) < keepsFor(current)
+            ? 'Delete archived threads sooner'
+            : null,
+      },
     ),
     kept('commitAttribution', 'Commit attribution', SWITCH, {
       entry: 'agent-coauthor',
@@ -808,9 +822,12 @@ export function createVoiceSettings({
         changes.push({setting, value: parsed.value});
       }
 
-      const own = changes.flatMap(
-        ({setting, value}) => setting.byHand?.(value) ?? [],
-      );
+      const own: string[] = [];
+
+      for (const {setting, value} of changes) {
+        const what = setting.byHand?.(value, await setting.read(settings));
+        if (what) own.push(what);
+      }
 
       if (own.length) {
         return {

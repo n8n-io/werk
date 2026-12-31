@@ -406,6 +406,21 @@ function turning(el: HTMLElement, step: ScreenStep): {turns?: 'on' | 'off'} {
   return now === null || next === now ? {} : {turns: next ? 'on' : 'off'};
 }
 
+/** The name of what an open menu or list belongs to, for one of its options. */
+function pickedFor(el: HTMLElement): {pickedFor?: string} {
+  if (!el.closest('[role="menu"],[role="listbox"]')) return {};
+
+  const names = Array.from(
+    document.querySelectorAll<HTMLElement>(
+      '[aria-haspopup][aria-expanded="true"],[data-popup-open]',
+    ),
+  )
+    .filter(opener => !opener.contains(el))
+    .map(opener => squash(`${ownName(opener)} ${opener.textContent}`));
+
+  return names.length ? {pickedFor: names.join(' ')} : {};
+}
+
 /** Voice's hands on n8n Werk's own window. */
 export function createVoiceScreen(): VoiceScreen {
   const allowed = createConfirmGate();
@@ -647,6 +662,7 @@ export function createVoiceScreen(): VoiceScreen {
           : byHand(item.name, {
               inDialog,
               ...(step.op === 'choose' ? {choice: step.text} : {}),
+              ...pickedFor(item.el),
               ...turning(item.el, step),
             });
 

@@ -157,6 +157,33 @@ test('letting every new thread do more is for the user to switch, whatever they 
   assert.equal((await voice.set({'Approval policy': 'auto'}, first)).ok, true);
 });
 
+test('archived threads are only ever kept longer, whatever they say', async () => {
+  const {voice, settings, saves} = await setup();
+  const keep = (days: unknown) => ({'Archive window': days});
+
+  const shorten = async (days: number) => {
+    await voice.set(keep(days), first);
+    const answer = await voice.set(keep(days), {turn: 2, confirmed: true});
+    assert.equal(answer.ok, false);
+    assert.match(answer.summary, /Only the user can do this: Delete archived/);
+  };
+
+  await shorten(1);
+  assert.deepEqual(saves, []);
+
+  assert.equal((await voice.set(keep(30), first)).ok, true);
+  await shorten(29);
+  assert.equal((await voice.set(keep(30), first)).ok, true, 'it stays so');
+
+  assert.equal((await voice.set(keep(0), first)).ok, true, 'forever is longer');
+  await shorten(365);
+
+  // Nothing else in the same request slips through with it.
+  await voice.set({'Commit attribution': false, ...keep(1)}, first);
+  assert.equal(settings.commitAttribution, true);
+  assert.equal(settings.archiveRetentionDays, 0);
+});
+
 test('voice may read the screen only after a yes', async () => {
   const {voice} = await setup();
   const on = {'Work on screen': 'on'};
