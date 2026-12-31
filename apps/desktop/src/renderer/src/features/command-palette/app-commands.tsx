@@ -44,6 +44,11 @@ import {
 import type {AppActionId, AppActions} from '@/app/app-actions';
 import {modIcon, runModAction} from '@/features/mods';
 import {
+  type WindowCommand,
+  windowCommandId,
+  windowCommandRun,
+} from '@/features/mods/window/app-side';
+import {
   SETTINGS_TABS,
   type SettingsTabId,
 } from '@/features/settings/settings-tabs';
@@ -130,6 +135,8 @@ export interface AppCommandsInput {
   openChanges?: () => void;
   /** Mod-contributed Command Palette commands, panels, and rail pages. */
   modCommands?: readonly ModCommandContribution[];
+  /** Commands mods registered from their script in the window. */
+  windowCommands?: readonly WindowCommand[];
   modPanels?: readonly ModPanelContribution[];
   modRailPages?: readonly ModRailContribution[];
   modContext?: ModRenderContext;
@@ -245,6 +252,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       icon: <MicIcon />,
       keywords: 'voice mic microphone speak realtime audio talk',
       meta: shortcutHint('voice-global'),
+      shortcut: shortcutHint('voice-global'),
       run: a.toggleVoice,
     });
 
@@ -260,6 +268,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     id,
     group: 'Actions',
     meta: shortcutHint(id),
+    shortcut: shortcutHint(id),
     unavailable: a.actions[id].unavailable() ?? undefined,
     run: a.actions[id].run,
   });
@@ -563,6 +572,19 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     });
   }
 
+  for (const cmd of a.windowCommands ?? []) {
+    const Icon = modIcon(undefined);
+    actions.push({
+      id: windowCommandId(cmd),
+      group: 'Mods',
+      label: cmd.title,
+      meta: cmd.modName,
+      keywords: `mod ${cmd.modName} ${cmd.keywords ?? ''}`,
+      icon: <Icon />,
+      ...windowCommandRun(cmd),
+    });
+  }
+
   for (const panel of a.modPanels ?? []) {
     if (!a.openModPanel) continue;
     const Icon = modIcon(panel);
@@ -599,6 +621,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     label: 'Toggle sidebar',
     icon: <PanelLeftIcon />,
     meta: shortcutHint('toggle-sidebar'),
+    shortcut: shortcutHint('toggle-sidebar'),
     run: a.toggleSidebar,
   });
 
@@ -724,6 +747,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       icon: <MessagesSquareIcon />,
       keywords: 'recent history conversations switch',
       meta: THREADS_KEY,
+      shortcut: THREADS_KEY,
       placeholder: 'Search threads…',
       items: () => threads,
     },
@@ -807,6 +831,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       label: 'Settings',
       icon: <SettingsIcon />,
       meta: SETTINGS_KEY,
+      shortcut: SETTINGS_KEY,
       run: () => a.openSettings(),
     },
   ];

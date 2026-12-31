@@ -42,7 +42,9 @@ import {cn} from '@/lib/utils';
 import {ModCodeViewer} from './mod-code-viewer';
 import {type ModAccessLine, ModContributions} from './mod-contributions';
 import {NameAndIconDialog} from './mod-slot-label';
+import {ModWindowReview, ModWindowStatus} from './mod-window-review';
 import {modIcon} from './use-mod-ui';
+import {WINDOW_CONTROL_LABEL} from './window/status';
 
 const PERMISSION_LABELS: Record<ModPermission, string> = {
   'threads.events': 'Watch thread activity',
@@ -66,6 +68,7 @@ const PERMISSION_LABELS: Record<ModPermission, string> = {
   'tasks.read': 'Read your tasks across connected sources',
   'tasks.write': 'Create, update, and link tasks to threads',
   network: 'Connect to the internet',
+  'window.control': WINDOW_CONTROL_LABEL,
 };
 
 /**
@@ -142,6 +145,7 @@ export function ModRightSidebar({
   onChangeWorkspaces,
   onRetry,
   onApprove,
+  onAllowChanges,
   onChangeGroup,
   onChangeIcon,
   onRename,
@@ -160,7 +164,9 @@ export function ModRightSidebar({
   onChangeWorkspaces: (workspaceIds: string[] | null) => Promise<void>;
   /** Resolves to whether the mod works now. */
   onRetry: () => Promise<boolean>;
-  onApprove: () => Promise<void>;
+  /** `windowHash` is the code that was shown, for a mod with a script for the window. */
+  onApprove: (windowHash?: string) => Promise<void>;
+  onAllowChanges: (allow: boolean) => Promise<void>;
   onChangeGroup: (groupId: string) => Promise<void>;
   /** Null goes back to the manifest's icon. */
   onChangeIcon: (icon: string | null) => Promise<void>;
@@ -628,7 +634,14 @@ export function ModRightSidebar({
         )}
 
         {/* What needs the user: said once, above every tab. */}
-        {(broken || needsReview) && (
+        {needsReview && mod.window && (
+          <ModWindowReview
+            mod={mod}
+            script={mod.window}
+            onApprove={onApprove}
+          />
+        )}
+        {(broken || (needsReview && !mod.window)) && (
           <div className="mx-4 mt-1 mb-2 rounded-(--radius-control) border border-hairline-soft bg-surface p-3">
             <p className="type-small font-medium text-ink">
               {broken
@@ -770,6 +783,14 @@ export function ModRightSidebar({
                       onCheckedChange={(v: boolean) => void onToggle(v)}
                     />
                   </div>
+                  {mod.window && (
+                    <ModWindowStatus
+                      mod={mod}
+                      script={mod.window}
+                      paused={paused}
+                      onAllowChanges={onAllowChanges}
+                    />
+                  )}
                   <div
                     className="flex flex-col gap-2"
                     data-mod-workspaces-section={mod.id}

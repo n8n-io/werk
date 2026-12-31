@@ -170,7 +170,7 @@ function landingIn(region: NavRegion): HTMLElement | null | undefined {
 }
 
 /** Puts the keyboard in a region; false when it isn't on screen or nothing there took the keyboard. */
-function focusRegion(region: NavRegion): boolean {
+export function focusRegion(region: NavRegion): boolean {
   if (region === 'composer')
     return Boolean(composerEl()) && focusComposerIn(chatEl());
 

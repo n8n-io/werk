@@ -44,6 +44,7 @@ import {isSteppedSidebarRowFocused} from '@/lib/focus';
 import {isShortcut} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
+import {registerComposer} from './composer-access';
 import {
   docToSegments,
   MARKDOWN_CLIPBOARD_MIME,
@@ -86,6 +87,21 @@ const BTW_COMMAND: SkillInfo = {
  */
 let focusTakenDownAt = -Infinity;
 const CARRY_FOCUS_MS = 500;
+
+/** Puts text in as it is, without reading Markdown in it, at the selection. */
+function insertPlainText(ed: Editor, text: string, {focus = false} = {}): void {
+  const blocks = plainTextToDoc(text).content ?? [];
+  const chain = focus ? ed.chain().focus() : ed.chain();
+
+  if (blocks.length === 1 && blocks[0]?.type === 'paragraph') {
+    chain.insertContent(blocks[0].content ?? []);
+    if (blocks[0].attrs?.literal)
+      chain.updateAttributes('paragraph', {literal: true});
+    chain.run();
+  } else if (blocks.length > 0) {
+    chain.insertContent(blocks).run();
+  }
+}
 
 export interface ComposerInputHandle {
   set(segments: Segment[], appendedImages?: readonly ImageRef[]): void;
@@ -786,26 +802,7 @@ export const ComposerInput = forwardRef<
         if (plain && !html) {
           event.preventDefault();
           const ed = editorRef.current;
-
-          if (ed) {
-            const doc = plainTextToDoc(plain);
-            const blocks = doc.content ?? [];
-
-            if (blocks.length === 1 && blocks[0]?.type === 'paragraph') {
-              const chain = ed
-                .chain()
-                .focus()
-                .insertContent(blocks[0].content ?? []);
-
-              if (blocks[0].attrs?.literal) {
-                chain.updateAttributes('paragraph', {literal: true});
-              }
-
-              chain.run();
-            } else if (blocks.length > 0) {
-              ed.chain().focus().insertContent(blocks).run();
-            }
-          }
+          if (ed) insertPlainText(ed, plain, {focus: true});
 
           return true;
         }
@@ -1180,6 +1177,17 @@ export const ComposerInput = forwardRef<
     }),
     [],
   );
+
+  // For mods in the window, which write in the box that's on screen.
+  useEffect(() => {
+    if (!editor || editor.isDestroyed || disabled) return;
+
+    return registerComposer(editor.view.dom, {
+      text: () =>
+        segmentsToText(docToSegments(editor.getJSON()), imagesRef.current),
+      insert: text => insertPlainText(editor, text),
+    });
+  }, [editor, disabled]);
 
   // Copy handler to also attach SEGMENTS_MIME alongside ProseMirror's text/plain & text/html.
   const handleCopy = useCallback((e: React.ClipboardEvent<HTMLDivElement>) => {

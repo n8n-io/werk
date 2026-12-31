@@ -32,6 +32,7 @@ import {
   SERVER_ARG,
   TELEMETRY_DISABLED_ARG,
 } from '../shared/main-calls';
+import {exposeWindowMods} from './window-mods';
 
 function readArgValue(prefix: string): string | undefined {
   const match = process.argv.find(arg => arg.startsWith(prefix));
@@ -275,3 +276,4 @@ for (const [name, channel] of Object.entries(pushChannels)) {
 contextBridge.exposeInMainWorld('n8nWerk', api as N8nWerkApi);
 // Legacy alias for older previews, scripts, and tests.
 contextBridge.exposeInMainWorld('n8nLoop', api as N8nWerkApi);
+exposeWindowMods();
