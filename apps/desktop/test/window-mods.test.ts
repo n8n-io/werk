@@ -273,6 +273,7 @@ function browser(t: TestContext, {desktop = true} = {}) {
       modsWindowCode: async (id: string): Promise<ModWindowCode> => {
         order.push('code');
         const item = state.wanted.find(w => w.id === id);
+        if (id === 'gone') throw new Error('no such mod');
 
         return {
           hash: 'h',
@@ -315,6 +316,9 @@ function browser(t: TestContext, {desktop = true} = {}) {
   const before = {window: globalThis.window, document: globalThis.document};
   Object.assign(globalThis, {
     window: fake,
+    HTMLElement: class {
+      click() {}
+    },
     document: {querySelectorAll: () => [], baseURI: 'http://app/'},
   });
 
@@ -429,7 +433,8 @@ test('the loader runs what the host says: starts, reloads, stops, and gives up o
   assert.ok(b.reported.includes('Error: still here'));
 
   // It's gone for good once the host doesn't want it, and everything ends with the page.
-  b.state.wanted = [item('one', 'other')];
+  mock.method(console, 'error', () => {});
+  b.state.wanted = [item('zero', 'gone'), item('one', 'other')];
   b.state.changed();
   await settle();
   assert.equal(b.started.length, 4);

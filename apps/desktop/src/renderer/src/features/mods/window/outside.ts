@@ -19,6 +19,14 @@ export function announceOpens(opens: (url: string) => void): void {
     return open(url, target, features);
   };
 
+  // The app presses links too, for a key. A mod's context has a prototype of its own, so its `click` stays as it was.
+  const click = HTMLElement.prototype.click;
+
+  HTMLElement.prototype.click = function (this: HTMLElement) {
+    if (this instanceof HTMLAnchorElement) announce(this.href);
+    click.call(this);
+  };
+
   const onClick = (e: MouseEvent) => {
     const link = e.isTrusted && (e.target as Element | null)?.closest?.('a');
     if (link) announce(link.href);

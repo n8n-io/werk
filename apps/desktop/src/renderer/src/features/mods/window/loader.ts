@@ -102,7 +102,6 @@ function startOne(item: ModWindowRun, code: string, storage: object): void {
   const {id, name} = item;
   let live = true;
   let kitStop: (() => string[]) | null = null;
-  let starting = true;
   const undo = new Set<() => void>();
 
   const mod: Running = {
@@ -150,16 +149,16 @@ function startOne(item: ModWindowRun, code: string, storage: object): void {
       Object.entries(storage).map(([k, v]) => [k, JSON.stringify(v)]),
     ),
     ready: stop => {
-      kitStop = stop;
+      // Only the kit's, which comes first; the mod can reach this too.
+      kitStop ??= stop;
     },
     started: () => {
-      starting = false;
       if (!mod.errors.length || !live) return;
       // Half a mod is worse than none.
       finish(id, mod, 'failed');
     },
     failed: message => {
-      if (live || starting) addError(id, mod, message);
+      if (live) addError(id, mod, message);
     },
     listCommands: () => (live ? listCommands() : []),
     runCommand: command =>
@@ -273,10 +272,16 @@ async function syncOnce(isCurrent: () => boolean): Promise<void> {
     // Before the rest is asked for, as it may store something while it stops.
     if (before) finish(item.id, before);
     if (isStuck(item.id)) continue;
-    const code = await host.modsWindowCode(item.id);
-    if (!isCurrent()) return;
-    // Unless it changed since the list was made: the host says so, and this runs again.
-    if (code.run === item.run) startOne(item, code.text, code.storage);
+
+    try {
+      const code = await host.modsWindowCode(item.id);
+      if (!isCurrent()) return;
+      // Unless it changed since the list was made: the host says so, and this runs again.
+      if (code.run === item.run) startOne(item, code.text, code.storage);
+    } catch (err) {
+      // It may be gone by now. The others still start.
+      console.error(`Couldn't start ${item.name} in the window:`, err);
+    }
   }
 }
 
