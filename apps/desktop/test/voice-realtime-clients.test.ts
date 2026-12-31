@@ -164,6 +164,7 @@ async function talker() {
     snapshot: VoiceAppSnapshot;
     audio: Record<string, unknown>;
     ws: {readyState: number; close: () => void} | null;
+    turns: {speechStarted: () => void; speechEnded: () => void} | null;
     speak: (text: string) => Promise<void>;
     open: () => Promise<void>;
     append: (pcm: Uint8Array) => void;
@@ -260,6 +261,34 @@ test('talking over a reply, or turning replies off, ends it and what is still be
     assert.deepEqual(played, [400]);
     assert.deepEqual(stopped, ['s']);
   }
+});
+
+test('letting go of push-to-talk and pressing it again at once is one recording', async () => {
+  const {client, internal, sent} = await talker();
+  const heard: string[] = [];
+  internal.mode = 'ptt';
+
+  internal.audio.setCaptureEnabled = () => {};
+
+  internal.ws = {readyState: 1, close: () => {}};
+
+  internal.turns = {
+    speechStarted: () => heard.push('started'),
+    speechEnded: () => heard.push('ended'),
+  };
+
+  client.pttStart();
+  internal.sendAudio(new Uint8Array(100));
+  client.pttEnd();
+  await soon();
+  client.pttStart();
+  internal.sendAudio(new Uint8Array(100));
+  await new Promise(resolve => setTimeout(resolve, 260));
+  assert.deepEqual(sent, ['clear', 'append', 'append'], 'nothing was cut off');
+  client.pttEnd();
+  await new Promise(resolve => setTimeout(resolve, 260));
+  assert.deepEqual(sent, ['clear', 'append', 'append', 'commit']);
+  assert.deepEqual(heard, ['started', 'ended'], 'one answer is waited for');
 });
 
 test('push-to-talk let go of while the connection was down is still written down', async t => {

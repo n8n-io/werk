@@ -192,9 +192,16 @@ export class TurnVoiceClient extends BaseWsRealtimeClient {
     if (this.mode !== 'ptt' || this.muted || this.closed) return;
 
     if (this.releaseTimer !== null) {
+      // Pressed again before the last words were in, so it is still the same recording and gets one answer.
       window.clearTimeout(this.releaseTimer);
       this.releaseTimer = null;
-    } else if (!this.unanswered()) {
+      this.pttHeld = true;
+      this.cb.onStatus('listening');
+
+      return;
+    }
+
+    if (!this.unanswered()) {
       this.unheard = [];
       this.sendJson({type: 'input_audio_buffer.clear'});
     }
