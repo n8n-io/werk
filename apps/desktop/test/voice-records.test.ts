@@ -16,19 +16,37 @@ function setup() {
   const tools: VoiceAppToolRequest[] = [];
   const removed: string[] = [];
 
+  const linked: unknown[] = [];
+
   const tasks: {
     id: string;
+    source: string;
     title: string;
+    notes?: string;
     completed: boolean;
     plannedFor: string | null;
+    checklist: object[];
+    linkedThreadId?: string;
+    dismissed?: boolean;
   }[] = [
     {
       id: 'a',
+      source: 'local',
       title: 'Call Priya about the invoice',
       completed: false,
       plannedFor: null,
+      checklist: [],
     },
-    {id: 'b', title: 'Book the train', completed: false, plannedFor: 'today'},
+    {
+      id: 'b',
+      source: 'local',
+      title: 'Book the train',
+      notes: 'Window seat',
+      completed: false,
+      plannedFor: 'today',
+      checklist: [{id: 'c1', text: 'Seat', done: true}],
+      linkedThreadId: 'th1',
+    },
   ];
 
   const bots: Record<string, unknown>[] = [
@@ -80,7 +98,7 @@ function setup() {
       todosCreate: async (input: Record<string, unknown>) => {
         saved.push(input);
 
-        return {plannedFor: null, ...input};
+        return {id: 'made', plannedFor: null, ...input};
       },
       todosUpdate: async (input: Record<string, unknown>) => {
         saved.push(input);
@@ -89,6 +107,9 @@ function setup() {
       },
       todosDelete: async (id: string) => {
         removed.push(id);
+      },
+      linkThreadTask: async (...args: unknown[]) => {
+        linked.push(args);
       },
       todosSnapshot: async () => ({tasks}),
       memoryApply: async (
@@ -111,7 +132,7 @@ function setup() {
     } as unknown as Parameters<typeof createVoiceRecords>[0]['host'],
   });
 
-  return {records, saved, tools, removed, tasks};
+  return {records, saved, tools, removed, tasks, linked};
 }
 
 test('a task keeps its day apart from its title, and a day it cannot read is refused', async () => {
@@ -153,8 +174,8 @@ test('a name that fits two tasks changes neither and asks', async () => {
   const {records, saved, removed, tasks} = setup();
 
   tasks.push(
-    {id: 'c', title: 'Invoice A', completed: false, plannedFor: null},
-    {id: 'd', title: 'Invoice B', completed: false, plannedFor: null},
+    {...tasks[0]!, id: 'c', title: 'Invoice A'},
+    {...tasks[0]!, id: 'd', title: 'Invoice B'},
   );
 
   for (const answer of [
@@ -294,19 +315,89 @@ test('deleting waits until the user spoke again and said yes', async () => {
   const {records, removed} = setup();
 
   // The model says yes for them in the same breath.
-  const rushed = await records.deleteBot('standup', {turn: 1, confirmed: true});
+  const rushed = await records.deleteTask('train', {turn: 1, confirmed: true});
   assert.equal(rushed.ok, false);
   assert.match(rushed.summary, /needs a yes/);
   assert.deepEqual(removed, []);
 
-  assert.equal((await records.deleteBot('standup', yes)).ok, true);
-  assert.equal((await records.deleteTask('train', first)).ok, false);
   assert.equal((await records.deleteTask('train', yes)).ok, true);
   assert.equal((await records.forget('short answers', first)).ok, false);
 
   // A yes to one thing is not a yes to another.
   assert.equal((await records.deleteTask('Priya', yes)).ok, false);
-  assert.deepEqual(removed, ['b1', 'b']);
+  assert.deepEqual(removed, ['b']);
+});
+
+test('what voice deletes can be brought back, latest first', async () => {
+  const {records, saved, linked} = setup();
+  await records.deleteTask('train', first);
+  await records.deleteTask('train', yes);
+  await records.forget('short answers', {turn: 2, confirmed: false});
+  await records.forget('short answers', {turn: 3, confirmed: true});
+
+  assert.deepEqual(saved.at(-1)?.change, {
+    kind: 'update',
+    entryId: 'm1',
+    fields: {},
+    status: 'stale',
+  });
+
+  assert.match((await records.undo()).summary, /Likes short answers/);
+  assert.deepEqual(saved.at(-1)?.change, {
+    kind: 'update',
+    entryId: 'm1',
+    fields: {},
+    status: 'active',
+  });
+
+  assert.match((await records.undo()).summary, /Book the train/);
+  assert.deepEqual(saved.slice(-2), [
+    {
+      title: 'Book the train',
+      source: 'local',
+      plannedFor: 'today',
+      workspaceId: null,
+      notes: 'Window seat',
+    },
+    {id: 'made', checklist: [{id: 'c1', text: 'Seat', done: true}]},
+  ]);
+
+  assert.deepEqual(linked, [['th1', {source: 'local', ref: 'made'}]]);
+  assert.equal((await records.undo()).ok, false, 'nothing is left');
+});
+
+test('a task from another service is hidden here, never deleted there', async () => {
+  const {records, saved, removed, tasks} = setup();
+
+  tasks.push({
+    id: 'linear:ENG-1',
+    source: 'linear',
+    title: 'Fix the export',
+    completed: false,
+    plannedFor: null,
+    checklist: [],
+  });
+
+  const hidden = await records.deleteTask('export', first);
+  assert.equal(hidden.ok, true);
+  assert.match(hidden.detail ?? '', /still in the service/);
+  assert.deepEqual(saved, [{id: 'linear:ENG-1', dismissed: true}]);
+  assert.deepEqual(removed, []);
+
+  tasks.at(-1)!.dismissed = true;
+  assert.doesNotMatch(JSON.stringify(await records.listTasks()), /export/);
+  assert.equal((await records.completeTask('export')).ok, false);
+
+  await records.undo();
+  assert.deepEqual(saved.at(-1), {id: 'linear:ENG-1', dismissed: false});
+});
+
+test('a bot is never deleted by voice, whatever was said', async () => {
+  const {records, removed} = setup();
+  const answer = await records.deleteBot('standup');
+  assert.equal(answer.ok, false);
+  assert.match(answer.detail ?? '', /offer to pause/);
+  assert.deepEqual(removed, []);
 });
 
 test('speech recognition gets names, not whole titles that would pull other words toward them', () => {

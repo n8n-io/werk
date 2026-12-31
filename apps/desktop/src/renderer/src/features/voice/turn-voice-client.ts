@@ -1,5 +1,5 @@
 import {host, local} from '../../lib/host';
-import {getVoiceRecordings} from '../../lib/voice-recordings';
+import {voiceRecordings} from '../../lib/voice-choices';
 import {isEcho} from './voice-match';
 import {createVoiceRecorder, type VoiceRecorder} from './voice-recorder';
 import {voiceVocabulary} from './voice-turn-prompt';
@@ -248,7 +248,7 @@ export class TurnVoiceClient extends BaseWsRealtimeClient {
   private recording(): VoiceRecorder | null {
     const api = local();
 
-    if (!api || !getVoiceRecordings()) {
+    if (!api || !voiceRecordings.get()) {
       this.recorder = null;
 
       return null;

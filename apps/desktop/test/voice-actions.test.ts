@@ -442,6 +442,51 @@ test('get_app_state returns capabilities and manage_thread unarchive forwards ar
   });
 });
 
+test('voice reads the screen only after it was allowed, and that yes is for nothing else', async t => {
+  const stored = new Map<string, string>();
+  Object.assign(globalThis, {
+    localStorage: {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+    },
+  });
+
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'localStorage');
+  });
+
+  const {bridge} = makeBridge(makeSnapshot());
+  const seen: boolean[] = [];
+  let turn = 1;
+  bridge.consent = createConsent();
+  bridge.spokenTurn = () => turn;
+
+  bridge.workOnScreen = async ({confirmed}) => {
+    seen.push(confirmed);
+
+    return {ok: true, summary: 'Done'};
+  };
+
+  const work = (confirmed: boolean) =>
+    executeVoiceTool(
+      'do_on_screen',
+      {outcome: 'open the first menu', confirmed},
+      bridge,
+    );
+
+  assert.match((await work(false)).summary, /needs a yes/);
+  assert.equal((await work(true)).ok, false, 'not in the same breath');
+  assert.deepEqual(seen, []);
+
+  turn = 2;
+  assert.equal((await work(true)).ok, true);
+  assert.deepEqual(seen, [false]);
+
+  turn = 3;
+  await work(true);
+  assert.deepEqual(seen, [false, true], 'asked once, and it stays allowed');
+});
+
 test('a stopped script gets no further action', async () => {
   const {bridge, calls} = makeBridge(makeSnapshot({activeThreadRunning: true}));
   let active = true;

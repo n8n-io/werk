@@ -166,6 +166,29 @@ test('recordings stay readable only by the user, and go when asked or after 30 d
   now += 2 * day;
   await kept.tidy();
   assert.equal((await kept.manage({action: 'status'})).count, 1);
+
+  // Past the size limit the oldest go first, also ones an earlier start of the app left.
+  const {bytes} = await kept.manage({action: 'status'});
+
+  const small = createVoiceRecordings({
+    dir,
+    now: () => now,
+    reveal: () => {},
+    maxBytes: bytes * 2.5,
+  });
+
+  const saved: string[] = [];
+
+  for (let i = 0; i < 4; i++) {
+    now += 1000;
+    saved.push((await small.save(input)).id);
+  }
+
+  assert.deepEqual(
+    (await readdir(dir)).filter(f => f.endsWith('.wav')).sort(),
+    saved.slice(-2).map(s => `${s}.wav`),
+  );
+
   assert.equal((await kept.manage({action: 'delete'})).count, 0);
   assert.deepEqual(await readdir(dir), []);
 });

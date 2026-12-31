@@ -19,8 +19,8 @@ type Host = Pick<
   | 'todosSnapshot'
   | 'memoryApply'
   | 'memoryFind'
+  | 'linkThreadTask'
   | 'listBots'
-  | 'deleteBot'
   | 'mcp'
 >;
 
@@ -96,6 +96,11 @@ function whenItRuns(bot: Bot): string {
     .join(', ');
 }
 
+const MAX_UNDO = 20;
+
+/** Not archived. */
+const inUse = (entry: {status?: string}): boolean => entry.status !== 'stale';
+
 /** The one thing a name means, or the answer that says why nothing was done. */
 function onlyOne<T>(
   options: readonly T[],
@@ -146,7 +151,7 @@ export function createVoiceRecords({
     const {tasks} = await host.todosSnapshot();
 
     return onlyOne(
-      tasks.filter(t => t.completed === finished),
+      tasks.filter(t => t.completed === finished && !t.dismissed),
       title,
       t => t.title,
       `No task matches "${title}"`,
@@ -176,8 +181,20 @@ export function createVoiceRecords({
     };
   };
 
+  /** How to take back what was removed in this session, latest last. */
+  const removed: {what: string; restore: () => Promise<unknown>}[] = [];
+
+  const canUndo = (what: string, restore: () => Promise<unknown>): string => {
+    removed.push({what, restore});
+    if (removed.length > MAX_UNDO) removed.shift();
+
+    return 'app.undo() brings it back.';
+  };
+
   const openTasks = async () =>
-    (await host.todosSnapshot()).tasks.filter(t => !t.completed);
+    (await host.todosSnapshot()).tasks.filter(
+      t => !t.completed && !t.dismissed,
+    );
 
   return {
     addTask: async ({title, day, notes}) => {
@@ -250,10 +267,9 @@ export function createVoiceRecords({
         : {ok: false, summary: 'It was not saved'};
     },
     listMemories: async () => {
-      const entries = await host.memoryFind({
-        scopes: [{kind: 'user'}],
-        limit: 30,
-      });
+      const entries = (
+        await host.memoryFind({scopes: [{kind: 'user'}], limit: 30})
+      ).filter(inUse);
 
       return {
         ok: true,
@@ -281,17 +297,51 @@ export function createVoiceRecords({
     deleteTask: async (title, ask) => {
       const task = await findTask(title);
       if ('ok' in task) return task;
+
+      // It belongs to another service and other people may use it there, so it only leaves this list.
+      if (task.source !== 'local') {
+        await host.todosUpdate({id: task.id, dismissed: true});
+
+        return {
+          ok: true,
+          summary: `Hid "${task.title}" here`,
+          detail: `It is still in the service it comes from. Say so. ${canUndo(task.title, () => host.todosUpdate({id: task.id, dismissed: false}))}`,
+        };
+      }
+
       const wait = consent(`Delete the task "${task.title}"`, ask, task.id);
       if (wait) return wait;
       await host.todosDelete(task.id);
 
-      return {ok: true, summary: `Deleted the task "${task.title}"`};
+      return {
+        ok: true,
+        summary: `Deleted the task "${task.title}"`,
+        detail: canUndo(task.title, async () => {
+          const {id} = await host.todosCreate({
+            title: task.title,
+            source: 'local',
+            plannedFor: task.plannedFor,
+            workspaceId: task.workspaceId ?? null,
+            ...(task.notes ? {notes: task.notes} : {}),
+          });
+
+          if (task.checklist.length) {
+            await host.todosUpdate({id, checklist: task.checklist});
+          }
+
+          if (task.linkedThreadId) {
+            await host.linkThreadTask(task.linkedThreadId, {
+              source: 'local',
+              ref: id,
+            });
+          }
+        }),
+      };
     },
     forget: async (about, ask) => {
-      const entries = await host.memoryFind({
-        scopes: [{kind: 'user'}],
-        limit: 100,
-      });
+      const entries = (
+        await host.memoryFind({scopes: [{kind: 'user'}], limit: 100})
+      ).filter(inUse);
 
       const entry = onlyOne(
         entries,
@@ -303,9 +353,40 @@ export function createVoiceRecords({
       if ('ok' in entry) return entry;
       const wait = consent(`Forget "${entry.text}"`, ask, entry.id);
       if (wait) return wait;
-      await host.memoryApply(entry.scope, {kind: 'remove', entryId: entry.id});
 
-      return {ok: true, summary: `Forgot "${entry.text}"`};
+      const mark = (status: 'stale' | 'active') =>
+        host.memoryApply(entry.scope, {
+          kind: 'update',
+          entryId: entry.id,
+          fields: {},
+          status,
+        });
+
+      await mark('stale');
+
+      return {
+        ok: true,
+        summary: `Archived "${entry.text}"`,
+        detail: `Agents no longer see it. The Memory page can delete it for good. ${canUndo(entry.text, () => mark('active'))}`,
+      };
+    },
+    undo: async () => {
+      const last = removed.at(-1);
+
+      if (!last) {
+        return {
+          ok: false,
+          summary: 'There is nothing to bring back',
+          detail:
+            'Only tasks and memories removed by voice in this session can be.',
+        };
+      }
+
+      // Forgotten only once it is back, so a failed try can be repeated.
+      await last.restore();
+      removed.pop();
+
+      return {ok: true, summary: `Brought back "${last.what}"`};
     },
     listBots: async () => {
       const {bots} = await host.listBots();
@@ -403,14 +484,16 @@ export function createVoiceRecords({
         ...(now ? {data: {...botFacts(now)}} : {}),
       };
     },
-    deleteBot: async (name, ask) => {
+    deleteBot: async name => {
       const bot = await findBot(name);
       if ('ok' in bot) return bot;
-      const wait = consent(`Delete the bot ${bot.name}`, ask, bot.id);
-      if (wait) return wait;
-      await host.deleteBot(bot.id);
 
-      return {ok: true, summary: `Deleted the bot ${bot.name}`};
+      return {
+        ok: false,
+        summary: `${bot.name} was not deleted`,
+        detail:
+          'A deleted bot is gone for good, so that is for the user to do on its page. Say so in a few words, open the bot with app.ui.openBot, and offer to pause its routines and triggers instead.',
+      };
     },
     appTool,
   };

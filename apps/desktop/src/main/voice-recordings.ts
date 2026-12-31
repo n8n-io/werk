@@ -57,11 +57,16 @@ export function createVoiceRecordings({
   dir,
   reveal,
   now = Date.now,
+  maxBytes = MAX_BYTES,
 }: {
   dir: string;
   reveal: (dir: string) => unknown;
   now?: () => number;
+  maxBytes?: number;
 }): VoiceRecordings {
+  /** What is in the folder, once it was read. Saving adds to it, so a full folder isn't read again for every request. */
+  let known: {id: string; bytes: number; at: number}[] | null = null;
+
   const list = async () => {
     const names = await readdir(dir).catch(() => [] as string[]);
 
@@ -91,19 +96,29 @@ export function createVoiceRecordings({
     );
   };
 
-  const tidy = async () => {
-    const all = await list();
+  const trim = async (all: {id: string; bytes: number; at: number}[]) => {
     let total = all.reduce((n, r) => n + r.bytes, 0);
+    const kept = [];
 
     for (const r of all) {
-      if (now() - r.at <= KEEP_MS && total <= MAX_BYTES) continue;
+      if (now() - r.at <= KEEP_MS && total <= maxBytes) {
+        kept.push(r);
+        continue;
+      }
+
       await remove(r.id);
       total -= r.bytes;
     }
+
+    known = kept;
   };
+
+  /** Reads the folder again: people can delete files there themselves. */
+  const tidy = async () => trim(await list());
 
   const state = async (): Promise<VoiceRecordingsState> => {
     const all = await list();
+    known = all;
 
     return {count: all.length, bytes: all.reduce((n, r) => n + r.bytes, 0)};
   };
@@ -116,19 +131,16 @@ export function createVoiceRecordings({
       const id = `${stamp}-${randomUUID().slice(0, 8)}`;
       const kept = {mode: 0o600} as const;
 
-      await writeFile(
-        join(dir, `${id}.wav`),
-        wav(Buffer.from(audio, 'base64')),
-        kept,
-      );
+      const sound = wav(Buffer.from(audio, 'base64'));
+      const facts = JSON.stringify(JSON.parse(record), null, 2);
+      const before = known ?? (await list());
+      await writeFile(join(dir, `${id}.wav`), sound, kept);
+      await writeFile(join(dir, `${id}.json`), facts, kept);
 
-      await writeFile(
-        join(dir, `${id}.json`),
-        JSON.stringify(JSON.parse(record), null, 2),
-        kept,
-      );
-
-      await tidy();
+      await trim([
+        ...before,
+        {id, bytes: sound.length + Buffer.byteLength(facts), at: madeAt(id)},
+      ]);
 
       return {id};
     },

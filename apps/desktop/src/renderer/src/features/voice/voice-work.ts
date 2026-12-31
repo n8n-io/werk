@@ -6,6 +6,7 @@ import type {
 } from '@n8n-werk/protocol/host-api/ipc';
 
 import {needsYes} from './voice-consent';
+import {norm} from './voice-match';
 import type {
   ScreenStep,
   VoiceScreen,
@@ -31,6 +32,9 @@ export interface VoiceWorkDeps {
   plan: (input: VoiceWorkPlanInput) => Promise<VoiceWorkPlan>;
   check: (input: VoiceWorkCheckInput) => Promise<VoiceWorkVerdict>;
 }
+
+const PLAIN_YES =
+  /^(?:(?:yes|yeah|yep|sure|ok|okay|please|go ahead|do it|do that|confirm|confirmed)\s*)+$/;
 
 const sleep = (ms: number): Promise<void> =>
   new Promise(resolve => {
@@ -100,7 +104,16 @@ export function createVoiceWork(
     const run = ++latest;
     const stopped = () => run !== latest || !active();
     const resumed = confirmed ? paused : null;
-    const wants = resumed?.outcome ?? outcome;
+    // One yes answers one question. Whatever comes of this request, an older one must not be picked up by the next.
+    paused = null;
+
+    // People add to a yes: "yes, but on Friday".
+    const wants =
+      resumed && PLAIN_YES.test(norm(outcome))
+        ? resumed.outcome
+        : resumed && norm(resumed.outcome) !== norm(outcome)
+          ? `${resumed.outcome}\nWhen they were asked about it, they said: ${outcome}`
+          : outcome;
 
     // Cutting it could drop the part that matters most, such as "but don't send it", and nobody would notice.
     if (wants.length > MAX_OUTCOME) {
@@ -115,7 +128,6 @@ export function createVoiceWork(
       ? [...resumed.history, '- The user said yes to that.']
       : [];
 
-    paused = null;
     let failures = 0;
     let checks = 0;
     let repeats = 0;

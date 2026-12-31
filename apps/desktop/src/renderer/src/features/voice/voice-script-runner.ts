@@ -594,6 +594,7 @@ export async function runVoiceAppScript(
         record('tasks.delete', r => r.deleteTask(title, asking(confirmed))),
       list: () => record('tasks.list', r => r.listTasks()),
     },
+    undo: () => record('undo', r => r.undo()),
     memory: {
       remember: (text: string) =>
         record('memory.remember', r => r.remember(text)),
@@ -612,8 +613,7 @@ export async function runVoiceAppScript(
         record('bots.update', r =>
           r.updateBot(name, changes, asking(confirmed)),
         ),
-      delete: (name: string, confirmed?: boolean) =>
-        record('bots.delete', r => r.deleteBot(name, asking(confirmed))),
+      delete: (name: string) => record('bots.delete', r => r.deleteBot(name)),
     },
     worktrees: {
       create: (project?: string) =>
