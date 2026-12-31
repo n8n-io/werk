@@ -1,0 +1,16 @@
+packages/host/src/composition/mods.ts
+  h_8a472ace01776f 3-5,82-103,239-242
+packages/host/test/mod-thread-waiting.test.ts
+  h_8a472ace01776f 1-42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f9fd164678a7cba00596c4264a26097db4b83abc",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
