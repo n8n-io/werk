@@ -4,7 +4,12 @@ import {pickOption} from './screen-rules';
 import {needsYes} from './voice-consent';
 import {norm, scoreMatch} from './voice-match';
 import {runVoiceAppScript} from './voice-script-runner';
-import {MAC_ACCESS, SCREEN_ACCESS} from './voice-settings';
+import {
+  MAC_ACCESS,
+  MAC_QUESTION,
+  SCREEN_ACCESS,
+  SCREEN_QUESTION,
+} from './voice-settings';
 import type {
   VoiceAppBridge,
   VoiceApprovalPolicy,
@@ -1775,14 +1780,22 @@ export async function executeVoiceTool(
 
       let confirmed = parseBoolArg(rawArgs.confirmed);
 
-      const [access, what] =
+      const [access, what, question] =
         name === 'do_on_mac'
-          ? ([voiceMacAccess, MAC_ACCESS] as const)
-          : ([voiceScreenAccess, SCREEN_ACCESS] as const);
+          ? ([voiceMacAccess, MAC_ACCESS, MAC_QUESTION] as const)
+          : ([voiceScreenAccess, SCREEN_ACCESS, SCREEN_QUESTION] as const);
 
       if (!access.get()) {
         const wait = askFirst(bridge, what, confirmed, name);
-        if (wait) return wait;
+
+        // The yes is for this and nothing else, so they have to hear this and nothing else.
+        if (wait) {
+          return {
+            ...wait,
+            detail: `Nothing was done yet. Say exactly this and stop: "${question}" It is not a yes to what they asked for. After they say yes, call this again with confirmed: true.`,
+          };
+        }
+
         access.set(true);
         // That yes was for looking, not for whatever risky step comes up.
         confirmed = false;

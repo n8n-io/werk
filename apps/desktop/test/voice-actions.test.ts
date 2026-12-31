@@ -474,7 +474,13 @@ test('voice reads the screen only after it was allowed, and that yes is for noth
       bridge,
     );
 
-  assert.match((await work(false)).summary, /needs a yes/);
+  const asked = await work(false);
+  assert.match(asked.summary, /needs a yes/);
+  assert.match(
+    asked.detail ?? '',
+    /Say exactly this[^]*read what n8n Werk shows/,
+  );
+
   assert.equal((await work(true)).ok, false, 'not in the same breath');
   assert.deepEqual(seen, []);
 
@@ -498,7 +504,9 @@ test('voice reads the screen only after it was allowed, and that yes is for noth
   const mac = (confirmed: boolean) =>
     executeVoiceTool('do_on_mac', {outcome: 'open Notes', confirmed}, bridge);
 
-  assert.match((await mac(true)).summary, /other Mac apps.*needs a yes/);
+  const other = await mac(true);
+  assert.match(other.summary, /other Mac apps.*needs a yes/);
+  assert.match(other.detail ?? '', /Say exactly this[^]*your other Mac apps/);
   assert.deepEqual(elsewhere, []);
   turn = 4;
   assert.equal((await mac(true)).ok, true);

@@ -76,9 +76,15 @@ type Kind =
 export const SCREEN_ACCESS =
   'Read what n8n Werk shows and use its buttons. Your AI models get to see it';
 
+export const SCREEN_QUESTION =
+  'For that I have to read what n8n Werk shows, and your AI models get to see it. Is that OK?';
+
 /** What someone agrees to before voice works in other Mac apps. */
 export const MAC_ACCESS =
   'Read and use the windows of your other Mac apps. Your AI models get to see them';
+
+export const MAC_QUESTION =
+  'For that I have to read and use the windows of your other Mac apps, and your AI models get to see them. Is that OK?';
 
 interface VoiceSetting {
   /** As the Settings page calls it. */
