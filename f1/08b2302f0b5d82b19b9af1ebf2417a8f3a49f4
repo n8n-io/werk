@@ -1,0 +1,14 @@
+packages/host/skills/mod-author/SKILL.md
+  h_8a472ace01776f 210
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f108b2302f0b5d82b19b9af1ebf2417a8f3a49f4",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
