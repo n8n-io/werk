@@ -1466,6 +1466,14 @@ export class ModManager {
         hasHost: Boolean(item.manifest.host),
         rpcMethods: active ? [...active.rpcHandlers.keys()].sort() : [],
         tools: active ? [...active.tools.keys()].sort() : [],
+        toolDetails: [...(active?.tools ?? [])]
+          .map(([name, def]) => ({
+            name,
+            description: def.description,
+            inputSchema: def.inputSchema ?? {},
+            readOnly: Boolean(def.readOnly),
+          }))
+          .sort((a, b) => a.name.localeCompare(b.name)),
         triggerEvents: active ? [...active.triggerEvents.values()] : [],
         files: item.files,
       });

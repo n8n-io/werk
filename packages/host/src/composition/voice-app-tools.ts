@@ -9,6 +9,10 @@ import type {
   VoiceAppToolInput,
   VoiceAppToolResult,
 } from '@n8n-werk/protocol/host-api/ipc';
+import {
+  modActionNeeds,
+  modActionSaid,
+} from '@n8n-werk/protocol/host-api/voice-mods';
 
 import type {AppContext} from '../app-context';
 import {boardToolProvider} from '../board/board-tool';
@@ -145,7 +149,35 @@ function voiceAppTools(
     projects: projectsEnabled(ctx),
   });
 
-  return deferred?.[0]?.tools ?? {};
+  return {...deferred?.[0]?.tools, ...modTools(ctx, threadId)};
+}
+
+/** What the mods give the agent of this thread, by `mod:<id>/<tool>`. A mod's tool works on a thread, so without one there are none. */
+function modTools(
+  ctx: AppContext,
+  threadId: string | null,
+): Record<string, Tool> {
+  const thread = threadId ? ctx.store.thread(threadId) : undefined;
+
+  if (
+    !thread ||
+    ctx.isCloudThread(thread.id) ||
+    !ctx.settings.featureFlag('mods')
+  ) {
+    return {};
+  }
+
+  const namespaces = ctx.mods.toolNamespaces({
+    threadId: thread.id,
+    workspaceId: thread.workspaceId,
+    isBot: Boolean(ctx.bots.ofThread(thread.id)),
+  });
+
+  return Object.fromEntries(
+    namespaces.flatMap(({name: mod, tools}) =>
+      Object.entries(tools).map(([name, tool]) => [`${mod}/${name}`, tool]),
+    ),
+  );
 }
 
 /** Runs one of those tools as the user asked for it out loud. What needs a yes, or the user's own hands, says so and changes nothing. */
@@ -192,7 +224,16 @@ export async function runVoiceAppTool(
 
     let signingIn = false;
 
-    if (gate) {
+    if (gate && !gate.refusal && name.startsWith('mod:')) {
+      const [id = '', action = ''] = name.slice('mod:'.length).split('/');
+      const needs = gate.readOnly ? null : modActionNeeds(action, input);
+      const mod = ctx.mods.view().mods.find(m => m.id === id)?.name ?? id;
+      const what = modActionSaid(mod, action, input);
+
+      if (needs === 'user') return {status: 'user', what};
+      if (needs === 'ask' && !confirmed) return {status: 'ask', what};
+      run.approved = gate.action;
+    } else if (gate) {
       if (gate.refusal || gate.action.kind !== 'app') {
         return {
           status: 'failed',

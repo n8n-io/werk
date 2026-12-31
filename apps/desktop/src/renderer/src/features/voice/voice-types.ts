@@ -2,6 +2,7 @@ import type {VoiceWorkStep} from '@n8n-werk/protocol/host-api/ipc';
 
 import type {VoiceAppTool} from './voice-app-tool';
 import type {VoiceAsk, VoiceConsent} from './voice-consent';
+import type {VoiceModPlace, VoiceMods} from './voice-mods';
 import type {VoiceSettings} from './voice-settings';
 
 export type VoicePanelTab =
@@ -220,6 +221,12 @@ export interface VoiceSessionTurn {
 export interface VoiceAppSnapshot {
   /** The settings voice can change directly, with what each takes. */
   settingsGuide?: string;
+  /** The user's mods, with what each one shows and does. Absent while mods are switched off. */
+  modsGuide?: string;
+  /** What the mods and their pages are called, for speech recognition. */
+  modNames?: string[];
+  /** The mod panel at the side, when one is in front. */
+  modPanel?: string | null;
   activeWorkspaceId: string | null;
   activeProjectName: string | null;
   /** Stable identifier for the active checkout/worktree folder when local. */
@@ -393,6 +400,9 @@ export interface VoiceBotChanges {
 export interface VoiceAppBridge {
   records?: VoiceRecords;
   settings?: VoiceSettings;
+  /** Absent while mods are switched off. */
+  mods?: VoiceMods;
+  modPlace?: () => VoiceModPlace;
   /** Without it, what needs a yes is never done. */
   consent?: VoiceConsent;
   getSnapshot: () => VoiceAppSnapshot;

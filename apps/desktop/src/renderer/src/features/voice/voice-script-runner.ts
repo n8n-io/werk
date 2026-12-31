@@ -1,3 +1,5 @@
+import {fitResult} from './voice-fit';
+import type {VoiceModPlace, VoiceMods} from './voice-mods';
 import {evalIsolatedVoiceScript} from './voice-script-interpreter';
 import type {VoiceSettings} from './voice-settings';
 import type {
@@ -16,7 +18,8 @@ import type {
 } from './voice-types';
 
 const DEFAULT_SCRIPT_TIMEOUT_MS = 10_000;
-const MAX_SERIALIZED_RESULT_CHARS = 3500;
+/** With the steps around it, just under what a turn passes on to the model. */
+const MAX_SERIALIZED_RESULT_CHARS = 5000;
 
 const NAVIGATION_TOOLS = new Set([
   'switch_thread',
@@ -47,7 +50,8 @@ function sanitizeResult(value: unknown): unknown {
     return {
       ok: true,
       truncated: true,
-      preview: `${text.slice(0, MAX_SERIALIZED_RESULT_CHARS)}…`,
+      hint: 'Too long to show whole. To see all of it, return only the fields you need.',
+      preview: fitResult(JSON.parse(text), MAX_SERIALIZED_RESULT_CHARS),
     };
   } catch {
     return {
@@ -199,27 +203,17 @@ export async function runVoiceAppScript(
 
   const openTaskId = () => opts.bridge.getSnapshot().openTaskId;
 
-  const record = async (
+  const work = async (
     tool: string,
-    act: (
-      records: VoiceRecords,
-      settings: VoiceSettings,
-    ) => Promise<VoiceToolResult>,
+    act: () => Promise<VoiceToolResult>,
   ): Promise<VoiceToolResult & Record<string, unknown>> => {
-    const {records, settings} = opts.bridge;
-
     // The host has its own limits, and some of its work takes longer than a script may.
     stopTimer();
 
-    const res =
-      records && settings
-        ? await act(records, settings).catch(
-            (err: unknown): VoiceToolResult => ({
-              ok: false,
-              summary: err instanceof Error ? err.message : 'It was not saved',
-            }),
-          )
-        : {ok: false, summary: 'Not available here'};
+    const res = await act().catch((err: unknown): VoiceToolResult => ({
+      ok: false,
+      summary: err instanceof Error ? err.message : 'It was not saved',
+    }));
 
     startTimer();
 
@@ -227,6 +221,40 @@ export async function runVoiceAppScript(
 
     return unwrapToolResult(res);
   };
+
+  const record = (
+    tool: string,
+    act: (
+      records: VoiceRecords,
+      settings: VoiceSettings,
+    ) => Promise<VoiceToolResult>,
+  ) =>
+    work(tool, async () => {
+      const {records, settings} = opts.bridge;
+
+      return records && settings
+        ? act(records, settings)
+        : {ok: false, summary: 'Not available here'};
+    });
+
+  const withMods = (
+    tool: string,
+    act: (
+      mods: VoiceMods,
+      place: () => VoiceModPlace,
+    ) => Promise<VoiceToolResult>,
+  ) =>
+    work(tool, async () => {
+      const {mods, modPlace} = opts.bridge;
+
+      return mods && modPlace
+        ? act(mods, () => opts.bridge.modPlace?.() ?? modPlace())
+        : {
+            ok: false,
+            summary: 'Mods are switched off',
+            detail: 'The user turns them on in Settings, under Feature flags.',
+          };
+    });
 
   const asking = (confirmed: unknown) => ({
     turn: opts.bridge.spokenTurn?.() ?? 0,
@@ -623,6 +651,40 @@ export async function runVoiceAppScript(
           r.updateBot(name, changes, asking(confirmed)),
         ),
       delete: (name: string) => record('bots.delete', r => r.deleteBot(name)),
+    },
+    mods: {
+      list: () => withMods('mods.list', (m, place) => m.list(place)),
+      open: async (name: string) => {
+        const res = await withMods('mods.open', (m, place) =>
+          m.open(name, place),
+        );
+
+        navigated ||= res.ok;
+
+        return res;
+      },
+      turn: (name: string, on: boolean, confirmed?: boolean) =>
+        withMods('mods.turn', (m, place) =>
+          m.turn(name, on, place, asking(confirmed)),
+        ),
+      set: (
+        name: string,
+        values: Record<string, unknown>,
+        confirmed?: boolean,
+      ) =>
+        withMods('mods.set', (m, place) =>
+          m.set(name, values, place, asking(confirmed)),
+        ),
+      run: (
+        name: string,
+        action: string,
+        input?: Record<string, unknown>,
+        confirmed?: boolean,
+      ) =>
+        withMods('mods.run', (m, place) =>
+          m.run(name, action, input, place, asking(confirmed)),
+        ),
+      reload: () => withMods('mods.reload', m => m.reload()),
     },
     worktrees: {
       create: (project?: string) =>

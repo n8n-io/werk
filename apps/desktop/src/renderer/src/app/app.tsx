@@ -276,6 +276,12 @@ import {findBestByName} from '@/features/voice/voice-actions';
 import {createVoiceAppTool} from '@/features/voice/voice-app-tool';
 import {createConsent} from '@/features/voice/voice-consent';
 import {VoiceHud} from '@/features/voice/voice-hud';
+import {
+  createVoiceMods,
+  modNames,
+  modsGuide,
+  type VoiceModPlace,
+} from '@/features/voice/voice-mods';
 import {createVoiceRecords} from '@/features/voice/voice-records';
 import {createVoiceSettings} from '@/features/voice/voice-settings';
 import type {
@@ -398,7 +404,7 @@ import {useClaudeCliNotice} from './use-claude-cli-notice';
 import {useCloudProgress} from './use-cloud-progress';
 import {useItemsDerived} from './use-items-derived';
 import {useModThreadDraft} from './use-mod-thread-draft';
-import {useModUiEffects} from './use-mod-ui-effects';
+import {type ModUiEffectsHandlers, useModUiEffects} from './use-mod-ui-effects';
 import {
   isHubPage,
   type NavLocation,
@@ -453,10 +459,18 @@ const EMPTY_WORKTREES: {id: string; name: string}[] = [];
 
 const voiceConsent = createConsent();
 
+const voiceAppTool = createVoiceAppTool(host, voiceConsent);
+
 const voiceRecords = createVoiceRecords({
   host,
   consent: voiceConsent,
-  appTool: createVoiceAppTool(host, voiceConsent),
+  appTool: voiceAppTool,
+});
+
+const voiceMods = createVoiceMods({
+  host,
+  consent: voiceConsent,
+  appTool: voiceAppTool,
 });
 
 const voiceSettings = createVoiceSettings({
@@ -2433,136 +2447,134 @@ export function App() {
   useClaudeCliNotice(local, activeClaudeSubCredentialId);
 
   useModThreadDraft();
-  const {activePrompt: modPrompt, respondPrompt: respondModPrompt} =
-    useModUiEffects({
-      openThread: id => {
-        dispatch({type: 'leave'});
-        // Already in front: nothing will change to clear it.
-        modOpeningThread.current = id === threadId ? null : id;
-        void host.openThread(id).catch((err: unknown) => {
-          if (modOpeningThread.current === id) modOpeningThread.current = null;
-          throw err;
+  const modOpeners = {
+    openThread: id => {
+      dispatch({type: 'leave'});
+      // Already in front: nothing will change to clear it.
+      modOpeningThread.current = id === threadId ? null : id;
+      void host.openThread(id).catch((err: unknown) => {
+        if (modOpeningThread.current === id) modOpeningThread.current = null;
+        throw err;
+      });
+    },
+    openFile: (path, line) => {
+      dispatch({type: 'leave'});
+      const id = openFileTab(path);
+      setActiveTabId(id);
+      if (line !== undefined) revealFileLine(id, line);
+    },
+    openModPanel: (modId, panelId) => {
+      const targetWorkspaceId = targetWorkspaceForOpening();
+      const panel = modUi.snapshot.panels.find(
+        p =>
+          p.modId === modId &&
+          p.id === panelId &&
+          isModEnabledForWorkspace(modUi.snapshot, p.modId, targetWorkspaceId),
+      );
+
+      if (!panel) return;
+
+      if (panel.railPage) {
+        dispatch({
+          type: 'cover',
+          cover: {kind: 'mod', modId, pageId: panel.railPage},
         });
-      },
-      openFile: (path, line) => {
+      } else {
         dispatch({type: 'leave'});
-        const id = openFileTab(path);
-        setActiveTabId(id);
-        if (line !== undefined) revealFileLine(id, line);
-      },
-      openModPanel: (modId, panelId) => {
-        const targetWorkspaceId = targetWorkspaceForOpening();
-        const panel = modUi.snapshot.panels.find(
-          p =>
-            p.modId === modId &&
-            p.id === panelId &&
-            isModEnabledForWorkspace(
-              modUi.snapshot,
-              p.modId,
-              targetWorkspaceId,
-            ),
-        );
+      }
 
-        if (!panel) return;
+      showModPanel(modId, panelId);
+    },
+    closePanel: () => setFrontPanelOpen(false),
+    openModRail: (modId, pageId) => {
+      const page = workspaceModRailPages.find(
+        p => p.modId === modId && p.id === pageId,
+      );
 
-        if (panel.railPage) {
-          dispatch({
-            type: 'cover',
-            cover: {kind: 'mod', modId, pageId: panel.railPage},
-          });
-        } else {
-          dispatch({type: 'leave'});
-        }
+      if (!page) return;
+      const seq = ++modRailOpenSeqRef.current;
 
-        showModPanel(modId, panelId);
-      },
-      closePanel: () => setFrontPanelOpen(false),
-      openModRail: (modId, pageId) => {
-        const page = workspaceModRailPages.find(
-          p => p.modId === modId && p.id === pageId,
-        );
+      setPinnedModRail(null);
+      dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
 
-        if (!page) return;
-        const seq = ++modRailOpenSeqRef.current;
+      const tid = page?.activeThread?.threadId;
 
+      if (tid) {
+        void host
+          .openThread(tid)
+          .then(() => {
+            const cur = frontCover(modRailNavRef.current.view);
+
+            if (
+              modRailOpenSeqRef.current !== seq ||
+              (cur != null &&
+                (cur.kind !== 'mod' ||
+                  cur.modId !== modId ||
+                  cur.pageId !== pageId))
+            ) {
+              return;
+            }
+
+            setPinnedModRail({modId, pageId, threadId: tid});
+            dispatch({type: 'leave'});
+          })
+          .catch(() => {});
+      }
+    },
+    openModRailThread: ({modId, pageId, threadId: targetThreadId}) => {
+      if (
+        !workspaceModRailPages.some(p => p.modId === modId && p.id === pageId)
+      ) {
+        return;
+      }
+
+      const seq = ++modRailOpenSeqRef.current;
+
+      if (targetThreadId === null) {
         setPinnedModRail(null);
         dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
+      } else {
+        void host
+          .openThread(targetThreadId)
+          .then(() => {
+            if (modRailOpenSeqRef.current !== seq) return;
+            setPinnedModRail({modId, pageId, threadId: targetThreadId});
+            dispatch({type: 'leave'});
+          })
+          .catch(() => {});
+      }
+    },
+    openModArtifact: input => {
+      const targetWorkspaceId = targetWorkspaceForOpening();
 
-        const tid = page?.activeThread?.threadId;
+      if (
+        !(modUi.snapshot.artifacts ?? []).some(
+          a =>
+            a.modId === input.modId &&
+            a.id === input.artifactId &&
+            isModEnabledForWorkspace(
+              modUi.snapshot,
+              a.modId,
+              targetWorkspaceId,
+            ),
+        )
+      ) {
+        return;
+      }
 
-        if (tid) {
-          void host
-            .openThread(tid)
-            .then(() => {
-              const cur = frontCover(modRailNavRef.current.view);
+      dispatch({type: 'leave'});
+      const id = tabs.modArtifactTabs.open(input);
 
-              if (
-                modRailOpenSeqRef.current !== seq ||
-                (cur != null &&
-                  (cur.kind !== 'mod' ||
-                    cur.modId !== modId ||
-                    cur.pageId !== pageId))
-              ) {
-                return;
-              }
+      if (input.split === false) {
+        setActiveTabId(id);
+      } else {
+        panes.placeTab(id, {focus: true});
+      }
+    },
+  } satisfies ModUiEffectsHandlers;
 
-              setPinnedModRail({modId, pageId, threadId: tid});
-              dispatch({type: 'leave'});
-            })
-            .catch(() => {});
-        }
-      },
-      openModRailThread: ({modId, pageId, threadId: targetThreadId}) => {
-        if (
-          !workspaceModRailPages.some(p => p.modId === modId && p.id === pageId)
-        ) {
-          return;
-        }
-
-        const seq = ++modRailOpenSeqRef.current;
-
-        if (targetThreadId === null) {
-          setPinnedModRail(null);
-          dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
-        } else {
-          void host
-            .openThread(targetThreadId)
-            .then(() => {
-              if (modRailOpenSeqRef.current !== seq) return;
-              setPinnedModRail({modId, pageId, threadId: targetThreadId});
-              dispatch({type: 'leave'});
-            })
-            .catch(() => {});
-        }
-      },
-      openModArtifact: input => {
-        const targetWorkspaceId = targetWorkspaceForOpening();
-
-        if (
-          !(modUi.snapshot.artifacts ?? []).some(
-            a =>
-              a.modId === input.modId &&
-              a.id === input.artifactId &&
-              isModEnabledForWorkspace(
-                modUi.snapshot,
-                a.modId,
-                targetWorkspaceId,
-              ),
-          )
-        ) {
-          return;
-        }
-
-        dispatch({type: 'leave'});
-        const id = tabs.modArtifactTabs.open(input);
-
-        if (input.split === false) {
-          setActiveTabId(id);
-        } else {
-          panes.placeTab(id, {focus: true});
-        }
-      },
-    });
+  const {activePrompt: modPrompt, respondPrompt: respondModPrompt} =
+    useModUiEffects(modOpeners);
 
   useInterviewPrompt({
     ready: Boolean(local && settings && workspace && session),
@@ -3117,6 +3129,9 @@ export function App() {
         .catch(() => {});
     },
   });
+
+  // What the mods do is part of what voice is told, so it is at hand while voice is on.
+  const voiceModsView = useMods(modsOn && voice.status !== 'idle').view;
 
   const voicePendingApprovalsRef = useRef(
     new Map<
@@ -4181,6 +4196,46 @@ export function App() {
         : undefined,
     branch: checkoutGit?.git ? (checkoutGit.branch ?? undefined) : undefined,
   };
+
+  /** The mod panel shown at the side, if one is in front there. */
+  const frontModPanel = () => {
+    if (!frontPanel?.open) return undefined;
+    const tab = panelAllowed ? activePanelTab : activeBotPanelTab;
+
+    return workspaceModPanels.find(p => modPanelTabId(p.modId, p.id) === tab);
+  };
+
+  const voiceModPlace = (): VoiceModPlace => ({
+    pages: workspaceModRailPages,
+    panels: workspaceModPanels,
+    artifacts: workspaceModArtifacts,
+    commands: workspaceModCommands,
+    context: modContext,
+    show: ({kind, modId, id, title}) => {
+      if (kind === 'rail') modOpeners.openModRail(modId, id);
+      else if (kind === 'panel') modOpeners.openModPanel(modId, id);
+      else modOpeners.openModArtifact({modId, artifactId: id, title});
+    },
+    isOpen: ({kind, modId, id}) => {
+      if (kind === 'panel') {
+        const panel = frontModPanel();
+
+        return panel?.modId === modId && panel.id === id;
+      }
+
+      if (kind === 'artifact') {
+        return tabs.modArtifactTabs.tabs.some(
+          t => t.modId === modId && t.artifactId === id,
+        );
+      }
+
+      // A page bound to a thread shows as that thread, with the page beside it.
+      return (
+        (activeModRailPage?.modId === modId && activeModRailPage.id === id) ||
+        (pinnedModRail?.modId === modId && pinnedModRail.pageId === id)
+      );
+    },
+  });
 
   /** What the palette, shortcuts, Vim-style keys and voice share; each says whether it can run now (`whyNot`). */
   const actions = appActions(
@@ -5496,8 +5551,17 @@ export function App() {
           }
         : null;
 
+    const modPanel = frontModPanel();
+
     const snapshot: VoiceAppSnapshot = {
       settingsGuide: voiceSettings.guide(),
+      ...(modsOn && voiceModsView
+        ? {
+            modsGuide: modsGuide(voiceModsView, voiceModPlace()),
+            modNames: modNames(voiceModsView, voiceModPlace()),
+          }
+        : {}),
+      modPanel: modPanel?.title ?? null,
       activeWorkspaceId: project?.id ?? null,
       activeProjectName: project?.name ?? null,
       activeCheckoutKey: explorerKey ?? null,
@@ -7578,6 +7642,8 @@ export function App() {
     workOnScreen,
     records: voiceRecords,
     settings: voiceSettings,
+    mods: modsOn ? voiceMods : undefined,
+    modPlace: voiceModPlace,
     consent: voiceConsent,
     endVoiceSession: () => {
       // Handled inside useVoiceControl wrapper.

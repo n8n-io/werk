@@ -223,6 +223,14 @@ export const ModTriggerEventSpec = z.object({
 });
 export type ModTriggerEventSpec = z.infer<typeof ModTriggerEventSpec>;
 
+/** One tool a mod gives to agents, as they see it. */
+export interface ModToolView {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  readOnly: boolean;
+}
+
 export interface ModView {
   id: string;
   /** The name to show: the user's when they renamed the mod, else the manifest's. */
@@ -258,6 +266,8 @@ export interface ModView {
   hasHost: boolean;
   rpcMethods: string[];
   tools: string[];
+  /** What each of `tools` does and takes; absent from a host of an older version. */
+  toolDetails?: ModToolView[];
   triggerEvents: ModTriggerEventSpec[];
   files: ModFile[];
 }
