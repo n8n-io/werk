@@ -49,6 +49,7 @@ import {
   scrollerOf,
   sessionRows,
   suggesting,
+  tabCount,
   textRegion,
   unmark,
 } from './page.ts';
@@ -374,13 +375,22 @@ export function startVim(host: VimHost) {
     return true;
   };
 
+  /** Brings the message box into view from a file's tab, tab by tab: the app has no command that does. */
+  const toComposer = async (): Promise<boolean> => {
+    for (let left = tabCount(); composer() === null && left > 0; left--) {
+      if (!host.run('next-tab').ok) return false;
+      await frames(2);
+    }
+
+    return composer() !== null;
+  };
+
   const quote = async (): Promise<void> => {
     const text = (await cursor().text()).trim();
     if (text === '') return note('Nothing selected');
     textCursor.cancel();
     codeCursor.cancel();
-    if (composer() === null && !host.run('next-tab').ok)
-      return note('No message box here');
+    if (!(await toComposer())) return note('No message box here');
     stayNormalUntil = 0;
     const lines = text.split('\n').map(line => `> ${line}`.trimEnd());
     const written = composer()?.textContent?.trim() ?? '';
@@ -782,26 +792,26 @@ export function startVim(host: VimHost) {
   };
 
   /**
-   * Another mod's command, which may move the cursor (README.md, "Plugins"): it finds it as the page's selection, with
-   * the count typed before the keys, and the cursor goes where it leaves it.
+   * Another mod's command, which may move the cursor (README.md, "Plugins"): it finds it as the page's selection, in
+   * the code editor as that of a text field, with the count typed before the keys, and the cursor goes where it leaves
+   * it.
    */
   const runMods = (id: string, n: number) => {
     const {dataset} = document.documentElement;
-    const at = focused();
-    // While something is typed, the page's selection is that field's.
-    const back =
-      code() === null && !isTyping(at) ? textCursor.lend() : undefined;
+    // Only where the cursor is: from the sidebar, say, there is none to lend.
+    const back = contextsNow(focused()).includes('text')
+      ? cursor().lend()
+      : undefined;
 
+    const at = focused();
     dataset.vimCount = String(n);
 
     try {
-      const result = host.run(id);
-      // A command that put the keyboard somewhere itself knows best.
-      if (result.ok && back?.() && focused() === at) leaveControl();
-
-      return result;
+      return host.run(id);
     } finally {
       delete dataset.vimCount;
+      // A command that put the keyboard somewhere itself knows best.
+      if (back?.() && focused() === at) leaveControl();
     }
   };
 
@@ -1048,14 +1058,29 @@ export function startVim(host: VimHost) {
     on,
   );
 
+  window.addEventListener('focus', () => textCursor.focusing(), on);
   window.addEventListener('focusout', () => later(sync, 0), on);
   // From a plugin whose motion ends later, such as after a letter was typed: the cursor goes to the page's selection.
   document.addEventListener(
     'vim-follow',
     () => {
-      if (code() === null && !isTyping(focused()) && textCursor.follow())
-        leaveControl();
+      const inCode = code();
+      const at = focused();
+      if (inCode) inCode.follow();
+      // A selection put in a document gave it the keyboard.
+      else if (!isTyping(at) || textRegion()?.contains(at)) textCursor.follow();
+      leaveControl();
       sync();
+    },
+    on,
+  );
+
+  // What a plugin has to say, such as why it did nothing, in the place of Vim's own notes.
+  document.addEventListener(
+    'vim-note',
+    event => {
+      const {detail} = event as CustomEvent<unknown>;
+      if (typeof detail === 'string' && detail !== '') note(detail);
     },
     on,
   );

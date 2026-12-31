@@ -379,6 +379,9 @@ export function fileRows(): HTMLElement[] {
 export const composer = (): HTMLElement | null =>
   all(document, AT.composer).find(shown) ?? null;
 
+export const tabCount = (): number =>
+  document.querySelectorAll('[role=tab]').length;
+
 export const railRows = (): HTMLElement[] =>
   all(document, `${AT.rail} :is(${AT.railRow})`).filter(shown);
 

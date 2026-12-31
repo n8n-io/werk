@@ -6,7 +6,7 @@
 
 import {drawBlock, hideBlock} from './block.ts';
 import {toClipboard} from './clipboard.ts';
-import {BLOCK, MESSAGE, scrollerOf, shown} from './page.ts';
+import {BLOCK, focusPane, MESSAGE, scrollerOf, shown} from './page.ts';
 
 /** A character of the text: `node`'s at `offset`. */
 export interface Point {
@@ -33,6 +33,13 @@ export class TextCursor {
   #column: number | undefined;
   /** Whether the page's selection is a pointer's, to be left as it was drawn until a key moves it. */
   #drawn = false;
+  /** The page's selection as the keyboard last moved. */
+  #given:
+    | Pick<
+        Selection,
+        'anchorNode' | 'anchorOffset' | 'focusNode' | 'focusOffset'
+      >
+    | undefined;
 
   constructor(region: () => HTMLElement | null) {
     this.#region = region;
@@ -112,19 +119,17 @@ export class TextCursor {
   /**
    * Shows another mod where the cursor is, in the one place every mod can read and write: the page's selection. It is
    * collapsed on the cursor, or in visual mode what is selected. Returns what takes the cursor to where it was put
-   * since; `false`: nowhere else. Not in a document, where a selection would take the keyboard.
+   * since; `false`: nowhere else. A document can't be written in meanwhile, or each selection would give it the
+   * keyboard.
    */
   lend(): () => boolean {
     const region = this.#region();
     const head = this.#at();
     const selection = getSelection();
-    if (
-      region === null ||
-      head === undefined ||
-      selection === null ||
-      region.isContentEditable
-    )
+    if (region === null || head === undefined || selection === null)
       return () => false;
+    const written = region.isContentEditable;
+    if (written) region.contentEditable = 'false';
     if (this.#selecting === undefined)
       selection.collapse(head.node, head.offset);
     else this.#select();
@@ -132,17 +137,50 @@ export class TextCursor {
 
     return () => {
       const now = placeOf(selection);
-      if (now.every((part, i) => part === lent[i])) return false;
+      const moved = now.some((part, i) => part !== lent[i]);
+      const went = moved && this.#follow(region, selection);
+      if (written) region.contentEditable = 'true';
+      if (written) this.#clear(selection);
 
-      return this.follow();
+      return went;
     };
   }
 
-  /** Goes where the page's selection is: a collapsed one moves the cursor (and the end of a selection), another selects. */
+  /**
+   * Goes where another mod put the page's selection by itself, after its command. In a document that gave it the
+   * keyboard, and the editor then moved the selection: `focusing` saw where it had been put.
+   */
   follow(): boolean {
     const region = this.#region();
     const selection = getSelection();
-    if (selection === null || !selection.isCollapsed) {
+    if (region === null || selection === null) return false;
+    if (!region.isContentEditable) return this.#follow(region, selection);
+    const at = this.#given;
+    if (at?.anchorNode && at.focusNode && region.contains(at.focusNode))
+      selection.setBaseAndExtent(
+        at.anchorNode,
+        at.anchorOffset,
+        at.focusNode,
+        at.focusOffset,
+      );
+    const went = this.#follow(region, selection);
+    if (region.contains(document.activeElement)) focusPane();
+    this.#clear(selection);
+
+    return went;
+  }
+
+  /** The keyboard goes somewhere, and what is there hasn't heard of it yet. */
+  focusing(): void {
+    const selection = getSelection();
+    if (selection === null) return;
+    const {anchorNode, anchorOffset, focusNode, focusOffset} = selection;
+    this.#given = {anchorNode, anchorOffset, focusNode, focusOffset};
+  }
+
+  /** A collapsed selection moves the cursor (and the end of a selection), another selects. */
+  #follow(region: HTMLElement, selection: Selection): boolean {
+    if (!selection.isCollapsed) {
       if (!this.adopt()) return false;
       this.#reveal();
 
@@ -150,13 +188,19 @@ export class TextCursor {
     }
 
     const {focusNode, focusOffset} = selection;
-    if (region === null || focusNode === null || !region.contains(focusNode))
-      return false;
+    if (focusNode === null || !region.contains(focusNode)) return false;
     const to = drawnNear(region, focusNode, focusOffset);
     if (to === undefined) return false;
     this.goTo(to.node, to.offset);
 
     return true;
+  }
+
+  /** In a document Vim paints what is selected itself, so none of the page's selection stays. */
+  #clear(selection: Selection): void {
+    this.#drawn = false;
+    this.#given = undefined;
+    selection.removeAllRanges();
   }
 
   /** Takes the place a pointer chose: a press moves the cursor, a drag is a visual selection. */

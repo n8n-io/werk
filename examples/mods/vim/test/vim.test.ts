@@ -3,6 +3,7 @@ import {readFileSync, statSync} from 'node:fs';
 import {test} from 'node:test';
 
 import {configOf, settingsOf} from '../src/config.ts';
+import {placesIn} from '../src/file.ts';
 import {ACTIONS, DEFAULTS, defaultsOn, type When} from '../src/keymap.ts';
 import {countWith, hintLabels, matchKeys, tokenOf} from '../src/keys.ts';
 import {contextsAt, suggesting} from '../src/page.ts';
@@ -226,6 +227,7 @@ test("a plugin's command can be given keys, brackets included", () => {
   const {raw, problems} = settingsOf(key => lines[key]);
   const config = configOf(raw);
   assert.deepEqual([...problems, ...config.problems], []);
+
   for (const when of ['text', 'visual'] as const) {
     const match = matchKeys(config.keymaps, [when], '] c');
     assert.equal(
@@ -233,4 +235,155 @@ test("a plugin's command can be given keys, brackets included", () => {
       'werk:mod:vim-code/next',
     );
   }
+});
+
+test('a place in a file is the same in its text and on its drawn lines', () => {
+  const text = 'one\n\tif (a) {\n\n  \tb\n';
+  const {lines, offsetOf, placeOf} = placesIn(text);
+  assert.deepEqual(lines, ['one', '    if (a) {', '', '    b', '']);
+
+  for (let offset = 0; offset <= text.length; offset++)
+    assert.equal(offsetOf(placeOf(offset)), offset, `at ${offset}`);
+
+  assert.deepEqual(placeOf(text.indexOf('if')), {line: 2, col: 4});
+  // Anywhere on a tab is that tab, past a line's end its break, past the file its last line.
+  assert.equal(offsetOf({line: 2, col: 3}), 4);
+  assert.equal(offsetOf({line: 1, col: Infinity}), 3);
+  assert.equal(offsetOf({line: 99, col: 0}), text.length);
+  assert.deepEqual(placesIn('').placeOf(0), {line: 1, col: 0});
+
+  // A character of two places is taken whole, and a line's end with its break.
+  const wide = placesIn('a🎉\nb');
+  const at = {line: 1, col: 1};
+  assert.deepEqual(wide.rangeOf(at, at), [1, 3]);
+  assert.deepEqual(wide.placeBefore(3), at);
+  assert.deepEqual(wide.rangeOf(at, {line: 1, col: 3}), [1, 4]);
+});
+
+/** Runs a command of the example plugin on a file as Vim lends it; `|` is the cursor. Returns what is said, or the file. */
+const inFile = (command: string, language: string, text: string, n = 1) => {
+  const at = text.indexOf('|');
+  const value = text.replace('|', '');
+  const commands = new Map<string, () => void>();
+  let said = '';
+  const field = {
+    value,
+    dataset: {vimFile: language},
+    selectionStart: at,
+    selectionEnd: at,
+    selectionDirection: 'forward',
+    setSelectionRange(start: number, end: number) {
+      Object.assign(field, {selectionStart: start, selectionEnd: end});
+    },
+  };
+
+  new Function(
+    'werk',
+    'document',
+    readFileSync(new URL('../../vim-code/window.js', import.meta.url), 'utf8'),
+  )(
+    {
+      commands: {
+        register: (c: {id: string; run: () => void}) =>
+          commands.set(c.id, c.run),
+      },
+      ui: {root: () => ({dataset: {}})},
+    },
+    {
+      documentElement: {dataset: {vimCount: String(n)}},
+      querySelector: () => field,
+      dispatchEvent: (event: CustomEvent<string>) => (said = event.detail),
+    },
+  );
+
+  commands.get(command)?.();
+  const {selectionStart: start, selectionEnd: end} = field;
+
+  return (
+    said ||
+    (start === end
+      ? `${value.slice(0, start)}|${value.slice(start)}`
+      : value.slice(start, end))
+  );
+};
+
+test('the example plugin finds code blocks in a file', () => {
+  const md = '# A|\n\n```ts\na\n\nb\n```\n\n~~~\nc\n~~~\n\n```\n```\nend';
+
+  const at = (mark: string) => {
+    const plain = md.replace('|', '');
+    const index = plain.indexOf(mark);
+
+    return `${plain.slice(0, index)}|${plain.slice(index)}`;
+  };
+
+  assert.equal(inFile('next', 'markdown', md), at('a\n\nb'));
+  assert.equal(inFile('next', 'markdown', md, 2), at('c\n~'));
+  assert.equal(inFile('previous', 'markdown', at('end'), 3), at('a\n\nb'));
+  assert.equal(inFile('select', 'markdown', at('b\n```')), 'a\n\nb');
+  assert.match(inFile('select', 'markdown', md), /no code block/);
+  assert.match(inFile('previous', 'markdown', md), /No more/);
+
+  const code = 'im|port x\n\n/** f */\nf() {\n\ta\n\n\tb\n}\n\ng()\n';
+  assert.equal(inFile('select', 'typescript', code), 'import x');
+  assert.equal(
+    inFile('next', 'typescript', code),
+    code.replace('|', '').replace('/**', '|/**'),
+  );
+
+  assert.equal(
+    inFile('select', 'typescript', code.replace('|', '').replace('b', '|b')),
+    '/** f */\nf() {\n\ta\n\n\tb\n}',
+  );
+});
+
+test("plugins bring keys: after the user's and Vim's own, and only for commands of theirs", () => {
+  const config = configOf(
+    {map: {text: {'g c': 'werk:new-tab'}}, unmap: {normal: ['H'], text: ['m']}},
+    true,
+    [
+      {
+        id: 'one',
+        keys: `
+          text s = jump (Jump)
+          text g c = select
+          visual a p = around
+          normal H = home
+          text m = mark
+          text j = mine
+          text y = short
+          text q = werk:close-tab
+          normal nonsense`,
+      },
+      {id: 'two', keys: 'text s = other'},
+    ],
+  );
+
+  const keys = (contexts: readonly When[], typed: string) => {
+    const match = matchKeys(config.keymaps, contexts, typed);
+
+    return match.kind === 'run' ? match.action : match.kind;
+  };
+
+  assert.equal(keys(['text', 'normal'], 's'), 'werk:mod:one/jump');
+  assert.equal(keys(['text', 'normal'], 'g c'), 'werk:new-tab');
+  assert.equal(keys(['text', 'normal'], 'j'), 'cursor.down');
+  // One the user took from Vim is free for a plugin; one of the plugin's own can be left out as well.
+  assert.equal(keys(['normal'], 'H'), 'none');
+  assert.equal(keys(['text'], 'm'), 'none');
+  // Alone, `a` writes; while selecting it begins the plugin's.
+  assert.equal(keys(['text', 'normal'], 'a'), 'mode.insert');
+  assert.equal(keys(['visual', 'text', 'normal'], 'a'), 'pending');
+  assert.equal(
+    keys(['visual', 'text', 'normal'], 'a p'),
+    'werk:mod:one/around',
+  );
+
+  assert.deepEqual(config.problems, [
+    'one "j": is taken by Vim ("j")',
+    'one "y": is taken by Vim ("y y")',
+    'one "text q = werk:close-tab": isn\'t a key and one of its commands',
+    'one "normal nonsense": isn\'t a key and one of its commands',
+    'two "s": is taken by one ("s")',
+  ]);
 });
