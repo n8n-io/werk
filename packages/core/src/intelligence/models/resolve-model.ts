@@ -14,6 +14,7 @@ import {modelHarnessFor} from './harness/registry.ts';
 import {mergeHeaders, providerHeadersFor} from './headers.ts';
 import {isLocalProvider} from './local-providers.ts';
 import {
+  acceptsUnlistedEffort,
   effectiveContextWindow,
   findApiKey,
   markSubscriptionModel,
@@ -43,7 +44,9 @@ export function resolveModel(
     throw new Error(
       config.adapter === 'google-vertex'
         ? `No API key or Google Cloud project/location for ${config.providerName}.`
-        : `No API key for ${config.providerName}.`,
+        : config.adapter === 'amazon-bedrock'
+          ? `No API key or AWS credentials for ${config.providerName}.`
+          : `No API key for ${config.providerName}.`,
     );
   }
 
@@ -62,7 +65,11 @@ export function resolveModel(
     'keyless' in found ? undefined : effectiveConfig.providerId,
   );
 
-  const effort = validEffort(effectiveConfig.reasoning, effectiveConfig.effort);
+  const effort =
+    acceptsUnlistedEffort(effectiveConfig) && effectiveConfig.effort
+      ? effectiveConfig.effort
+      : validEffort(effectiveConfig.reasoning, effectiveConfig.effort);
+
   const rawBaseURL = keys.baseURL || effectiveConfig.baseURL;
   const baseURL =
     isBifrost && rawBaseURL
@@ -131,6 +138,7 @@ export function resolveModel(
       apiKey: found.key,
       project: 'project' in found ? found.project : undefined,
       location: 'location' in found ? found.location : undefined,
+      bedrock: 'bedrock' in found ? found.bedrock : undefined,
       subscription,
       baseURL,
       headers,
@@ -171,6 +179,7 @@ export function resolveModel(
     model,
     label: `${config.providerName}: ${config.name}`,
     contextWindow: effectiveContextWindow(config),
+    maxOutput: effectiveConfig.maxOutput,
     modelHarness: {
       ...modelHarness,
       compactionLimits: memoryLimits({...effectiveConfig, effort}),

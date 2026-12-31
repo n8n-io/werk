@@ -9,6 +9,7 @@ import {
 } from '../../intelligence/attachments.ts';
 import {DEFAULT_MODEL_INPUTS, OUTPUT, PART} from '../../shared/constants.ts';
 import {errorMessage} from '../../shared/errors.ts';
+import {validateImage} from '../../shared/image-validation.ts';
 import type {ToolResultMeta} from '../../shared/tool-result.ts';
 import type {HistoryAccess} from '../capabilities/history-tool.ts';
 import {
@@ -546,13 +547,38 @@ export class ToolRunner {
     if (!inputs.image) return note("this model doesn't take images");
     if (!save) return note("this thread can't show images");
 
-    try {
-      const saved = await Promise.all(images.map(image => save(image)));
+    const validImages: ToolImage[] = [];
+    const omitted: string[] = [];
 
-      return toolImageOutput(output, saved);
-    } catch (err) {
-      return note(`it couldn't be stored (${errorMessage(err)})`);
+    for (const image of images) {
+      const checked = validateImage(image.data, image.mediaType);
+
+      if (checked.ok) {
+        validImages.push({data: image.data, mediaType: checked.mediaType});
+      } else {
+        omitted.push(checked.reason);
+      }
     }
+
+    const saved: {id: string; mediaType: string}[] = [];
+
+    for (const image of validImages) {
+      try {
+        saved.push(await save(image));
+      } catch (err) {
+        omitted.push(`it couldn't be stored (${errorMessage(err)})`);
+      }
+    }
+
+    const omittedSuffix = omitted.length
+      ? `\n\n[${omitted.length === 1 ? 'An image' : `${omitted.length} images`} left out: ${omitted.join('; ')}.]`
+      : '';
+
+    if (saved.length === 0) {
+      return {type: textType, value: output + omittedSuffix};
+    }
+
+    return toolImageOutput(output + omittedSuffix, saved);
   }
 }
 

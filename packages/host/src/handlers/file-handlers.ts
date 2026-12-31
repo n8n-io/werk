@@ -63,6 +63,7 @@ export function fileHandlers(
 ): Pick<
   Handlers,
   | 'findFile'
+  | 'findFiles'
   | 'filePath'
   | 'openFile'
   | 'pagePath'
@@ -88,6 +89,21 @@ export function fileHandlers(
 
   const isCloud = (threadId: string | null) =>
     Boolean(ctx.env.cloudOnly) || store.placement(threadId) === 'cloud';
+
+  /** Identifies the active checkout `activeWorkspaceFS()` resolves against, matching the renderer's `fileScope`. */
+  function activeFileScope(): string | null {
+    const workspaceId = store.activeWorkspaceId;
+    if (!workspaceId || !store.workspace(workspaceId)) return null;
+    const threadId = store.activeThreadId;
+
+    if (!ctx.bots?.ofWorkspace(workspaceId) && isCloud(threadId)) {
+      return `cloud:${workspaceId}:${threadId ?? 'main'}`;
+    }
+
+    const worktreeId = store.worktreeOf(workspaceId, threadId)?.id ?? null;
+
+    return `local:${workspaceId}:${worktreeId ?? 'main'}`;
+  }
 
   /** Resolves the active placement's WorkspaceFS, or null when no project is open. */
   function activeWorkspaceFS(): WorkspaceFS | null {
@@ -224,6 +240,35 @@ export function fileHandlers(
       const fs = activeWorkspaceFS();
 
       return fs ? fs.findFile(path) : null;
+    },
+
+    async findFiles(paths, scope) {
+      if (paths.length === 0) return [];
+
+      if (scope !== undefined && scope !== activeFileScope()) {
+        throw new Error(
+          'File lookup scope no longer matches the active checkout.',
+        );
+      }
+
+      const fs = activeWorkspaceFS();
+      if (!fs) return paths.map(() => null);
+
+      const unique = new Map<
+        string,
+        Promise<{folder: string; relative: string; dir?: boolean} | null>
+      >();
+
+      for (const path of paths) {
+        if (!unique.has(path)) {
+          unique.set(
+            path,
+            fs.findFile(path).catch(() => null),
+          );
+        }
+      }
+
+      return Promise.all(paths.map(path => unique.get(path) ?? null));
     },
 
     async readFile(path, mode): Promise<FileArtifact> {

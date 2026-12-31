@@ -57,6 +57,23 @@ const OVERFLOW =
   /context[ _-]?(length|window)|maximum context|prompt is too long|input is too long|too many (tokens|images)|too much media|exceeds? the (maximum|max|context)|maximum number of tokens|reduce the length|request too large|payload too large|image content cannot exceed/i;
 
 /** Whether the provider refused the request for being too large for the model: more tokens or images than it takes. */
+const IMAGE_DECODE_ERROR =
+  /image_decode_failed|format error decoding|could not process image|invalid image|corrupt(?:ed)? image|failed to decode image|unsupported image format/i;
+
+/** Whether the provider rejected the request with a 4xx error because an attached image could not be decoded. */
+export function imageDecodeError(err: unknown): boolean {
+  if (err instanceof ModelCallError) err = err.cause;
+  if (RetryError.isInstance(err)) err = err.lastError;
+  if (!APICallError.isInstance(err)) return false;
+  if (err.statusCode !== undefined && err.statusCode >= 500) return false;
+  const data = err.data as {error?: {code?: unknown}} | undefined;
+  if (data?.error?.code === 'image_decode_failed') return true;
+
+  return IMAGE_DECODE_ERROR.test(
+    `${providerMessage(err)} ${err.responseBody ?? ''}`,
+  );
+}
+
 export function contextOverflow(err: unknown): boolean {
   if (err instanceof ModelCallError) err = err.cause;
   if (RetryError.isInstance(err)) err = err.lastError;

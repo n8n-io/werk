@@ -380,6 +380,8 @@ export class AppContext {
   readonly appStateFeed: AppStateFeed;
   /** Monotonic sequence for `broadcastSession` so a slower earlier read never overwrites a newer switch. */
   private sessionPushSeq = 0;
+  /** The thread whose events were changed and no push has said so yet. */
+  private eventsChangedThread: string | null = null;
   /** Files the user saved in a file tab, which each thread's agent is told about. */
   readonly userEdits = new UserEdits();
   /** Agent reviews of threads' changes, each run in a hidden thread of its own. */
@@ -992,6 +994,26 @@ export class AppContext {
             ...(scriptCallToolCount > 0
               ? {script_call_tool_count: scriptCallToolCount}
               : {}),
+            ...(isRunScript && event.scriptTelemetry?.worker
+              ? {
+                  ...(event.scriptTelemetry.worker.heapUsedMb !== undefined
+                    ? {
+                        script_worker_heap_used_mb:
+                          event.scriptTelemetry.worker.heapUsedMb,
+                      }
+                    : {}),
+                  ...(event.scriptTelemetry.worker.heapTotalMb !== undefined
+                    ? {
+                        script_worker_heap_total_mb:
+                          event.scriptTelemetry.worker.heapTotalMb,
+                      }
+                    : {}),
+                  script_worker_warm: event.scriptTelemetry.worker.warm,
+                  script_worker_start_ms: event.scriptTelemetry.worker.startMs,
+                  script_worker_exit_reason:
+                    event.scriptTelemetry.worker.exitReason,
+                }
+              : {}),
           });
 
           for (const call of scriptCatalogCalls) {
@@ -1101,6 +1123,27 @@ export class AppContext {
                 : {}),
               ...(scriptCallToolCount > 0
                 ? {script_call_tool_count: scriptCallToolCount}
+                : {}),
+              ...(isRunScript && event.scriptTelemetry?.worker
+                ? {
+                    ...(event.scriptTelemetry.worker.heapUsedMb !== undefined
+                      ? {
+                          script_worker_heap_used_mb:
+                            event.scriptTelemetry.worker.heapUsedMb,
+                        }
+                      : {}),
+                    ...(event.scriptTelemetry.worker.heapTotalMb !== undefined
+                      ? {
+                          script_worker_heap_total_mb:
+                            event.scriptTelemetry.worker.heapTotalMb,
+                        }
+                      : {}),
+                    script_worker_warm: event.scriptTelemetry.worker.warm,
+                    script_worker_start_ms:
+                      event.scriptTelemetry.worker.startMs,
+                    script_worker_exit_reason:
+                      event.scriptTelemetry.worker.exitReason,
+                  }
                 : {}),
             });
 
@@ -1323,7 +1366,8 @@ export class AppContext {
         });
       },
       onThreadChanged: threadId => {
-        if (store.activeThreadId === threadId) this.broadcastSession(true);
+        if (store.activeThreadId === threadId)
+          this.broadcastSession(true, true);
       },
       onTurnWithdrawn: (threadId, empty) => {
         if (!empty) return;
@@ -2143,17 +2187,35 @@ export class AppContext {
   /**
    * Pushes the open session to the windows. Defaults to metadata-only (`withEvents: false`) so the thread's event log
    * isn't resent and replayed on unrelated or settings-only updates. Pass `true` only when switching threads or when
-   * the active thread's event log itself changed.
+   * the active thread's event log itself changed. `eventsChanged` is for when what the windows show of it is no longer
+   * right (see `SessionInfo.eventsChanged`); a push that takes this one's place says so too.
    */
-  broadcastSession(withEvents = false): Promise<void> {
+  broadcastSession(withEvents = false, eventsChanged = false): Promise<void> {
     const seq = ++this.sessionPushSeq;
+    const activeId = this.store.activeThreadId;
+    if (eventsChanged && activeId) this.eventsChangedThread = activeId;
+    else if (this.eventsChangedThread !== activeId)
+      this.eventsChangedThread = null;
+    const needEvents =
+      withEvents ||
+      (activeId !== null && this.eventsChangedThread === activeId);
 
-    return this.sessionInfo(withEvents).then(
+    return this.sessionInfo(needEvents).then(
       info => {
         if (seq !== this.sessionPushSeq) return;
-        this.events.push('sessionChanged', info);
+        const changed =
+          info.threadId !== null && info.threadId === this.eventsChangedThread;
+
+        this.eventsChangedThread = null;
+        this.events.push(
+          'sessionChanged',
+          changed ? {...info, eventsChanged: true} : info,
+        );
       },
-      err => console.error("Couldn't build session view:", err),
+      err => {
+        if (seq === this.sessionPushSeq) this.eventsChangedThread = null;
+        console.error("Couldn't build session view:", err);
+      },
     );
   }
 

@@ -22,6 +22,7 @@ import {
   type ToolImage,
   type ToolResult,
   type Tools,
+  validateImage,
 } from '@n8n-werk/core';
 import {
   APP_TOOLS,
@@ -1485,13 +1486,22 @@ export function formatResult(result: CallToolResult): {
         return c.text;
 
       case 'image': {
-        const mediaType = normalizeImageMediaType(c.mimeType);
+        const declared = normalizeImageMediaType(c.mimeType);
 
-        if (mediaType && c.data) {
-          images.push({data: Buffer.from(c.data, 'base64'), mediaType});
+        if (declared && c.data) {
+          const decoded = Buffer.from(c.data, 'base64');
+          const checked = validateImage(decoded, declared);
+
+          if (checked.ok) {
+            images.push({data: decoded, mediaType: checked.mediaType});
+
+            return `[image ${checked.mediaType}]`;
+          }
+
+          return `[image omitted: ${checked.reason}]`;
         }
 
-        return `[image ${mediaType ?? c.mimeType}]`;
+        return `[image ${declared ?? c.mimeType}]`;
       }
 
       case 'resource':

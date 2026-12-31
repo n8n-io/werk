@@ -25,6 +25,11 @@ export interface ArtifactFix {
 export interface ArtifactsContextValue {
   /** The thread whose saved artifacts load; null hides the cards. */
   threadId: string | null;
+  /**
+   * Identifies the active project checkout that `host.findFile` resolves against (local workspace + worktree, or cloud
+   * thread sandbox); null when no project is open.
+   */
+  fileScope?: string | null;
   artifacts: Artifacts;
   /** Puts text in the composer, for the user to send; absent hides the Choose buttons. */
   onDraft?: (text: string) => void;

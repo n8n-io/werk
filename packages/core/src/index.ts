@@ -94,6 +94,15 @@ export {
   normalizeLocalBaseURL,
   OLLAMA_PROVIDER_ID,
 } from './intelligence/models/local-providers.ts';
+export {
+  type BedrockAuth,
+  type BedrockIamAuth,
+  bedrockIamAuthSchema,
+  DEFAULT_BEDROCK_REGION,
+  normalizeBedrockRegion,
+  parseBedrockIamAuth,
+  serializeBedrockIamAuth,
+} from './intelligence/models/bedrock-auth.ts';
 export {modelHarnessFor} from './intelligence/models/harness/registry.ts';
 export {
   configFromCatalog,
@@ -101,6 +110,7 @@ export {
   configFromCustom,
   DEFAULT_MODELS,
   DEFAULT_SMALL_MODELS,
+  acceptsUnlistedEffort,
   effectiveContextWindow,
   findApiKey,
   type ModelConfig,
@@ -263,6 +273,10 @@ export {
 export {MEMORY_EVENT, ROLE} from './shared/constants.ts';
 export {rankBM25, searchWords} from './shared/bm25.ts';
 export {writeFileAtomic} from './shared/durable-file.ts';
+export {
+  type ImageValidationResult,
+  validateImage,
+} from './shared/image-validation.ts';
 export {
   applyCheckpoint,
   closeUnansweredCalls,

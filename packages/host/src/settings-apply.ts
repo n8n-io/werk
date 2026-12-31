@@ -21,6 +21,7 @@ import {
   testModelConnection,
 } from '@n8n-werk/core';
 import type {SettingsRequest} from '@n8n-werk/protocol';
+import {hostErrorInfo} from '@n8n-werk/protocol/host-api/errors';
 
 import type {AppContext} from './app-context';
 import {propagateBotPolicy} from './composition/bots';
@@ -133,10 +134,16 @@ export function applySettings(
       settings.updateCredential(req.credentialId, req.update);
       if (
         req.update.apiKey !== undefined ||
+        req.update.authKind !== undefined ||
         req.update.baseURL !== undefined ||
         req.update.configDir !== undefined ||
         req.update.project !== undefined ||
         req.update.location !== undefined ||
+        req.update.region !== undefined ||
+        req.update.awsProfile !== undefined ||
+        req.update.accessKeyId !== undefined ||
+        req.update.secretAccessKey !== undefined ||
+        req.update.sessionToken !== undefined ||
         req.update.headers !== undefined
       )
         checkSoon = req.credentialId;
@@ -519,9 +526,11 @@ export function startCredentialCheck(
           ...(discoveredModels ? {models: discoveredModels} : {}),
         });
       } catch (err: unknown) {
+        const info = hostErrorInfo(err);
         settings.setCredentialCheck(id, {
           ok: false,
           message: err instanceof Error ? err.message : 'The check failed.',
+          ...(info ? {code: info.code, detail: info.detail} : {}),
           fingerprint,
         });
       }

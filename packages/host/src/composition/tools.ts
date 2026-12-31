@@ -311,6 +311,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       providerOptions,
       modelHarness,
       contextWindow,
+      maxOutput,
     } = custom ?? runtime;
 
     // When the agent asks for one subagent on another model, effort or context limit, the rest stays the thread's.
@@ -339,6 +340,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       providerOptions,
       modelHarness,
       contextWindow,
+      maxOutput,
       chooseModel,
       sandbox,
       services: reviewer ? [] : (mcp.deferred ?? []),
@@ -500,6 +502,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         providerOptions,
         modelHarness,
         contextWindow,
+        maxOutput,
         chooseModel,
         sandbox,
         // A change rebuilds the session, so it applies from the thread's next message.

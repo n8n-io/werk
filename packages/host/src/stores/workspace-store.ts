@@ -17,7 +17,7 @@ import type {
 import type {
   Workspace,
   RepoIdentity,
-  WorkspaceGroup,
+  WorkspaceGroupInput,
 } from '@n8n-werk/protocol/host-api/types';
 
 import {threadPagesRoot} from '../canvas/preview-files';
@@ -419,7 +419,7 @@ export class WorkspaceStore {
     });
   }
 
-  saveWorkspaceGroup(workspaceId: string, group: WorkspaceGroup): void {
+  saveWorkspaceGroup(workspaceId: string, group: WorkspaceGroupInput): void {
     this.workspaceRepo.saveWorkspaceGroup(workspaceId, group);
   }
 
@@ -454,9 +454,19 @@ export class WorkspaceStore {
 
   createWorkspace(
     input: WorkspaceInput,
-    opts?: {botId?: string},
+    opts?: {botId?: string; findsIcon?: boolean},
   ): StoredWorkspace {
     return this.workspaceRepo.create(input, opts);
+  }
+
+  /** Whether a better icon than a random one is still being looked for, until `settleIcon`. */
+  awaitsIcon(id: string): boolean {
+    return this.workspaceRepo.awaitsIcon(id);
+  }
+
+  /** Ends the look for a new workspace's icon with the image found, if any; returns whether it was still on. */
+  settleIcon(id: string, image: string | null): boolean {
+    return this.workspaceRepo.settleIcon(id, image);
   }
 
   setWorkspaceBotId(id: string, botId: string): boolean {
