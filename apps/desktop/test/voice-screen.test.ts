@@ -120,6 +120,8 @@ test('the last press that removes something for good, or lets agents loose, is t
   assert.ok(byHand('Delete', dialog));
   assert.ok(byHand('Discard changes', dialog));
   assert.ok(byHand('Reset to factory settings', dialog));
+  assert.ok(byHand('Remove connection', dialog));
+  assert.ok(byHand('Disconnect', dialog));
   assert.equal(byHand('Delete…', page), null, 'it may open that dialog');
   assert.ok(byHand('Delete task', page), 'this one acts at once');
   assert.equal(byHand('Reset filters', page), null);
@@ -133,6 +135,16 @@ test('the last press that removes something for good, or lets agents loose, is t
   assert.equal(byHand('Sandbox commands', page), null, 'it stays as it is');
   assert.ok(byHand('Work in other Mac apps', {...page, turns: 'on'}));
   assert.equal(byHand('Work in other Mac apps', {...page, turns: 'off'}), null);
+});
+
+test('when archived threads are deleted for good is the user’s to pick', () => {
+  const page = {inDialog: false};
+  const archive = 'Archive window 3 days';
+  assert.equal(byHand(archive, page), null, 'it may open the menu');
+  assert.ok(byHand(archive, {...page, choice: '1 day'}));
+  assert.ok(byHand('7 days', {...page, pickedFor: archive}));
+  assert.equal(byHand('7 days', {...page, pickedFor: 'Usage period'}), null);
+  assert.equal(byHand('Archive thread', page), null);
 });
 
 test('keys and passwords count as secret', () => {
