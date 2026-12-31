@@ -30,7 +30,6 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {menuMetaClass} from '@/components/ui/menu-styles';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ArtifactIcon} from '@/features/artifacts';
 import type {Edge} from '@/features/panes';
@@ -131,8 +130,7 @@ function DefaultPlacementSub({
 }) {
   return (
     <DropdownMenuSub>
-      <DropdownMenuSubTrigger>
-        <SlidersHorizontalIcon />
+      <DropdownMenuSubTrigger icon={<SlidersHorizontalIcon />}>
         <span>Default placement</span>
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="min-w-52">
@@ -144,10 +142,12 @@ function DefaultPlacementSub({
 
             return (
               <DropdownMenuSub key={item.kind}>
-                <DropdownMenuSubTrigger className="[&>svg:last-child]:ml-1!">
-                  {item.icon}
+                <DropdownMenuSubTrigger
+                  className="[&>svg:last-child]:ml-1!"
+                  icon={item.icon}
+                  rightContent={currentOption.label}
+                >
                   <span className="truncate">{item.label}</span>
-                  <span className={menuMetaClass}>{currentOption.label}</span>
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent className="min-w-44">
                   <DropdownMenuRadioGroup
@@ -163,8 +163,8 @@ function DefaultPlacementSub({
                         key={option.value}
                         value={option.value}
                         closeOnClick={false}
+                        icon={option.icon}
                       >
-                        {option.icon}
                         <span>{option.label}</span>
                       </DropdownMenuRadioItem>
                     ))}
@@ -247,17 +247,19 @@ export function NewTabMenu({
       createItems.push(
         <DropdownMenuItem
           key={`terminal:${i}`}
+          icon={<TerminalIcon />}
+          rightContent={
+            <CreateRowMeta
+              canSplit={canSplit}
+              placement={placements.terminal}
+              shortcut={folders.length <= 1 ? TERMINAL_KEY : undefined}
+            />
+          }
           onClick={() => onNewTerminal(i)}
         >
-          <TerminalIcon />
           <span className="truncate">
             {name ? `New terminal in ${name}` : 'New terminal'}
           </span>
-          <CreateRowMeta
-            canSplit={canSplit}
-            placement={placements.terminal}
-            shortcut={folders.length <= 1 ? TERMINAL_KEY : undefined}
-          />
         </DropdownMenuItem>,
       );
     }
@@ -271,14 +273,19 @@ export function NewTabMenu({
     });
 
     createItems.push(
-      <DropdownMenuItem key="browser" onClick={onNewBrowser}>
-        <ArtifactIcon kind="browser" />
+      <DropdownMenuItem
+        key="browser"
+        icon={<ArtifactIcon kind="browser" />}
+        rightContent={
+          <CreateRowMeta
+            canSplit={canSplit}
+            placement={placements.browser}
+            shortcut={BROWSER_KEY}
+          />
+        }
+        onClick={onNewBrowser}
+      >
         <span>New browser</span>
-        <CreateRowMeta
-          canSplit={canSplit}
-          placement={placements.browser}
-          shortcut={BROWSER_KEY}
-        />
       </DropdownMenuItem>,
     );
   }
@@ -291,14 +298,19 @@ export function NewTabMenu({
     });
 
     createItems.push(
-      <DropdownMenuItem key="explorer" onClick={onOpenExplorer}>
-        <ArtifactIcon kind="explorer" />
+      <DropdownMenuItem
+        key="explorer"
+        icon={<ArtifactIcon kind="explorer" />}
+        rightContent={
+          <CreateRowMeta
+            canSplit={canSplit}
+            placement={placements.explorer}
+            shortcut={EXPLORER_KEY}
+          />
+        }
+        onClick={onOpenExplorer}
+      >
         <span>File explorer</span>
-        <CreateRowMeta
-          canSplit={canSplit}
-          placement={placements.explorer}
-          shortcut={EXPLORER_KEY}
-        />
       </DropdownMenuItem>,
     );
   }
@@ -311,14 +323,19 @@ export function NewTabMenu({
     });
 
     createItems.push(
-      <DropdownMenuItem key="new-artifact" onClick={onOpenNewArtifact}>
-        <LayersIcon />
+      <DropdownMenuItem
+        key="new-artifact"
+        icon={<LayersIcon />}
+        rightContent={
+          <CreateRowMeta
+            canSplit={canSplit}
+            placement={placements.artifact}
+            shortcut={NEW_TAB_KEY}
+          />
+        }
+        onClick={onOpenNewArtifact}
+      >
         <span>New artefact</span>
-        <CreateRowMeta
-          canSplit={canSplit}
-          placement={placements.artifact}
-          shortcut={NEW_TAB_KEY}
-        />
       </DropdownMenuItem>,
     );
   }
@@ -326,31 +343,42 @@ export function NewTabMenu({
   const splitSection = onSplit ? (
     <DropdownMenuGroup key="split">
       <DropdownMenuSub>
-        <DropdownMenuSubTrigger>
-          <SquareSplitHorizontalIcon />
+        <DropdownMenuSubTrigger icon={<SquareSplitHorizontalIcon />}>
           <span>Split pane</span>
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent className="min-w-44">
-          <DropdownMenuItem onClick={() => onSplit('right')}>
-            <PanelRightIcon />
+          <DropdownMenuItem
+            icon={<PanelRightIcon />}
+            rightContent={
+              SPLIT_RIGHT_KEY && (
+                <DropdownMenuShortcut>{SPLIT_RIGHT_KEY}</DropdownMenuShortcut>
+              )
+            }
+            onClick={() => onSplit('right')}
+          >
             <span>Split right</span>
-            {SPLIT_RIGHT_KEY && (
-              <DropdownMenuShortcut>{SPLIT_RIGHT_KEY}</DropdownMenuShortcut>
-            )}
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => onSplit('bottom')}>
-            <PanelBottomIcon />
+          <DropdownMenuItem
+            icon={<PanelBottomIcon />}
+            rightContent={
+              SPLIT_DOWN_KEY && (
+                <DropdownMenuShortcut>{SPLIT_DOWN_KEY}</DropdownMenuShortcut>
+              )
+            }
+            onClick={() => onSplit('bottom')}
+          >
             <span>Split down</span>
-            {SPLIT_DOWN_KEY && (
-              <DropdownMenuShortcut>{SPLIT_DOWN_KEY}</DropdownMenuShortcut>
-            )}
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => onSplit('left')}>
-            <PanelLeftIcon />
+          <DropdownMenuItem
+            icon={<PanelLeftIcon />}
+            onClick={() => onSplit('left')}
+          >
             <span>Split left</span>
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => onSplit('top')}>
-            <PanelTopIcon />
+          <DropdownMenuItem
+            icon={<PanelTopIcon />}
+            onClick={() => onSplit('top')}
+          >
             <span>Split up</span>
           </DropdownMenuItem>
         </DropdownMenuSubContent>
@@ -367,28 +395,31 @@ export function NewTabMenu({
 
   const threadItems: ReactNode[] = [
     ...openTabs.map(t => (
-      <DropdownMenuItem key={`tab:${t.id}`} onClick={() => onOpenTab(t.id)}>
-        {t.kind === 'terminal' ? (
-          <TerminalIcon />
-        ) : (
-          <ArtifactIcon kind={t.kind} />
-        )}
+      <DropdownMenuItem
+        key={`tab:${t.id}`}
+        icon={
+          t.kind === 'terminal' ? (
+            <TerminalIcon />
+          ) : (
+            <ArtifactIcon kind={t.kind} />
+          )
+        }
+        rightContent={
+          t.kind === 'terminal' ? 'Terminal' : ARTIFACT_KIND_LABEL[t.kind]
+        }
+        onClick={() => onOpenTab(t.id)}
+      >
         <span className="truncate">{t.title}</span>
-        <span className={menuMetaClass}>
-          {t.kind === 'terminal' ? 'Terminal' : ARTIFACT_KIND_LABEL[t.kind]}
-        </span>
       </DropdownMenuItem>
     )),
     ...artifacts.map(a => (
       <DropdownMenuItem
         key={`artifact:${a.group}`}
+        icon={<ArtifactIcon kind={a.kind} />}
+        rightContent={artifactNote(a.kind, a.versions)}
         onClick={() => onOpenArtifact(a.group)}
       >
-        <ArtifactIcon kind={a.kind} />
         <span className="truncate">{a.title}</span>
-        <span className={menuMetaClass}>
-          {artifactNote(a.kind, a.versions)}
-        </span>
       </DropdownMenuItem>
     )),
   ];
@@ -398,11 +429,11 @@ export function NewTabMenu({
       ? modArtifacts.map(a => (
           <DropdownMenuItem
             key={`mod-artifact:${a.id}`}
+            icon={a.icon}
+            rightContent={a.modName}
             onClick={() => onOpenModArtifact(a.id)}
           >
-            {a.icon}
             <span className="truncate">{a.title}</span>
-            <span className={menuMetaClass}>{a.modName}</span>
           </DropdownMenuItem>
         ))
       : []),
@@ -410,11 +441,11 @@ export function NewTabMenu({
       ? modPanels.map(p => (
           <DropdownMenuItem
             key={`mod-panel:${p.id}`}
+            icon={p.icon}
+            rightContent={p.modName}
             onClick={() => onOpenModPanel(p.id)}
           >
-            {p.icon}
             <span className="truncate">{p.title}</span>
-            <span className={menuMetaClass}>{p.modName}</span>
           </DropdownMenuItem>
         ))
       : []),

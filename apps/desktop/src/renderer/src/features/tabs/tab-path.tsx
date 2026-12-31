@@ -269,41 +269,47 @@ function ThreadStep({
             <>
               {onFork && (
                 <>
-                  <DropdownMenuItem onClick={onFork}>
-                    <GitForkIcon size={13} />
+                  <DropdownMenuItem
+                    icon={<GitForkIcon size={13} />}
+                    onClick={onFork}
+                  >
                     Fork to new thread
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                 </>
               )}
               <DropdownMenuItem
+                icon={<CopyIcon size={13} />}
                 onClick={() => void navigator.clipboard.writeText(threadId)}
               >
-                <CopyIcon size={13} />
                 Copy thread ID
               </DropdownMenuItem>
               {canExport() && (
-                <DropdownMenuItem onClick={() => openExport(threadId)}>
-                  <LifeBuoyIcon size={13} />
+                <DropdownMenuItem
+                  icon={<LifeBuoyIcon size={13} />}
+                  onClick={() => openExport(threadId)}
+                >
                   Report a problem…
                 </DropdownMenuItem>
               )}
               {(onRestore || onDelete) && <DropdownMenuSeparator />}
               {onRestore && (
-                <DropdownMenuItem onClick={onRestore}>
-                  <ArchiveRestoreIcon size={13} />
+                <DropdownMenuItem
+                  icon={<ArchiveRestoreIcon size={13} />}
+                  onClick={onRestore}
+                >
                   Restore thread
                 </DropdownMenuItem>
               )}
               {onDelete && (
                 <DropdownMenuItem
                   className="text-danger focus:text-danger"
+                  icon={<Trash2Icon size={13} />}
                   onClick={() => {
                     if (confirm(`Delete "${title}"? This can't be undone.`))
                       onDelete();
                   }}
                 >
-                  <Trash2Icon size={13} />
                   Delete permanently
                 </DropdownMenuItem>
               )}
@@ -312,12 +318,12 @@ function ThreadStep({
             <>
               {onNewThread && (
                 <>
-                  <DropdownMenuItem onClick={onNewThread}>
-                    <ComposeIcon size={13} />
+                  <DropdownMenuItem
+                    icon={<ComposeIcon size={13} />}
+                    rightContent={shortcutHint('new-thread')}
+                    onClick={onNewThread}
+                  >
                     New thread
-                    <span className={menuMetaClass}>
-                      {shortcutHint('new-thread')}
-                    </span>
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                 </>
@@ -325,8 +331,7 @@ function ThreadStep({
               {archivable && boardStages && boardStages.length > 0 && (
                 <>
                   <DropdownMenuSub>
-                    <DropdownMenuSubTrigger>
-                      <Columns3Icon size={13} />
+                    <DropdownMenuSubTrigger icon={<Columns3Icon size={13} />}>
                       Send to board
                     </DropdownMenuSubTrigger>
                     <DropdownMenuSubContent sideOffset={4} className="min-w-36">
@@ -355,26 +360,30 @@ function ThreadStep({
                 </>
               )}
               <DropdownMenuItem
+                icon={<CopyIcon size={13} />}
                 onClick={() => void navigator.clipboard.writeText(threadId)}
               >
-                <CopyIcon size={13} />
                 Copy thread ID
               </DropdownMenuItem>
               {canExport() && (
-                <DropdownMenuItem onClick={() => openExport(threadId)}>
-                  <LifeBuoyIcon size={13} />
+                <DropdownMenuItem
+                  icon={<LifeBuoyIcon size={13} />}
+                  onClick={() => openExport(threadId)}
+                >
                   Report a problem…
                 </DropdownMenuItem>
               )}
               {archivable && (
                 <DropdownMenuItem
+                  icon={<ArchiveIcon size={13} />}
+                  rightContent={
+                    <span className={cn(menuMetaClass, 'pl-4')}>
+                      {shortcutHint('archive-thread')}
+                    </span>
+                  }
                   onClick={() => void archiveThreads([threadId])}
                 >
-                  <ArchiveIcon size={13} />
                   Archive
-                  <span className={cn(menuMetaClass, 'pl-4')}>
-                    {shortcutHint('archive-thread')}
-                  </span>
                 </DropdownMenuItem>
               )}
             </>

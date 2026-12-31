@@ -151,8 +151,7 @@ export function WithTabMenu({
         'split',
         moves.length > 0 && (
           <ContextMenuSub key="split">
-            <ContextMenuSubTrigger>
-              <SquareSplitHorizontalIcon />
+            <ContextMenuSubTrigger icon={<SquareSplitHorizontalIcon />}>
               {hasSplit ? 'Move tab to split' : 'Move tab to pane'}
             </ContextMenuSubTrigger>
             <ContextMenuSubContent className="max-w-64" finalFocus={handsBack}>
@@ -163,12 +162,12 @@ export function WithTabMenu({
                     <ContextMenuItem
                       key={move.id ?? move.label}
                       title={move.label}
+                      icon={move.icon}
                       onClick={() => {
                         leaves.current = true;
                         move.run();
                       }}
                     >
-                      {move.icon}
                       <span className="truncate">{move.label}</span>
                     </ContextMenuItem>
                   ))}
@@ -183,27 +182,36 @@ export function WithTabMenu({
         actions?.onPin && (
           <ContextMenuItem
             key="pin"
+            icon={actions.pinned ? <PinOffIcon /> : <PinIcon />}
             onClick={() => actions.onPin?.(!actions.pinned)}
           >
-            {actions.pinned ? <PinOffIcon /> : <PinIcon />}
             {actions.pinned ? 'Unpin tab' : 'Pin tab'}
           </ContextMenuItem>
         ),
         file && (
-          <ContextMenuItem key="copy" onClick={() => void copyPath()}>
-            <CopyIcon />
+          <ContextMenuItem
+            key="copy"
+            icon={<CopyIcon />}
+            onClick={() => void copyPath()}
+          >
             {local ? 'Copy full path' : 'Copy path'}
           </ContextMenuItem>
         ),
         browser && (
-          <ContextMenuItem key="browser" onClick={() => void open('browser')}>
-            <GlobeIcon />
+          <ContextMenuItem
+            key="browser"
+            icon={<GlobeIcon />}
+            onClick={() => void open('browser')}
+          >
             Open in browser
           </ContextMenuItem>
         ),
         file && local && (
-          <ContextMenuItem key="reveal" onClick={() => void open('reveal')}>
-            <FolderIcon />
+          <ContextMenuItem
+            key="reveal"
+            icon={<FolderIcon />}
+            onClick={() => void open('reveal')}
+          >
             {revealLabel(host.platform)}
           </ContextMenuItem>
         ),
@@ -211,26 +219,34 @@ export function WithTabMenu({
       [
         'close',
         onClose && (
-          <ContextMenuItem key="close" onClick={onClose}>
-            <XIcon />
+          <ContextMenuItem
+            key="close"
+            icon={<XIcon />}
+            rightContent={
+              !actions?.pinned && (
+                <span className={menuMetaClass}>{closeKey}</span>
+              )
+            }
+            onClick={onClose}
+          >
             Close
-            {!actions?.pinned && (
-              <span className={menuMetaClass}>{closeKey}</span>
-            )}
           </ContextMenuItem>
         ),
         actions?.onCloseOthers && (
-          <ContextMenuItem key="close-others" onClick={actions.onCloseOthers}>
-            <CopyXIcon />
+          <ContextMenuItem
+            key="close-others"
+            icon={<CopyXIcon />}
+            onClick={actions.onCloseOthers}
+          >
             Close others
           </ContextMenuItem>
         ),
         actions?.onCloseToRight && (
           <ContextMenuItem
             key="close-to-right"
+            icon={<ArrowRightToLineIcon />}
             onClick={actions.onCloseToRight}
           >
-            <ArrowRightToLineIcon />
             Close to the right
           </ContextMenuItem>
         ),
@@ -240,12 +256,12 @@ export function WithTabMenu({
         onRename && (
           <ContextMenuItem
             key="rename"
+            icon={<PencilIcon />}
             onClick={() => {
               leaves.current = true;
               onRename();
             }}
           >
-            <PencilIcon />
             Change title
           </ContextMenuItem>
         ),

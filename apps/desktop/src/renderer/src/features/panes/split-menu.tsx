@@ -42,14 +42,12 @@ export function SplitContextSubmenu({
 }) {
   return (
     <ContextMenuSub>
-      <ContextMenuSubTrigger>
-        <SquareSplitHorizontalIcon />
+      <ContextMenuSubTrigger icon={<SquareSplitHorizontalIcon />}>
         {label}
       </ContextMenuSubTrigger>
       <ContextMenuSubContent>
         {EDGES.map(({edge, label: edgeLabel, icon}) => (
-          <ContextMenuItem key={edge} onClick={() => onSplit(edge)}>
-            {icon}
+          <ContextMenuItem key={edge} icon={icon} onClick={() => onSplit(edge)}>
             {edgeLabel}
           </ContextMenuItem>
         ))}
@@ -68,14 +66,16 @@ export function SplitDropdownSubmenu({
 }) {
   return (
     <DropdownMenuSub>
-      <DropdownMenuSubTrigger>
-        <SquareSplitHorizontalIcon />
+      <DropdownMenuSubTrigger icon={<SquareSplitHorizontalIcon />}>
         {label}
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent>
         {EDGES.map(({edge, label: edgeLabel, icon}) => (
-          <DropdownMenuItem key={edge} onClick={() => onSplit(edge)}>
-            {icon}
+          <DropdownMenuItem
+            key={edge}
+            icon={icon}
+            onClick={() => onSplit(edge)}
+          >
             {edgeLabel}
           </DropdownMenuItem>
         ))}
