@@ -1,0 +1,40 @@
+apps/desktop/src/renderer/src/features/mods/by-hand.ts
+  h_8a472ace01776f 1-6
+apps/desktop/src/renderer/src/features/mods/mod-new-asks.tsx
+  h_8a472ace01776f 1-22
+apps/desktop/src/renderer/src/features/mods/mod-permissions.ts
+  h_8a472ace01776f 1-67
+apps/desktop/src/renderer/src/features/mods/mod-right-sidebar.tsx
+  h_8a472ace01776f 42,45-46,624,632,634,675
+apps/desktop/src/renderer/src/features/mods/mod-window-review.tsx
+  h_8a472ace01776f 6,12,14,68
+apps/desktop/src/renderer/src/features/mods/mods-tab.tsx
+  h_8a472ace01776f 61,117
+apps/desktop/test/mod-review-words.test.ts
+  h_8a472ace01776f 1-62
+packages/host/skills/mod-author/SKILL.md
+  h_8a472ace01776f 45
+packages/host/src/mods/mod-asks.ts
+  h_8a472ace01776f 1-76
+packages/host/src/mods/mod-manager.ts
+  h_8a472ace01776f 95,1478-1482,1732,2801-2802,3836,3839,3843-3848,3976-3985,3990-3992
+packages/host/src/mods/mod-store.ts
+  h_8a472ace01776f 33-34,319-322,330
+packages/host/src/mods/mod-tool.ts
+  h_8a472ace01776f 3,139-144,146-154,206-209
+packages/host/test/mod-protection.test.ts
+  h_8a472ace01776f 1-233
+packages/protocol/src/host-api/mods.ts
+  h_8a472ace01776f 244-250,277-278
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2e90f52d0c9ca1bc97064efde60bbdecfd2e3ff5",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
