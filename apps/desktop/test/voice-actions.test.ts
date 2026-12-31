@@ -1814,6 +1814,7 @@ test('VOICE_TOOLS uses the lean hybrid tool set with run_app_script', () => {
   const names = VOICE_TOOLS.map(t => t.name).sort();
   assert.deepEqual(names, [
     'answer_question',
+    'do_on_mac',
     'do_on_screen',
     'end_voice_session',
     'respond_to_approval',

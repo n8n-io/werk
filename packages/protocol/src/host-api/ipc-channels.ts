@@ -369,6 +369,7 @@ export const invokeChannels = {
   voiceAppTool: 'voice:app-tool',
   voiceWorkPlan: 'voice:work-plan',
   voiceWorkCheck: 'voice:work-check',
+  macControl: 'mac:control',
   voiceRecordingSave: 'voice:recording-save',
   voiceRecordings: 'voice:recordings',
   voiceMicStatus: 'voice:mic-status',
@@ -471,5 +472,6 @@ export const pushChannels = {
   mcpInstallRequested: 'mcp:install-requested',
   scratchpadLinkRequested: 'scratchpad:link-requested',
   voiceToggle: 'voice:toggle',
+  voiceAway: 'voice:away',
   contextMenu: 'window:context-menu',
 } as const;

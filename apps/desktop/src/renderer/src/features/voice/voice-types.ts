@@ -220,6 +220,8 @@ export interface VoiceSessionTurn {
 export interface VoiceAppSnapshot {
   /** The settings voice can change directly, with what each takes. */
   settingsGuide?: string;
+  /** The user is in another app, so an app they name is that app and not a part of n8n Werk. */
+  away?: boolean;
   activeWorkspaceId: string | null;
   activeProjectName: string | null;
   /** Stable identifier for the active checkout/worktree folder when local. */
@@ -277,6 +279,8 @@ export interface ScreenStepResult {
   changed: boolean;
   /** The control that needs the user's yes first. */
   needsYes?: string;
+  /** The user stopped the work from outside n8n Werk. */
+  stopped?: boolean;
 }
 
 /** Reads and uses whatever n8n Werk shows, so voice reaches features nobody wired up for it. */
@@ -491,6 +495,8 @@ export interface VoiceAppBridge {
   }) => Promise<VoiceToolResult | void> | VoiceToolResult | void;
   /** Works on n8n Werk's own window until the outcome is there and checked. */
   workOnScreen?: (request: VoiceWorkRequest) => Promise<VoiceToolResult>;
+  /** The same in the Mac's other apps. Places are its installed apps, so the request's own are not used. */
+  workOnMac?: (request: VoiceWorkRequest) => Promise<VoiceToolResult>;
   /** How many times the user has started speaking in this session. */
   spokenTurn?: () => number;
   sessionActive?: () => boolean;

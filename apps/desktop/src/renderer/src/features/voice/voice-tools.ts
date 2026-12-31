@@ -216,6 +216,28 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
   },
   {
     type: 'function',
+    name: 'do_on_mac',
+    description:
+      'Get an outcome in other apps on this Mac, outside n8n Werk: open or switch to any app, write documents and lists, fill in spreadsheets, work in a browser. Picks the app itself, works until the outcome is there and checks it. Never for anything inside n8n Werk.',
+    parameters: {
+      type: 'object',
+      properties: {
+        outcome: {
+          type: 'string',
+          description:
+            'What the user wants, in their own words, with every detail they gave and none they did not. For opening an app: "open <name>".',
+        },
+        confirmed: {
+          type: 'boolean',
+          description:
+            'True only when this was refused for needing a yes and the user has since said yes.',
+        },
+      },
+      required: ['outcome'],
+    },
+  },
+  {
+    type: 'function',
     name: 'end_voice_session',
     description:
       'Stop and close the realtime voice control session when the user says to stop listening, close voice, or goodbye.',
@@ -229,6 +251,7 @@ export function describeVoiceToolCall(
   args: Record<string, unknown>,
 ): string {
   switch (name) {
+    case 'do_on_mac':
     case 'do_on_screen':
       return 'Working on it...';
 
@@ -409,6 +432,7 @@ export function getVoiceActiveContextKey(snapshot: VoiceAppSnapshot): string {
   const comp = snapshot.composerState;
 
   return JSON.stringify([
+    snapshot.away ?? false,
     snapshot.activeWorkspaceId,
     snapshot.activeThreadId,
     snapshot.activeThreadTitle,
@@ -466,6 +490,7 @@ export function buildVoiceContextUpdate(snapshot: VoiceAppSnapshot): string {
 
   const parts = [
     `[Active n8n Werk context updated]`,
+    `userIsIn=${snapshot.away ? 'another app' : 'n8n Werk'}`,
     `view=${viewPart}`,
     `tab=${tabPart}`,
     `thread=${threadPart}`,
@@ -711,6 +736,7 @@ export function voiceStateBlock(snapshot: VoiceAppSnapshot): string {
 
   return [
     'Live n8n Werk state (current active context):',
+    `- The user is in: ${snapshot.away ? 'another app' : 'n8n Werk'}`,
     `- Active view/page: ${snapshot.activeView}${snapshot.activeViewDetail ? ` (${snapshot.activeViewDetail})` : ''} (sidebar: ${snapshot.sidebarOpen ? 'open' : 'closed'}, panel: ${snapshot.panelOpen ? `${snapshot.panelTab} (${snapshot.panelDock ?? 'right'})` : 'closed'})`,
     `- Active tab: ${snapshot.activeTab ? formatTabSummary(snapshot.activeTab) : `none (covered by ${snapshot.activeView})`}`,
     ...(snapshot.visibleTabs && snapshot.visibleTabs.length > 1
@@ -817,7 +843,8 @@ export function buildVoiceInstructions(
     '- Stay aligned with the active context (Active view/page, Active tab, and Active thread below): resolve "this", "here", "this tab", "this file", "this page", "this thread", "close it", or "fix this" against what is currently active right now.',
     '- If the user dictates a task or prompt about what they are looking at (for example, "fix this file", "explain this diff", "check this page", "fix the file on the right"), include the active/visible file path, selected line range, tab, or view context in the send_message prompt so the thread agent knows what they mean.',
     '- Use the direct tools (switch_thread, send_message, run_terminal_command, stop_turn, respond_to_approval, answer_question, end_voice_session) for instant single-step actions. Use run_app_script for everything else: UI/view/tab navigation, reading what is on screen (app.view.read() / app.ui.readTab()), composer drafting without sending (app.composer.setDraft()), thread management (create/rename/archive/delete/fork/search), git status/stage/commit/push/pull, worktrees, bots, model/settings changes, or chaining multiple steps in one turn.',
-    '- You work inside n8n Werk only. When the user asks for something in another app, say you cannot do that.',
+    '- Use do_on_mac when the user wants something in another app or a document of their own ("open Slack", "write me a shopping list", "track my costs in a sheet"). Follow-ups about it ("make it oat milk") go there too. Same rules for a yes as do_on_screen.',
+    '- n8n Werk has its own terminal, browser, editor and notes. When the user is in another app, "open Terminal", "open the browser" or "open Notes" means the Mac app, so use do_on_mac. When they are in n8n Werk it means the one inside n8n Werk, if it has one.',
     '- Nothing happens unless a tool did it. Never answer "noted", "done", "added" or "I will remember" on your own: "remember that..." means saving a memory, "remind me" means adding a task, both with run_app_script.',
     '- Use do_on_screen for every other outcome inside n8n Werk: a menu, form or dialog that has no action in the app API. Pass what the user wants, not how. It finds the way, checks the result and tells you what is true: relay that in a few words, and never claim more. If it needs a yes, ask, stop, and call it again with confirmed: true only after the user says yes.',
     '- When pending review comments/quotes or a composer draft exist and the user says to send them ("send my comments", "send my draft"), pass include_pending_comments or include_draft to send_message.',

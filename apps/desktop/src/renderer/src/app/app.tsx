@@ -270,6 +270,7 @@ import {TRANSCRIPT_TARGET} from '@/features/vim/nav-targets';
 import {useVimNavigation} from '@/features/vim/use-vim-navigation';
 import {VimIndicator, VimModeSlot} from '@/features/vim/vim-indicator';
 import {useActiveEditorSelection} from '@/features/voice/active-selection';
+import {createMacWork} from '@/features/voice/mac-work';
 import {createVoiceScreen} from '@/features/voice/screen-control';
 import {useVoiceControl} from '@/features/voice/use-voice-control';
 import {findBestByName} from '@/features/voice/voice-actions';
@@ -451,6 +452,12 @@ const MobileShell = deferred(() =>
 
 const EMPTY_WORKTREES: {id: string; name: string}[] = [];
 
+const workOnMac = createMacWork({
+  call: input => localApi()?.macControl(input),
+  plan: input => host.voiceWorkPlan(input),
+  check: input => host.voiceWorkCheck(input),
+});
+
 const voiceConsent = createConsent();
 
 const voiceRecords = createVoiceRecords({
@@ -466,6 +473,7 @@ const voiceSettings = createVoiceSettings({
 });
 
 const workOnScreen = createVoiceWork({
+  surface: 'werk',
   screen: createVoiceScreen(),
   plan: input => host.voiceWorkPlan(input),
   check: input => host.voiceWorkCheck(input),
@@ -7573,6 +7581,7 @@ export function App() {
       };
     },
     workOnScreen,
+    workOnMac,
     records: voiceRecords,
     settings: voiceSettings,
     consent: voiceConsent,

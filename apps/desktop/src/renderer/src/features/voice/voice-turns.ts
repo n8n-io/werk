@@ -37,14 +37,15 @@ const CHANGES =
 /** Opening something is harmless when more words follow, and stopping can't wait. */
 function canRunEarly({name, args}: VoiceThinkResult['calls'][number]): boolean {
   if (name === 'run_app_script') return !CHANGES.test(String(args.code));
+  if (name === 'do_on_mac') return /^open \S+$/i.test(String(args.outcome));
 
   return ['switch_thread', 'stop_turn', STOP_WORK, WAIT_FOR_MORE].includes(
     name,
   );
 }
 
-/** Uses the screen, so two can't run at once. */
-const SCREEN_WORK = new Set(['do_on_screen']);
+/** Work that uses the screen, so two of a kind can't run at once. */
+const SCREEN_WORK = new Set(['do_on_screen', 'do_on_mac']);
 
 export interface VoiceTurnDeps {
   think: (

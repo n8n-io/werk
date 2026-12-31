@@ -470,7 +470,9 @@ function bootApp(): void {
       return reset;
     },
     ...keepAwake.handlers(),
-    ...voiceHandlers(),
+    ...voiceHandlers(
+      () => savedFeatureFlags(app.getPath('userData')).voiceControl === true,
+    ),
     contextMenuAction: action => {
       window.runContextMenuAction(action);
     },
@@ -708,7 +710,14 @@ app.whenReady().then(async () => {
 
   // The window first, so Chromium loads and parses the renderer while the host reads its files. The host is built in
   // the same tick, before any IPC call from the page can arrive.
-  window.onFocusChange = focused => runtime.windowFocus(focused);
+  let voiceWoke = false;
+
+  window.onFocusChange = focused => {
+    runtime.windowFocus(focused);
+    if (!focused || !voiceWoke) window.push('voiceAway', !focused);
+    voiceWoke = false;
+  };
+
   powerMonitor.on('resume', () => runtime.resume());
 
   // The page asks for its port when its preload runs, on every load; only the app's own window may have one.
@@ -834,6 +843,7 @@ app.whenReady().then(async () => {
         const bw = window.browserWindow;
 
         if (bw && !bw.isDestroyed()) {
+          voiceWoke = !bw.isFocused();
           if (bw.isMinimized()) bw.restore();
           bw.show();
           bw.focus();
