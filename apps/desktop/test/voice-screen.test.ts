@@ -15,6 +15,7 @@ import {
   isSecretField,
   pickOption,
   riskyWord,
+  startsCode,
 } from '../src/renderer/src/features/voice/screen-rules.ts';
 import {createConsent} from '../src/renderer/src/features/voice/voice-consent.ts';
 import type {
@@ -135,6 +136,16 @@ test('the last press that removes something for good, or lets agents loose, is t
   assert.equal(byHand('Sandbox commands', page), null, 'it stays as it is');
   assert.ok(byHand('Work in other Mac apps', {...page, turns: 'on'}));
   assert.equal(byHand('Work in other Mac apps', {...page, turns: 'off'}), null);
+});
+
+test('code from a repository runs only once the user allows it by hand', () => {
+  const page = {inDialog: false};
+  assert.ok(byHand('Approve and turn on', page));
+  assert.ok(byHand('Allow servers', {inDialog: true}));
+  assert.equal(byHand('Approve', page), null, 'a plan or a suggestion');
+  assert.equal(startsCode('Toggle Weather', 'on'), true);
+  assert.equal(startsCode('Toggle Weather', 'off'), false);
+  assert.equal(startsCode('Reduce motion', 'on'), false);
 });
 
 test('when archived threads are deleted for good is the user’s to pick', () => {
