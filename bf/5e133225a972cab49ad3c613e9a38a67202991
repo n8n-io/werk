@@ -1,0 +1,18 @@
+packages/host/src/mods/mod-manager.ts
+  h_8a472ace01776f 301-305,1733-1735,1760-1761,1773-1789,1800-1801,3921-3928,3931-3932,3977
+packages/host/src/mods/mod-window.ts
+  h_8a472ace01776f 3,15-16,60
+packages/host/test/mod-window.test.ts
+  h_8a472ace01776f 117-127,204,223-270
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bf5e133225a972cab49ad3c613e9a38a67202991",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
