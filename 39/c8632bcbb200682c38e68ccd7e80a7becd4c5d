@@ -1,0 +1,14 @@
+examples/mods/vim/build.mjs
+  h_8a472ace01776f 21-22,24-25,31
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "39c8632bcbb200682c38e68ccd7e80a7becd4c5d",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
