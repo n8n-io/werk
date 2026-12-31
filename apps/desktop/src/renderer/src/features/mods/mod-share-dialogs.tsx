@@ -7,6 +7,7 @@ import type {
 } from '@n8n-werk/protocol/host-api/mods';
 import {
   ActivityIcon,
+  AppWindowIcon,
   AlertCircleIcon,
   ArrowLeftIcon,
   BotIcon,
@@ -51,6 +52,7 @@ import {
 import {cn} from '@/lib/utils';
 
 import {ModCodeViewer} from './mod-code-viewer';
+import {WINDOW_CONTROL_LABEL} from './window/status';
 
 const PERMISSION_META: Record<
   ModPermission,
@@ -175,6 +177,12 @@ const PERMISSION_META: Record<
     title: 'Create and update tasks',
     detail: 'Create, update, and link tasks to threads',
     shortLabel: 'create and update tasks',
+  },
+  'window.control': {
+    icon: AppWindowIcon,
+    title: 'The whole window',
+    detail: `${WINDOW_CONTROL_LABEL}. Waits for you to approve its code`,
+    shortLabel: 'control the whole window',
   },
   network: {
     icon: GlobeIcon,

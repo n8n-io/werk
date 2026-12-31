@@ -21,6 +21,7 @@ import {FrameGestures} from './frame-gestures';
 import {rememberWindowBounds, savedWindowBounds} from './window-bounds';
 import {syncTitleBarOverlay, windowChromeOptions} from './window-chrome';
 import {windowKeyPush, windowMouseNav, windowTabKey} from './window-keys';
+import {mayOpenOutside} from './window-mods';
 
 /**
  * The mascot app icon, rendered from resources/icon.svg. Resolved from the built main folder:
@@ -246,7 +247,9 @@ export class MainWindow {
     );
 
     // Web links not handled by the renderer open in the system browser.
+    const contentsId = win.webContents.id;
     win.webContents.setWindowOpenHandler(({url}) => {
+      if (!mayOpenOutside(contentsId, url)) return {action: 'deny'};
       if (/^https?:\/\//.test(url)) void shell.openExternal(url);
       else if (url.startsWith('file:')) openViewableFile(url);
 
@@ -257,7 +260,11 @@ export class MainWindow {
       for (const listener of this.pageFocusListeners) listener();
     });
 
-    win.webContents.on('will-navigate', e => e.preventDefault());
+    // The page stays the app's own; it may load itself again, as its Reload buttons do.
+    win.webContents.on('will-navigate', e => {
+      if (e.url !== win.webContents.getURL()) e.preventDefault();
+    });
+
     // Component previews run agent-written code in frames; they may only show their own page (or a PDF's viewer).
     win.webContents.on('will-frame-navigate', e => {
       if (

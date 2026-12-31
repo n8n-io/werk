@@ -22,7 +22,10 @@ export interface ModsState {
   setWorkspaces: (id: string, workspaceIds: string[] | null) => Promise<void>;
   /** Re-reads the mod from disk and starts it again; resolves to whether it works now. */
   retry: (id: string) => Promise<boolean>;
-  approve: (id: string, enable?: boolean) => Promise<void>;
+  /** `windowHash` is the code that was shown, for a mod with a script for the window. */
+  approve: (id: string, enable?: boolean, windowHash?: string) => Promise<void>;
+  /** Lets a mod's changes run without asking until the app closes. */
+  allowChanges: (id: string, allow: boolean) => Promise<void>;
   setGroup: (id: string, groupId: string) => Promise<void>;
   /** Null goes back to the manifest's icon. */
   setIcon: (id: string, icon: string | null) => Promise<void>;
@@ -173,7 +176,9 @@ export function useMods(active: boolean): ModsState {
     setWorkspaces: (id, workspaceIds) =>
       run(() => host.modsSetWorkspaces({id, workspaceIds})),
     retry,
-    approve: (id, enable = true) => run(() => host.modsApprove(id, enable)),
+    approve: (id, enable = true, windowHash) =>
+      run(() => host.modsApprove(id, enable, windowHash)),
+    allowChanges: (id, allow) => run(() => host.modsAllowChanges({id, allow})),
     setGroup: (id, groupId) => run(() => host.modsSetGroup({id, groupId})),
     setIcon: (id, icon) => run(() => host.modsSetIcon({id, icon})),
     setName: (id, name) => run(() => host.modsSetName({id, name})),

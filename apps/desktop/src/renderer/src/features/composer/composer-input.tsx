@@ -44,6 +44,7 @@ import {isSteppedSidebarRowFocused} from '@/lib/focus';
 import {isShortcut} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
+import {registerComposer} from './composer-access';
 import {
   docToSegments,
   MARKDOWN_CLIPBOARD_MIME,
@@ -86,6 +87,25 @@ const BTW_COMMAND: SkillInfo = {
  */
 let focusTakenDownAt = -Infinity;
 const CARRY_FOCUS_MS = 500;
+
+/**
+ * Writes text at the selection as it is, without reading Markdown in it: its first line goes on the line the cursor is
+ * in, as if typed. Leaves the focus where it is.
+ */
+function insertPlainText(ed: Editor, text: string): void {
+  const doc = ed.schema.nodeFromJSON(plainTextToDoc(text));
+  const {tr} = ed.state;
+  const from = tr.selection.$from.start();
+  // Open at both ends, so its first and last paragraph join the ones there.
+  tr.replaceSelection(doc.slice(1, doc.content.size - 1));
+
+  tr.doc.nodesBetween(from, tr.selection.to, (node, pos) => {
+    if (node.type.name === 'paragraph')
+      tr.setNodeAttribute(pos, 'literal', true);
+  });
+
+  ed.view.dispatch(tr);
+}
 
 export interface ComposerInputHandle {
   set(segments: Segment[], appendedImages?: readonly ImageRef[]): void;
@@ -1180,6 +1200,17 @@ export const ComposerInput = forwardRef<
     }),
     [],
   );
+
+  // For mods in the window, which write in the box that's on screen.
+  useEffect(() => {
+    if (!editor || editor.isDestroyed || disabled) return;
+
+    return registerComposer(editor.view.dom, {
+      text: () =>
+        segmentsToText(docToSegments(editor.getJSON()), imagesRef.current),
+      insert: text => insertPlainText(editor, text),
+    });
+  }, [editor, disabled]);
 
   // Copy handler to also attach SEGMENTS_MIME alongside ProseMirror's text/plain & text/html.
   const handleCopy = useCallback((e: React.ClipboardEvent<HTMLDivElement>) => {

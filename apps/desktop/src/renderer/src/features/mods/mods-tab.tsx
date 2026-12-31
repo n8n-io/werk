@@ -75,6 +75,8 @@ import {
 import {ModSlotMap} from './mod-slot-map';
 import {modIcon, useModUiContext} from './use-mod-ui';
 import type {ModsState} from './use-mods';
+import {useWindowModsState} from './window/loader';
+import {windowModTrouble} from './window/status';
 
 const STARTER_IDEAS = [
   {
@@ -105,6 +107,11 @@ function rowDetail(
   workspaces: readonly ModWorkspaceOption[],
 ): string {
   if (mod.status === 'error') return 'Not working';
+
+  if (mod.status === 'needs-review' && mod.window)
+    return mod.window.changed
+      ? 'Changed since you approved it. Review it to run it again.'
+      : 'Wants to control the window. Review it to turn it on.';
 
   if (mod.status === 'needs-review')
     return `Shared in ${mod.workspaceName ?? 'this workspace'}. Review it to turn it on.`;
@@ -274,6 +281,7 @@ export function ModsTab({
   onAskLoop: (prompt: string) => void;
 }): React.ReactElement {
   const {snapshot} = useModUiContext();
+  const windowMods = useWindowModsState();
 
   const [section, setSection] = useState<'installed' | 'slots'>('installed');
   const [groupFilter, setGroupFilter] = useState<string>('all');
@@ -762,7 +770,9 @@ export function ModsTab({
               <ItemDetail
                 className={cn(mod.status === 'error' && 'text-error-ink')}
               >
-                {rowDetail(mod, view?.workspaces ?? [])}
+                {mod.enabled && !paused && windowModTrouble(mod, windowMods)
+                  ? 'Its code in the window has errors'
+                  : rowDetail(mod, view?.workspaces ?? [])}
               </ItemDetail>
             </ItemText>
           </button>

@@ -30,6 +30,8 @@ export interface StoredModRecord {
   approvedPath?: string;
   /** SHA-256 content hash of the workspace mod when approved; changes to manifest or code trigger re-review. */
   approvedHash?: string;
+  /** The window script a person approved (`WindowScript.hash`). */
+  approvedWindow?: string;
   groupId?: string;
   /** Lucide icon name the user picked, overriding the manifest's icon. */
   icon?: string;
@@ -38,6 +40,8 @@ export interface StoredModRecord {
   /** The user's own titles and icons for the mod's panels and rail pages, by `panel:<id>` or `rail:<id>`. */
   slots?: Record<string, {title?: string; icon?: string; hidden?: boolean}>;
   storage?: Record<string, unknown>;
+  /** What the mod's window script saved, apart from its host's. */
+  windowStorage?: Record<string, unknown>;
   /** Isolated per-workspace storage buckets, keyed by workspace ID. */
   workspaceStorage?: Record<string, Record<string, unknown>>;
   settings?: Record<string, ModSettingValue>;
@@ -372,6 +376,21 @@ export class ModStore {
     const rec = this.doc.mods[modId];
     if (!rec?.storage || !(key in rec.storage)) return;
     delete rec.storage[key];
+    this.scheduleSave();
+  }
+
+  windowStorage(modId: string): Record<string, unknown> {
+    return {...this.doc.mods[modId]?.windowStorage};
+  }
+
+  /** Saves a value a mod's window script stored; undefined deletes it. */
+  setWindowStorage(modId: string, key: string, value: unknown): void {
+    const rec = this.doc.mods[modId];
+    if (!rec || FORBIDDEN_KEYS.has(key)) return;
+    const next = {...rec.windowStorage};
+    if (value === undefined) delete next[key];
+    else next[key] = value;
+    rec.windowStorage = next;
     this.scheduleSave();
   }
 

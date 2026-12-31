@@ -190,6 +190,13 @@ import {
 } from '@/features/mods';
 import {ModPromptDialog} from '@/features/mods/mod-prompt-dialog';
 import {ModRailSidebar} from '@/features/mods/mod-rail-sidebar';
+import {provideApp, useWindowCommands} from '@/features/mods/window/app-side';
+import {
+  askedIn,
+  isAsked,
+  NOTHING_ASKED,
+} from '@/features/mods/window/questions';
+import {useWindowMods} from '@/features/mods/window/use-window-mods';
 import {Onboarding} from '@/features/onboarding';
 import {
   CHAT,
@@ -271,7 +278,7 @@ import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {WorktreeErrorCard} from '@/features/transcript/worktree-error-card';
 import {UsageCard, useUsage} from '@/features/usage';
 import {TRANSCRIPT_TARGET} from '@/features/vim/nav-targets';
-import {useVimNavigation} from '@/features/vim/use-vim-navigation';
+import {focusRegion, useVimNavigation} from '@/features/vim/use-vim-navigation';
 import {VimIndicator, VimModeSlot} from '@/features/vim/vim-indicator';
 import {useActiveEditorSelection} from '@/features/voice/active-selection';
 import {useVoiceControl} from '@/features/voice/use-voice-control';
@@ -554,6 +561,7 @@ export function App() {
 
   const mods = useMods(showingMods);
   const modUi = useModUi(modsOn);
+  const windowCommands = useWindowCommands();
 
   // The provider page open under Models, by credential id.
   const [settingsProvider, setSettingsProvider] = useStoredState<string | null>(
@@ -2585,6 +2593,14 @@ export function App() {
   useInterviewPrompt({
     ready: Boolean(local && settings && workspace && session),
     onboarding,
+  });
+
+  const asked = useItemsDerived(transcript.items, isAsked, askedIn);
+
+  useWindowMods({
+    enabled: modsOn && Boolean(settings && workspace && session),
+    thread: threadId,
+    asked: showingThreadArea ? asked : NOTHING_ASKED,
   });
 
   useModNotices(modsOn, modId => {
@@ -4936,6 +4952,7 @@ export function App() {
           : undefined,
       openBots,
       modCommands: workspaceModCommands,
+      windowCommands,
       modPanels: openableModPanels,
       modRailPages: workspaceModRailPages,
       modContext,
@@ -5000,6 +5017,15 @@ export function App() {
         thread && canExport() ? () => openExport(thread.id) : undefined,
       importThread: canExport() ? () => void openImport() : undefined,
     });
+
+  // As `keys.current`: what mods' scripts ask is answered from this render.
+  provideApp({
+    rows: paletteCommands,
+    openRow: id => palette.current?.open(id),
+    focus: focusRegion,
+    answer: (id, questions, answers) =>
+      answer(id, true, undefined, {kind: 'question', questions, answers}),
+  });
 
   const scrollToFile = (path: string) =>
     document.getElementById(anchor(path))?.scrollIntoView({block: 'start'});
@@ -8931,7 +8957,12 @@ export function App() {
                             mods.setWorkspaces(selectedMod.id, workspaceIds)
                           }
                           onRetry={() => mods.retry(selectedMod.id)}
-                          onApprove={() => mods.approve(selectedMod.id, true)}
+                          onApprove={windowHash =>
+                            mods.approve(selectedMod.id, true, windowHash)
+                          }
+                          onAllowChanges={allow =>
+                            mods.allowChanges(selectedMod.id, allow)
+                          }
                           onChangeGroup={groupId =>
                             mods.setGroup(selectedMod.id, groupId)
                           }

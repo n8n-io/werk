@@ -42,6 +42,7 @@ import {cn} from '@/lib/utils';
 import {ModCodeViewer} from './mod-code-viewer';
 import {type ModAccessLine, ModContributions} from './mod-contributions';
 import {NameAndIconDialog} from './mod-slot-label';
+import {ModWindowReview, ModWindowStatus} from './mod-window-review';
 import {modIcon} from './use-mod-ui';
 
 const PERMISSION_LABELS: Record<ModPermission, string> = {
@@ -68,6 +69,8 @@ const PERMISSION_LABELS: Record<ModPermission, string> = {
   'tasks.read': 'Read your tasks across connected sources',
   'tasks.write': 'Create, update, and link tasks to threads',
   network: 'Connect to the internet',
+  'window.control':
+    'See and control the whole window, including approving what the agent asks',
 };
 
 /**
@@ -144,6 +147,7 @@ export function ModRightSidebar({
   onChangeWorkspaces,
   onRetry,
   onApprove,
+  onAllowChanges,
   onChangeGroup,
   onChangeIcon,
   onRename,
@@ -162,7 +166,9 @@ export function ModRightSidebar({
   onChangeWorkspaces: (workspaceIds: string[] | null) => Promise<void>;
   /** Resolves to whether the mod works now. */
   onRetry: () => Promise<boolean>;
-  onApprove: () => Promise<void>;
+  /** `windowHash` is the code that was shown, for a mod with a script for the window. */
+  onApprove: (windowHash?: string) => Promise<void>;
+  onAllowChanges: (allow: boolean) => Promise<void>;
   onChangeGroup: (groupId: string) => Promise<void>;
   /** Null goes back to the manifest's icon. */
   onChangeIcon: (icon: string | null) => Promise<void>;
@@ -630,7 +636,14 @@ export function ModRightSidebar({
         )}
 
         {/* What needs the user: said once, above every tab. */}
-        {(broken || needsReview) && (
+        {needsReview && mod.window && (
+          <ModWindowReview
+            mod={mod}
+            script={mod.window}
+            onApprove={onApprove}
+          />
+        )}
+        {(broken || (needsReview && !mod.window)) && (
           <div className="mx-4 mt-1 mb-2 rounded-(--radius-control) border border-hairline-soft bg-surface p-3">
             <p className="type-small font-medium text-ink">
               {broken
@@ -772,6 +785,14 @@ export function ModRightSidebar({
                       onCheckedChange={(v: boolean) => void onToggle(v)}
                     />
                   </div>
+                  {mod.window && (
+                    <ModWindowStatus
+                      mod={mod}
+                      script={mod.window}
+                      paused={paused}
+                      onAllowChanges={onAllowChanges}
+                    />
+                  )}
                   <div
                     className="flex flex-col gap-2"
                     data-mod-workspaces-section={mod.id}
@@ -801,6 +822,12 @@ export function ModRightSidebar({
                         }
                       />
                     </div>
+                    {mod.window && displayedEnabledWorkspaces !== undefined && (
+                      <p className="type-caption text-pretty text-muted-ink">
+                        This is for what runs behind the scenes. Its code in the
+                        window runs in every workspace.
+                      </p>
+                    )}
                     {displayedEnabledWorkspaces !== undefined && (
                       <div className="flex flex-col gap-1.5 rounded-(--radius-control) border border-hairline-soft bg-surface/50 p-2.5">
                         {workspaces.length === 0 ? (
@@ -889,6 +916,7 @@ export function ModRightSidebar({
                 modId={mod.id}
                 active={mod.status === 'active'}
                 canAdd={mod.permissions.includes('ui.slots')}
+                hasWindow={Boolean(mod.window)}
                 // Adding to the app is shown by the list itself, item by item.
                 access={accessLines(mod)}
               />
