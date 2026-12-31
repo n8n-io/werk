@@ -23,6 +23,7 @@ import {KeyCipher} from '../src/key-cipher.ts';
 import {ModManager} from '../src/mods/mod-manager.ts';
 import {ModStore} from '../src/mods/mod-store.ts';
 import {modAppTool} from '../src/mods/mod-tool.ts';
+import {cleanArtifact} from '../src/mods/mod-ui-input.ts';
 
 const tempDirs: string[] = [];
 
@@ -666,7 +667,7 @@ test('Phase 2: mod artifacts, rail-page leftSidebar/headerActions, and rail-scop
       description:
         'Tests artifacts, rail leftSidebar, headerActions, and rail-scoped panels.',
       host: 'host.ts',
-      permissions: ['ui.slots'],
+      permissions: ['ui.slots', 'workspace.read'],
     }),
   );
 
@@ -1235,6 +1236,139 @@ test('Phase 5: HTML mod slots automatically receive Werk UI kit CSS and Lucide i
   const validAlias = mockWin.n8nWerkMod.icon!('check-circle-2', {size: 16});
   assert.match(validAlias, /width="16" height="16"/);
   assert.doesNotMatch(validAlias, /data-werk-icon-fallback/);
+
+  await h.manager.stop();
+});
+
+test('cleanArtifact validates filePatterns and rejects catch-all wildcards', () => {
+  const cleaned = cleanArtifact({
+    id: 'cad-viewer',
+    title: 'CAD Viewer',
+    filePatterns: [
+      ' .gltf ',
+      '.GLTF',
+      '.gitignore',
+      'spine.yaml',
+      '*.kicad_pcb',
+      'cad/**',
+      'cad/**/*.yaml',
+      '',
+    ],
+    renderHtml: () => '<div />',
+  });
+
+  assert.deepEqual(cleaned.filePatterns, [
+    '.gltf',
+    '.gitignore',
+    'spine.yaml',
+    '*.kicad_pcb',
+    'cad/**',
+    'cad/**/*.yaml',
+  ]);
+
+  for (const broad of [
+    '*',
+    '**',
+    '**/*',
+    '*.*',
+    '**/*.*',
+    '.*',
+    '*.',
+    '/',
+    '..',
+  ]) {
+    assert.throws(
+      () =>
+        cleanArtifact({
+          id: 'too-broad',
+          title: 'Too Broad',
+          filePatterns: [broad],
+          renderHtml: () => '<div />',
+        }),
+      /too broad/i,
+      `expected catch-all pattern "${broad}" to be rejected`,
+    );
+  }
+
+  assert.throws(
+    () =>
+      cleanArtifact({
+        id: 'bad-type',
+        title: 'Bad Type',
+        filePatterns: '.gltf' as unknown as string[],
+        renderHtml: () => '<div />',
+      }),
+    /must be an array/,
+  );
+
+  assert.throws(
+    () =>
+      cleanArtifact({
+        id: 'too-long',
+        title: 'Too Long',
+        filePatterns: ['a'.repeat(121)],
+        renderHtml: () => '<div />',
+      }),
+    /at most 120 characters/,
+  );
+
+  const capped = cleanArtifact({
+    id: 'capped',
+    title: 'Capped',
+    filePatterns: Array.from({length: 40}, (_, i) => `.ext${i}`),
+    renderHtml: () => '<div />',
+  });
+
+  assert.equal(capped.filePatterns?.length, 30);
+});
+
+test('registerArtifact with filePatterns requires workspace.read permission', async () => {
+  const h = await createDxHarness();
+  const modDir = join(h.userDir, 'ui-only-mod');
+  mkdirSync(modDir, {recursive: true});
+
+  writeFileSync(
+    join(modDir, 'mod.json'),
+    JSON.stringify({
+      id: 'ui-only-mod',
+      name: 'UI Only Mod',
+      description: 'Tries to register a file viewer without workspace.read.',
+      host: 'host.ts',
+      permissions: ['ui.slots'],
+    }),
+  );
+
+  writeFileSync(
+    join(modDir, 'host.ts'),
+    `export default {
+      onStart(ctx) {
+        ctx.ui.registerArtifact({
+          id: 'plain-artifact',
+          title: 'Plain Artifact',
+          renderHtml: () => '<div>Plain</div>',
+        });
+
+        ctx.ui.registerArtifact({
+          id: 'file-viewer',
+          title: 'File Viewer',
+          filePatterns: ['.gltf'],
+          renderHtml: () => '<div>Viewer</div>',
+        });
+      },
+    };`,
+  );
+
+  await h.manager.start();
+
+  const snap = h.manager.uiSnapshot();
+  assert.equal(
+    snap.artifacts?.some(a => a.id === 'file-viewer'),
+    false,
+    'filePatterns artifact should not register without workspace.read',
+  );
+
+  const modInfo = h.manager.view().mods.find(m => m.id === 'ui-only-mod');
+  assert.match(modInfo?.error ?? '', /workspace\.read/);
 
   await h.manager.stop();
 });

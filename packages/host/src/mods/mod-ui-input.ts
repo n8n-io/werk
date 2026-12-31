@@ -298,6 +298,14 @@ function cleanFilePatterns(raw: unknown): string[] | undefined {
       throw new Error('"filePatterns" entries must be at most 120 characters');
     }
 
+    const normalized = trimmed.replaceAll('\\', '/').replace(/^\/+|\/+$/g, '');
+
+    if (!normalized || normalized.replace(/[*/.]/g, '').length === 0) {
+      throw new Error(
+        `"filePatterns" entry "${trimmed}" is too broad; specify a concrete extension, filename, or path prefix`,
+      );
+    }
+
     const key = trimmed.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);

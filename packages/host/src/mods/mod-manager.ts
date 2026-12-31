@@ -4501,7 +4501,12 @@ export class ModManager {
             active.artifacts,
             'artifact',
             def?.id,
-            () => cleanArtifact(def),
+            () => {
+              const cleaned = cleanArtifact(def);
+              if (cleaned.filePatterns?.length) requirePerm('workspace.read');
+
+              return cleaned;
+            },
             atMost(active.artifacts, MOD_UI_LIMITS.artifacts),
           );
         },

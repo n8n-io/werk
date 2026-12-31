@@ -191,6 +191,7 @@ export function ProjectTree({
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
   const [dragging, setDragging] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [menuPath, setMenuPath] = useState<string | null>(null);
 
   // Git repos default to showing dotfiles and git-ignored files; gitless folders hide dotfiles unless opted in,
   // using a separate storage key so toggling dotfiles in one doesn't flip the other.
@@ -791,7 +792,11 @@ export function ProjectTree({
 
     return (
       <div className="group/tree relative h-full">
-        <ContextMenu>
+        <ContextMenu
+          onOpenChange={isOpen =>
+            setMenuPath(isOpen ? path : prev => (prev === path ? null : prev))
+          }
+        >
           <ContextMenuTrigger
             render={
               <button
@@ -869,7 +874,7 @@ export function ProjectTree({
               canReveal={!!local()}
               onOpen={e.dir ? undefined : () => onSelect(path, false)}
               onOpenAsText={
-                !e.dir && hasModFileViewer?.(path)
+                !e.dir && menuPath === path && hasModFileViewer?.(path)
                   ? () => onSelect(path, false, undefined, undefined, true)
                   : undefined
               }
