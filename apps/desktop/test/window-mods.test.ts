@@ -39,7 +39,10 @@ interface Loader {
 interface Status {
   whyWindowModIdle(
     mod: ModView,
-    state: {mods: Map<string, never>; off: 'shift' | 'switch' | null},
+    state: {
+      mods: Map<string, never>;
+      off: 'shift' | 'switch' | 'reload' | null;
+    },
   ): string | null;
 }
 
