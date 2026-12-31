@@ -94,8 +94,12 @@ const IDLE: VimState = {
 const STAY_NORMAL_MS = 1500;
 const NOTE_MS = 1600;
 const SENT_MS = 500;
-/** What needs the cursor where it's going, so it waits for that; a plugin's commands may too. */
-const WAITS = /^(cursor|visual|copy|scroll|werk:mod:)/;
+/**
+ * What may take the keys typed after it, so it can't wait for the cursor to arrive: writing, a search, the palette, and
+ * the app's commands but those that only move or show something. A plugin's commands need the cursor, and wait.
+ */
+const TAKES_KEYS =
+  /^(mode\.insert|search\.open|palette\.open|werk:(?!mod:|next-tab$|prev-tab$|next-needy$|sidebar$|toggle-|split-|nav-))/;
 /** How quickly the two characters of `insertEscape` must follow each other. */
 const ESCAPE_MS = 200;
 const LINE_PX = 60;
@@ -608,9 +612,8 @@ export function startVim(host: VimHost) {
   };
 
   /**
-   * Whether `token`, typed after the keys that wait, runs something that needs no cursor and may take the keys after it:
-   * writing, a search, the palette. Those can't be held, as what is typed next isn't Vim's. Leaves the run it ends in
-   * `typed`.
+   * Whether `token`, typed after the keys that wait, runs something that may take the keys after it (`TAKES_KEYS`).
+   * Leaves the run it ends in `typed`, and says so when other keys waited, which are dropped.
    */
   const cannotWait = (waiting: readonly KeyboardEvent[], token: string) => {
     const {keymaps} = host.config();
@@ -624,8 +627,12 @@ export function startVim(host: VimHost) {
       const match = matchKeys(keymaps, contexts, keys);
       const last = index === tokens.length - 1;
       if (match.kind === 'pending') before = keys;
-      else if (last && match.kind === 'run' && !WAITS.test(match.action)) {
+      else if (last && match.kind === 'run' && TAKES_KEYS.test(match.action)) {
         typed = before;
+        const own = before === '' ? 0 : before.split(' ').length;
+        if (waiting.length > own)
+          // Once the key itself has been read, which clears what was said before.
+          later(() => note('Not all done: the text was still loading'), 0);
 
         return true;
       } else before = '';
@@ -988,8 +995,6 @@ export function startVim(host: VimHost) {
         take(event);
         held.length = 0;
       } else if (cannotWait(held, token)) {
-        if (held.length > 0 && typed === '')
-          note('Not done: the text was still loading');
         held = undefined;
       } else {
         take(event);

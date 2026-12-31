@@ -3423,7 +3423,9 @@
   const STAY_NORMAL_MS = 1500;
   const NOTE_MS = 1600;
   const SENT_MS = 500;
-  const WAITS = /^(cursor|visual|copy|scroll|werk:mod:)/;
+  const TAKES_KEYS =
+    /^(mode\.insert|search\.open|palette\.open|werk:(?!mod:|next-tab$|prev-tab$|next-needy$|sidebar$|toggle-|split-|nav-))/;
+
   const ESCAPE_MS = 200;
   const LINE_PX = 60;
   const SETTLE_MS = [100, 300, 1e3];
@@ -3891,8 +3893,15 @@
         const match = matchKeys(keymaps, contexts, keys);
         const last2 = index === tokens.length - 1;
         if (match.kind === 'pending') before = keys;
-        else if (last2 && match.kind === 'run' && !WAITS.test(match.action)) {
+        else if (
+          last2 &&
+          match.kind === 'run' &&
+          TAKES_KEYS.test(match.action)
+        ) {
           typed = before;
+          const own2 = before === '' ? 0 : before.split(' ').length;
+          if (waiting.length > own2)
+            later(() => note('Not all done: the text was still loading'), 0);
 
           return true;
         } else before = '';
@@ -4239,8 +4248,6 @@
           take(event);
           held.length = 0;
         } else if (cannotWait(held, token)) {
-          if (held.length > 0 && typed === '')
-            note('Not done: the text was still loading');
           held = void 0;
         } else {
           take(event);
