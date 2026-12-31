@@ -1,0 +1,22 @@
+examples/mods/themes/src/main.ts
+  h_8a472ace01776f 58-60
+examples/mods/themes/src/picker.ts
+  h_8a472ace01776f 15-16,24,136-145
+examples/mods/themes/src/variables.ts
+  h_8a472ace01776f 76,82-88
+examples/mods/themes/test/contrast.mjs
+  h_8a472ace01776f 69-73,75,118-124
+examples/mods/themes/window.js
+  h_8a472ace01776f 103,108-111,248,341-349,592-594
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "60ea18095928bb60869271e784c78d63221bcad2",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
