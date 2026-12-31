@@ -2869,6 +2869,9 @@ export class ModManager {
           order: artifact.order,
           mode: artifact.render ? 'view' : 'html',
           when: artifact.when ?? 'always',
+          ...(artifact.filePatterns?.length
+            ? {filePatterns: [...artifact.filePatterns]}
+            : {}),
           version: active.version,
         });
       }
@@ -4498,7 +4501,12 @@ export class ModManager {
             active.artifacts,
             'artifact',
             def?.id,
-            () => cleanArtifact(def),
+            () => {
+              const cleaned = cleanArtifact(def);
+              if (cleaned.filePatterns?.length) requirePerm('workspace.read');
+
+              return cleaned;
+            },
             atMost(active.artifacts, MOD_UI_LIMITS.artifacts),
           );
         },

@@ -183,6 +183,8 @@ import {
   useModNotices,
   useMods,
   useModUi,
+  fileBasename,
+  matchModArtifactForFile,
 } from '@/features/mods';
 import {ModPromptDialog} from '@/features/mods/mod-prompt-dialog';
 import {ModRailSidebar} from '@/features/mods/mod-rail-sidebar';
@@ -1592,9 +1594,65 @@ export function App() {
 
   const openFileTab = fileTabs.open;
   const revealFileLine = fileTabs.revealLine;
+  const openModArtifact = tabs.modArtifactTabs.open;
+  const matchModFileViewer = useCallback(
+    (path: string) =>
+      matchModArtifactForFile(modUi.snapshot, path, {
+        workspaceId: currentProject?.id ?? null,
+        hasGit: workspaceGitKnown && workspaceHasGit,
+        hasThread: Boolean(threadId),
+      }),
+    [
+      modUi.snapshot,
+      currentProject?.id,
+      workspaceGitKnown,
+      workspaceHasGit,
+      threadId,
+    ],
+  );
+
+  const hasModFileViewer = useCallback(
+    (path: string) => Boolean(matchModFileViewer(path)),
+    [matchModFileViewer],
+  );
+
+  const openModFileViewer = useCallback(
+    (path: string): string | null => {
+      const match = matchModFileViewer(path);
+      if (!match) return null;
+
+      return openModArtifact({
+        modId: match.modId,
+        artifactId: match.id,
+        title: fileBasename(path),
+        icon: match.icon,
+        instanceKey: path,
+        params: {filePath: path, path},
+      });
+    },
+    [matchModFileViewer, openModArtifact],
+  );
+
   const openCommandTab = commandTabs.open;
   const revealPath = tabs.revealPath;
   const openInSplit = panes.openInSplit;
+  const openProjectFileOrViewer = useCallback(
+    (path: string, line?: number): string => {
+      const modTabId = !line ? openModFileViewer(path) : null;
+
+      if (modTabId) {
+        revealPath(path);
+
+        return modTabId;
+      }
+
+      const id = openProjectFile(path);
+      if (line) revealFileLine(id, line);
+
+      return id;
+    },
+    [openModFileViewer, revealPath, openProjectFile, revealFileLine],
+  );
 
   /** Opens a link in a browser tab of the thread, or in the default browser when there's no thread to hold one. */
   const openBrowserTab = browserTabs.open;
@@ -1822,13 +1880,25 @@ export function App() {
                   return;
                 }
 
-                show(
-                  found
-                    ? openProjectFile(`${found.folder}/${found.relative}`)
-                    : openFileTab(path),
-                );
+                const resolved = found
+                  ? `${found.folder}/${found.relative}`
+                  : path;
+
+                const modTabId = !line ? openModFileViewer(resolved) : null;
+
+                if (modTabId) {
+                  if (found) revealPath(resolved);
+                  show(modTabId);
+
+                  return;
+                }
+
+                show(found ? openProjectFile(resolved) : openFileTab(path));
               },
-              () => show(openFileTab(path)),
+              () => {
+                const modTabId = !line ? openModFileViewer(path) : null;
+                show(modTabId ?? openFileTab(path));
+              },
             );
           }
         : undefined,
@@ -1858,6 +1928,7 @@ export function App() {
       commentsRevision,
       openArtifactTab,
       openFileTab,
+      openModFileViewer,
       revealFileLine,
       openCommandTab,
       openProjectFile,
@@ -2849,17 +2920,39 @@ export function App() {
   );
 
   const onSelectTreeFile = useCallback(
-    (path: string, newTab?: boolean, split?: Edge, line?: number) => {
-      const id = openFileTab(
-        path,
-        newTab || split ? undefined : {from: 'tree', keep: isFileTabDirty},
-      );
+    (
+      path: string,
+      newTab?: boolean,
+      split?: Edge,
+      line?: number,
+      forceText?: boolean,
+    ) => {
+      const modTabId = !forceText && !line ? openModFileViewer(path) : null;
+
+      if (modTabId) {
+        if (split) openInSplit(modTabId, split);
+        else setActiveTabId(modTabId);
+
+        return;
+      }
+
+      const id = openFileTab(path, {
+        ...(newTab || split ? {} : {from: 'tree', keep: isFileTabDirty}),
+        ...(forceText ? {source: true} : {}),
+      });
 
       if (line) revealFileLine(id, line);
       if (split) openInSplit(id, split);
       else setActiveTabId(id);
     },
-    [setActiveTabId, openFileTab, revealFileLine, openInSplit, isFileTabDirty],
+    [
+      setActiveTabId,
+      openFileTab,
+      openModFileViewer,
+      revealFileLine,
+      openInSplit,
+      isFileTabDirty,
+    ],
   );
 
   const onRunCommandInTerminal = useCallback(
@@ -2991,8 +3084,14 @@ export function App() {
     tabs.reveal?.key === explorerKey ? tabs.reveal : null;
 
   const active = tabs.tabOf(activeTabId);
-  const selectedTreePath =
-    showingThreadArea && active.file ? active.file.path : null;
+  const activeModFilePath =
+    typeof active.modArtifact?.params?.filePath === 'string'
+      ? active.modArtifact.params.filePath
+      : null;
+
+  const selectedTreePath = showingThreadArea
+    ? (active.file?.path ?? activeModFilePath)
+    : null;
 
   const localTerminalRunner =
     local && !cloudHere ? onRunCommandInTerminal : undefined;
@@ -3027,6 +3126,7 @@ export function App() {
     onAskedNewFile,
     createFile,
     selectedTreePath,
+    hasModFileViewer,
     onSelectTreeFile,
     fileSearch,
     place,
@@ -4836,9 +4936,7 @@ export function App() {
         ? {
             open: (path, line) => {
               toThread();
-              const id = openProjectFile(path);
-              if (line) revealFileLine(id, line);
-              setActiveTabId(id);
+              setActiveTabId(openProjectFileOrViewer(path, line));
             },
             show: dir => {
               toThread();
@@ -7184,7 +7282,7 @@ export function App() {
 
           if (found) {
             const full = `${found.folder}/${found.relative}`;
-            setActiveTabId(openProjectFile(full));
+            setActiveTabId(openProjectFileOrViewer(full));
 
             return {ok: true, summary: `Opened ${found.relative}`};
           }
@@ -8996,7 +9094,7 @@ export function App() {
               }}
               onOpen={path => {
                 toThread();
-                setActiveTabId(openProjectFile(path));
+                setActiveTabId(openProjectFileOrViewer(path));
               }}
             />
             {!local && <WebFindBar view={findView} />}

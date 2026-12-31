@@ -1,4 +1,11 @@
 export {ModBoundary} from './mod-boundary';
+export {
+  artifactMatchesFile,
+  fileBasename,
+  findModArtifactsForFile,
+  matchModArtifactForFile,
+  type ModFileMatchOptions,
+} from './mod-file-match';
 export {openModTab} from './mod-browser';
 export {ModComposerBanner} from './mod-composer-banner';
 export {ModMenuItems} from './mod-menu-items';

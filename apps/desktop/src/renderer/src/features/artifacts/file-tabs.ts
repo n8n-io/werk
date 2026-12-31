@@ -18,6 +18,8 @@ export interface FileTab {
   fromTree?: boolean;
   /** No file yet: it says to pick one in the file tree, and the first one picked takes its place. */
   pick?: boolean;
+  /** Incremented each time the user asks to open in source/text mode (e.g. "Open as Text"). */
+  source?: number;
 }
 
 export interface OpenFileTabOptions {
@@ -28,6 +30,8 @@ export interface OpenFileTabOptions {
   keep?: (tab: FileTab) => boolean;
   /** Only reuse previews and waiting tabs in the pane being opened into. */
   inPane?: (tab: FileTab) => boolean;
+  /** Prefer source/text mode over rendered preview (e.g. "Open as Text"). */
+  source?: boolean;
 }
 
 const PREFIX = 'file:';
@@ -53,21 +57,54 @@ export const PICK_ID = fileTabId('');
 export function openFileTabInList(
   list: readonly FileTab[],
   path: string,
-  {from, diff, base, keep, inPane = () => true}: OpenFileTabOptions = {},
+  {
+    from,
+    diff,
+    base,
+    keep,
+    inPane = () => true,
+    source,
+  }: OpenFileTabOptions = {},
 ): {id: string; tabs: FileTab[]} {
   const id = fileTabId(path, diff, base);
   const name = path.split('/').filter(Boolean).at(-1) ?? path;
   const fromTree = from === 'tree';
 
   const existing = list.find(t => t.id === id);
-  if (existing && fromTree)
-    return {id, tabs: list.filter(t => !t.pick || !inPane(t))};
 
-  if (existing) {
+  let nextSource: number | undefined;
+
+  if (source) {
+    const prev = typeof existing?.source === 'number' ? existing.source : 0;
+    nextSource = prev + 1;
+  }
+
+  if (existing && fromTree) {
+    const filtered = list.filter(t => !t.pick || !inPane(t));
+
     return {
       id,
-      tabs: existing.fromTree
-        ? list.map(t => (t.id === id ? {...t, fromTree: false} : t))
+      tabs: nextSource
+        ? filtered.map(t => (t.id === id ? {...t, source: nextSource} : t))
+        : filtered,
+    };
+  }
+
+  if (existing) {
+    const needsUpdate = existing.fromTree || Boolean(nextSource);
+
+    return {
+      id,
+      tabs: needsUpdate
+        ? list.map(t =>
+            t.id === id
+              ? {
+                  ...t,
+                  fromTree: false,
+                  ...(nextSource ? {source: nextSource} : {}),
+                }
+              : t,
+          )
         : [...list],
     };
   }
@@ -80,6 +117,7 @@ export function openFileTabInList(
     diff,
     base,
     fromTree,
+    ...(nextSource ? {source: nextSource} : {}),
   };
 
   // The waiting tab is taken first; then the clean tab the right panel opened last.

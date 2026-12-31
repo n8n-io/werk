@@ -137,6 +137,7 @@ export function ProjectTree({
   refresh,
   askNew,
   selected,
+  hasModFileViewer,
   onSelect,
   search,
   onCreate,
@@ -153,12 +154,15 @@ export function ProjectTree({
   /** A new file was asked for elsewhere (the palette): the name field opens as New file's does, once the tree is read. */
   askNew?: boolean;
   selected: string | null;
+  /** Whether a mod artifact viewer claims the given file path. */
+  hasModFileViewer?: (path: string) => boolean;
   /** A file was clicked. */
   onSelect: (
     path: string,
     newTab?: boolean,
     split?: Edge,
     line?: number,
+    forceText?: boolean,
   ) => void;
   /** Changes on each Cmd+Shift+F, to open a search in the files' contents. */
   search?: number;
@@ -187,6 +191,7 @@ export function ProjectTree({
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
   const [dragging, setDragging] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [menuPath, setMenuPath] = useState<string | null>(null);
 
   // Git repos default to showing dotfiles and git-ignored files; gitless folders hide dotfiles unless opted in,
   // using a separate storage key so toggling dotfiles in one doesn't flip the other.
@@ -787,7 +792,11 @@ export function ProjectTree({
 
     return (
       <div className="group/tree relative h-full">
-        <ContextMenu>
+        <ContextMenu
+          onOpenChange={isOpen =>
+            setMenuPath(isOpen ? path : prev => (prev === path ? null : prev))
+          }
+        >
           <ContextMenuTrigger
             render={
               <button
@@ -864,6 +873,11 @@ export function ProjectTree({
             <RowMenuContent
               canReveal={!!local()}
               onOpen={e.dir ? undefined : () => onSelect(path, false)}
+              onOpenAsText={
+                !e.dir && menuPath === path && hasModFileViewer?.(path)
+                  ? () => onSelect(path, false, undefined, undefined, true)
+                  : undefined
+              }
               onSplit={
                 !e.dir && canSplit
                   ? edge => onSelect(path, true, edge)

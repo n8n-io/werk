@@ -162,8 +162,15 @@ export function FileView({
   const review = reviewMenu?.review;
   const [diffLayout, setDiffLayout] = useDiffLayout();
   const [view, setView] = useState<Rendered>(() =>
-    getDraft(scope, tab.path)?.created ? 'source' : 'rendered',
+    getDraft(scope, tab.path)?.created || tab.source ? 'source' : 'rendered',
   );
+
+  const [prevSource, setPrevSource] = useState(tab.source);
+
+  if (tab.source !== prevSource) {
+    setPrevSource(tab.source);
+    if (tab.source) setView('source');
+  }
 
   const [note, setNote] = useState<Note>(null);
   const [flash, setFlash] = useState<
