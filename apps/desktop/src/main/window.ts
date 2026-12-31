@@ -169,7 +169,9 @@ export class MainWindow {
   private readonly pageFocusListeners = new Set<() => void>();
 
   /** The user's presses in the frames the page embeds (mod panels). */
-  readonly gestures = new FrameGestures();
+  readonly gestures = new FrameGestures(press =>
+    this.push('framePress', press),
+  );
 
   /** `preloadArgs` reach the page's preload as `process.argv`, e.g. that the host runs in the local server. */
   constructor(private readonly preloadArgs: string[] = []) {}

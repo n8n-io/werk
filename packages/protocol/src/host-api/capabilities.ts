@@ -124,6 +124,7 @@ const LOCAL_ONLY_INVOKES = [
 const LOCAL_ONLY_PUSHES = [
   'fullscreenChanged',
   'frameEscape',
+  'framePress',
   'closeKey',
   'newKey',
   'newTabKey',
