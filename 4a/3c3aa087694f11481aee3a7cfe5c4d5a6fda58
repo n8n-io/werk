@@ -1,0 +1,14 @@
+examples/mods/themes/README.md
+  h_8a472ace01776f 45-47,50-51
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4a3c3aa087694f11481aee3a7cfe5c4d5a6fda58",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
