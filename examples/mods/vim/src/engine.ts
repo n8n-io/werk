@@ -776,6 +776,25 @@ export function startVim(host: VimHost) {
     },
   };
 
+  /**
+   * Another mod's command, which may move the cursor (README.md, "Plugins"): it finds it as the page's selection, with
+   * the count typed before the keys, and the cursor goes where it leaves it.
+   */
+  const runMods = (id: string, n: number) => {
+    const {dataset} = document.documentElement;
+    const back = code() === null ? textCursor.lend() : undefined;
+    dataset.vimCount = String(n);
+
+    try {
+      const result = host.run(id);
+      if (result.ok) back?.();
+
+      return result;
+    } finally {
+      delete dataset.vimCount;
+    }
+  };
+
   const run = (action: Action, label: string, n: number) => {
     if (isOwn(action)) {
       if (!own[action](n)) note(`Not here: ${label || action}`);
@@ -786,7 +805,7 @@ export function startVim(host: VimHost) {
         const id = part.slice('werk:'.length);
         if (/^(next-tab|prev-tab|next-needy)$/.test(id))
           stayNormalUntil = performance.now() + STAY_NORMAL_MS;
-        const result = host.run(id);
+        const result = id.startsWith('mod:') ? runMods(id, n) : host.run(id);
 
         if (result.ok) {
           reason = '';
@@ -1026,6 +1045,16 @@ export function startVim(host: VimHost) {
   );
 
   window.addEventListener('focusout', () => later(sync, 0), on);
+  // From a plugin whose motion ends later, such as after a letter was typed: the cursor goes to the page's selection.
+  document.addEventListener(
+    'vim-follow',
+    () => {
+      if (code() === null && !isTyping(focused())) textCursor.follow();
+      sync();
+    },
+    on,
+  );
+
   window.addEventListener(
     'pointerdown',
     event => {

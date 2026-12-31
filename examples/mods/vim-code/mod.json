@@ -1,0 +1,8 @@
+{
+  "id": "vim-code",
+  "name": "Vim: code blocks",
+  "description": "Motions for the Vim mod: to the next and previous code block, and one that selects the block.",
+  "icon": "code",
+  "window": "window.js",
+  "permissions": ["window.control"]
+}

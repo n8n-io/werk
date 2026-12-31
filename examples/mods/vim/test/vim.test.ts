@@ -217,3 +217,20 @@ test('window.js is one plain script', () => {
   assert.doesNotMatch(script, /^\s*(import|export) /m);
   assert.doesNotThrow(() => new Function(script));
 });
+
+test("a plugin's command can be given keys, brackets included", () => {
+  const lines = {
+    map: 'text ] c = werk:mod:vim-code/next (Next code block)\nvisual ] c = werk:mod:vim-code/next',
+  } as Record<string, string>;
+
+  const {raw, problems} = settingsOf(key => lines[key]);
+  const config = configOf(raw);
+  assert.deepEqual([...problems, ...config.problems], []);
+  for (const when of ['text', 'visual'] as const) {
+    const match = matchKeys(config.keymaps, [when], '] c');
+    assert.equal(
+      match.kind === 'run' && match.action,
+      'werk:mod:vim-code/next',
+    );
+  }
+});

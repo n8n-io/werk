@@ -1273,6 +1273,55 @@
     get point() {
       return this.#at();
     }
+    /**
+     * Shows another mod where the cursor is, in the one place every mod can read and write: the page's selection. It is
+     * collapsed on the cursor, or in visual mode what is selected. Returns what takes the cursor to where it was put
+     * since; `false`: nowhere else. Not in a document, where a selection would take the keyboard.
+     */
+    lend() {
+      const region = this.#region();
+      const head = this.#at();
+      const selection = getSelection();
+      if (
+        region === null ||
+        head === void 0 ||
+        selection === null ||
+        region.isContentEditable
+      )
+        return () => false;
+      if (this.#selecting === void 0)
+        selection.collapse(head.node, head.offset);
+      else this.#select();
+      const lent = placeOf(selection);
+
+      return () => {
+        const now = placeOf(selection);
+        if (now.every((part, i) => part === lent[i])) return false;
+
+        return this.follow();
+      };
+    }
+    /** Goes where the page's selection is: a collapsed one moves the cursor (and the end of a selection), another selects. */
+    follow() {
+      const region = this.#region();
+      const selection = getSelection();
+
+      if (selection === null || !selection.isCollapsed) {
+        if (!this.adopt()) return false;
+        this.#reveal();
+
+        return true;
+      }
+
+      const {focusNode, focusOffset} = selection;
+      if (region === null || focusNode === null || !region.contains(focusNode))
+        return false;
+      const to = drawnNear(region, focusNode, focusOffset);
+      if (to === void 0) return false;
+      this.goTo(to.node, to.offset);
+
+      return true;
+    }
     /** Takes the place a pointer chose: a press moves the cursor, a drag is a visual selection. */
     adopt() {
       const selection = getSelection();
@@ -1675,6 +1724,13 @@
       else if (below > 0) scroller.scrollBy({top: below, behavior: 'instant'});
     }
   };
+
+  const placeOf = selection => [
+    selection.anchorNode,
+    selection.anchorOffset,
+    selection.focusNode,
+    selection.focusOffset,
+  ];
 
   function readable(text) {
     const parent = text.parentElement;
@@ -3431,6 +3487,21 @@
       },
     };
 
+    const runMods = (id, n) => {
+      const {dataset} = document.documentElement;
+      const back = code() === null ? textCursor.lend() : void 0;
+      dataset.vimCount = String(n);
+
+      try {
+        const result = host.run(id);
+        if (result.ok) back?.();
+
+        return result;
+      } finally {
+        delete dataset.vimCount;
+      }
+    };
+
     const run = (action, label, n) => {
       if (isOwn(action)) {
         if (!own[action](n)) note(`Not here: ${label || action}`);
@@ -3441,7 +3512,7 @@
           const id = part.slice('werk:'.length);
           if (/^(next-tab|prev-tab|next-needy)$/.test(id))
             stayNormalUntil = performance.now() + STAY_NORMAL_MS;
-          const result = host.run(id);
+          const result = id.startsWith('mod:') ? runMods(id, n) : host.run(id);
 
           if (result.ok) {
             reason = '';
@@ -3663,6 +3734,15 @@
     );
 
     window.addEventListener('focusout', () => later(sync, 0), on);
+    document.addEventListener(
+      'vim-follow',
+      () => {
+        if (code() === null && !isTyping(focused())) textCursor.follow();
+        sync();
+      },
+      on,
+    );
+
     window.addEventListener(
       'pointerdown',
       event => {
