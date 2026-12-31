@@ -174,6 +174,8 @@ export function useModelConnect({
   );
 
   const [showOthers, setShowOthers] = useState(false);
+  const [bedrockRegion, setBedrockRegion] = useState('us-east-1');
+  const [bedrockModelId, setBedrockModelId] = useState('');
   /** The provider picked from the full list, kept alongside the pinned ones. */
   const [extra, setExtra] = useState<ProviderId | null>(null);
 
@@ -895,6 +897,14 @@ export function useModelConnect({
           baseURL: baseURL.trim(),
           apiKey: apiKey.trim(),
         };
+      } else if (provider === 'amazon-bedrock') {
+        credentialInput = {
+          name: providerInfo.name,
+          providerId: provider,
+          authKind: 'bedrock-api-key',
+          region: bedrockRegion.trim() || 'us-east-1',
+          apiKey: apiKey.trim(),
+        };
       } else {
         credentialInput = {
           name: providerInfo.name,
@@ -909,6 +919,37 @@ export function useModelConnect({
       onSettings(s);
 
       const added = s.credentials.find(c => !before.has(c.id));
+      const requestedBedrockModel =
+        provider === 'amazon-bedrock' ? bedrockModelId.trim() : '';
+
+      let preboundBedrockModelId: string | undefined;
+
+      if (added && requestedBedrockModel) {
+        const beforeModels = new Set(s.models.map(m => m.id));
+        const withModel = await host.settings({
+          type: 'settings.addModels',
+          models: [
+            {
+              kind: 'catalog',
+              providerId: 'amazon-bedrock',
+              modelId: requestedBedrockModel,
+              credentialId: added.id,
+            },
+          ],
+        });
+
+        if (!mountedRef.current || attemptRef.current !== attempt) return;
+        onSettings(withModel);
+        preboundBedrockModelId = withModel.models.find(
+          m => !beforeModels.has(m.id),
+        )?.id;
+
+        const retesting = await host.testCredential(added.id);
+
+        if (!mountedRef.current || attemptRef.current !== attempt) return;
+        onSettings(retesting);
+      }
+
       const credential = added && (await waitForCheck(added.id, attempt));
       if (!mountedRef.current || attemptRef.current !== attempt) return;
 
@@ -920,6 +961,15 @@ export function useModelConnect({
 
       // A key that doesn't work isn't kept: trying again starts clean, and skipping leaves nothing broken behind.
       if (credential.status === 'error' || credential.status === 'checking') {
+        if (preboundBedrockModelId) {
+          onSettings(
+            await host.settings({
+              type: 'settings.removeModel',
+              modelId: preboundBedrockModelId,
+            }),
+          );
+        }
+
         onSettings(
           await host.settings({
             type: 'settings.removeCredential',
@@ -990,7 +1040,10 @@ export function useModelConnect({
         );
       }
 
-      const pick = defaultModel(provider, models);
+      const pick =
+        (requestedBedrockModel
+          ? models.find(m => m.id === requestedBedrockModel)
+          : undefined) ?? defaultModel(provider, models);
 
       if (needsModel) {
         setCatalog(models);
@@ -1041,6 +1094,8 @@ export function useModelConnect({
     claudeConfigDir,
     provider,
     baseURL,
+    bedrockRegion,
+    bedrockModelId,
     apiKey,
     providerInfo.name,
     onSettings,
@@ -1173,6 +1228,10 @@ export function useModelConnect({
     setManualCallbackUrl,
     apiKey,
     baseURL,
+    bedrockRegion,
+    setBedrockRegion,
+    bedrockModelId,
+    setBedrockModelId,
     shownTabs,
     allProviders,
     showOthers,

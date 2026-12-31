@@ -168,6 +168,25 @@ test('amazonBedrock harness maps reasoning, caps images, and gates cachePoint to
     reasoningConfig: {type: 'adaptive', maxReasoningEffort: 'high'},
   });
 
+  // Nova 2 Lite uses enabled (not Anthropic's adaptive thinking) with maxReasoningEffort.
+  const novaConfig = {
+    ...claudeConfig,
+    id: 'amazon-bedrock/amazon.nova-2-lite-v1:0',
+    modelId: 'amazon.nova-2-lite-v1:0',
+    reasoning: {via: 'effort' as const, levels: ['low', 'medium', 'high']},
+    effort: 'high',
+  };
+
+  const novaHarness = modelHarnessFor(novaConfig);
+  const novaOpts = novaHarness.providerOptions(novaConfig, {
+    oneShot: false,
+    direct: true,
+  });
+
+  assert.deepEqual(novaOpts.bedrock, {
+    reasoningConfig: {type: 'enabled', maxReasoningEffort: 'high'},
+  });
+
   const disabledOpts = claudeHarness.providerOptions(
     {
       ...claudeConfig,

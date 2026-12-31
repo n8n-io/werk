@@ -483,6 +483,7 @@ function openrouterReasoning({
 }
 
 function bedrockReasoning({
+  modelId,
   reasoning,
   effort,
 }: ModelConfig): JSONObject | undefined {
@@ -503,7 +504,12 @@ function bedrockReasoning({
           ? effort
           : undefined;
 
-    return mapped ? {type: 'adaptive', maxReasoningEffort: mapped} : undefined;
+    if (!mapped) return undefined;
+
+    // Newer Claude models on Bedrock use adaptive thinking; Nova (e.g. Nova 2 Lite) and other models use enabled.
+    const type = /anthropic\.claude/i.test(modelId) ? 'adaptive' : 'enabled';
+
+    return {type, maxReasoningEffort: mapped};
   }
 
   if (reasoning.via === 'budget') {

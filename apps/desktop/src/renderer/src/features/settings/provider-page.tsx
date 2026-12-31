@@ -553,7 +553,16 @@ export function ProviderPage({
           ) : c.adapter === 'amazon-bedrock' ? (
             <BedrockAuthRows
               credential={c}
-              onUpdate={update => run(() => onCredentials.update(c.id, update))}
+              onUpdate={async update => {
+                let ok = false;
+
+                await run(async () => {
+                  await onCredentials.update(c.id, update);
+                  ok = true;
+                });
+
+                return ok;
+              }}
             />
           ) : c.adapter === 'google-vertex' && !c.hasKey ? (
             <>
@@ -1027,7 +1036,7 @@ function BedrockAuthRows({
     accessKeyId?: string;
     secretAccessKey?: string;
     sessionToken?: string;
-  }) => Promise<void>;
+  }) => Promise<boolean>;
 }) {
   const savedMode: BedrockAuthMode =
     c.authKind === 'bedrock-iam' || c.authKind === 'bedrock-profile'
@@ -1052,13 +1061,6 @@ function BedrockAuthRows({
 
     if (next === savedMode) {
       setPendingMode(null);
-
-      return;
-    }
-
-    if (next === 'bedrock-profile') {
-      setPendingMode(null);
-      void onUpdate({authKind: 'bedrock-profile'});
 
       return;
     }
@@ -1103,19 +1105,26 @@ function BedrockAuthRows({
         description={c.region ?? 'us-east-1'}
         action="Edit"
         initial={c.region ?? 'us-east-1'}
-        onSave={region => onUpdate({region})}
+        onSave={async region => {
+          await onUpdate({region});
+        }}
       />
       {activeMode === 'bedrock-profile' ? (
-        <EditableRow
-          title="AWS profile"
-          description={
-            c.awsProfile ??
-            'Default credential chain (~/.aws, aws sso login, or env).'
-          }
-          action="Edit"
-          initial={c.awsProfile ?? ''}
-          allowEmpty
-          onSave={awsProfile => onUpdate({awsProfile})}
+        <BedrockProfileRow
+          key={effectivePending ?? savedMode}
+          profile={c.awsProfile}
+          switching={effectivePending === 'bedrock-profile'}
+          onCancel={() => setPendingMode(null)}
+          onSave={async awsProfile => {
+            const ok = await onUpdate({
+              authKind: 'bedrock-profile',
+              awsProfile,
+            });
+
+            if (ok) setPendingMode(null);
+
+            return ok;
+          }}
         />
       ) : activeMode === 'bedrock-iam' ? (
         <BedrockIamRow
@@ -1124,8 +1133,11 @@ function BedrockAuthRows({
           defaultOpen={effectivePending === 'bedrock-iam'}
           onCancel={() => setPendingMode(null)}
           onSave={async update => {
-            await onUpdate({authKind: 'bedrock-iam', ...update});
-            setPendingMode(null);
+            const ok = await onUpdate({authKind: 'bedrock-iam', ...update});
+
+            if (ok) setPendingMode(null);
+
+            return ok;
           }}
         />
       ) : (
@@ -1135,12 +1147,103 @@ function BedrockAuthRows({
           defaultOpen={effectivePending === 'bedrock-api-key'}
           onCancel={() => setPendingMode(null)}
           onSave={async apiKey => {
-            await onUpdate({authKind: 'bedrock-api-key', apiKey});
-            setPendingMode(null);
+            const ok = await onUpdate({authKind: 'bedrock-api-key', apiKey});
+
+            if (ok) setPendingMode(null);
+
+            return ok;
           }}
         />
       )}
     </>
+  );
+}
+
+/** Inline editor for Amazon Bedrock local AWS profile (keeps mode switch pending until Save). */
+function BedrockProfileRow({
+  profile,
+  switching = false,
+  onCancel,
+  onSave,
+}: {
+  profile?: string;
+  switching?: boolean;
+  onCancel?: () => void;
+  onSave: (awsProfile: string) => Promise<boolean>;
+}) {
+  const [editing, setEditing] = useState(switching);
+  const [value, setValue] = useState(profile ?? '');
+  const [busy, setBusy] = useState(false);
+
+  const save = async () => {
+    if (busy) return;
+    setBusy(true);
+
+    try {
+      const ok = await onSave(value.trim());
+
+      if (ok) setEditing(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <SettingsRow
+      title="AWS profile"
+      description={
+        switching
+          ? 'Save to switch to your local AWS credential chain (this removes the stored key). Leave blank for the default profile.'
+          : (profile ??
+            'Default credential chain (~/.aws, aws sso login, or env).')
+      }
+    >
+      {editing ? (
+        <form
+          className="flex items-center gap-1.5"
+          onSubmit={e => {
+            e.preventDefault();
+            void save();
+          }}
+        >
+          <Input
+            className="h-8 w-52 font-mono type-small"
+            placeholder="default (optional)"
+            value={value}
+            onChange={e => setValue(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+            autoFocus
+          />
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={() => {
+              setEditing(false);
+              onCancel?.();
+            }}
+          >
+            Cancel
+          </Button>
+          <Button type="submit" size="sm" disabled={busy}>
+            Save
+          </Button>
+        </form>
+      ) : (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            setValue(profile ?? '');
+            setEditing(true);
+          }}
+        >
+          Edit
+        </Button>
+      )}
+    </SettingsRow>
   );
 }
 
@@ -1154,7 +1257,7 @@ function BedrockApiKeyRow({
   hasKey: boolean;
   defaultOpen?: boolean;
   onCancel?: () => void;
-  onSave: (apiKey: string) => Promise<void>;
+  onSave: (apiKey: string) => Promise<boolean>;
 }) {
   const [editing, setEditing] = useState(defaultOpen);
   const [value, setValue] = useState('');
@@ -1165,8 +1268,9 @@ function BedrockApiKeyRow({
     setBusy(true);
 
     try {
-      await onSave(value.trim());
-      setEditing(false);
+      const ok = await onSave(value.trim());
+
+      if (ok) setEditing(false);
     } finally {
       setBusy(false);
     }
@@ -1247,7 +1351,7 @@ function BedrockIamRow({
     accessKeyId: string;
     secretAccessKey: string;
     sessionToken?: string;
-  }) => Promise<void>;
+  }) => Promise<boolean>;
 }) {
   const [editing, setEditing] = useState(defaultOpen);
   const [accessKeyId, setAccessKeyId] = useState('');
@@ -1269,13 +1373,13 @@ function BedrockIamRow({
     setBusy(true);
 
     try {
-      await onSave({
+      const ok = await onSave({
         accessKeyId: accessKeyId.trim(),
         secretAccessKey: secretAccessKey.trim(),
         sessionToken: sessionToken.trim(),
       });
 
-      setEditing(false);
+      if (ok) setEditing(false);
     } finally {
       setBusy(false);
     }
