@@ -1,0 +1,20 @@
+apps/desktop/src/renderer/src/features/artifacts/file-drafts.ts
+  h_8a472ace01776f 22-24,155-158,222-228,232-236,241
+apps/desktop/src/renderer/src/features/artifacts/orphan-drafts.ts
+  h_8a472ace01776f 1-83
+apps/desktop/src/renderer/src/main.tsx
+  h_8a472ace01776f 8,115-119
+apps/desktop/test/orphan-drafts.test.ts
+  h_8a472ace01776f 1-230
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e1d1ddfb73e33d47d5cd404d9693d11caa7c9f7d",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
