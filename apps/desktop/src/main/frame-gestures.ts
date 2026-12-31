@@ -36,11 +36,16 @@ type Frame = Pick<WebFrameMain, 'url' | 'parent'>;
  * frame draws its own content, so it can answer a press on anything with a link, like any web page can.
  */
 export class FrameGestures {
-  private last: {frame: Frame; at: number} | null = null;
+  private last: {frame: Frame; at: number; press: number} | null = null;
+  private presses = 0;
   /** When any input that Chromium may count as an activation was last seen, in a frame or not. */
   private seenAt = -Infinity;
 
-  constructor(private readonly now: () => number = Date.now) {}
+  /** `onPress` is told the number of each press, before the frame gets it. */
+  constructor(
+    private readonly onPress: (press: number) => void = () => {},
+    private readonly now: () => number = Date.now,
+  ) {}
 
   watch(contents: WebContents): void {
     contents.on('before-mouse-event', (_e, mouse) => {
@@ -66,7 +71,9 @@ export class FrameGestures {
   }
 
   private pressed(frame: Frame | null): void {
-    this.last = frame && {frame, at: this.now()};
+    const press = ++this.presses;
+    this.last = frame && {frame, at: this.now(), press};
+    this.onPress(press);
   }
 
   /**
@@ -75,13 +82,12 @@ export class FrameGestures {
    * when no input was seen, so an activation the browser reports is from what Electron doesn't show: touch or a
    * screen reader.
    *
-   * What the frame asked for `askedAgo` milliseconds back can't use a press made since: that one stays for what it's for.
+   * What the frame asked for when press `upTo` was the last one made can't use a later one, which stays for its own.
    */
-  take(nonce: string, askedAgo = 0): boolean | null {
+  take(nonce: string, upTo = Infinity): boolean | null {
     const last = this.last;
-    const now = this.now();
 
-    if (last && now - last.at <= CLAIM_MS && last.at <= now - askedAgo)
+    if (last && this.now() - last.at <= CLAIM_MS && last.press <= upTo)
       for (let f: Frame | null = last.frame; f; f = f.parent) {
         if (nonceOf(f) !== nonce) continue;
         this.last = null;
@@ -89,7 +95,7 @@ export class FrameGestures {
         return true;
       }
 
-    return now - this.seenAt < ACTIVATION_MS ? false : null;
+    return this.now() - this.seenAt < ACTIVATION_MS ? false : null;
   }
 }
 
