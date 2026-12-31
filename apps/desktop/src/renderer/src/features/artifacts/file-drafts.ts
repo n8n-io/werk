@@ -54,8 +54,14 @@ function lose(key: string, error?: unknown) {
 /** Brings what's stored for a key in line with what's in memory. */
 function write(key: string) {
   unwritten.delete(key);
-  if (!store) return;
   const draft = drafts.get(key);
+
+  if (!store) {
+    if (draft) lose(key);
+
+    return;
+  }
+
   const size = draft
     ? draft.base.length + draft.text.length + (draft.theirs?.length ?? 0)
     : 0;
@@ -110,21 +116,44 @@ const isDraft = (v: unknown): v is FileDraft =>
   typeof (v as FileDraft).text === 'string' &&
   ['string', 'undefined'].includes(typeof (v as FileDraft).theirs);
 
+/** How long the store may take to answer: the window waits for it, and mustn't stay blank when it never does. */
+const RESTORE_WITHIN = 3000;
+
 /**
- * Brings back the drafts kept in `from`, and keeps them there from now on; called before the app renders.
- * `notify` hears of a file whose edits couldn't be kept.
+ * Brings back the drafts kept in `from`, and keeps them there from now on; called before the app renders. `notify`
+ * hears of a file whose edits won't be kept. Resolves to the paths whose kept edits couldn't be read.
+ *
+ * Rejects if the store can't be read in time. Nothing is written to it then, so what it holds isn't overwritten by
+ * edits made without seeing it: it's there for the next reload, and until then new edits are in memory only.
  */
 export async function restoreDrafts(
   from: LocalStore,
   notify: (path: string) => void = () => {},
-): Promise<void> {
-  store = from;
+): Promise<string[]> {
   onNotKept = notify;
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
-  for (const [key, draft] of await from.all())
-    if (isDraft(draft) && !drafts.has(key)) drafts.set(key, draft);
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("The unsaved edits weren't read in time.")),
+      RESTORE_WITHIN,
+    );
+  });
+
+  const kept = await Promise.race([from.all(), late]).finally(() =>
+    clearTimeout(timer),
+  );
+
+  store = from;
+  const unreadable: string[] = [];
+
+  for (const [key, draft] of kept)
+    if (!isDraft(draft)) unreadable.push(key.slice(key.indexOf('\n') + 1));
+    else if (!drafts.has(key)) drafts.set(key, draft);
 
   emit();
+
+  return unreadable;
 }
 
 function emit() {
@@ -248,14 +277,24 @@ export function useCreatedPaths(scope: string | null): ReadonlySet<string> {
 }
 
 /**
- * A draft of a file that's on disk, set against what the disk holds now: null when the disk has the user's text, with
- * `theirs` when it changed to something else and one of the two has to be picked.
+ * A draft set against what the disk holds now, null for no file: null when the disk has the user's text, with `theirs`
+ * when it holds something else than the edits started from, and one of the two has to be picked.
+ *
+ * A file that went away under unsaved edits is `created` anew by saving them. It keeps its `base`, so when it comes
+ * back (a branch switched and switched back) it's the file it was, not one somebody else made.
  */
-export function withDisk(draft: FileDraft, disk: string): FileDraft | null {
+export function withDisk(
+  draft: FileDraft,
+  disk: string | null,
+): FileDraft | null {
   if (disk === draft.text) return null;
-  const theirs = disk === draft.base ? undefined : disk;
+  const theirs = disk === null || disk === draft.base ? undefined : disk;
+  const created =
+    disk === null || (!!draft.created && !draft.base && theirs !== undefined);
 
-  return theirs === draft.theirs ? draft : {...draft, theirs};
+  return theirs === draft.theirs && created === !!draft.created
+    ? draft
+    : {base: draft.base, text: draft.text, theirs, created};
 }
 
 /** The lines of `after` that differ from `before`, as one range from the first change to the last; null if none. */

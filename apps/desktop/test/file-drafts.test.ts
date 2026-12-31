@@ -35,6 +35,8 @@ const store: LocalStore = {
 
 const tooBig: string[] = [];
 
+const allEntries = store.all;
+
 /** Lets the wait between writes run out: what's waiting is written, and the next edit is written at once. */
 const settle = (t: TestContext) => {
   t.mock.timers.tick(250);
@@ -43,12 +45,35 @@ const settle = (t: TestContext) => {
 
 const edit = (text: string): FileDraft => ({base: 'one', text});
 
-test('drafts kept before a reload come back, and junk does not', async () => {
+test('a store that never answers is given up on, and nothing in it is overwritten', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  saved.set('t9\na.txt', edit('from before'));
+  store.all = () => new Promise(() => {});
+  const untold: string[] = [];
+  const restoring = restoreDrafts(store, path => untold.push(path));
+  const failed = assert.rejects(restoring, /in time/);
+  t.mock.timers.tick(3000);
+  await failed;
+
+  setDraft('t9', 'a.txt', edit('typed since'));
+  settle(t);
+  assert.deepEqual(saved.get('t9\na.txt'), edit('from before'));
+  assert.deepEqual(untold, ['a.txt']);
+
+  setDraft('t9', 'a.txt', null);
+  settle(t);
+  assert.deepEqual(saved.get('t9\na.txt'), edit('from before'));
+  store.all = allEntries;
+});
+
+test('drafts kept before a reload come back, and one that cannot be read is named', async () => {
   saved.set('t0\na.txt', edit('two'));
   saved.set('t0\nnew.txt', {base: '', text: '', created: true});
   saved.set('t0\njunk', {text: 1});
 
-  await restoreDrafts(store, path => tooBig.push(path));
+  assert.deepEqual(await restoreDrafts(store, path => tooBig.push(path)), [
+    'junk',
+  ]);
 
   assert.deepEqual(getDraft('t0', 'a.txt'), edit('two'));
   assert.equal(getDraft('t0', 'new.txt')?.created, true);
@@ -123,8 +148,38 @@ test('edits are set against the file on disk, so a change there is never lost', 
 
   const conflict = withDisk(draft, 'theirs');
   assert.ok(conflict);
-  assert.deepEqual(conflict, {base: 'one', text: 'mine', theirs: 'theirs'});
+  assert.equal(conflict.base, 'one');
+  assert.equal(conflict.text, 'mine');
+  assert.equal(conflict.theirs, 'theirs');
+  assert.ok(!conflict.created);
   assert.equal(withDisk(conflict, 'theirs'), conflict);
   assert.equal(withDisk(conflict, 'later')?.theirs, 'later');
   assert.equal(withDisk(conflict, 'one')?.theirs, undefined);
+});
+
+test('a file that goes away under unsaved edits and comes back is the same file', () => {
+  const gone = withDisk(edit('mine'), null);
+  assert.ok(gone);
+  assert.equal(gone.created, true);
+  assert.equal(gone.text, 'mine');
+  assert.equal(withDisk(gone, null), gone);
+
+  const back = withDisk(gone, 'one');
+  assert.ok(back);
+  assert.ok(!back.created);
+  assert.equal(back.theirs, undefined);
+  assert.equal(back.base, 'one');
+
+  const changed = withDisk(gone, 'other');
+  assert.equal(changed?.theirs, 'other');
+  assert.ok(!changed?.created);
+});
+
+test('a new file the agent made too asks which to keep, as one it created', () => {
+  const made: FileDraft = {base: '', text: 'mine', created: true};
+  const conflict = withDisk(made, 'theirs');
+  assert.equal(conflict?.theirs, 'theirs');
+  assert.equal(conflict?.created, true);
+  assert.equal(withDisk(made, 'mine'), null);
+  assert.equal(withDisk(conflict!, null)?.theirs, undefined);
 });

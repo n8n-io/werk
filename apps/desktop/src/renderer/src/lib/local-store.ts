@@ -3,6 +3,7 @@
  * unlike view state, which the host shares with other windows and devices.
  */
 export interface LocalStore {
+  /** Everything kept; a value that can't be read is undefined, and doesn't keep the others from being read. */
   all(): Promise<[key: string, value: unknown][]>;
   put(key: string, value: unknown): Promise<void>;
   delete(key: string): Promise<void>;
@@ -18,24 +19,36 @@ export function localStore(name: string): LocalStore {
     (opening ??= new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open(name, 1);
       request.onupgradeneeded = () => request.result.createObjectStore(TABLE);
-      request.onsuccess = () => resolve((db = request.result));
-      request.onerror = () => reject(request.error);
+
+      request.onsuccess = () => {
+        db = request.result;
+
+        // Chromium drops the connection when its storage fails: the next call opens a new one.
+        db.onclose = () => {
+          db = undefined;
+          opening = undefined;
+        };
+
+        resolve(db);
+      };
+
+      request.onerror = () => {
+        opening = undefined;
+        reject(request.error);
+      };
     }));
 
   /**
-   * Runs `act` in a transaction. Once the database is open it starts and commits it before returning, so a write made
-   * as the page goes away still lands.
+   * Makes one change. Once the database is open it's started and committed before this returns, so a write made as the
+   * page goes away still lands.
    */
-  function run<T>(
-    mode: IDBTransactionMode,
-    act: (table: IDBObjectStore) => () => T,
-  ): Promise<T> {
+  function change(act: (table: IDBObjectStore) => void): Promise<void> {
     const start = (opened: IDBDatabase) =>
-      new Promise<T>((resolve, reject) => {
-        const tx = opened.transaction(TABLE, mode);
-        const result = act(tx.objectStore(TABLE));
-        tx.oncomplete = () => resolve(result());
-        tx.onabort = () => reject(tx.error);
+      new Promise<void>((resolve, reject) => {
+        const tx = opened.transaction(TABLE, 'readwrite');
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error ?? new Error('The write failed.'));
+        act(tx.objectStore(TABLE));
         tx.commit();
       });
 
@@ -43,28 +56,36 @@ export function localStore(name: string): LocalStore {
   }
 
   return {
-    all: () =>
-      run('readonly', table => {
+    async all() {
+      const opened = db ?? (await open());
+
+      return new Promise((resolve, reject) => {
+        const found: [string, unknown][] = [];
+        // Never committed by hand: Chromium loads a large value apart from its request, and a transaction told to
+        // commit completes without waiting for it. Left alone, it completes once every request was answered.
+        const tx = opened.transaction(TABLE, 'readonly');
+        const table = tx.objectStore(TABLE);
         const keys = table.getAllKeys();
-        const values = table.getAll();
 
-        return () =>
-          keys.result.map((key, i): [string, unknown] => [
-            String(key),
-            values.result[i],
-          ]);
-      }),
-    put: (key, value) =>
-      run('readwrite', table => {
-        table.put(value, key);
+        keys.onsuccess = () => {
+          for (const key of keys.result) {
+            const value = table.get(key);
+            value.onsuccess = () => found.push([String(key), value.result]);
 
-        return () => undefined;
-      }),
-    delete: key =>
-      run('readwrite', table => {
-        table.delete(key);
+            value.onerror = event => {
+              // Or the whole transaction is aborted, and the other values with it.
+              event.preventDefault();
+              console.error(`Couldn't read ${name}:`, value.error);
+              found.push([String(key), undefined]);
+            };
+          }
+        };
 
-        return () => undefined;
-      }),
+        tx.oncomplete = () => resolve(found);
+        tx.onabort = () => reject(tx.error ?? new Error('The read failed.'));
+      });
+    },
+    put: (key, value) => change(table => table.put(value, key)),
+    delete: key => change(table => table.delete(key)),
   };
 }

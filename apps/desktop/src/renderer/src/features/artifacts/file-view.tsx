@@ -277,25 +277,21 @@ export function FileView({
 
           const {file: was, draft: d} = latest.current;
 
-          // A new file is on disk before the user saved it: the agent made it too. The same text, or something that
-          // can't be edited, is simply taken; otherwise the user picks which to keep.
-          if (d?.created) {
+          // Unsaved edits are compared with what's on disk at every read, a tab's first one too: edits kept from
+          // before a reload may be older than the file. A new file may be there before the user saved it: the agent
+          // made it too, and the user picks which to keep.
+          if (d && f.type === 'text') {
             setFile(f);
-            if (f.type !== 'text' || f.text === d.text)
-              setDraft(scope, tab.path, null);
-            else if (f.text !== d.theirs)
-              setDraft(scope, tab.path, {...d, theirs: f.text});
+            const next = withDisk(d, f.text);
+            if (next !== d) setDraft(scope, tab.path, next);
 
             return;
           }
 
-          // Unsaved edits are compared with what's on disk at every read, a tab's first one too: edits kept from
-          // before a reload may be older than the file.
-          if (d && f.type === 'text') {
+          // Something that can't be edited is simply taken in a new file's place.
+          if (d?.created && !d.base) {
             setFile(f);
-
-            const next = withDisk(d, f.text);
-            if (next !== d) setDraft(scope, tab.path, next);
+            setDraft(scope, tab.path, null);
 
             return;
           }
@@ -328,12 +324,8 @@ export function FileView({
           // file deleted under unsaved edits: the text stays in the editor, and saving creates the file.
           setError(null);
           setFile(blankFile(tab.path));
-          if (!d.created || d.theirs !== undefined)
-            setDraft(scope, tab.path, {
-              base: '',
-              text: d.text,
-              created: true,
-            });
+          const next = withDisk(d, null);
+          if (next !== d) setDraft(scope, tab.path, next);
         },
       );
 
