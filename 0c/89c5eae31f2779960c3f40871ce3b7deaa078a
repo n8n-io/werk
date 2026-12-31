@@ -1,0 +1,20 @@
+packages/host/skills/mod-author/SKILL.md
+  h_8a472ace01776f 164-165
+packages/host/src/mods/mod-app-actions.ts
+  h_8a472ace01776f 18,22,49,55,60-69
+packages/host/src/mods/mod-manager.ts
+  h_8a472ace01776f 4403-4410,4802,5069,5092,5105,5130,5188,5213,5253,5310,5389
+packages/host/test/mod-protection.test.ts
+  h_8a472ace01776f 20,35,57,552-632
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0c89c5eae31f2779960c3f40871ce3b7deaa078a",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
