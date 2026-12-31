@@ -143,3 +143,27 @@ test('Changes only replaces a preview in the selected pane', () => {
 
   assert.equal(next.tabs[0]?.fromTree, true);
 });
+
+test('source: true sets and increments the source request counter on each Open as Text', () => {
+  const opened = openFileTabInList([], 'README.md', {
+    from: 'tree',
+    source: true,
+  });
+
+  assert.equal(opened.tabs[0]?.source, 1);
+
+  // Re-opening the same tab with Open as Text bumps the counter so FileView switches back to source mode.
+  const reopened = openFileTabInList(opened.tabs, 'README.md', {
+    from: 'tree',
+    source: true,
+  });
+
+  assert.equal(reopened.tabs[0]?.source, 2);
+
+  // Opening normally leaves the existing counter unchanged.
+  const normal = openFileTabInList(reopened.tabs, 'README.md', {
+    from: 'tree',
+  });
+
+  assert.equal(normal.tabs[0]?.source, 2);
+});

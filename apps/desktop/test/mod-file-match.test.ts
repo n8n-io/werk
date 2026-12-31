@@ -137,3 +137,60 @@ test('bounds pathological wildcard patterns without catastrophic backtracking', 
     `expected bounded match time (<100ms), took ${elapsedMs.toFixed(1)}ms`,
   );
 });
+
+test('ranks exact path > exact filename > path wildcard > filename wildcard > extension', () => {
+  const extViewer = makeArtifact({
+    id: 'ext',
+    modId: 'm1',
+    filePatterns: ['.yaml'],
+  });
+
+  const wildcardViewer = makeArtifact({
+    id: 'wildcard',
+    modId: 'm2',
+    filePatterns: ['*.yaml'],
+  });
+
+  const pathWildcardViewer = makeArtifact({
+    id: 'path-wildcard',
+    modId: 'm3',
+    filePatterns: ['cad/*.yaml'],
+  });
+
+  const exactFileViewer = makeArtifact({
+    id: 'exact-file',
+    modId: 'm4',
+    filePatterns: ['spine.yaml'],
+  });
+
+  const exactPathViewer = makeArtifact({
+    id: 'exact-path',
+    modId: 'm5',
+    filePatterns: ['cad/spine.yaml'],
+  });
+
+  // Register generic viewers before specific ones with the same default order.
+  const snapshot: Pick<ModUiSnapshot, 'artifacts' | 'enabledWorkspaces'> = {
+    artifacts: [
+      extViewer,
+      wildcardViewer,
+      pathWildcardViewer,
+      exactFileViewer,
+      exactPathViewer,
+    ],
+  };
+
+  assert.deepEqual(
+    findModArtifactsForFile(snapshot, '/proj/cad/spine.yaml').map(a => a.id),
+    ['exact-path', 'exact-file', 'path-wildcard', 'wildcard', 'ext'],
+  );
+
+  // Specifically verify a folder wildcard beats a generic filename wildcard.
+  assert.equal(
+    matchModArtifactForFile(
+      {artifacts: [wildcardViewer, pathWildcardViewer]},
+      '/proj/cad/spine.yaml',
+    )?.id,
+    'path-wildcard',
+  );
+});

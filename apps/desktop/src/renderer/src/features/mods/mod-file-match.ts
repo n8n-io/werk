@@ -116,8 +116,10 @@ function matchPathGlob(pattern: string, path: string): boolean {
 
 /**
  * Specificity score for a matched pattern (higher = more specific):
- * - 3: exact filename or path without wildcards (e.g. `spine.yaml`, `cad/spine.yaml`)
- * - 2: glob pattern with wildcards (e.g. `*.kicad_pcb`, `cad/parts/*.yaml`)
+ * - 5: exact path without wildcards (e.g. `cad/spine.yaml`)
+ * - 4: exact filename without wildcards (e.g. `spine.yaml`)
+ * - 3: path pattern with wildcards (e.g. `cad/*.yaml`, `cad/parts/*.yaml`)
+ * - 2: filename wildcard (e.g. `*.yaml`, `*.kicad_pcb`)
  * - 1: leading-dot extension shorthand (e.g. `.step`, `.gltf`)
  */
 function matchPatternScore(
@@ -148,18 +150,18 @@ function matchPatternScore(
 
     if (!hasWildcard) {
       return normalizedPath === clean || normalizedPath.endsWith(`/${clean}`)
-        ? 3
+        ? 5
         : 0;
     }
 
-    if (matchPathGlob(clean, normalizedPath)) return 2;
+    if (matchPathGlob(clean, normalizedPath)) return 3;
 
-    return matchPathGlob(`**/${clean}`, normalizedPath) ? 2 : 0;
+    return matchPathGlob(`**/${clean}`, normalizedPath) ? 3 : 0;
   }
 
   // Basename pattern (no '/')
   if (!hasWildcard) {
-    return normalizedBase === pat ? 3 : 0;
+    return normalizedBase === pat ? 4 : 0;
   }
 
   return matchSegment(pat, normalizedBase) ? 2 : 0;
