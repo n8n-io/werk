@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
+import {mkdir, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {after, before, test} from 'node:test';
 import {setTimeout as wait} from 'node:timers/promises';
@@ -8,7 +9,7 @@ import {promisify} from 'node:util';
 
 /**
  * Voice's hands on the real window. Every thread's menu looks the same, so only the page itself can show whether a yes
- * said about one thread is taken for another.
+ * said about one thread is taken for another, and what a menu or a button turns out to be called.
  */
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const WERKCTL = join(ROOT, '.agents/skills/verify-werk/werkctl.mjs');
@@ -46,8 +47,34 @@ const closeMenu = () =>
 const archive = (turn: number, yes: boolean) =>
   inPage<{ok: boolean; needsYes?: string}>(`
     const line = window.voice.lines().find(l => l.includes('menuitem "Archive'));
-    return window.voice.act('press', line, ${turn}, ${yes});
+    return window.voice.act('press', line, ${turn}, ${yes}, '', true);
   `);
+
+interface Step {
+  ok: boolean;
+  note: string;
+  needsYes?: string;
+}
+
+/** Does a step on the first control whose line has these words, as if the user had just said yes to it. */
+const step = (op: string, words: string, text = '') =>
+  inPage<Step>(`
+    for (let i = 0; i < 25; i++) {
+      const line = window.voice.lines().find(l => l.includes(${JSON.stringify(words)}));
+      if (line) return window.voice.act(${JSON.stringify(op)}, line, 9, true, ${JSON.stringify(text)});
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
+    return {ok: false, note: 'not on screen: ' + window.voice.lines().join(' | ')};
+  `);
+
+const openSettings = async (tab: string) => {
+  await werkctl('press', 'Meta+,');
+  const opened = await step('press', `"${tab}"`);
+  assert.equal(opened.ok, true, opened.note);
+};
+
+const call = async <T>(method: string, ...args: unknown[]): Promise<T> =>
+  (await werkctl<{value: T}>('call', method, JSON.stringify(args))).value;
 
 /** Names come a moment after the first answer, and an archived thread leaves the list a moment after the press. */
 async function listed(count: number): Promise<void> {
@@ -55,9 +82,12 @@ async function listed(count: number): Promise<void> {
   assert.equal(await threads(), count);
 }
 
+/** Where the test project is. */
+let demo = '';
+
 before(async () => {
   await werkctl('launch', '--fresh');
-  await werkctl('seed', 'project', 'demo');
+  demo = (await werkctl<{path: string}>('seed', 'project', 'demo')).path;
 
   for (const message of ['one', 'two', 'three']) {
     await werkctl('press', 'Meta+N');
@@ -71,9 +101,9 @@ before(async () => {
     const settle = () => new Promise(resolve => setTimeout(resolve, 400));
     window.voice = {
       lines: () => screen.look().split('\\n').filter(l => l.startsWith('#')),
-      act: async (op, line, turn, confirmed) => {
+      act: async (op, line, turn, confirmed, text = '', risky = false) => {
         const name = /"([^"]*)"/.exec(line)?.[1] ?? '';
-        const result = await screen.act({op, target: line.split(' ')[0], name, text: '', risky: op === 'press'}, {turn, confirmed});
+        const result = await screen.act({op, target: line.split(' ')[0], name, text, risky}, {turn, confirmed});
         await settle();
         return result;
       },
@@ -109,4 +139,56 @@ test('a yes counts for the thread it was said about, once', async () => {
   await openMenu(1);
   assert.ok((await archive(4, true)).needsYes, 'the same yes is used up');
   await closeMenu();
+});
+
+test('how long archived threads are kept is for the user to pick, in the menu too', async () => {
+  const kept = async () =>
+    (await call<{archiveRetentionDays: number}>('getSettings'))
+      .archiveRetentionDays;
+
+  const before = await kept();
+  await openSettings('Agent');
+  assert.match(
+    (await step('choose', '"Archive window', '30 days')).note,
+    /the user picks it/,
+  );
+
+  // Opening the menu for them is fine. Picking from it is not.
+  await step('press', '"Archive window');
+  assert.match(
+    (await step('press', 'menuitemradio "30 days')).note,
+    /picks it/,
+  );
+
+  await closeMenu();
+  assert.equal(await kept(), before);
+});
+
+test('a mod that came with a repository is for the user to approve', async () => {
+  const folder = join(demo, '.n8n-loop/mods/greeter');
+  await mkdir(folder, {recursive: true});
+  await writeFile(join(folder, 'host.mjs'), 'export default {onStart() {}};');
+
+  await writeFile(
+    join(folder, 'mod.json'),
+    JSON.stringify({
+      id: 'greeter',
+      name: 'Greeter',
+      description: 'Says hello.',
+      host: 'host.mjs',
+    }),
+  );
+
+  await werkctl('seed', 'settings', '{"featureFlags": {"mods": true}}');
+  const greeter = async () =>
+    (
+      await call<{mods: {id: string; approved: boolean}[]}>('modsRefresh')
+    ).mods.find(m => m.id === 'greeter');
+
+  assert.equal((await greeter())?.approved, false);
+  await openSettings('Mods');
+  await step('press', '"Review Greeter"');
+  const pressed = await step('press', '"Approve and turn on"');
+  assert.match(pressed.note, /only the user can allow this/);
+  assert.equal((await greeter())?.approved, false);
 });
