@@ -1,0 +1,16 @@
+examples/mods/palette/src/view.ts
+  h_8a472ace01776f 300-301,347,357-358
+examples/mods/palette/window.js
+  h_8a472ace01776f 70,73,120,126,132,134,230,258,263,507-508,554,564-565,661
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a2d45655f6ebc35047a1094ac181d261608871de",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
