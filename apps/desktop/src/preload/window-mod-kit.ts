@@ -270,11 +270,15 @@ export function windowModKit(bridge: WindowModBridge): void {
   let settings = {...bridge.settings};
   const settingListeners = new Set<(changed: typeof settings) => unknown>();
 
+  // A setting may be named as something every object has, and one that's cleared isn't there.
+  const settingIn = (from: typeof settings, key: string) =>
+    Object.hasOwn(from, key) ? from[key] : undefined;
+
   const settingsOff = bridge.watchSettings(next => {
     const changed = Object.fromEntries(
       [...new Set([...Object.keys(settings), ...Object.keys(next)])]
-        .filter(key => settings[key] !== next[key])
-        .map(key => [key, next[key]]),
+        .filter(key => settingIn(settings, key) !== settingIn(next, key))
+        .map(key => [key, settingIn(next, key)]),
     ) as typeof settings;
 
     settings = {...next};
@@ -435,9 +439,7 @@ export function windowModKit(bridge: WindowModBridge): void {
     },
     settings: {
       get<T>(key: string) {
-        return (Object.hasOwn(settings, key) ? settings[key] : undefined) as
-          | T
-          | undefined;
+        return settingIn(settings, key) as T | undefined;
       },
       onChange(fn) {
         isFn(fn, 'settings.onChange');

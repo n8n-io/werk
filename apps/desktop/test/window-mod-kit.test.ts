@@ -626,9 +626,12 @@ test('settings: what is set now, and only what changed is told', () => {
   assert.equal(werk.settings.get('leader'), ',');
   assert.equal(werk.settings.get('size'), undefined);
   assert.deepEqual(heard, [{leader: ',', size: undefined, on: false}]);
+  tell({leader: ',', on: false, toString: 'a'});
+  tell({leader: ',', on: false});
+  assert.deepEqual(heard.slice(1), [{toString: 'a'}, {toString: undefined}]);
   stop();
   tell({leader: ';'});
-  assert.equal(heard.length, 1);
+  assert.equal(heard.length, 3);
 });
 
 test('the rest reaches the app, and nothing does after a stop', () => {
