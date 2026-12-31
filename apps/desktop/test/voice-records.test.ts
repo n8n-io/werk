@@ -17,7 +17,7 @@ function setup() {
   const removed: string[] = [];
 
   /** What fails right now. */
-  const broken = new Set<'update'>();
+  const broken = new Set<'update' | 'forgotten'>();
 
   const tasks: {
     id: string;
@@ -119,6 +119,10 @@ function setup() {
       },
       memoryFind: async () => [
         {id: 'm1', scope: {kind: 'user'}, text: 'Likes short answers'},
+      ],
+      memoryHistory: async () => [
+        {version: 2, after: {}},
+        ...(broken.has('forgotten') ? [{version: 3, after: null}] : []),
       ],
       listBots: async () => ({bots}),
       deleteBot: async (id: string) => {
@@ -383,6 +387,75 @@ test('undo remembers the last twenty, and older ones still come back by name', a
 
   assert.match((await records.undo()).detail ?? '', /tasks\.restore/);
   assert.equal((await records.restoreTask('Errand number 0')).ok, true);
+});
+
+test('a title several tasks share means the one they are looking at', async () => {
+  const {records, saved, tasks} = setup();
+
+  tasks.push(
+    {...tasks[0]!, id: 'x1', title: 'Send invoice'},
+    {...tasks[0]!, id: 'x2', title: 'Send invoice'},
+    {...tasks[0]!, id: 'gone', title: 'Send invoice', dismissed: true},
+  );
+
+  assert.equal((await records.completeTask('Send invoice')).ok, false);
+  await records.completeTask('Send invoice', true, 'x2');
+  assert.deepEqual(saved, [{id: 'x2', completed: true}]);
+
+  // The dismissed one is open: the others are left alone.
+  tasks.splice(3, 1);
+  const looking = 'gone';
+
+  for (const answer of [
+    await records.completeTask('Send invoice', true, looking),
+    await records.updateTask('Send invoice', {notes: 'Paid'}, looking),
+    await records.deleteTask('Send invoice', yes, looking),
+  ]) {
+    assert.match(answer.summary, /is dismissed/);
+  }
+
+  assert.equal(saved.length, 1);
+  await records.restoreTask('Send invoice', looking);
+  assert.deepEqual(saved.at(-1), {id: 'gone', dismissed: false});
+
+  // Finished already, so its namesake must not be finished instead. It can still be changed.
+  tasks.find(t => t.id === 'gone')!.dismissed = false;
+  tasks.find(t => t.id === 'gone')!.completed = true;
+  const count = saved.length;
+  const again = await records.completeTask('Send invoice', true, looking);
+  assert.match(again.summary, /already finished/);
+  assert.equal(saved.length, count);
+  await records.updateTask('Send invoice', {notes: 'Paid'}, looking);
+  assert.deepEqual(saved.at(-1), {id: 'gone', notes: 'Paid'});
+
+  // Another task being open doesn't matter.
+  assert.equal(
+    (await records.completeTask('Book the train', true, 'x2')).ok,
+    true,
+  );
+
+  assert.deepEqual(saved.at(-1), {id: 'b', completed: true});
+});
+
+test('undo goes past what was deleted for good since', async () => {
+  const {records, saved, tasks, broken} = setup();
+  await records.deleteTask('train', first);
+  await records.deleteTask('train', yes);
+  await records.forget('short answers', {turn: 2, confirmed: false});
+  await records.forget('short answers', {turn: 3, confirmed: true});
+  broken.add('forgotten');
+  await records.deleteTask('Priya', {turn: 4, confirmed: false});
+  await records.deleteTask('Priya', {turn: 5, confirmed: true});
+  tasks.splice(0, 1);
+
+  const back = await records.undo();
+  assert.match(back.summary, /Book the train/);
+  assert.match(
+    back.detail ?? '',
+    /for good since: Call Priya[^.]*short answers/,
+  );
+
+  assert.deepEqual(saved.at(-1), {id: 'b', dismissed: false});
 });
 
 test('a task from another service is hidden here, never deleted there', async () => {

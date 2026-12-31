@@ -231,6 +231,8 @@ export interface VoiceAppSnapshot {
   activeThreadRunning: boolean;
   activeView: string;
   activeViewDetail?: string | null;
+  /** The task open on the Tasks page. Several can have its title. */
+  openTaskId?: string | null;
   activeTab?: VoiceTabInfo | null;
   /** All front tabs currently visible across split panes (present when split view is active). */
   visibleTabs?: VoiceTabInfo[];
@@ -320,17 +322,30 @@ export interface VoiceRecords {
     day?: string;
     notes?: string;
   }) => Promise<VoiceToolResult>;
-  completeTask: (title: string, done?: boolean) => Promise<VoiceToolResult>;
+  /** For these, `openId` is the task they are looking at: a title it shares with others means that one. */
+  completeTask: (
+    title: string,
+    done?: boolean,
+    openId?: string | null,
+  ) => Promise<VoiceToolResult>;
   listTasks: () => Promise<VoiceToolResult>;
   remember: (text: string) => Promise<VoiceToolResult>;
   listMemories: () => Promise<VoiceToolResult>;
   updateTask: (
     title: string,
     changes: {title?: string; day?: string; notes?: string},
+    openId?: string | null,
   ) => Promise<VoiceToolResult>;
   /** Takes it out of every list. It stays the same task, so it can come back whole. */
-  deleteTask: (title: string, ask: VoiceAsk) => Promise<VoiceToolResult>;
-  restoreTask: (title: string) => Promise<VoiceToolResult>;
+  deleteTask: (
+    title: string,
+    ask: VoiceAsk,
+    openId?: string | null,
+  ) => Promise<VoiceToolResult>;
+  restoreTask: (
+    title: string,
+    openId?: string | null,
+  ) => Promise<VoiceToolResult>;
   forget: (about: string, ask: VoiceAsk) => Promise<VoiceToolResult>;
   listBots: () => Promise<VoiceToolResult>;
   getBot: (name: string) => Promise<VoiceToolResult>;
