@@ -5,6 +5,7 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 import {dismissNotice, notify, showNotice} from '@/lib/notify';
 
 import {modErrorText} from './mod-display';
+import {modPresses} from './mod-presses';
 
 /** How long an action runs before we say so; most finish sooner. */
 const BUSY_AFTER_MS = 800;
@@ -42,7 +43,9 @@ export async function runModAction(
   }, BUSY_AFTER_MS);
 
   try {
-    await host.modsUiAction({modId: item.modId, ...input});
+    await modPresses.during(press =>
+      host.modsUiAction({modId: item.modId, ...input, press}),
+    );
   } catch (err) {
     notify(
       modErrorText(item.modName, item.label, ipcErrorMessage(err)),

@@ -13,6 +13,7 @@ import {cn} from '@/lib/utils';
 
 import {ModBoundary} from './mod-boundary';
 import {modErrorText} from './mod-display';
+import {modPresses} from './mod-presses';
 import {isModEnabledForWorkspace, modIcon, useModUiContext} from './use-mod-ui';
 
 const DOT_TONE: Record<ModUiTone, string> = {
@@ -55,11 +56,10 @@ function PillItem({
     setBusy(true);
 
     try {
-      await host.modsRpc({
-        id: pill.modId,
-        method: pill.rpcMethod,
-        payload: pill.rpcPayload,
-      });
+      const {modId: id, rpcMethod: method, rpcPayload: payload} = pill;
+      await modPresses.during(press =>
+        host.modsRpc({id, method, payload, press}),
+      );
     } catch (err) {
       notify(
         modErrorText(pill.modName, pill.label, ipcErrorMessage(err)),

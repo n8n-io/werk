@@ -142,6 +142,7 @@ import {
   type ProjectMemoryDiscoveryProgress,
 } from './memory-discovery.ts';
 import {
+  ModAllowChangesInput,
   ModApplyImportInput,
   type ModApplyImportResult,
   ModCreateGroupInput,
@@ -151,6 +152,7 @@ import {
   ModOpenImportInput,
   type ModEventPayload,
   type ModPromptRequest,
+  ModAppActionResultInput,
   ModPromptResponseInput,
   type ModThreadDraft,
   type ModUiEffect,
@@ -169,6 +171,9 @@ import {
   ModSetSettingsInput,
   ModUiActionInput,
   ModUiErrorInput,
+  type ModWindowCode,
+  type ModWindowRun,
+  ModWindowStoreInput,
   ModUiRenderInput,
   type ModUiRenderResult,
   type ModUiSnapshot,
@@ -1861,8 +1866,13 @@ export const invokes = {
   modsSetEnabled: returns<ModsView>()(z.tuple([ModSetEnabledInput])),
   /** Sets which workspaces a mod is enabled for (null = all workspaces). */
   modsSetWorkspaces: returns<ModsView>()(z.tuple([ModSetWorkspacesInput])),
-  /** Approves a workspace mod (and optionally enables it). */
-  modsApprove: returns<ModsView>()(z.tuple([ModId, z.boolean().optional()])),
+  /**
+   * Approves a mod shared in a workspace, or one that runs code in the window (and optionally enables it). For the
+   * latter the third argument names the code that was shown (`ModWindowCode.hash`), and nothing else is approved.
+   */
+  modsApprove: returns<ModsView>()(
+    z.tuple([ModId, z.boolean().optional(), z.string().max(64).optional()]),
+  ),
   /** Moves a mod into another group. */
   modsSetGroup: returns<ModsView>()(z.tuple([ModSetGroupInput])),
   /** Sets the icon a mod shows in Settings, or clears it to use the manifest's. */
@@ -1877,6 +1887,8 @@ export const invokes = {
   modsSetSettings: returns<ModsView>()(z.tuple([ModSetSettingsInput])),
   /** Delivers the user's answer to an interactive mod prompt (confirm, pick, or prompt). */
   modsPromptRespond: returns()(z.tuple([ModPromptResponseInput])),
+  /** The window's answer to a mod asking it to run an app action. */
+  modsAppActionResult: returns()(z.tuple([ModAppActionResultInput])),
   /** Deletes a mod's folder from disk and unloads it. */
   modsRemove: returns<ModsView>()(z.tuple([ModId])),
   /** Pauses or resumes all active mods without changing their individual switches. */
@@ -1913,6 +1925,14 @@ export const invokes = {
   modsUiAction: returns<unknown>()(z.tuple([ModUiActionInput])),
   /** Records a runtime error reported by a mod's sandboxed HTML slot into its log buffer. */
   modsReportUiError: returns()(z.tuple([ModUiErrorInput])),
+  /** Lets an approved mod's changes run without asking, until the app closes. */
+  modsAllowChanges: returns<ModsView>()(z.tuple([ModAllowChangesInput])),
+  /** The scripts mods should be running in the window now; none on a host without one. */
+  modsWindowList: returns<ModWindowRun[]>()(none),
+  /** One mod's script for the window, to show it or to run it. */
+  modsWindowCode: returns<ModWindowCode>()(z.tuple([ModId])),
+  /** Saves or deletes a value a window script stored. */
+  modsWindowStore: returns()(z.tuple([ModWindowStoreInput])),
   /** Runs an action chosen from the renderer's fallback right-click context menu. */
   contextMenuAction: returns()(z.tuple([ContextMenuActionInput])),
   /** Syncs the Windows/Linux Window Controls Overlay colours with the active renderer theme. */

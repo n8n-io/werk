@@ -27,6 +27,7 @@ type ModHandlers = Pick<
   | 'modsSetSecrets'
   | 'modsSetSettings'
   | 'modsPromptRespond'
+  | 'modsAppActionResult'
   | 'modsRemove'
   | 'modsSetPaused'
   | 'modsCreateGroup'
@@ -43,6 +44,10 @@ type ModHandlers = Pick<
   | 'modsUiRender'
   | 'modsUiAction'
   | 'modsReportUiError'
+  | 'modsAllowChanges'
+  | 'modsWindowList'
+  | 'modsWindowCode'
+  | 'modsWindowStore'
 >;
 
 const MOD_BUNDLE_FILTER = {
@@ -111,14 +116,16 @@ export function modHandlers(
 
       return ctx.mods.setWorkspaces(id, workspaceIds);
     },
-    modsApprove: (id, enable) => {
+    modsApprove: (id, enable, windowHash) => {
       requireMods(ctx);
 
-      return Promise.resolve(ctx.mods.approve(id, enable)).then(result => {
-        ctx.telemetry?.track('mod_action', {action: 'approved'});
+      return Promise.resolve(ctx.mods.approve(id, enable, windowHash)).then(
+        result => {
+          ctx.telemetry?.track('mod_action', {action: 'approved'});
 
-        return result;
-      });
+          return result;
+        },
+      );
     },
     modsSetGroup: ({id, groupId}) => {
       requireMods(ctx);
@@ -149,6 +156,10 @@ export function modHandlers(
       requireMods(ctx);
 
       return ctx.mods.setSettings(id, settings, workspaceId);
+    },
+    modsAppActionResult: input => {
+      requireMods(ctx);
+      ctx.mods.appActionResult(input);
     },
     modsPromptRespond: input => {
       requireMods(ctx);
@@ -322,11 +333,11 @@ export function modHandlers(
       requireMods(ctx);
       heldImports.delete(token);
     },
-    modsRpc: ({id, method, payload, workspaceId}) => {
+    modsRpc: ({id, method, payload, workspaceId, press}) => {
       requireMods(ctx);
 
       return Promise.resolve(
-        ctx.mods.callRpc(id, method, payload, workspaceId),
+        ctx.mods.callRpc(id, method, payload, workspaceId, press),
       ).then(result => {
         ctx.telemetry?.track('mod_action', {action: 'rpc'});
 
@@ -355,6 +366,23 @@ export function modHandlers(
     modsReportUiError: ({id, message}) => {
       requireMods(ctx);
       ctx.mods.recordUiError(id, message);
+    },
+    modsAllowChanges: ({id, allow}) => {
+      requireMods(ctx);
+
+      return ctx.mods.allowChanges(id, allow);
+    },
+    // Asked by every window as it opens, so no mods is an answer here rather than an error.
+    modsWindowList: () =>
+      ctx.settings.featureFlag('mods') ? ctx.mods.windowRuns() : [],
+    modsWindowCode: id => {
+      requireMods(ctx);
+
+      return ctx.mods.windowCode(id);
+    },
+    modsWindowStore: ({id, key, value}) => {
+      requireMods(ctx);
+      ctx.mods.setWindowStorage(id, key, value);
     },
   };
 }

@@ -173,12 +173,15 @@ export function ModContributions({
   modId,
   active,
   canAdd,
+  hasWindow,
   access,
 }: {
   modId: string;
   active: boolean;
   /** It may add pages, panels, pills and the like, which only show once it's on. */
   canAdd: boolean;
+  /** Whether it runs code in the window, where what it does can't be listed. */
+  hasWindow: boolean;
   /** What else it can do, in words. */
   access: readonly ModAccessLine[];
 }): ReactElement {
@@ -201,7 +204,9 @@ export function ModContributions({
         <>
           {rows.length === 0 ? (
             <p className="type-caption text-muted-ink">
-              Nothing you can see. It works in the background.
+              {hasWindow
+                ? 'Whatever its code in the window does.'
+                : 'Nothing you can see. It works in the background.'}
             </p>
           ) : (
             <ul className="flex flex-col gap-0.5">

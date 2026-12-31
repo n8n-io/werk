@@ -1,6 +1,7 @@
 import {z} from 'zod';
 
 import {McpServerName} from '../mcp.ts';
+import type {ModAppActionId} from './app-actions.ts';
 import type {ShowViewInput} from './views.ts';
 
 /** Where a mod lives: user-wide in the Loop data folder, or shared inside a workspace's `.n8n-loop/mods/`. */
@@ -95,6 +96,7 @@ export const ModPermission = z.enum([
   'bots.prompt',
   'bots.triggers',
   'ui.slots',
+  'app.control',
   'browser.open',
   'workspace.read',
   'mcp.read',
@@ -102,6 +104,7 @@ export const ModPermission = z.enum([
   'tasks.read',
   'tasks.write',
   'network',
+  'window.control',
 ]);
 export type ModPermission = z.infer<typeof ModPermission>;
 
@@ -138,9 +141,11 @@ export const ModManifest = z.object({
   icon: z.string().max(256).optional(),
   group: z.string().min(1).max(60).optional(),
   host: z.string().min(1).max(120).optional(),
+  /** A script that runs in the app's window (`window-mods.ts`). Needs `window.control`, and a person's approval. */
+  window: z.string().min(1).max(120).optional(),
   settings: z.array(ModSettingSpec).max(30).optional(),
   secrets: z.array(ModSecretSpec).max(20).optional(),
-  permissions: z.array(ModPermission).max(20).optional(),
+  permissions: z.array(ModPermission).max(30).optional(),
   mcp: ModMcpPermissions.optional(),
   mcpSlots: z.array(ModMcpSlotSpec).max(10).optional(),
 });
@@ -223,6 +228,19 @@ export const ModTriggerEventSpec = z.object({
 });
 export type ModTriggerEventSpec = z.infer<typeof ModTriggerEventSpec>;
 
+/** The part of a mod that runs in the window, as its page in Settings shows it. */
+export interface ModWindowView {
+  file: string;
+  /** Names the code and permissions there are now; approving names the one that was shown. */
+  hash: string;
+  /** A person approved it before, and since then its code or its permissions changed. */
+  changed: boolean;
+  /** Its changes run without asking until the app closes. */
+  allowsChanges: boolean;
+  /** Why this host has no window for it to run in; absent when it does. */
+  unavailable?: string;
+}
+
 export interface ModView {
   id: string;
   /** The name to show: the user's when they renamed the mod, else the manifest's. */
@@ -256,6 +274,8 @@ export interface ModView {
   workspaceSettings?: Record<string, Record<string, ModSettingValue>>;
   secrets: ModSecretView[];
   hasHost: boolean;
+  /** Present when the mod has a script for the window. */
+  window?: ModWindowView;
   rpcMethods: string[];
   tools: string[];
   triggerEvents: ModTriggerEventSpec[];
@@ -276,6 +296,36 @@ export const ModSetEnabledInput = z.object({
   enabled: z.boolean(),
 });
 export type ModSetEnabledInput = z.infer<typeof ModSetEnabledInput>;
+
+export const ModAllowChangesInput = z.object({id: ModId, allow: z.boolean()});
+export type ModAllowChangesInput = z.infer<typeof ModAllowChangesInput>;
+
+/** A window script that should be running now. */
+export interface ModWindowRun {
+  id: string;
+  name: string;
+  /** Changes when it has to start again: other code, or a reload someone asked for. */
+  run: string;
+  hasHost: boolean;
+}
+
+/** A window script itself, for showing it and for running it. */
+export interface ModWindowCode {
+  hash: string;
+  text: string;
+  /** As in `ModWindowRun`; null while it may not run. */
+  run: string | null;
+  /** What the script saved with `werk.storage`. */
+  storage: Record<string, unknown>;
+}
+
+/** Saves one of a window script's values; without `value` it's deleted. */
+export const ModWindowStoreInput = z.object({
+  id: ModId,
+  key: z.string().min(1).max(200),
+  value: z.unknown().optional(),
+});
+export type ModWindowStoreInput = z.infer<typeof ModWindowStoreInput>;
 
 export const ModSetWorkspacesInput = z.object({
   id: ModId,
@@ -361,11 +411,16 @@ export const ModSetGroupEnabledInput = z.object({
 });
 export type ModSetGroupEnabledInput = z.infer<typeof ModSetGroupEnabledInput>;
 
+/** Names one press of the user's, so what the mod asks for while handling it goes back to the window it came from. */
+const ModPressId = z.string().min(1).max(64);
+
 export const ModRpcInput = z.object({
   id: ModId,
   method: z.string().min(1).max(80),
   payload: z.unknown().optional(),
   workspaceId: z.string().min(1).max(120).optional(),
+  /** Set by the window when the user's press makes this call; lets the mod run app actions while it handles it. */
+  press: ModPressId.optional(),
 });
 export type ModRpcInput = z.infer<typeof ModRpcInput>;
 
@@ -635,6 +690,8 @@ export const ModUiActionInput = z.object({
   ]),
   itemId: z.string().min(1).max(80),
   context: ModRenderContext.optional(),
+  /** As `ModRpcInput.press`. */
+  press: ModPressId.optional(),
 });
 export type ModUiActionInput = z.infer<typeof ModUiActionInput>;
 
@@ -662,8 +719,25 @@ export interface ModEventPayload {
 
 export type ModNotifyTone = 'info' | 'done' | 'warn' | 'error';
 
+/** The window's answer to a `run-app-action` effect. */
+export const ModAppActionResultInput = z.object({
+  requestId: z.string().min(1).max(64),
+  ok: z.boolean(),
+  reason: z.string().max(500).optional(),
+});
+export type ModAppActionResultInput = z.infer<typeof ModAppActionResultInput>;
+
 /** A one-shot UI effect requested by an active mod (toast notification or navigation). */
 export type ModUiEffect =
+  | {
+      /** Only the window that made this press answers, with `modsAppActionResult`. */
+      kind: 'run-app-action';
+      modId: string;
+      modName: string;
+      press: string;
+      requestId: string;
+      action: ModAppActionId;
+    }
   | {
       kind: 'notify';
       modId: string;

@@ -17,10 +17,12 @@ import {
   shell,
 } from 'electron';
 
+import {NO_WINDOW_MODS} from '../shared/window-mods';
 import {FrameGestures} from './frame-gestures';
 import {rememberWindowBounds, savedWindowBounds} from './window-bounds';
 import {syncTitleBarOverlay, windowChromeOptions} from './window-chrome';
 import {windowKeyPush, windowMouseNav, windowTabKey} from './window-keys';
+import {mayOpenOutside} from './window-mods';
 
 /**
  * The mascot app icon, rendered from resources/icon.svg. Resolved from the built main folder:
@@ -34,12 +36,6 @@ export const APP_ICON =
 
 /** The preload every page of the app's own renderer gets. */
 export const PRELOAD = join(__dirname, '../preload/index.js');
-
-/**
- * In the app page's address when it must start no mods in the window. A reload can't change the preload's arguments,
- * so this is how it's told: `new URLSearchParams(location.search).has(NO_WINDOW_MODS)`.
- */
-export const NO_WINDOW_MODS = 'noWindowMods';
 
 /** Loads one of the renderer's pages: from the dev server in a dev build, from the built files otherwise. */
 export function loadRendererPage(
@@ -254,7 +250,9 @@ export class MainWindow {
     );
 
     // Web links not handled by the renderer open in the system browser.
+    const contentsId = win.webContents.id;
     win.webContents.setWindowOpenHandler(({url}) => {
+      if (!mayOpenOutside(contentsId, url)) return {action: 'deny'};
       if (/^https?:\/\//.test(url)) void shell.openExternal(url);
       else if (url.startsWith('file:')) openViewableFile(url);
 
@@ -265,7 +263,11 @@ export class MainWindow {
       for (const listener of this.pageFocusListeners) listener();
     });
 
-    win.webContents.on('will-navigate', e => e.preventDefault());
+    // The page stays the app's own; it may load itself again, as its Reload buttons do.
+    win.webContents.on('will-navigate', e => {
+      if (e.url !== win.webContents.getURL()) e.preventDefault();
+    });
+
     // Component previews run agent-written code in frames; they may only show their own page (or a PDF's viewer).
     win.webContents.on('will-frame-navigate', e => {
       if (

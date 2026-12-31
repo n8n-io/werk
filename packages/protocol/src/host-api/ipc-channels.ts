@@ -378,6 +378,7 @@ export const invokeChannels = {
   modsSetSecrets: 'mods:set-secrets',
   modsSetSettings: 'mods:set-settings',
   modsPromptRespond: 'mods:prompt-respond',
+  modsAppActionResult: 'mods:app-action-result',
   modsRemove: 'mods:remove',
   modsSetPaused: 'mods:set-paused',
   modsCreateGroup: 'mods:create-group',
@@ -394,6 +395,10 @@ export const invokeChannels = {
   modsUiRender: 'mods:ui-render',
   modsUiAction: 'mods:ui-action',
   modsReportUiError: 'mods:report-ui-error',
+  modsAllowChanges: 'mods:allow-changes',
+  modsWindowList: 'mods:window-list',
+  modsWindowCode: 'mods:window-code',
+  modsWindowStore: 'mods:window-store',
 
   contextMenuAction: 'window:context-menu-action',
   setTitleBarOverlay: 'window:set-title-bar-overlay',

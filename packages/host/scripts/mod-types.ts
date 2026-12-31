@@ -6,16 +6,25 @@ import {format} from 'oxfmt';
 import ts from 'typescript';
 
 /**
- * Writes `skills/mod-author/werk.d.ts`: what a mod exports and everything that mentions, in one file that needs no
- * other. Declarations are copied from the source with their comments. A type that comes out of a zod schema is written
+ * Writes `skills/mod-author/werk.d.ts`: what a mod exports, what its script in the window finds as `werk`, and
+ * everything those mention, in one file that needs no other. Declarations are copied from the source with their comments. A type that comes out of a zod schema is written
  * out instead, as a mod's folder has no zod.
  *
  * Run `pnpm --filter @n8n-werk/host mod-types` after changing a type mods see; a test fails when it's out of date.
  */
 
 const HOST_DIR = join(import.meta.dirname, '..');
-const SOURCE = join(HOST_DIR, 'src/mods/types.ts');
-const ROOT = 'HostModDefinition';
+/** Where each part of a mod starts from. */
+const ROOTS = [
+  {
+    source: join(HOST_DIR, 'src/mods/types.ts'),
+    name: 'HostModDefinition',
+  },
+  {
+    source: join(HOST_DIR, '../protocol/src/host-api/window-mods.ts'),
+    name: 'WerkWindow',
+  },
+];
 
 /** Large types that follow the app's own insides, which mods have no use for and which change most weeks. */
 const LEFT_OUT = new Set(['AppProposal']);
@@ -30,8 +39,19 @@ const HEADER = `/**
  *   export default {
  *     onStart(ctx) {},
  *   } satisfies HostModDefinition;
+ *
+ * A script for the window has \`werk\` without an import. Its first lines give an editor the types:
+ *
+ *   // @ts-check
+ *   /// <reference path="../.types/werk.d.ts" />
  */
 `;
+
+/** The script in the window is no module, so what it finds is declared for every file. */
+const GLOBALS = `declare global {
+  /** Only in a mod's script for the window. */
+  const werk: WerkWindow;
+}`;
 
 type Declaration = ts.InterfaceDeclaration | ts.TypeAliasDeclaration;
 
@@ -88,7 +108,11 @@ export async function generateModTypes(): Promise<string> {
 
   if (!config) throw new Error('Could not parse packages/host/tsconfig.json.');
 
-  const program = ts.createProgram([SOURCE], config.options);
+  const program = ts.createProgram(
+    ROOTS.map(root => root.source),
+    config.options,
+  );
+
   const checker = program.getTypeChecker();
 
   // Zod's types have no names of their own, so a schema used inside another is recognised by its type.
@@ -261,18 +285,22 @@ export async function generateModTypes(): Promise<string> {
       : `${doc}export type ${name} = ${printed};`;
   };
 
-  const root = program
-    .getSourceFile(SOURCE)
-    ?.statements.find(
-      (s): s is Declaration => isDeclaration(s) && s.name.text === ROOT,
-    );
-
-  if (!root) throw new Error(`"${ROOT}" not found in ${SOURCE}.`);
-  add(root);
-
   const parts = [HEADER];
-  for (let next = queue.shift(); next; next = queue.shift())
-    parts.push(write(next));
+
+  for (const {source, name} of ROOTS) {
+    const root = program
+      .getSourceFile(source)
+      ?.statements.find(
+        (s): s is Declaration => isDeclaration(s) && s.name.text === name,
+      );
+
+    if (!root) throw new Error(`"${name}" not found in ${source}.`);
+    add(root);
+    for (let next = queue.shift(); next; next = queue.shift())
+      parts.push(write(next));
+  }
+
+  parts.push(GLOBALS);
 
   const {
     $schema: _schema,

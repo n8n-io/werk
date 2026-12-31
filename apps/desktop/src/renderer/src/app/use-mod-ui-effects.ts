@@ -1,4 +1,8 @@
 import type {
+  AppActionResult,
+  ModAppActionId,
+} from '@n8n-werk/protocol/host-api/app-actions';
+import type {
   ModNotifyTone,
   ModPromptRequest,
   ModPromptResponseInput,
@@ -7,7 +11,9 @@ import type {
 import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {modLinkPresses} from '@/features/mods/mod-link-presses';
+import {modPresses} from '@/features/mods/mod-presses';
 import {host} from '@/lib/host';
+import {ipcErrorMessage} from '@/lib/ipc-error';
 import {dismissNotice, type NoticeTone, showNotice} from '@/lib/notify';
 import {openInSystemBrowser} from '@/lib/web-links';
 
@@ -19,6 +25,8 @@ const TONE_MAP: Record<ModNotifyTone, NoticeTone> = {
 };
 
 export interface ModUiEffectsHandlers {
+  /** Runs one of the app's actions for a mod, or says why it didn't. */
+  runAppAction: (action: ModAppActionId) => AppActionResult;
   openThread: (threadId: string) => void;
   openFile: (path: string, line?: number) => void;
   openModPanel: (modId: string, panelId: string) => void;
@@ -76,12 +84,15 @@ export function useModUiEffects(handlers: ModUiEffectsHandlers): {
                     primary: true,
                     onClick: () => {
                       if (noticeId) dismissNotice(noticeId);
-                      void host
-                        .modsRpc({
-                          id: effect.modId,
-                          method: action.rpcMethod,
-                          payload: action.rpcPayload,
-                        })
+                      void modPresses
+                        .during(press =>
+                          host.modsRpc({
+                            id: effect.modId,
+                            method: action.rpcMethod,
+                            payload: action.rpcPayload,
+                            press,
+                          }),
+                        )
                         .catch((err: unknown) => {
                           showNotice({
                             tone: 'error',
@@ -97,6 +108,32 @@ export function useModUiEffects(handlers: ModUiEffectsHandlers): {
               }
             : {}),
         });
+
+        return;
+      }
+
+      if (effect.kind === 'run-app-action') {
+        // Another window made the press: it answers.
+        const pressed = modPresses.pressed(effect.press);
+        if (!pressed) return;
+        const {requestId, action} = effect;
+
+        void pressed
+          .then(real =>
+            real
+              ? handlersRef.current.runAppAction(action)
+              : {
+                  ok: false as const,
+                  reason: 'A mod can only do this while it handles your press.',
+                },
+          )
+          .catch((err: unknown) => ({
+            ok: false as const,
+            reason: ipcErrorMessage(err),
+          }))
+          .then(result =>
+            host.modsAppActionResult({requestId, ...result}).catch(() => {}),
+          );
 
         return;
       }

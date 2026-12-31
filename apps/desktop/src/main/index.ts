@@ -99,6 +99,7 @@ import {
 } from './user-data-migration';
 import {registerVoiceShortcut, voiceHandlers} from './voice';
 import {APP_ICON, hiddenWindow, MainWindow} from './window';
+import {registerWindowMods} from './window-mods';
 import {recoverWindow} from './window-recovery';
 
 // Guard stdout/stderr against EPIPE when a parent terminal, launcher, or AppImage wrapper closes its pipe.
@@ -258,6 +259,8 @@ const window = new MainWindow([
     ? [SERVER_ARG, ...(movingData() ? [MOVING_DATA_ARG] : [])]
     : []),
 ]);
+
+registerWindowMods();
 
 // Lives as long as the app, across the dev build's host rebuilds, so the page and its sign-ins stay put.
 const browser = new AppBrowser(window);

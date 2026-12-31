@@ -6,6 +6,10 @@ import type {
   McpServerState,
 } from '@n8n-werk/protocol';
 import type {
+  AppActionResult,
+  ModAppActionId,
+} from '@n8n-werk/protocol/host-api/app-actions';
+import type {
   ModManifest,
   ModNotifyTone,
   ModPanelSurface,
@@ -508,6 +512,16 @@ export interface HostModContext {
   };
   /** Pushes a live event to any mounted UI slot for this mod. */
   emit(event: string, data?: unknown): void;
+  readonly app: {
+    /**
+     * Runs one of the app's own actions, as the command palette does, in the window the user pressed in. Needs
+     * `app.control`. Works only while the mod handles that press: its command, menu item, pill, banner or panel button,
+     * or a press in its own frame. A timer, an event or the agent calling an RPC method is refused. Resolves with
+     * `{ok: false, reason}` when it didn't run, `reason` being a sentence for the user.
+     */
+    run(id: ModAppActionId): Promise<AppActionResult>;
+  };
+
   /** Registers native UI slots (right/bottom panel tabs, rail pages, commands, thread badges, thread/workspace/worktree/Source Control menus, status pills, composer banners). */
   readonly ui: {
     registerPanel(def: ModPanelDef): () => void;

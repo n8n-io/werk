@@ -13,7 +13,8 @@ mock.module('electron', {
 });
 
 test('the page is told in its address to start no mods', async () => {
-  const {MainWindow, NO_WINDOW_MODS} = await import('../src/main/window.ts');
+  const {MainWindow} = await import('../src/main/window.ts');
+  const {NO_WINDOW_MODS} = await import('../src/shared/window-mods.ts');
   const loaded: unknown[] = [];
 
   const contents = {

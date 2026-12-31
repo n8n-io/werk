@@ -21,6 +21,7 @@ import {
   CommandSearch,
 } from '@/components/ui/command';
 import {Dialog, DialogContent} from '@/components/ui/dialog';
+import {openReplacement} from '@/features/mods/window/app-side';
 import {COMPOSER_INPUT} from '@/lib/focus';
 import {keyHint} from '@/lib/shortcut-labels';
 import {telemetry} from '@/lib/telemetry';
@@ -36,6 +37,8 @@ export interface PaletteCommand {
   icon?: ReactNode;
   /** Shown on the right: a shortcut, a project name, the current value. */
   meta?: ReactNode;
+  /** Its keys as text, for lists of commands outside the palette (mods). */
+  shortcut?: string;
   /**
    * Shown instead of `meta` while something is typed. Matches are ranked across groups without their headings, so a
    * row whose group says where it is (a thread under its project) can say it here instead.
@@ -50,9 +53,9 @@ export interface PaletteCommand {
   run?: () => void;
   /**
    * Where to send focus when this command closes the palette, instead of restoring what had focus before.
-   * Return `false` to leave focus where `run` put it.
+   * Return `false` to leave focus where `run` put it, or nothing to restore it after all.
    */
-  finalFocus?: () => HTMLElement | boolean;
+  finalFocus?: () => HTMLElement | boolean | undefined;
   /** In a nested list: after `run`, go back to the list above instead of closing the palette. */
   back?: boolean;
   items?: () => PaletteCommand[] | Promise<PaletteCommand[]>;
@@ -100,8 +103,20 @@ function enterHint(c: PaletteCommand | undefined): [string, string][] {
   return [['↵', c?.expand ? 'Open' : 'Run']];
 }
 
+/**
+ * For the dialog, which puts the keyboard on the first control inside a part that only takes it when told to (the
+ * transcript): such a part gets it directly.
+ */
+function giveFocus(el: HTMLElement): HTMLElement | false {
+  if (el.tabIndex >= 0) return el;
+  queueMicrotask(() => el.focus({preventScroll: true}));
+
+  return false;
+}
+
 export interface PaletteHandle {
-  open(): void;
+  /** Opens it, or what a mod put in its place; with `startAt`, always this one, on that row's list. */
+  open(startAt?: string): void;
   close(): void;
   toggle(startAt?: string): void;
 }
@@ -122,19 +137,21 @@ export function CommandPalette({
   useImperativeHandle(
     ref,
     () => ({
-      open() {
-        setStartAt(undefined);
+      open(page) {
+        if (!page && openReplacement()) return;
+        setStartAt(page);
         setOpen(true);
       },
       close() {
         setOpen(false);
       },
       toggle(page) {
+        if (!page && !open && openReplacement()) return;
         setStartAt(page);
         setOpen(value => !value);
       },
     }),
-    [],
+    [open],
   );
 
   const [query, setQuery] = useState('');
@@ -152,7 +169,9 @@ export function CommandPalette({
   // given focus to something of its own (the file tree's name field).
   const isOpen = useRef(open);
   const lastFocused = useRef<HTMLElement | null>(null);
-  const chosenFinalFocus = useRef<(() => HTMLElement | boolean) | null>(null);
+  const chosenFinalFocus = useRef<NonNullable<
+    PaletteCommand['finalFocus']
+  > | null>(null);
 
   useEffect(() => {
     if (open && !isOpen.current) {
@@ -445,11 +464,13 @@ export function CommandPalette({
         finalFocus={() => {
           const custom = chosenFinalFocus.current;
           chosenFinalFocus.current = null;
-          if (custom) return custom();
+          const chosen = custom?.();
+          if (chosen !== undefined)
+            return chosen instanceof HTMLElement ? giveFocus(chosen) : chosen;
 
           const prev = lastFocused.current;
           if (prev?.isConnected && !prev.closest('[inert], [hidden]'))
-            return prev;
+            return giveFocus(prev);
 
           return document.querySelector<HTMLElement>(COMPOSER_INPUT) ?? false;
         }}
