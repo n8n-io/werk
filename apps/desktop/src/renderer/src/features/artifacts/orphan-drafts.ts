@@ -113,8 +113,9 @@ async function check(
       const page = pageOf(back, state);
       // With no page known they stay where they are.
       if (!page) continue;
-      adoptDrafts(threadId, page);
+      // The app first, which moves the edits with the tabs; then whatever it didn't, as in a window without it.
       for (const fn of takenBackListeners) fn(threadId, page);
+      adoptDrafts(threadId, page);
     } else if (drop) dropDrafts(threadId);
   }
 }

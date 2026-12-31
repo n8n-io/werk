@@ -108,18 +108,22 @@ export function useFileTabs(threadId: string | null) {
   /** Moves one key's tabs to another, ahead of any it has: a new thread's page to the thread it started. */
   const adopt = useCallback(
     (from: string, to: string) => {
-      adoptDrafts(from, to);
+      // Edits that couldn't keep their file's name get a tab: nothing else shows a file that isn't on disk.
+      const renamed = adoptDrafts(from, to);
       setByThread(prev => {
-        const moving = prev.get(from);
-        if (!moving?.length) return prev;
+        const moving = prev.get(from) ?? [];
+        if (!moving.length && !renamed.length) return prev;
         const next = new Map(prev);
         next.delete(from);
         const kept = prev.get(to) ?? [];
 
-        return next.set(to, [
-          ...moving.filter(t => !kept.some(k => k.id === t.id)),
-          ...kept,
-        ]);
+        return next.set(
+          to,
+          renamed.reduce(
+            (tabs, path) => openFileTabInList(tabs, path).tabs,
+            [...moving.filter(t => !kept.some(k => k.id === t.id)), ...kept],
+          ),
+        );
       });
     },
     [setByThread],

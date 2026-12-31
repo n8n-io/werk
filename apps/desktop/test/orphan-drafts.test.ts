@@ -5,6 +5,7 @@ import type {CoreEvent} from '@n8n-werk/protocol';
 import type {AppState} from '@n8n-werk/protocol/host-api/types';
 
 import {
+  adoptDrafts,
   draftScopes,
   dropDrafts,
   getDraft,
@@ -375,4 +376,15 @@ test('in a browser, nothing is dropped', async t => {
   t.after(await watch(host, false));
 
   assert.deepEqual(kept('gone', 'new:p9:local'), ['gone', 'new:p9:local']);
+});
+
+test('adopting names the files that had to take a new name', () => {
+  setDraft('new:p1:local', 'a.txt', {base: '', text: 'there'});
+  setDraft('new:p1:local', 'a (taken back).txt', {base: '', text: 'earlier'});
+  setDraft('back', 'a.txt', {base: '', text: 'here'});
+  setDraft('back', 'b.txt', {base: '', text: 'alone'});
+
+  assert.deepEqual(adoptDrafts('back', 'new:p1:local'), [
+    'a (taken back) (taken back).txt',
+  ]);
 });

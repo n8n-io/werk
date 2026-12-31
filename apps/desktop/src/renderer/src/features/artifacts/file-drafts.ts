@@ -200,12 +200,16 @@ export function startNewFile(scope: string, path: string): void {
   setDraft(scope, path, {base: '', text: '', created: true});
 }
 
-/** Moves one key's drafts to another, with the tabs: a new thread's page to the thread it started. */
-export function adoptDrafts(from: string, to: string): void {
+/**
+ * Moves one key's drafts to another, with the tabs: a new thread's page to the thread it started, or a thread whose
+ * message was taken back to the page again. Returns the paths given a new name, which have no tab yet.
+ */
+export function adoptDrafts(from: string, to: string): string[] {
   const prefix = `${from}\n`;
   // Picked out first, since the moved ones are added to the map being read.
   const moving = [...drafts.keys()].filter(k => k.startsWith(prefix));
-  if (moving.length === 0) return;
+  const renamed: string[] = [];
+  if (moving.length === 0) return renamed;
 
   for (const key of moving) {
     let draft = drafts.get(key)!;
@@ -222,6 +226,8 @@ export function adoptDrafts(from: string, to: string): void {
       draft = {base: '', text: draft.text, created: true};
     }
 
+    if (path !== key.slice(prefix.length)) renamed.push(path);
+
     const moved = keyOf(to, path);
     drafts.set(moved, draft);
     write(moved);
@@ -229,6 +235,8 @@ export function adoptDrafts(from: string, to: string): void {
   }
 
   emit();
+
+  return renamed;
 }
 
 /** The threads and new thread pages that edits are kept for. */
