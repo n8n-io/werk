@@ -35,6 +35,12 @@ export const APP_ICON =
 /** The preload every page of the app's own renderer gets. */
 export const PRELOAD = join(__dirname, '../preload/index.js');
 
+/**
+ * In the app page's address when it must start no mods in the window. A reload can't change the preload's arguments,
+ * so this is how it's told: `new URLSearchParams(location.search).has(NO_WINDOW_MODS)`.
+ */
+export const NO_WINDOW_MODS = 'noWindowMods';
+
 /** Loads one of the renderer's pages: from the dev server in a dev build, from the built files otherwise. */
 export function loadRendererPage(
   contents: Electron.WebContents,
@@ -176,6 +182,10 @@ export class MainWindow {
   onFocusChange: ((focused: boolean) => void) | null = null;
   /** The window closed, whichever one the app has opened. */
   onClosed: (() => void) | null = null;
+  /** A window was opened; its page is still loading. */
+  onOpened: ((win: BrowserWindow) => void) | null = null;
+  /** Once set, the page is loaded to start no mods in the window, until the app quits. */
+  noWindowMods = false;
 
   get browserWindow(): BrowserWindow | null {
     return this.win;
@@ -322,9 +332,7 @@ export class MainWindow {
       });
     });
 
-    if (process.env.ELECTRON_RENDERER_URL)
-      void win.loadURL(process.env.ELECTRON_RENDERER_URL);
-    else loadRendererPage(win.webContents, 'index.html');
+    this.loadPage(win.webContents);
 
     win.once('ready-to-show', () => {
       if (hiddenWindow && !reveal) return;
@@ -371,6 +379,22 @@ export class MainWindow {
     });
 
     this.win = win;
+    this.onOpened?.(win);
+  }
+
+  /** Loads the app's page into the window, telling it through its address whether to start mods. */
+  loadPage(contents = this.win?.webContents): void {
+    if (!contents) return;
+    const dev = process.env.ELECTRON_RENDERER_URL;
+
+    if (dev) {
+      const url = new URL(dev);
+      if (this.noWindowMods) url.searchParams.set(NO_WINDOW_MODS, '1');
+      void contents.loadURL(url.href);
+    } else
+      void contents.loadFile(join(__dirname, '../renderer/index.html'), {
+        ...(this.noWindowMods && {query: {[NO_WINDOW_MODS]: '1'}}),
+      });
   }
 
   /**

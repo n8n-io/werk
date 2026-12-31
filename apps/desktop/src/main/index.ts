@@ -99,6 +99,7 @@ import {
 } from './user-data-migration';
 import {registerVoiceShortcut, voiceHandlers} from './voice';
 import {APP_ICON, hiddenWindow, MainWindow} from './window';
+import {recoverWindow} from './window-recovery';
 
 // Guard stdout/stderr against EPIPE when a parent terminal, launcher, or AppImage wrapper closes its pipe.
 installStdioEpipeGuard();
@@ -710,6 +711,26 @@ app.whenReady().then(async () => {
   // the same tick, before any IPC call from the page can arrive.
   window.onFocusChange = focused => runtime.windowFocus(focused);
   powerMonitor.on('resume', () => runtime.resume());
+
+  window.onOpened = win => {
+    const stop = recoverWindow({
+      contents: win.webContents,
+      power: powerMonitor,
+      ask: options => dialog.showMessageBox(win, options),
+      load: noWindowMods => {
+        window.noWindowMods ||= noWindowMods;
+        window.loadPage();
+      },
+      // The find bar and browser pages are views of their own, which would stay over the reloaded page.
+      onPageGone: () => {
+        find.close();
+        for (const tab of browser.list()) browser.setBounds(tab.id, null);
+      },
+      quit: () => app.quit(),
+    });
+
+    win.once('closed', stop);
+  };
 
   // The page asks for its port when its preload runs, on every load; only the app's own window may have one.
   ipcMain.on(HOST_PORT_REQUEST, e => {
