@@ -1,0 +1,64 @@
+apps/desktop/src/renderer/src/app/app-actions.ts
+  h_8a472ace01776f 1-5,8-12,15-16,18-19,264-282
+apps/desktop/src/renderer/src/app/app.tsx
+  h_8a472ace01776f 7-10,357-363,2212,2242,2455-2460,4446,5681
+apps/desktop/src/renderer/src/app/titlebar.tsx
+  h_8a472ace01776f 18,214-222
+apps/desktop/src/renderer/src/app/use-mod-ui-effects.ts
+  h_8a472ace01776f 1-4,14,16,28-29,87-95,115-140
+apps/desktop/src/renderer/src/features/command-palette/app-commands.tsx
+  h_8a472ace01776f 1,257,260,269,796
+apps/desktop/src/renderer/src/features/mods/mod-composer-banner.tsx
+  h_8a472ace01776f 22,53-62,64
+apps/desktop/src/renderer/src/features/mods/mod-presses.ts
+  h_8a472ace01776f 1-47
+apps/desktop/src/renderer/src/features/mods/mod-rail-sidebar.tsx
+  h_8a472ace01776f 15,47-50
+apps/desktop/src/renderer/src/features/mods/mod-right-sidebar.tsx
+  h_8a472ace01776f 61-62
+apps/desktop/src/renderer/src/features/mods/mod-share-dialogs.tsx
+  h_8a472ace01776f 24,137-142
+apps/desktop/src/renderer/src/features/mods/mod-slot-renderer.tsx
+  h_8a472ace01776f 21,227-232,442-445
+apps/desktop/src/renderer/src/features/mods/mod-status-pills.tsx
+  h_8a472ace01776f 16,59-62
+apps/desktop/src/renderer/src/features/mods/run-mod-action.ts
+  h_8a472ace01776f 8,46-48
+apps/desktop/test/app-actions.test.ts
+  h_8a472ace01776f 4-8,15,149-183
+apps/desktop/test/mod-presses.test.ts
+  h_8a472ace01776f 1-62
+packages/host/skills/mod-author/SKILL.md
+  h_8a472ace01776f 45,139,172-213
+packages/host/skills/mod-author/werk.d.ts
+  h_8a472ace01776f 107-116,265,1176-1199
+packages/host/src/handlers/mod-handlers.ts
+  h_8a472ace01776f 30,154-157,330,334
+packages/host/src/mods/mod-app-actions.ts
+  h_8a472ace01776f 1-111
+packages/host/src/mods/mod-manager.ts
+  h_8a472ace01776f 34,89,1100-1103,3278,3288-3289,3303,3365,3401,3412,3430-3441,4494-4500
+packages/host/src/mods/types.ts
+  h_8a472ace01776f 8-11,515-524
+packages/host/test/mod-app-actions.test.ts
+  h_8a472ace01776f 1-241
+packages/protocol/src/host-api/app-actions.ts
+  h_8a472ace01776f 1-67
+packages/protocol/src/host-api/ipc-channels.ts
+  h_8a472ace01776f 381
+packages/protocol/src/host-api/ipc.ts
+  h_8a472ace01776f 154,1881-1882
+packages/protocol/src/host-api/mods.ts
+  h_8a472ace01776f 4,99,366-368,374-375,645-646,674-681,684-692
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "13c41c94b888065bb55dc4b27b6fc9d2d1aa444e",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
