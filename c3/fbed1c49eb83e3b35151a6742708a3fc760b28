@@ -1,0 +1,16 @@
+examples/mods/vim-marks/build.mjs
+  h_8a472ace01776f 18-19
+examples/mods/vim-marks/window.js
+  h_8a472ace01776f 3,102,233,250
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c3fbed1c49eb83e3b35151a6742708a3fc760b28",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
