@@ -1,0 +1,24 @@
+apps/desktop/electron-builder.mods.yml
+  h_8a472ace01776f 5-7
+apps/desktop/src/main/index.ts
+  h_8a472ace01776f 124-130
+packages/host/src/app-context.ts
+  h_8a472ace01776f 78,1573-1575,1578,1590,1599-1603
+packages/host/src/create-host.ts
+  h_8a472ace01776f 7,456,461-463,470
+packages/host/src/data-copy.ts
+  h_8a472ace01776f 1-10
+scripts/install-mods-build.sh
+  h_8a472ace01776f 1-19
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f5ef920745a9f13a893197695693ac08da9df637",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
