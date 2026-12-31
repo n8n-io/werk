@@ -63,8 +63,10 @@ export function LinkMenu({
           </ContextMenuLabel>
           {open?.kind === 'web' && openUrl && (
             <>
-              <ContextMenuItem onClick={() => openUrl(open.url)}>
-                <GlobeIcon />
+              <ContextMenuItem
+                icon={<GlobeIcon />}
+                onClick={() => openUrl(open.url)}
+              >
                 Open in browser
               </ContextMenuItem>
               {canSplit && (
@@ -77,30 +79,31 @@ export function LinkMenu({
           {open?.kind === 'web' && (
             // The main process hands a new window to the system browser.
             <ContextMenuItem
+              icon={<ExternalLinkIcon />}
               onClick={() => void window.open(open.url, '_blank', 'noreferrer')}
             >
-              <ExternalLinkIcon />
               {openUrl ? 'Open in default browser' : 'Open link'}
             </ContextMenuItem>
           )}
           {open?.kind === 'thread' && (
-            <ContextMenuItem onClick={() => void host.openThread(open.id)}>
-              <MessageSquareIcon />
+            <ContextMenuItem
+              icon={<MessageSquareIcon />}
+              onClick={() => void host.openThread(open.id)}
+            >
               Open thread
             </ContextMenuItem>
           )}
           {open?.kind === 'scratchpad' && openScratchpad && (
             <ContextMenuItem
+              icon={<FileTextIcon />}
               onClick={() => openScratchpad({padId: open.padId, key: open.key})}
             >
-              <FileTextIcon />
               Open in Scratchpad
             </ContextMenuItem>
           )}
         </ContextMenuGroup>
         {open && <ContextMenuSeparator />}
-        <ContextMenuItem onClick={copy}>
-          <CopyIcon />
+        <ContextMenuItem icon={<CopyIcon />} onClick={copy}>
           {target.copyLabel}
         </ContextMenuItem>
       </ContextMenuContent>

@@ -459,33 +459,46 @@ const Rail = memo(function Rail({
           <ContextMenuContent className="min-w-48">
             <ContextMenuGroup>
               <ContextMenuLabel>{p.name}</ContextMenuLabel>
-              <ContextMenuItem onClick={() => toggleWorkspacePin(p.id)}>
-                {isPinned ? <PinOffIcon size={13} /> : <PinIcon size={13} />}
+              <ContextMenuItem
+                icon={
+                  isPinned ? <PinOffIcon size={13} /> : <PinIcon size={13} />
+                }
+                onClick={() => toggleWorkspacePin(p.id)}
+              >
                 {isPinned ? 'Unpin from top' : 'Pin to top'}
               </ContextMenuItem>
-              <ContextMenuItem onClick={() => onNewThreadInProject(p)}>
-                <ComposeIcon size={13} />
+              <ContextMenuItem
+                icon={<ComposeIcon size={13} />}
+                onClick={() => onNewThreadInProject(p)}
+              >
                 New thread
               </ContextMenuItem>
-              <ContextMenuItem onClick={() => onOpenProjectOverview(p)}>
-                <LayoutGridIcon size={13} />
+              <ContextMenuItem
+                icon={<LayoutGridIcon size={13} />}
+                onClick={() => onOpenProjectOverview(p)}
+              >
                 Open overview
               </ContextMenuItem>
               {boardOn && (
-                <ContextMenuItem onClick={() => onOpenWorkspaceBoard(p)}>
-                  <Columns3Icon size={13} />
+                <ContextMenuItem
+                  icon={<Columns3Icon size={13} />}
+                  onClick={() => onOpenWorkspaceBoard(p)}
+                >
                   Open board
                 </ContextMenuItem>
               )}
             </ContextMenuGroup>
             <ContextMenuSeparator />
             <ContextMenuGroup>
-              <ContextMenuItem onClick={toggleNames}>
-                <PanelLeftIcon size={13} />
+              <ContextMenuItem
+                icon={<PanelLeftIcon size={13} />}
+                onClick={toggleNames}
+              >
                 {toggleNamesLabel}
               </ContextMenuItem>
               {hasLocalFolder && (
                 <ContextMenuItem
+                  icon={<FolderIcon size={13} />}
                   onClick={() =>
                     void local()
                       ?.openPlace(
@@ -497,16 +510,18 @@ const Rail = memo(function Rail({
                       )
                   }
                 >
-                  <FolderIcon size={13} />
                   Reveal in {fileManager}
                 </ContextMenuItem>
               )}
-              <ContextMenuItem onClick={() => onEditProject(p)}>
-                <SettingsIcon size={13} />
+              <ContextMenuItem
+                icon={<SettingsIcon size={13} />}
+                onClick={() => onEditProject(p)}
+              >
                 Workspace settings
               </ContextMenuItem>
               <ContextMenuItem
                 disabled={!threadsTruncated && threadIds.length === 0}
+                icon={<ArchiveIcon size={13} />}
                 onClick={() => {
                   void (async () => {
                     let ids = threadIds;
@@ -548,13 +563,13 @@ const Rail = memo(function Rail({
                   );
                 }}
               >
-                <ArchiveIcon size={13} />
                 Archive all threads
               </ContextMenuItem>
             </ContextMenuGroup>
             <ContextMenuSeparator />
             <ContextMenuItem
               className={menuItemDangerClass}
+              icon={<TrashIcon size={13} />}
               onClick={() => {
                 if (
                   confirm(
@@ -565,7 +580,6 @@ const Rail = memo(function Rail({
                 }
               }}
             >
-              <TrashIcon size={13} />
               Delete workspace
             </ContextMenuItem>
           </ContextMenuContent>
@@ -927,8 +941,10 @@ const Rail = memo(function Rail({
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent className="min-w-48">
-        <ContextMenuItem onClick={toggleNames}>
-          <PanelLeftIcon size={13} />
+        <ContextMenuItem
+          icon={<PanelLeftIcon size={13} />}
+          onClick={toggleNames}
+        >
           {toggleNamesLabel}
         </ContextMenuItem>
       </ContextMenuContent>
@@ -1012,17 +1028,19 @@ function KeepAwakeButton({
                   value={m.value}
                   closeOnClick
                   className="h-auto items-center gap-2.5 py-1.5"
-                >
-                  <OptionIcon>
-                    <m.icon size={12} />
-                  </OptionIcon>
-                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="truncate font-medium text-ink">
-                      {m.label}
-                    </span>
-                    <span className="type-caption text-muted-soft">
+                  icon={
+                    <OptionIcon>
+                      <m.icon size={12} />
+                    </OptionIcon>
+                  }
+                  description={
+                    <span className="mt-0.5 type-caption text-muted-soft">
                       {m.description}
                     </span>
+                  }
+                >
+                  <span className="truncate font-medium text-ink">
+                    {m.label}
                   </span>
                 </DropdownMenuRadioItem>
               ))}

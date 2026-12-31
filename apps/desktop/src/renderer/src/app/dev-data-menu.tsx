@@ -107,21 +107,28 @@ export function DevDataMenu() {
         <DropdownMenuGroup>
           <DropdownMenuLabel>Data in use</DropdownMenuLabel>
           <DropdownMenuItem
+            icon={
+              <span
+                className={
+                  state?.active === null && !state.onStable ? '' : 'invisible'
+                }
+              >
+                <CheckIcon size={13} />
+              </span>
+            }
             onClick={() =>
               (state?.active !== null || state.onStable) && void use(null)
             }
           >
-            <span
-              className={
-                state?.active === null && !state.onStable ? '' : 'invisible'
-              }
-            >
-              <CheckIcon size={13} />
-            </span>
             Dev's own data
           </DropdownMenuItem>
           <DropdownMenuItem
             title={state?.stablePath}
+            icon={
+              <span className={state?.onStable ? '' : 'invisible'}>
+                <CheckIcon size={13} />
+              </span>
+            }
             onClick={() => {
               if (state?.onStable) return;
               if (
@@ -132,9 +139,6 @@ export function DevDataMenu() {
                 void use('stable');
             }}
           >
-            <span className={state?.onStable ? '' : 'invisible'}>
-              <CheckIcon size={13} />
-            </span>
             Stable app's data (this session)
           </DropdownMenuItem>
         </DropdownMenuGroup>
@@ -147,58 +151,65 @@ export function DevDataMenu() {
                 <DropdownMenuItem
                   key={p.id}
                   className="group"
+                  icon={
+                    <span
+                      className={
+                        p.id === state.active && !state.onStable
+                          ? ''
+                          : 'invisible'
+                      }
+                    >
+                      <CheckIcon size={13} />
+                    </span>
+                  }
+                  rightContent={
+                    <>
+                      <span className="text-muted-soft group-hover:hidden">
+                        {threads(p.threads)}
+                      </span>
+                      {
+                        <button
+                          type="button"
+                          title="Delete this database"
+                          className="hidden cursor-pointer text-muted-soft group-hover:block hover:text-ink"
+                          onClick={e => {
+                            e.stopPropagation();
+
+                            const inUse =
+                              p.id === state.active && !state.onStable;
+
+                            if (
+                              confirm(
+                                inUse
+                                  ? `Delete "${p.name}" (${threads(p.threads)})? It's in use, so the app switches to dev's own data first. This can't be undone.`
+                                  : `Delete "${p.name}" (${threads(p.threads)})? This can't be undone.`,
+                              )
+                            ) {
+                              if (inUse) setBusy(true);
+                              void local
+                                .devDataDelete(p.id)
+                                .then(setState)
+                                .catch((err: unknown) => {
+                                  setBusy(false);
+                                  alert(
+                                    err instanceof Error
+                                      ? err.message
+                                      : String(err),
+                                  );
+                                });
+                            }
+                          }}
+                        >
+                          <Trash2Icon size={13} />
+                        </button>
+                      }
+                    </>
+                  }
                   onClick={() =>
                     (p.id !== state.active || state.onStable) && void use(p.id)
                   }
                 >
-                  <span
-                    className={
-                      p.id === state.active && !state.onStable
-                        ? ''
-                        : 'invisible'
-                    }
-                  >
-                    <CheckIcon size={13} />
-                  </span>
                   <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                  <span className="text-muted-soft group-hover:hidden">
-                    {threads(p.threads)}
-                  </span>
-                  {
-                    <button
-                      type="button"
-                      title="Delete this database"
-                      className="hidden cursor-pointer text-muted-soft group-hover:block hover:text-ink"
-                      onClick={e => {
-                        e.stopPropagation();
-
-                        const inUse = p.id === state.active && !state.onStable;
-
-                        if (
-                          confirm(
-                            inUse
-                              ? `Delete "${p.name}" (${threads(p.threads)})? It's in use, so the app switches to dev's own data first. This can't be undone.`
-                              : `Delete "${p.name}" (${threads(p.threads)})? This can't be undone.`,
-                          )
-                        ) {
-                          if (inUse) setBusy(true);
-                          void local
-                            .devDataDelete(p.id)
-                            .then(setState)
-                            .catch((err: unknown) => {
-                              setBusy(false);
-                              alert(
-                                err instanceof Error
-                                  ? err.message
-                                  : String(err),
-                              );
-                            });
-                        }
-                      }}
-                    >
-                      <Trash2Icon size={13} />
-                    </button>
-                  }
                 </DropdownMenuItem>
               ))}
             </DropdownMenuGroup>
@@ -211,11 +222,13 @@ export function DevDataMenu() {
             <DropdownMenuItem
               key={a.id}
               closeOnClick={false}
+              icon={
+                <span className={mode === a.id ? '' : 'invisible'}>
+                  <CheckIcon size={13} />
+                </span>
+              }
               onClick={() => pickAppearance(a.id)}
             >
-              <span className={mode === a.id ? '' : 'invisible'}>
-                <CheckIcon size={13} />
-              </span>
               {a.label}
             </DropdownMenuItem>
           ))}
@@ -227,11 +240,13 @@ export function DevDataMenu() {
             <DropdownMenuItem
               key={b.id}
               closeOnClick={false}
+              icon={
+                <span className={branding === b.id ? '' : 'invisible'}>
+                  <CheckIcon size={13} />
+                </span>
+              }
               onClick={() => setBranding(b.id)}
             >
-              <span className={branding === b.id ? '' : 'invisible'}>
-                <CheckIcon size={13} />
-              </span>
               {b.label}
             </DropdownMenuItem>
           ))}
@@ -243,17 +258,21 @@ export function DevDataMenu() {
               ? `Copy ${state.stablePath} into a new dev profile (safe while stable is running)`
               : undefined
           }
+          icon={<CopyIcon size={13} />}
           onClick={() => void use('clone-stable')}
         >
-          <CopyIcon size={13} />
           Clone from stable app
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => void use('fresh')}>
-          <SparklesIcon size={13} />
+        <DropdownMenuItem
+          icon={<SparklesIcon size={13} />}
+          onClick={() => void use('fresh')}
+        >
           Start fresh (factory settings)
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => void local.devDataReveal()}>
-          <FolderOpenIcon size={13} />
+        <DropdownMenuItem
+          icon={<FolderOpenIcon size={13} />}
+          onClick={() => void local.devDataReveal()}
+        >
           Reveal data folder
         </DropdownMenuItem>
         {state && (

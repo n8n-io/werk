@@ -44,15 +44,19 @@ export function ImageMenu({
     <ContextMenu>
       <ContextMenuTrigger render={children} />
       <ContextMenuContent>
-        <ContextMenuItem onClick={() => void copy()}>
-          <CopyIcon />
+        <ContextMenuItem
+          icon={<CopyIcon />}
+          rightContent={<Shortcut id="image-copy" />}
+          onClick={() => void copy()}
+        >
           Copy image
-          <Shortcut id="image-copy" />
         </ContextMenuItem>
-        <ContextMenuItem onClick={() => void save()}>
-          <DownloadIcon />
+        <ContextMenuItem
+          icon={<DownloadIcon />}
+          rightContent={<Shortcut id="image-save" />}
+          onClick={() => void save()}
+        >
           Save image as…
-          <Shortcut id="image-save" />
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>

@@ -175,11 +175,11 @@ function FileMenuBody({
         <Label className="max-w-80 truncate font-mono">{found.relative}</Label>
         {openFile && (
           <Item
+            icon={found.dir ? <FolderTreeIcon /> : <PanelTopIcon />}
             onClick={() =>
               openFile(found.target, undefined, found.dir ? undefined : line)
             }
           >
-            {found.dir ? <FolderTreeIcon /> : <PanelTopIcon />}
             {found.dir ? 'Show in Files' : 'Open as artifact'}
           </Item>
         )}
@@ -189,34 +189,33 @@ function FileMenuBody({
         {local && (
           <>
             {!found.dir && (
-              <Item onClick={() => onOpen('browser')}>
-                <GlobeIcon />
+              <Item icon={<GlobeIcon />} onClick={() => onOpen('browser')}>
                 Open in browser
               </Item>
             )}
-            <Item onClick={() => onOpen('reveal')}>
-              <FolderIcon />
+            <Item icon={<FolderIcon />} onClick={() => onOpen('reveal')}>
               {revealLabel(host.platform)}
             </Item>
-            <Item onClick={() => onOpen('default')}>
-              <ExternalLinkIcon />
+            <Item icon={<ExternalLinkIcon />} onClick={() => onOpen('default')}>
               Open in default app
             </Item>
           </>
         )}
       </Group>
       <Separator />
-      <Item onClick={() => void navigator.clipboard.writeText(found.relative)}>
-        <CopyIcon />
+      <Item
+        icon={<CopyIcon />}
+        onClick={() => void navigator.clipboard.writeText(found.relative)}
+      >
         Copy path
       </Item>
       {!found.dir && line !== undefined && (
         <Item
+          icon={<CopyIcon />}
           onClick={() =>
             void navigator.clipboard.writeText(`${found.relative}:${line}`)
           }
         >
-          <CopyIcon />
           Copy path with line
         </Item>
       )}

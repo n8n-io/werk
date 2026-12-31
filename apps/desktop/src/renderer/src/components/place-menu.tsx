@@ -78,14 +78,16 @@ export function PlaceMenu({
       value={FRESH}
       className={placeItemClass}
       title="A worktree of its own, made when you send the first message. Its branch is named from what you ask."
+      icon={<GitForkIcon />}
+      rightContent={
+        fresh.base && (
+          <span className={cn(menuMetaClass, 'max-w-36 truncate')}>
+            from {fresh.base}
+          </span>
+        )
+      }
     >
-      <GitForkIcon />
       <span className="min-w-0 truncate">A new worktree</span>
-      {fresh.base && (
-        <span className={cn(menuMetaClass, 'max-w-36 truncate')}>
-          from {fresh.base}
-        </span>
-      )}
     </DropdownMenuRadioItem>
   );
 
@@ -117,8 +119,11 @@ export function PlaceMenu({
           <DropdownMenuGroup>
             <DropdownMenuLabel>Start this thread in</DropdownMenuLabel>
             {fresh?.first && freshItem}
-            <DropdownMenuRadioItem value="" className={placeItemClass}>
-              <GitBranchIcon />
+            <DropdownMenuRadioItem
+              value=""
+              className={placeItemClass}
+              icon={<GitBranchIcon />}
+            >
               <span className="min-w-0 truncate">{mainLabel}</span>
             </DropdownMenuRadioItem>
             {fresh && !fresh.first && freshItem}
@@ -132,14 +137,17 @@ export function PlaceMenu({
                   className={placeItemClass}
                   disabled={!!w.problem}
                   title={w.problem ?? w.name}
+                  icon={<GitForkIcon />}
+                  rightContent={
+                    b &&
+                    b !== w.name && (
+                      <span className={cn(menuMetaClass, 'max-w-36 truncate')}>
+                        {b}
+                      </span>
+                    )
+                  }
                 >
-                  <GitForkIcon />
                   <span className="min-w-0 truncate">{w.name}</span>
-                  {b && b !== w.name && (
-                    <span className={cn(menuMetaClass, 'max-w-36 truncate')}>
-                      {b}
-                    </span>
-                  )}
                 </DropdownMenuRadioItem>
               );
             })}
@@ -148,8 +156,10 @@ export function PlaceMenu({
         {onNewWorktree && (
           <>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={onNewWorktree}>
-              <PlusIcon size={13} />
+            <DropdownMenuItem
+              icon={<PlusIcon size={13} />}
+              onClick={onNewWorktree}
+            >
               {fresh ? 'New worktree on a branch…' : 'New worktree…'}
             </DropdownMenuItem>
           </>
