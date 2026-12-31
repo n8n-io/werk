@@ -211,6 +211,7 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
         projectId: t.workspaceId,
         branch: ctx.store.worktreeOf(t.workspaceId, t.id)?.name,
         running: ctx.threads.busy(t.id),
+        waiting: ctx.threads.status(t.id) === 'waiting',
         updatedAt: t.updatedAt,
       }));
     },

@@ -1385,7 +1385,10 @@ export interface ModThreadInfo {
   /** @deprecated Use workspaceId */
   projectId?: string;
   branch?: string;
+  /** Its turn is under way, also while it waits for the user. */
   running: boolean;
+  /** Its turn stopped for the user: an approval, or a question the agent asked. */
+  waiting: boolean;
   updatedAt: number;
 }
 
