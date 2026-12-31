@@ -4,7 +4,7 @@
 // should that fail, lines seen are kept, and read by scrolling.
 
 import {toClipboard} from './clipboard.ts';
-import {type At, type Places, placesIn} from './file.ts';
+import {type At, columnIn, type Places, placesIn} from './file.ts';
 import {folded} from './search.ts';
 
 type Way = 'forward' | 'backward';
@@ -379,10 +379,14 @@ export class CodeCursor {
     return forward ? [anchor, head] : [head, anchor];
   }
 
+  #drawnAt(at: At): At {
+    return this.#seen.has(at.line) ? columnIn(at, this.#seen.get(at.line)) : at;
+  }
+
   #paint(lines: readonly Line[]): void {
     const ends = this.#ends();
     if (ends === undefined) return void CSS.highlights.delete(VISUAL);
-    const [from, to] = ends;
+    const [from, to] = ends.map(at => this.#drawnAt(at)) as [At, At];
     const whole = this.#selecting === 'lines';
     const ranges = lines.flatMap(each => {
       if (each.line < from.line || each.line > to.line) return [];
@@ -527,6 +531,9 @@ export class CodeCursor {
 
   async #go(line: number, col: number): Promise<void> {
     this.#moves++;
+    // Below what was seen may be the file's end: a copy right after this must not find the cursor past it.
+    if (line > this.#head.line && !this.#seen.has(line))
+      line = Math.min(line, this.#readLines()?.lines.length ?? line);
     this.#head = {line: Math.max(1, line), col: Math.max(0, col)};
     this.#draw();
     await (this.#following ??= this.#follow());
@@ -561,7 +568,8 @@ export class CodeCursor {
   /**
    * The file as it is in the editor, edits included; `undefined` when the editor doesn't say. Its own keys select all
    * of it and put the selection back, and its own Copy writes into data made here: the clipboard isn't touched, and
-   * nothing of this is drawn, as it's over before the page is.
+   * nothing of this is drawn, as it's over before the page is. With all of it selected already there is nothing to put
+   * back: the editor's undo would take back what the user selected before.
    */
   #read(): string | undefined {
     const input = this.#root?.querySelector<HTMLElement>(
@@ -584,17 +592,34 @@ export class CodeCursor {
         } as KeyboardEventInit),
       );
 
-    input.focus({preventScroll: true});
-
-    try {
-      if (!press('a')) return undefined;
+    const copy = () => {
       const clipboardData = new DataTransfer();
       input.dispatchEvent(
         new ClipboardEvent('copy', {...event, clipboardData}),
       );
 
-      press('u');
-      const text = clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
+      return {
+        text: clipboardData.getData('text/plain'),
+        // With nothing selected the editor copies the caret's line, and says so.
+        line: /"isFromEmptySelection":(true|false)/.exec(
+          clipboardData.getData('vscode-editor-data'),
+        )?.[1],
+      };
+    };
+
+    input.focus({preventScroll: true});
+
+    try {
+      const before = copy();
+      if (!press('a')) return undefined;
+      const all = copy();
+      const had =
+        all.line !== undefined &&
+        all.line === before.line &&
+        all.text === before.text;
+
+      if (!had) press('u');
+      const text = all.text.replace(/\r\n?/g, '\n');
 
       return this.#shows(text) ? text : undefined;
     } finally {
@@ -795,11 +820,19 @@ export class CodeCursor {
     void this.#go(line, 0);
   }
 
-  edge(which: 'first' | 'last'): void {
+  /** Goes there at once; where the editor doesn't say how long the file is, once it was scrolled to its end. */
+  edge(which: 'first' | 'last'): Promise<void> | undefined {
     this.#column = 0;
     if (which === 'first') return void this.#go(1, 0);
+    const end = this.#readLines()?.lines.length;
 
-    void (async () => {
+    if (end !== undefined) {
+      this.#sure = end;
+
+      return void this.#go(end, 0);
+    }
+
+    return (async () => {
       this.#wheel(1e7);
       await frame();
       await frame();
@@ -878,13 +911,14 @@ export class CodeCursor {
     if (!(await this.#gather(from.line, to.line))) return '';
     await this.#reveal(() => back);
     const lines: string[] = [];
+    const [first, last] = [this.#drawnAt(from), this.#drawnAt(to)];
 
     for (let line = from.line; line <= to.line; line++) {
       const text = this.#seen.get(line);
       // Folded away: better nothing than a copy with a hole.
       if (text === undefined) return '';
-      const start = !whole && line === from.line ? from.col : 0;
-      const end = !whole && line === to.line ? to.col + 1 : text.length;
+      const start = !whole && line === from.line ? first.col : 0;
+      const end = !whole && line === to.line ? last.col + 1 : text.length;
       lines.push(text.slice(start, end));
     }
 
@@ -903,8 +937,8 @@ export class CodeCursor {
     return toClipboard(`${line ?? this.#text(this.#head.line)}\n`);
   }
 
-  async text(): Promise<string> {
-    return (await this.#selected()).trimEnd();
+  text(): Promise<string> {
+    return this.#selected();
   }
 
   /** Moves to the next place `query` is, reading the whole file the first time. A move meanwhile ends it. */

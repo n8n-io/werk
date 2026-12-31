@@ -36,10 +36,43 @@ export const transcript = (): HTMLElement | undefined =>
     each.checkVisibility(),
   );
 
-interface Line {
+interface Part<Node> {
+  node: Node;
+  /** Where in the node it begins, */
+  from: number;
+  /** and where in the line. */
+  at: number;
+  length: number;
+}
+
+interface Line<Node = Text> {
   text: string;
   /** The pieces of text nodes it's made of. */
-  readonly parts: {node: Text; from: number; at: number; length: number}[];
+  readonly parts: Part<Node>[];
+}
+
+/**
+ * Which of `lines` has the character of `node` at `offset`, and the column there. A line without words isn't one of
+ * them: from it, the line before.
+ */
+export function placeAt<Node>(
+  lines: readonly Line<Node>[],
+  node: Node,
+  offset: number,
+): {index: number; column: number} | undefined {
+  for (let index = lines.length - 1; index >= 0; index--) {
+    const part = lines[index]!.parts.findLast(
+      p => p.node === node && p.from <= offset,
+    );
+
+    if (part)
+      return {
+        index,
+        column: part.at + Math.min(offset - part.from, part.length),
+      };
+  }
+
+  return undefined;
 }
 
 export function linesOf(turn: Element): Line[] {
@@ -107,20 +140,16 @@ export function here(): Mark | undefined {
   }
 
   const lines = linesOf(turn);
+  const place = placeAt(lines, node, offset);
+  if (!place) return undefined;
+  const {text} = lines[place.index]!;
 
-  for (const [i, line] of lines.entries()) {
-    const part = line.parts.findLast(p => p.node === node && p.from <= offset);
-    if (!part) continue;
-
-    return {
-      thread: thread.id,
-      title: thread.title,
-      turn: Number(turn.getAttribute('data-turn')),
-      line: line.text,
-      nth: lines.slice(0, i).filter(each => each.text === line.text).length,
-      column: part.at + Math.min(offset - part.from, part.length),
-    };
-  }
-
-  return undefined;
+  return {
+    thread: thread.id,
+    title: thread.title,
+    turn: Number(turn.getAttribute('data-turn')),
+    line: text,
+    nth: lines.slice(0, place.index).filter(each => each.text === text).length,
+    column: place.column,
+  };
 }

@@ -28,6 +28,37 @@
     return around2.length ? around2 : next.slice(0, 1);
   }
 
+  function pairsOf(text, index, chars) {
+    const found = [];
+    for (let i = 0; i < chars.length; i += 2)
+      found.push(...pairs(text, index, chars[i], chars[i + 1]));
+    const around2 = found
+      .filter(([from, to]) => from <= index && index < to)
+      .sort((a, b) => a[1] - a[0] - (b[1] - b[0]));
+
+    return around2.length
+      ? around2
+      : found.sort((a, b) => a[0] - b[0]).slice(0, 1);
+  }
+
+  function choose(
+    ranges,
+    {now, fresh, again, count, same: same2, covers: covers2},
+  ) {
+    const more = again || !fresh;
+    let found = null;
+
+    for (const range of ranges) {
+      if (range === null) continue;
+      if (found === null && more && (same2(range, now) || !covers2(range, now)))
+        continue;
+      found = range;
+      if (--count <= 0) break;
+    }
+
+    return found;
+  }
+
   function lineAt(text, index) {
     const from = text.lastIndexOf('\n', index - 1) + 1;
     const to = text.indexOf('\n', index);
@@ -86,9 +117,9 @@
         while (!keep && to > from && /\s/.test(text[to - 1])) to--;
         if (from >= to) return null;
         const range = document.createRange();
-        const [last, offset] = at(to - 1);
+        const [last2, offset] = at(to - 1);
         range.setStart(...at(from));
-        range.setEnd(last, offset + 1);
+        range.setEnd(last2, offset + 1);
 
         return range;
       },
@@ -110,9 +141,9 @@
     return range(0, text.length);
   };
 
-  function join(first, last) {
+  function join(first, last2) {
     const range = first.cloneRange();
-    range.setEnd(last.endContainer, last.endOffset);
+    range.setEnd(last2.endContainer, last2.endOffset);
 
     return range;
   }
@@ -152,8 +183,8 @@
       )
         if (!at.textContent)
           throw new No('Scroll down first: more is not drawn yet');
-      const last = rangeOf(item2);
-      if (last) yield join(first, last);
+      const last2 = rangeOf(item2);
+      if (last2) yield join(first, last2);
     }
   }
 
@@ -250,17 +281,7 @@
         ? lineAt(text.text, index)
         : [0, text.text.length];
 
-      const found = [];
-      for (let i = 0; i < chars.length; i += 2)
-        found.push(
-          ...pairs(
-            text.text.slice(from, to),
-            index - from,
-            chars[i],
-            chars[i + 1],
-          ),
-        );
-      found.sort((a, b) => a[1] - a[0] - (b[1] - b[0]));
+      const found = pairsOf(text.text.slice(from, to), index - from, chars);
       if (!found.length) throw new No(what);
 
       for (const [start, end] of found) {
@@ -354,6 +375,17 @@
     a.compareBoundaryPoints(Range.START_TO_START, b) <= 0 &&
     a.compareBoundaryPoints(Range.END_TO_END, b) >= 0;
 
+  let last;
+
+  const forget = () => {
+    const selection = getSelection();
+    if (!last || !selection?.rangeCount || !same(selection.getRangeAt(0), last))
+      last = void 0;
+  };
+
+  document.addEventListener('selectionchange', forget);
+  werk.onStop(() => document.removeEventListener('selectionchange', forget));
+
   function select(object, outer) {
     const pane =
       around(document.activeElement, PANE) ??
@@ -372,21 +404,21 @@
     const now = selection.getRangeAt(0).cloneRange();
     const at = now.startContainer;
     const fresh = now.toString().length <= 1;
-    let count = Number(document.documentElement.dataset.vimCount ?? 1);
-    let found = null;
-
-    for (const range of object(at, outer, now)) {
-      if (
-        !range ||
-        (!found && (same(range, now) || (!fresh && !covers(range, now))))
-      )
-        continue;
-      found = range;
-      if (--count === 0) break;
-    }
+    const again = last !== void 0 && same(last, now);
+    const found = choose(object(at, outer, now), {
+      now,
+      fresh,
+      again,
+      count: Number(document.documentElement.dataset.vimCount ?? 1),
+      same,
+      covers,
+    });
 
     if (!found)
-      throw new No(fresh ? 'Nothing to select here' : 'Nothing bigger here');
+      throw new No(
+        fresh && !again ? 'Nothing to select here' : 'Nothing bigger here',
+      );
+    last = found;
     selection.setBaseAndExtent(
       found.startContainer,
       found.startOffset,

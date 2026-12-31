@@ -4,8 +4,6 @@ A plugin for the [Vim mod](../vim): jump to anything in sight, as
 [flash.nvim](https://github.com/folke/flash.nvim) does. Type `s`, then two letters of where you want to be. Every
 place they are gets a label; the label's letter takes the cursor there.
 
-![Labels on every "th" in a conversation](jump-labels.png)
-
 ## Install
 
 Copy this folder to the mods folder (Settings → Mods shows where), then open Settings → Mods → Vim: jump → Review →

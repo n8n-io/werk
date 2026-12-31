@@ -1,6 +1,6 @@
 // The plugins beside this mod, all on at once: none takes a key of Vim's or of another, and each key runs something.
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync} from 'node:fs';
 import {test} from 'node:test';
 
 import {configOf} from '../src/config.ts';
@@ -44,5 +44,29 @@ test('the plugins here work together', () => {
     const named = [...keys.matchAll(/ = ([\w-]+)/g)].map(([, name]) => name);
     assert.ok(named.length > 0, id);
     for (const name of named) assert.ok(commands.includes(name!), name);
+  }
+});
+
+test('every example can be built on Windows, and shows no picture it has not got', () => {
+  const mods = new URL('../../', import.meta.url);
+
+  for (const {name} of readdirSync(mods, {withFileTypes: true}).filter(each =>
+    each.isDirectory(),
+  )) {
+    const own = new URL(`${name}/`, mods);
+    const read = (file: string) =>
+      existsSync(new URL(file, own))
+        ? readFileSync(new URL(file, own), 'utf8')
+        : '';
+
+    // Paths there have backslashes, and what is in `.bin` is no program.
+    assert.doesNotMatch(
+      read('build.mjs'),
+      /\.bin\/|split\('\/node_modules/,
+      name,
+    );
+
+    for (const [, picture] of read('README.md').matchAll(/([\w./-]+\.png)\b/g))
+      assert.ok(existsSync(new URL(picture!, own)), `${name}: ${picture}`);
   }
 });

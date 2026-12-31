@@ -1,6 +1,6 @@
 // The objects: each gives its ranges around the cursor, the smallest first.
 
-import {lineAt, pairs} from './pairs.ts';
+import {lineAt, pairsOf} from './pairs.ts';
 import {all, around, flat, join, whole} from './text.ts';
 
 /** A reason to show instead of a selection. */
@@ -147,19 +147,7 @@ const enclosed = (chars: string, what: string) =>
     const quote = chars[0] === chars[1];
     // A quote is one line's; brackets may span a code block.
     const [from, to] = quote ? lineAt(text.text, index) : [0, text.text.length];
-    const found: [number, number][] = [];
-
-    for (let i = 0; i < chars.length; i += 2)
-      found.push(
-        ...pairs(
-          text.text.slice(from, to),
-          index - from,
-          chars[i]!,
-          chars[i + 1]!,
-        ),
-      );
-
-    found.sort((a, b) => a[1] - a[0] - (b[1] - b[0]));
+    const found = pairsOf(text.text.slice(from, to), index - from, chars);
     if (!found.length) throw new No(what);
 
     for (const [start, end] of found) {

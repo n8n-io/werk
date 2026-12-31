@@ -108,7 +108,8 @@ const cursorIn = ({selectionStart, selectionEnd, selectionDirection}) =>
 const goInFile = (file, way) => {
   const at = cursorIn(file);
   const ahead = blocksIn(file).filter(([start, end]) =>
-    way > 0 ? start > at : end <= at,
+    // An empty block the cursor is on is neither.
+    way > 0 ? start > at : start < at && end <= at,
   );
 
   const to = pick(way > 0 ? ahead : ahead.reverse());

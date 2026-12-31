@@ -3,8 +3,6 @@
 A command palette of your own in place of Werk's Cmd+K: compact, with pinned, recent and all commands, aliases,
 hidden commands, and a ranking that learns what you run. It lists Werk's commands and other mods'.
 
-Screenshot (not committed): `screenshot.png`, the open palette with a pinned command and an alias.
-
 ## Install
 
 Copy this folder into your mods folder as `palette` (Settings → Mods shows where), then Settings → Mods →

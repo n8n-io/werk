@@ -12,8 +12,21 @@ const MATCHES = 'werk-vim-search';
 /** More than this and the letters typed so far say too little to paint. */
 const MOST = 2000;
 
-export const folded = (text: string, query: string): string =>
-  query === query.toLowerCase() ? text.toLowerCase() : text;
+/**
+ * `text` to look for `query` in: lower case finds any case. Each letter stays where it was, so what is found there is
+ * found in `text`: one that would take more places in lower case, such as `İ`, stays as it is.
+ */
+export function folded(text: string, query: string): string {
+  if (query !== query.toLowerCase()) return text;
+  const lower = text.toLowerCase();
+  if (lower.length === text.length) return lower;
+
+  return Array.from(text, letter => {
+    const small = letter.toLowerCase();
+
+    return small.length === letter.length ? small : letter;
+  }).join('');
+}
 
 /** Every place `query` is read in `region`, in order. A match may cross a link or a bold word, not a paragraph. */
 export function matchesIn(region: HTMLElement, query: string): Match[] {

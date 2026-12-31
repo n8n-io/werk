@@ -6,6 +6,7 @@
 
 import type {WerkWindow} from '../../../../packages/protocol/src/host-api/window-mods.ts';
 import {No, type Objects, OBJECTS, TEXT} from './objects.ts';
+import {choose} from './pairs.ts';
 import {around} from './text.ts';
 
 declare const werk: WerkWindow;
@@ -46,6 +47,18 @@ const covers = (a: Range, b: Range) =>
   a.compareBoundaryPoints(Range.START_TO_START, b) <= 0 &&
   a.compareBoundaryPoints(Range.END_TO_END, b) >= 0;
 
+/** What a command here selected, for as long as it is: a single character may as well be the cursor of `v` alone. */
+let last: Range | undefined;
+
+const forget = () => {
+  const selection = getSelection();
+  if (!last || !selection?.rangeCount || !same(selection.getRangeAt(0), last))
+    last = undefined;
+};
+
+document.addEventListener('selectionchange', forget);
+werk.onStop(() => document.removeEventListener('selectionchange', forget));
+
 function select(object: Objects, outer: boolean): void {
   // The pane Vim works in: a code editor or document there keeps a cursor of its own, which Vim doesn't lend.
   const pane =
@@ -67,21 +80,21 @@ function select(object: Objects, outer: boolean): void {
   const at = now.startContainer;
   // Normal mode, or `v` alone: nothing but the cursor is selected yet.
   const fresh = now.toString().length <= 1;
-  let count = Number(document.documentElement.dataset.vimCount ?? 1);
-  let found: Range | null = null;
-
-  for (const range of object(at, outer, now)) {
-    if (
-      !range ||
-      (!found && (same(range, now) || (!fresh && !covers(range, now))))
-    )
-      continue;
-    found = range;
-    if (--count === 0) break;
-  }
+  const again = last !== undefined && same(last, now);
+  const found = choose(object(at, outer, now), {
+    now,
+    fresh,
+    again,
+    count: Number(document.documentElement.dataset.vimCount ?? 1),
+    same,
+    covers,
+  });
 
   if (!found)
-    throw new No(fresh ? 'Nothing to select here' : 'Nothing bigger here');
+    throw new No(
+      fresh && !again ? 'Nothing to select here' : 'Nothing bigger here',
+    );
+  last = found;
   selection.setBaseAndExtent(
     found.startContainer,
     found.startOffset,

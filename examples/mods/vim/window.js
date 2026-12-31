@@ -669,6 +669,7 @@
         }
 
         const name = `${when} ${keys.value}`;
+        if (before.has(name)) continue;
         const left = base[when].filter(([other]) => other !== keys.value);
         if (left.length < base[when].length) done.add(name);
         base[when] = left;
@@ -1586,8 +1587,15 @@
     edge(which) {
       const region = this.#region();
       if (region === null) return;
-      this.#move(() =>
-        edgeChar(region, which === 'first' ? 'forward' : 'backward'),
+      const end =
+        which === 'last'
+          ? [...region.querySelectorAll(MESSAGE)].at(-1)
+          : void 0;
+
+      this.#move(
+        () =>
+          (end && edgeChar(end, 'backward')) ??
+          edgeChar(region, which === 'first' ? 'forward' : 'backward'),
       );
 
       const scroller = this.#scroller(region);
@@ -1695,11 +1703,24 @@
     text() {
       this.#select();
 
+      return this.#region()?.isContentEditable === true
+        ? (this.#range()?.toString() ?? '')
+        : (getSelection()?.toString() ?? '');
+    }
+    /**
+     * Whether some of what is selected isn't on the page: the app empties the turns far from view, all but the last. It
+     * may be where the selection began that is gone.
+     */
+    hasHoles() {
+      if (this.#selecting === void 0) return false;
+      const range = this.#range();
+
       return (
-        this.#region()?.isContentEditable === true
-          ? (this.#range()?.toString() ?? '')
-          : (getSelection()?.toString() ?? '')
-      ).trim();
+        range === void 0 ||
+        [...(this.#region()?.querySelectorAll('[data-turn]:empty') ?? [])].some(
+          turn => range.intersectsNode(turn),
+        )
+      );
     }
     /** From the anchor to the cursor, both inside; `undefined` in normal mode. */
     #range() {
@@ -2339,6 +2360,11 @@
     return line;
   }
 
+  const columnIn = (at, line = '') => ({
+    line: at.line,
+    col: Math.min(at.col, Math.max(0, line.length - 1)),
+  });
+
   function placesIn(text) {
     const written2 = text.split('\n');
     const starts = [];
@@ -2352,10 +2378,19 @@
     const places = {
       lines: written2.map(drawn),
       rangeOf(from, to) {
-        const last2 = places.offsetOf(to);
+        const [first, last2] = [from, to].map(at => {
+          const offset = places.offsetOf(
+            columnIn(at, places.lines[at.line - 1]),
+          );
+
+          const second = (text.codePointAt(offset - 1) ?? 0) > 65535;
+
+          return second ? offset - 1 : offset;
+        });
+
         const wide = (text.codePointAt(last2) ?? 0) > 65535;
 
-        return [places.offsetOf(from), last2 + (wide ? 2 : 1)];
+        return [first, last2 + (wide ? 2 : 1)];
       },
       placeBefore(offset) {
         const wide = (text.codePointAt(offset - 2) ?? 0) > 65535;
@@ -2395,8 +2430,18 @@
   // src/search.ts
   const MATCHES = 'werk-vim-search';
   const MOST2 = 2e3;
-  const folded = (text, query) =>
-    query === query.toLowerCase() ? text.toLowerCase() : text;
+
+  function folded(text, query) {
+    if (query !== query.toLowerCase()) return text;
+    const lower = text.toLowerCase();
+    if (lower.length === text.length) return lower;
+
+    return Array.from(text, letter => {
+      const small = letter.toLowerCase();
+
+      return small.length === letter.length ? small : letter;
+    }).join('');
+  }
 
   function matchesIn(region, query) {
     if (query === '') return [];
@@ -2768,10 +2813,15 @@
 
       return forward ? [anchor, head] : [head, anchor];
     }
+    #drawnAt(at) {
+      return this.#seen.has(at.line)
+        ? columnIn(at, this.#seen.get(at.line))
+        : at;
+    }
     #paint(lines) {
       const ends = this.#ends();
       if (ends === void 0) return void CSS.highlights.delete(VISUAL2);
-      const [from, to] = ends;
+      const [from, to] = ends.map(at => this.#drawnAt(at));
       const whole = this.#selecting === 'lines';
       const ranges = lines.flatMap(each => {
         if (each.line < from.line || each.line > to.line) return [];
@@ -2913,6 +2963,8 @@
     }
     async #go(line, col) {
       this.#moves++;
+      if (line > this.#head.line && !this.#seen.has(line))
+        line = Math.min(line, this.#readLines()?.lines.length ?? line);
       this.#head = {line: Math.max(1, line), col: Math.max(0, col)};
       this.#draw();
       await (this.#following ??= this.#follow());
@@ -2944,7 +2996,8 @@
     /**
      * The file as it is in the editor, edits included; `undefined` when the editor doesn't say. Its own keys select all
      * of it and put the selection back, and its own Copy writes into data made here: the clipboard isn't touched, and
-     * nothing of this is drawn, as it's over before the page is.
+     * nothing of this is drawn, as it's over before the page is. With all of it selected already there is nothing to put
+     * back: the editor's undo would take back what the user selected before.
      */
     #read() {
       const input2 = this.#root?.querySelector(
@@ -2967,19 +3020,34 @@
           }),
         );
 
-      input2.focus({preventScroll: true});
-
-      try {
-        if (!press2('a')) return void 0;
+      const copy = () => {
         const clipboardData = new DataTransfer();
         input2.dispatchEvent(
           new ClipboardEvent('copy', {...event, clipboardData}),
         );
 
-        press2('u');
-        const text = clipboardData
-          .getData('text/plain')
-          .replace(/\r\n?/g, '\n');
+        return {
+          text: clipboardData.getData('text/plain'),
+          // With nothing selected the editor copies the caret's line, and says so.
+          line: /"isFromEmptySelection":(true|false)/.exec(
+            clipboardData.getData('vscode-editor-data'),
+          )?.[1],
+        };
+      };
+
+      input2.focus({preventScroll: true});
+
+      try {
+        const before = copy();
+        if (!press2('a')) return void 0;
+        const all2 = copy();
+        const had =
+          all2.line !== void 0 &&
+          all2.line === before.line &&
+          all2.text === before.text;
+
+        if (!had) press2('u');
+        const text = all2.text.replace(/\r\n?/g, '\n');
 
         return this.#shows(text) ? text : void 0;
       } finally {
@@ -3169,11 +3237,19 @@
 
       void this.#go(line, 0);
     }
+    /** Goes there at once; where the editor doesn't say how long the file is, once it was scrolled to its end. */
     edge(which) {
       this.#column = 0;
       if (which === 'first') return void this.#go(1, 0);
+      const end = this.#readLines()?.lines.length;
 
-      void (async () => {
+      if (end !== void 0) {
+        this.#sure = end;
+
+        return void this.#go(end, 0);
+      }
+
+      return (async () => {
         this.#wheel(1e7);
         await frame();
         await frame();
@@ -3247,12 +3323,13 @@
       if (!(await this.#gather(from.line, to.line))) return '';
       await this.#reveal(() => back);
       const lines = [];
+      const [first, last2] = [this.#drawnAt(from), this.#drawnAt(to)];
 
       for (let line = from.line; line <= to.line; line++) {
         const text = this.#seen.get(line);
         if (text === void 0) return '';
-        const start2 = !whole && line === from.line ? from.col : 0;
-        const end = !whole && line === to.line ? to.col + 1 : text.length;
+        const start2 = !whole && line === from.line ? first.col : 0;
+        const end = !whole && line === to.line ? last2.col + 1 : text.length;
         lines.push(text.slice(start2, end));
       }
 
@@ -3269,8 +3346,8 @@
       return toClipboard(`${line ?? this.#text(this.#head.line)}
 `);
     }
-    async text() {
-      return (await this.#selected()).trimEnd();
+    text() {
+      return this.#selected();
     }
     /** Moves to the next place `query` is, reading the whole file the first time. A move meanwhile ends it. */
     async search(query, way, fromHere) {
@@ -3373,6 +3450,7 @@
     let looking = null;
     let query = '';
     let walking = 0;
+    let held;
     let stopped = false;
 
     const setState = next => {
@@ -3564,10 +3642,12 @@
     const drawEarlier = async region => {
       const scroller = scrollerOf(region);
       if (scroller === null) return;
+      const run2 = walking;
       let tries = 0;
 
       while (
         !stopped &&
+        run2 === walking &&
         region.isConnected &&
         firstTurn(region) > 0 &&
         tries < TRIES2
@@ -3587,9 +3667,8 @@
     };
 
     const toEdge = which => () => {
-      const inCode = code();
-      if (inCode) inCode.edge(which);
-      else void toEnd(which);
+      const going = code() ? code()?.edge(which) : toEnd(which);
+      if (going) void holdKeys(going);
 
       return true;
     };
@@ -3603,8 +3682,16 @@
       return composer() !== null;
     };
 
+    const tooFar = () => {
+      if (code() || !textCursor.hasHoles()) return false;
+      note('Too far apart: the app hasn\u2019t drawn all of it. Select less');
+
+      return true;
+    };
+
     const quote = async () => {
-      const text = (await cursor().text()).trim();
+      if (tooFar()) return;
+      const text = (await cursor().text()).replace(/^(\s*\n)+/, '').trimEnd();
       if (text === '') return note('Nothing selected');
       textCursor.cancel();
       codeCursor.cancel();
@@ -3624,6 +3711,7 @@
     };
 
     const copy = async line => {
+      if (!line && tooFar()) return;
       const at = cursor();
       const done = await (line ? at.copyLine() : at.copy());
       at.cancel();
@@ -3741,19 +3829,53 @@
       sync();
     };
 
-    const toEnd = async which => {
+    const toEnd = which => {
       const region = textRegion();
-      if (region === null) return;
-      if (which === 'first') await drawEarlier(region);
-      const scroller = scrollerOf(region);
+      if (region === null) return void 0;
+      const run2 = walking;
+      const over = () => stopped || run2 !== walking || textRegion() !== region;
+      const turns = [...region.querySelectorAll('[data-turn]')];
+      const turn = which === 'first' ? turns[0] : turns.at(-1);
+      const isDrawn =
+        turn === void 0 ||
+        (Boolean(turn.textContent) &&
+          (which === 'last' || firstTurn(region) === 0));
 
-      for (let i = 0; i < 2 && scroller; i++) {
-        scroller.scrollTop = which === 'first' ? 0 : scroller.scrollHeight;
-        await wait(50);
+      if (isDrawn) textCursor.edge(which);
+
+      const settled = async () => {
+        if (which === 'first' && !isDrawn) await drawEarlier(region);
+        const scroller = scrollerOf(region);
+
+        for (let i = 0; i < 2 && scroller && !over(); i++) {
+          scroller.scrollTop = which === 'first' ? 0 : scroller.scrollHeight;
+          await wait(50);
+        }
+
+        if (over()) return;
+        if (!isDrawn) textCursor.edge(which);
+        sync();
+      };
+
+      const going = settled();
+
+      return isDrawn ? void 0 : going;
+    };
+
+    const holdKeys = async going => {
+      if (held) return;
+      held = [];
+      await going;
+      const keys = held;
+      held = void 0;
+
+      while (keys.length > 0 && !stopped) {
+        if (held) return void held.push(...keys);
+        const event = keys.shift();
+        if (isTyping(focused()) && event.key.length === 1 && !event.ctrlKey)
+          document.execCommand('insertText', false, event.key);
+        else pressed(event);
       }
-
-      textCursor.edge(which);
-      sync();
     };
 
     const openSearch = () => {
@@ -4089,8 +4211,16 @@
       if (!isTyping(at) && overlay() === void 0) resting = true;
       const token = tokenOf(event);
 
+      if (held && token !== null && contextsNow(at).includes('text')) {
+        take(event);
+        if (token !== 'Esc') return void held.push(event);
+        held = [];
+      }
+
       if (token === null) {
         if (event.metaKey && event.key !== 'Meta') {
+          walking++;
+          if (held) held = [];
           stayNormalUntil = 0;
           setState({links: IDLE.links});
           endRun();
@@ -4267,6 +4397,8 @@
       event => {
         if (!event.isTrusted) return;
         pointing = true;
+        walking++;
+        if (held) held = [];
         stayNormalUntil = 0;
         wasIn = 'page';
         setState({links: IDLE.links});

@@ -19,6 +19,22 @@
       each.checkVisibility(),
     );
 
+  function placeAt(lines, node, offset) {
+    for (let index = lines.length - 1; index >= 0; index--) {
+      const part = lines[index].parts.findLast(
+        p => p.node === node && p.from <= offset,
+      );
+
+      if (part)
+        return {
+          index,
+          column: part.at + Math.min(offset - part.from, part.length),
+        };
+    }
+
+    return void 0;
+  }
+
   function linesOf(turn) {
     const lines = [];
     const walker = document.createTreeWalker(turn, NodeFilter.SHOW_TEXT);
@@ -78,25 +94,19 @@
     }
 
     const lines = linesOf(turn);
+    const place = placeAt(lines, node, offset);
+    if (!place) return void 0;
+    const {text} = lines[place.index];
 
-    for (const [i, line] of lines.entries()) {
-      const part = line.parts.findLast(
-        p => p.node === node && p.from <= offset,
-      );
-
-      if (!part) continue;
-
-      return {
-        thread: thread.id,
-        title: thread.title,
-        turn: Number(turn.getAttribute('data-turn')),
-        line: line.text,
-        nth: lines.slice(0, i).filter(each => each.text === line.text).length,
-        column: part.at + Math.min(offset - part.from, part.length),
-      };
-    }
-
-    return void 0;
+    return {
+      thread: thread.id,
+      title: thread.title,
+      turn: Number(turn.getAttribute('data-turn')),
+      line: text,
+      nth: lines.slice(0, place.index).filter(each => each.text === text)
+        .length,
+      column: place.column,
+    };
   }
 
   // src/find.ts
@@ -211,11 +221,17 @@
       return false;
     }
 
+    const on = inThread(going, mark);
     await sleep(400);
-    if (!going.over()) going.focusTranscript();
+    if (!on.over()) on.focusTranscript();
 
-    return !going.over();
+    return !on.over();
   }
+
+  const inThread = (going, mark) => ({
+    ...going,
+    over: () => going.over() || currentThread()?.id !== mark.thread,
+  });
 
   async function goTo(going, mark) {
     if (currentThread()?.id !== mark.thread && !(await open(going, mark)))
@@ -227,7 +243,7 @@
       return false;
     }
 
-    return land(going, mark);
+    return land(inThread(going, mark), mark);
   }
 
   // src/style.ts
@@ -303,12 +319,12 @@
     if (await goTo(going, mark)) before = from ?? before;
   }
 
-  function close() {
+  function close(restore = true) {
     if (!panel) return;
     const old = panel;
     panel = void 0;
     old.remove();
-    if (!back()) werk.focus.set('transcript');
+    if (restore && !back()) werk.focus.set('transcript');
   }
 
   function show(className, keys) {
@@ -331,7 +347,7 @@
       keys(event);
     };
 
-    own.onblur = () => void (panel === own && close());
+    own.onblur = () => void (panel === own && close(false));
     panel = own;
     werk.ui.root().append(own);
     own.focus();
@@ -430,8 +446,8 @@
       x: remove,
       Delete: remove,
       Backspace: remove,
-      Escape: close,
-      q: close,
+      Escape: () => close(),
+      q: () => close(),
     };
 
     const own = show('vim-marks-list', ({key}) => keys[key]?.());

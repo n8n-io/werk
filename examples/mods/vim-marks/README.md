@@ -4,8 +4,6 @@ A plugin for the [Vim mod](../vim): `m` and a letter remembers the place under t
 goes back, as in Vim. A lower case letter is the thread's own. An upper case one is found from any thread, which is
 opened first.
 
-![The list of marks over a conversation](marks.png)
-
 ## Install
 
 Install the Vim mod first. Then copy this folder to your mods folder (Settings → Mods shows where), and approve it in

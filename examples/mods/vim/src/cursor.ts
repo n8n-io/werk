@@ -368,8 +368,16 @@ export class TextCursor {
   edge(which: 'first' | 'last'): void {
     const region = this.#region();
     if (region === null) return;
-    this.#move(() =>
-      edgeChar(region, which === 'first' ? 'forward' : 'backward'),
+    // The last message's end: after it, while scrolled up, comes the app's button to go there.
+    const end =
+      which === 'last'
+        ? [...region.querySelectorAll<HTMLElement>(MESSAGE)].at(-1)
+        : undefined;
+
+    this.#move(
+      () =>
+        (end && edgeChar(end, 'backward')) ??
+        edgeChar(region, which === 'first' ? 'forward' : 'backward'),
     );
 
     const scroller = this.#scroller(region);
@@ -483,11 +491,25 @@ export class TextCursor {
   text(): string {
     this.#select();
 
+    return this.#region()?.isContentEditable === true
+      ? (this.#range()?.toString() ?? '')
+      : (getSelection()?.toString() ?? '');
+  }
+
+  /**
+   * Whether some of what is selected isn't on the page: the app empties the turns far from view, all but the last. It
+   * may be where the selection began that is gone.
+   */
+  hasHoles(): boolean {
+    if (this.#selecting === undefined) return false;
+    const range = this.#range();
+
     return (
-      this.#region()?.isContentEditable === true
-        ? (this.#range()?.toString() ?? '')
-        : (getSelection()?.toString() ?? '')
-    ).trim();
+      range === undefined ||
+      [...(this.#region()?.querySelectorAll('[data-turn]:empty') ?? [])].some(
+        turn => range.intersectsNode(turn),
+      )
+    );
   }
 
   /** From the anchor to the cursor, both inside; `undefined` in normal mode. */

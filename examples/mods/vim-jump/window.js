@@ -7,6 +7,8 @@
 //   text s = werk:mod:vim-jump/jump (Jump)
 
 const LETTERS = 'asdfghjklqwertyuiopzxcvbnm';
+/** As many as two letters can label. */
+const MOST = LETTERS.length ** 2;
 /** What a match doesn't reach across. */
 const BLOCKS = 'p, li, pre, h1, h2, h3, h4, h5, h6, td, th, div';
 
@@ -22,6 +24,7 @@ werk.ui.style(`
 
 /** `count` labels, none the start of another: one letter for the first places, two for the rest. @param {number} count */
 function labelsFor(count) {
+  count = Math.min(count, MOST);
   const prefixes = Math.max(0, Math.ceil((count - 26) / 25));
   const single = LETTERS.slice(0, 26 - prefixes);
   const double = Array.from(LETTERS.slice(26 - prefixes)).flatMap(first =>
@@ -31,9 +34,22 @@ function labelsFor(count) {
   return [...single, ...double].slice(0, count);
 }
 
+/** `text` in lower case, each letter where it was: one that would take more places, such as `İ`, stays. @param {string} text */
+function lowered(text) {
+  const lower = text.toLowerCase();
+
+  return lower.length === text.length
+    ? lower
+    : Array.from(text, letter => {
+        const small = letter.toLowerCase();
+
+        return small.length === letter.length ? small : letter;
+      }).join('');
+}
+
 /** Where `query` is in `text`. Lower case finds any case, as Vim's search does. @param {string} text @param {string} query */
 function placesOf(text, query) {
-  const read = query === query.toLowerCase() ? text.toLowerCase() : text;
+  const read = query === query.toLowerCase() ? lowered(text) : text;
   const found = [];
 
   for (
@@ -252,8 +268,11 @@ function jump() {
       return Math.hypot(box.left - here.left, box.top - here.top);
     };
 
-    // The nearest get the single letters.
-    places = inSight(region, query).sort((a, b) => away(a) - away(b));
+    // The nearest get the single letters, and those past the last label none, nor any colour.
+    places = inSight(region, query)
+      .sort((a, b) => away(a) - away(b))
+      .slice(0, MOST);
+
     const [only] = places;
 
     if (!only) {

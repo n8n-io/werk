@@ -4,7 +4,7 @@ import {test} from 'node:test';
 
 import {configOf} from '../../vim/src/config.ts';
 import {matchKeys} from '../../vim/src/keys.ts';
-import {lineAt, pairs} from '../src/pairs.ts';
+import {choose, lineAt, pairs, pairsOf} from '../src/pairs.ts';
 
 const found = (text: string, index: number, open: string, close: string) =>
   pairs(text, index, open, close).map(([from, to]) => text.slice(from, to));
@@ -21,6 +21,45 @@ test('with none around the cursor, the next pair', () => {
   assert.deepEqual(found('say "a" or "b"', 9, '"', '"'), ['"b"']);
   assert.deepEqual(found('say "a" or "b"', 13, '"', '"'), ['"b"']);
   assert.deepEqual(found('(a) and', 5, '(', ')'), []);
+});
+
+test('of quotes of both kinds, those around the cursor come first', () => {
+  const text = 'A “long phrase” then "ok" and “more”';
+  const at = (index: number) =>
+    pairsOf(text, index, '""“”').map(([from, to]) => text.slice(from, to));
+
+  assert.deepEqual(at(text.indexOf('long')), ['“long phrase”']);
+  assert.deepEqual(at(text.indexOf('ok')), ['"ok"']);
+  // Around none, the next of either kind.
+  assert.deepEqual(at(0), ['“long phrase”']);
+  assert.deepEqual(at(text.indexOf('then')), ['"ok"']);
+  assert.deepEqual(at(text.indexOf('and')), ['“more”']);
+});
+
+test('the first is what is around the cursor, the same again the next bigger', () => {
+  // `x` in `f((x))`, its brackets, and theirs.
+  const ranges = [[3, 4], null, [2, 5], [1, 6]] as ([number, number] | null)[];
+
+  const select = (
+    now: [number, number],
+    how: {fresh?: boolean; again?: boolean; count?: number} = {},
+  ) =>
+    choose(ranges, {
+      now,
+      fresh: now[1] - now[0] <= 1,
+      again: false,
+      count: 1,
+      same: (a, b) => a[0] === b[0] && a[1] === b[1],
+      covers: (a, b) => a[0] <= b[0] && a[1] >= b[1],
+      ...how,
+    });
+
+  // `v` alone has `x` selected already.
+  assert.deepEqual(select([3, 4]), [3, 4]);
+  assert.deepEqual(select([3, 4], {again: true}), [2, 5]);
+  assert.deepEqual(select([2, 5]), [1, 6]);
+  assert.deepEqual(select([3, 4], {count: 2}), [2, 5]);
+  assert.equal(select([1, 6]), null);
 });
 
 test('an apostrophe is no quote', () => {
@@ -40,12 +79,16 @@ function start() {
 
   new Function(
     'werk',
+    'document',
     readFileSync(new URL('../window.js', import.meta.url), 'utf8'),
-  )({
-    commands: {register: ({id}: {id: string}) => void commands.push(id)},
-    ui: {style: () => {}, root: () => ({dataset})},
-    onStop: () => {},
-  });
+  )(
+    {
+      commands: {register: ({id}: {id: string}) => void commands.push(id)},
+      ui: {style: () => {}, root: () => ({dataset})},
+      onStop: () => {},
+    },
+    {addEventListener: () => {}},
+  );
 
   return {commands, keys: dataset.vimKeys ?? ''};
 }

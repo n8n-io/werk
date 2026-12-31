@@ -3,8 +3,6 @@
 Normal, insert and visual mode for n8n Werk: a cursor in conversations and files, panes, tabs and threads by
 keyboard, link hints, a Space menu and search. A port of [pi-vim](https://github.com/sudoish/pi-vim) (MIT).
 
-![The Space menu over a conversation](leader-menu.png)
-
 ## Install
 
 Copy this folder to the mods folder (Settings → Mods shows where), then open Settings → Mods → Vim → Review →
@@ -55,7 +53,7 @@ werk.ui.root().dataset.vimKeys = 'text ] c = next (Next code block)';
 
 **Your own keys** come first, then Vim's, then the plugins'. A plugin's key that is taken is left out, which is said
 beside the mode. To use another key, write it in **Your own keys** as `text ] b = werk:mod:vim-code/next`; to free a key,
-name it in **Keys to leave out**. A plugin can only name commands of its own.
+name it in **Keys to leave out**: one of Vim's is the plugin's then. A plugin can only name commands of its own.
 
 `text` holds in visual mode too; `visual` is for keys that mean something only there.
 
@@ -86,6 +84,7 @@ language, such as `markdown`. In visual mode the end that moves is at `selection
 ## What it can't do
 
 - A plugin can't learn a file's path, where a place in the code editor is on the screen, or change the text.
+- What the app hasn't drawn isn't copied: a selection over turns far apart is refused with a note, never cut short.
 - No motions inside the message box or an editor, and no cursor in diffs or web pages.
 - A terminal, an embedded frame and another mod's panel keep every key. Questions of the agent are answered through `f`.
 - It never presses an approval. When the app puts the keyboard on **Allow**, the mod takes it back to the

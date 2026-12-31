@@ -475,7 +475,10 @@ function notAction(action: string): string | undefined {
   return `"${action}" isn't an action${closest(action, Object.keys(ACTIONS))}`;
 }
 
-/** Leaves keys out of `base`. Without `say` it's a first go, and answers what it found, so the last says the rest. */
+/**
+ * Leaves keys out of `base`. Without `say` it's a first go, and answers what it left out: those are done, as the key may
+ * be a plugin's by now, and the last go says the rest.
+ */
 function unmap(
   raw: unknown,
   leader: string,
@@ -503,6 +506,7 @@ function unmap(
       }
 
       const name = `${when} ${keys.value}`;
+      if (before.has(name)) continue;
       const left = base[when].filter(([other]) => other !== keys.value);
       if (left.length < base[when].length) done.add(name);
       base[when] = left;

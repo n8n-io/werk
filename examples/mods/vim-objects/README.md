@@ -4,8 +4,6 @@ Text objects for the [Vim mod](../vim): press `v`, then `i` (inner) or `a` (arou
 copies exactly that, and `q` quotes it into the message box. The same keys again take the next bigger thing, and a
 count works: `v 2 i (`. It works in conversations.
 
-![A code block selected with v i c](text-objects.png)
-
 ## Install
 
 Copy this folder to the mods folder, then Settings → Mods → Vim: text objects → Review → **Approve and turn on**.

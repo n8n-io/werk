@@ -1,6 +1,7 @@
 // Makes window.js from src/ with the repository's own esbuild (the one tsx brings).
 import {execFileSync} from 'node:child_process';
 import {createRequire} from 'node:module';
+import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const here = createRequire(import.meta.url);
@@ -19,13 +20,21 @@ buildSync({
   },
 });
 
-// As the commit hook would leave it, so a build of a clean checkout changes nothing. Twice, as formatting makes more
-// for the linter's fixes to do.
-const root = here.resolve('tsx').split('/node_modules/')[0];
-const tidy = [['oxlint', '--fix'], ['oxfmt']];
-for (const [tool, ...args] of [...tidy, ...tidy, ...tidy])
-  execFileSync(
-    `${root}/node_modules/.bin/${tool}`,
-    [...args, path('window.js')],
-    {cwd: root, stdio: 'ignore'},
-  );
+// As the commit hook would leave it, so a build of a clean checkout changes nothing. Three times, as
+// formatting makes more for the linter's fixes to do.
+const root = fileURLToPath(new URL('../../../', import.meta.url));
+
+/** Runs a tool of the repository's by its script: what is in `.bin` is no program on Windows. */
+const run = (name, ...args) => {
+  const file = here.resolve(`${name}/package.json`);
+  const script = join(dirname(file), here(file).bin[name]);
+  execFileSync(process.execPath, [script, ...args, path('window.js')], {
+    cwd: root,
+    stdio: 'ignore',
+  });
+};
+
+for (let pass = 0; pass < 3; pass++) {
+  run('oxlint', '--fix');
+  run('oxfmt');
+}

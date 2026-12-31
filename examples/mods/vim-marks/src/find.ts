@@ -127,12 +127,19 @@ async function open(going: Going, mark: Mark): Promise<boolean> {
     return false;
   }
 
+  const on = inThread(going, mark);
   // The app gives the message box the keyboard and scrolls to where the thread was left.
   await sleep(400);
-  if (!going.over()) going.focusTranscript();
+  if (!on.over()) on.focusTranscript();
 
-  return !going.over();
+  return !on.over();
 }
+
+/** `going` for as long as the thread of `mark` is on screen: once the user is in another, nothing there is touched. */
+export const inThread = (going: Going, mark: Pick<Mark, 'thread'>): Going => ({
+  ...going,
+  over: () => going.over() || currentThread()?.id !== mark.thread,
+});
 
 /** Goes to `mark`, wherever it is; false when it didn't get there. */
 export async function goTo(going: Going, mark: Mark): Promise<boolean> {
@@ -145,5 +152,5 @@ export async function goTo(going: Going, mark: Mark): Promise<boolean> {
     return false;
   }
 
-  return land(going, mark);
+  return land(inThread(going, mark), mark);
 }

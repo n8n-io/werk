@@ -77,12 +77,13 @@ async function go(mark: Mark, from = here()): Promise<void> {
   if (await goTo(going, mark)) before = from ?? before;
 }
 
-function close(): void {
+/** Without `restore` the keyboard stays where it went meanwhile. */
+function close(restore = true): void {
   if (!panel) return;
   const old = panel;
   panel = undefined; // before it's removed, which blurs it
   old.remove();
-  if (!back()) werk.focus.set('transcript');
+  if (restore && !back()) werk.focus.set('transcript');
 }
 
 /** A panel of the mod's own with the keyboard, so that no other mod reads the keys typed into it. */
@@ -106,7 +107,8 @@ function show(
     keys(event);
   };
 
-  own.onblur = () => void (panel === own && close());
+  // A click or a dialog took the keyboard.
+  own.onblur = () => void (panel === own && close(false));
   panel = own;
   werk.ui.root().append(own);
   own.focus();
@@ -203,8 +205,8 @@ function list(): void {
     x: remove,
     Delete: remove,
     Backspace: remove,
-    Escape: close,
-    q: close,
+    Escape: () => close(),
+    q: () => close(),
   };
 
   const own = show('vim-marks-list', ({key}) => keys[key]?.());

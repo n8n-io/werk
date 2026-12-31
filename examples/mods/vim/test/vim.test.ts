@@ -7,6 +7,7 @@ import {placesIn} from '../src/file.ts';
 import {ACTIONS, DEFAULTS, defaultsOn, type When} from '../src/keymap.ts';
 import {countWith, hintLabels, matchKeys, tokenOf} from '../src/keys.ts';
 import {contextsAt, suggesting} from '../src/page.ts';
+import {folded} from '../src/search.ts';
 
 const press = (key: string, more: Partial<KeyboardEvent> = {}) => ({
   key,
@@ -257,7 +258,30 @@ test('a place in a file is the same in its text and on its drawn lines', () => {
   const at = {line: 1, col: 1};
   assert.deepEqual(wide.rangeOf(at, at), [1, 3]);
   assert.deepEqual(wide.placeBefore(3), at);
-  assert.deepEqual(wide.rangeOf(at, {line: 1, col: 3}), [1, 4]);
+  // The cursor may be on its second half, and then it's all of it too.
+  assert.deepEqual(wide.rangeOf({line: 1, col: 2}, {line: 1, col: 2}), [1, 3]);
+});
+
+test('a selection ends on the characters the cursor is drawn on', () => {
+  const text = 'a long line\nshort\n\nend';
+  const places = placesIn(text);
+  const from = (line: number, col: number, to: number, toCol: number) =>
+    text.slice(...places.rangeOf({line, col}, {line: to, col: toCol}));
+
+  // `j` and `k` keep their column over a shorter line, where the cursor is on its last character.
+  assert.equal(from(1, 9, 2, 9), 'ne\nshort');
+  assert.equal(from(2, 9, 4, 0), 't\n\ne');
+  // An empty line is its break.
+  assert.equal(from(2, 0, 3, 9), 'short\n\n');
+});
+
+test('what a search finds is where it is in the text, whatever its letters', () => {
+  const text = 'İstanbul ab İ AB';
+  const found = folded(text, 'ab');
+  assert.equal(found.length, text.length);
+  assert.equal(found.indexOf('ab'), text.indexOf('ab'));
+  assert.equal(found.lastIndexOf('ab'), text.indexOf('AB'));
+  assert.equal(folded(text, 'AB'), text);
 });
 
 /** Runs a command of the example plugin on a file as Vim lends it; `|` is the cursor. Returns what is said, or the file. */
@@ -321,6 +345,8 @@ test('the example plugin finds code blocks in a file', () => {
   assert.equal(inFile('next', 'markdown', md, 2), at('c\n~'));
   assert.equal(inFile('previous', 'markdown', at('end'), 3), at('a\n\nb'));
   assert.equal(inFile('select', 'markdown', at('b\n```')), 'a\n\nb');
+  // Between the fences of an empty one, the previous is the one before.
+  assert.equal(inFile('previous', 'markdown', at('```\nend')), at('c\n~'));
   assert.match(inFile('select', 'markdown', md), /no code block/);
   assert.match(inFile('previous', 'markdown', md), /No more/);
 
@@ -369,7 +395,7 @@ test("plugins bring keys: after the user's and Vim's own, and only for commands 
   assert.equal(keys(['text', 'normal'], 'g c'), 'werk:new-tab');
   assert.equal(keys(['text', 'normal'], 'j'), 'cursor.down');
   // One the user took from Vim is free for a plugin; one of the plugin's own can be left out as well.
-  assert.equal(keys(['normal'], 'H'), 'none');
+  assert.equal(keys(['normal'], 'H'), 'werk:mod:one/home');
   assert.equal(keys(['text'], 'm'), 'none');
   // Alone, `a` writes; while selecting it begins the plugin's.
   assert.equal(keys(['text', 'normal'], 'a'), 'mode.insert');
