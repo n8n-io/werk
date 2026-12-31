@@ -1,0 +1,142 @@
+apps/desktop/src/main/index.ts
+  h_8a472ace01776f 102,263-264
+apps/desktop/src/main/window-mods.ts
+  h_8a472ace01776f 1-97
+apps/desktop/src/main/window.ts
+  h_8a472ace01776f 20,25,253,255,266-270
+apps/desktop/src/preload/index.ts
+  h_8a472ace01776f 35,279
+apps/desktop/src/preload/window-mod-kit.ts
+  h_8a472ace01776f 1-429
+apps/desktop/src/preload/window-mods.ts
+  h_8a472ace01776f 1-85
+apps/desktop/src/renderer/src/app/app-actions.ts
+  h_8a472ace01776f 1-5,8,11-12,14-15,54-56,132-169,212-213,228-233,236,241-281
+apps/desktop/src/renderer/src/app/app.tsx
+  h_8a472ace01776f 7-10,193-199,281,336,355,364,463-472,550,564,2205-2212,2214-2217,2219-2223,2226-2233,2244-2246,2256-2262,2269,2271,2273,2275-2283,2285,2287,2289,2291,2293,2296,2298,2300,2302,2321,2328-2332,2457-2462,2597-2604,4247-4248,4388-4392,4396-4407,4410-4420,4430,4433-4437,4444-4445,4447-4451,4453-4461,4473-4474,4954,5020-5028,6930-6933,6970,6972-6973,6976-6977,7184-7187,8959-8964
+apps/desktop/src/renderer/src/app/titlebar.tsx
+  h_8a472ace01776f 18,214-222
+apps/desktop/src/renderer/src/app/use-app-shortcuts.ts
+  h_8a472ace01776f 21-23,31,33,37,39,41,43,45,47,49,51,53,55,59,61,142,206,219,249,272,291,315,325,343,354,373
+apps/desktop/src/renderer/src/app/use-mod-ui-effects.ts
+  h_8a472ace01776f 1-4,14,16,28-29,87-95,115-140
+apps/desktop/src/renderer/src/env.d.ts
+  h_8a472ace01776f 3-4,10-11
+apps/desktop/src/renderer/src/features/command-palette/app-commands.tsx
+  h_8a472ace01776f 1,47-51,139-140,255,265,268,272,278,562-574,606-619,740,819
+apps/desktop/src/renderer/src/features/command-palette/command-palette.tsx
+  h_8a472ace01776f 24,40-41,56,58,106-116,118-119,140-142,149,154,172-174,467-469,473
+apps/desktop/src/renderer/src/features/command-palette/explorer-commands.tsx
+  h_8a472ace01776f 172,185,216
+apps/desktop/src/renderer/src/features/composer/composer-access.ts
+  h_8a472ace01776f 1-40
+apps/desktop/src/renderer/src/features/composer/composer-input.tsx
+  h_8a472ace01776f 47,91-109,1204-1214
+apps/desktop/src/renderer/src/features/mods/mod-composer-banner.tsx
+  h_8a472ace01776f 22,53-62,64
+apps/desktop/src/renderer/src/features/mods/mod-contributions.tsx
+  h_8a472ace01776f 176,183-184,207-209
+apps/desktop/src/renderer/src/features/mods/mod-presses.ts
+  h_8a472ace01776f 1-47
+apps/desktop/src/renderer/src/features/mods/mod-rail-sidebar.tsx
+  h_8a472ace01776f 15,47-50
+apps/desktop/src/renderer/src/features/mods/mod-right-sidebar.tsx
+  h_8a472ace01776f 45,62-63,72-73,150,169-171,639-646,788-795,825-830,919
+apps/desktop/src/renderer/src/features/mods/mod-share-dialogs.tsx
+  h_8a472ace01776f 10,25,55,139-144,181-186
+apps/desktop/src/renderer/src/features/mods/mod-slot-renderer.tsx
+  h_8a472ace01776f 21,227-232,442-445
+apps/desktop/src/renderer/src/features/mods/mod-status-pills.tsx
+  h_8a472ace01776f 16,59-62
+apps/desktop/src/renderer/src/features/mods/mod-window-review.tsx
+  h_8a472ace01776f 1-167
+apps/desktop/src/renderer/src/features/mods/mods-tab.tsx
+  h_8a472ace01776f 78-79,111-115,284,773-775
+apps/desktop/src/renderer/src/features/mods/run-mod-action.ts
+  h_8a472ace01776f 8,46-48
+apps/desktop/src/renderer/src/features/mods/use-mods.ts
+  h_8a472ace01776f 25-28,179-181
+apps/desktop/src/renderer/src/features/mods/window/app-side.ts
+  h_8a472ace01776f 1-232
+apps/desktop/src/renderer/src/features/mods/window/loader.ts
+  h_8a472ace01776f 1-341
+apps/desktop/src/renderer/src/features/mods/window/outside.ts
+  h_8a472ace01776f 1-38
+apps/desktop/src/renderer/src/features/mods/window/press.ts
+  h_8a472ace01776f 1-31
+apps/desktop/src/renderer/src/features/mods/window/questions.ts
+  h_8a472ace01776f 1-123
+apps/desktop/src/renderer/src/features/mods/window/status.ts
+  h_8a472ace01776f 1-44
+apps/desktop/src/renderer/src/features/mods/window/use-window-mods.ts
+  h_8a472ace01776f 1-23
+apps/desktop/src/renderer/src/features/settings/editor-tab.tsx
+  h_8a472ace01776f 45,532,619-628
+apps/desktop/src/renderer/src/features/settings/settings-search-index.ts
+  h_8a472ace01776f 125-133
+apps/desktop/src/renderer/src/features/vim/use-vim-navigation.ts
+  h_8a472ace01776f 41-44,48,50-54,172-186,188,194,414-416,418,421,427,432,461,472,475,520,533,642,666-669
+apps/desktop/src/renderer/src/lib/shortcut-reasons.ts
+  h_8a472ace01776f 1-47
+apps/desktop/src/shared/window-mods.ts
+  h_8a472ace01776f 1-72
+apps/desktop/test/app-actions.test.ts
+  h_8a472ace01776f 4-8,13-15,46-47,67-70,113-198,385-387,389-392,394-417,419,462-515
+apps/desktop/test/mod-presses.test.ts
+  h_8a472ace01776f 1-62
+apps/desktop/test/shortcuts-table.test.ts
+  h_8a472ace01776f 31-32
+apps/desktop/test/window-mod-kit.test.ts
+  h_8a472ace01776f 1-454
+apps/desktop/test/window-mods.test.ts
+  h_8a472ace01776f 1-555
+apps/desktop/test/window-no-mods.test.ts
+  h_8a472ace01776f 16-17
+packages/host/scripts/mod-types.ts
+  h_8a472ace01776f 9-10,17-27,42-46,50-55,111-115,288,290-295,297-303
+packages/host/skills/mod-author/SKILL.md
+  h_8a472ace01776f 45-46,140,173-214,283-333
+packages/host/skills/mod-author/werk.d.ts
+  h_8a472ace01776f 9-13,112-121,266-267,272,291,1184-1207,2014-2156
+packages/host/src/composition/mods.ts
+  h_8a472ace01776f 147
+packages/host/src/handlers/mod-handlers.ts
+  h_8a472ace01776f 30,47-50,119,122-124,126-128,160-163,336,340,370-386
+packages/host/src/mods/mod-app-actions.ts
+  h_8a472ace01776f 1-111
+packages/host/src/mods/mod-manager.ts
+  h_8a472ace01776f 14-15,36,78-80,94,137-141,185-186,277-278,291-292,296-304,1113-1115,1128-1131,1171,1202,1503-1505,1564,1682,1701-1709,1714-1719,1725,1738-1861,2838,3450,3460-3461,3475,3537,3573,3584,3602-3613,3833-3841,3851-3852,3964-3969,4683-4689
+packages/host/src/mods/mod-store.ts
+  h_8a472ace01776f 33-34,43-44,382-396
+packages/host/src/mods/mod-tool.ts
+  h_8a472ace01776f 7,138-155,194-197,444,740
+packages/host/src/mods/mod-window.ts
+  h_8a472ace01776f 1-85
+packages/host/src/mods/types.ts
+  h_8a472ace01776f 8-11,515-524
+packages/host/test/mod-app-actions.test.ts
+  h_8a472ace01776f 1-241
+packages/host/test/mod-window.test.ts
+  h_8a472ace01776f 1-394
+packages/protocol/src/host-api/app-actions.ts
+  h_8a472ace01776f 1-67
+packages/protocol/src/host-api/ipc-channels.ts
+  h_8a472ace01776f 381,398-401
+packages/protocol/src/host-api/ipc.ts
+  h_8a472ace01776f 145,155,174-176,1869-1875,1890-1891,1928-1935
+packages/protocol/src/host-api/mods.ts
+  h_8a472ace01776f 4,99,107,144-145,148,231-243,277-278,300-329,414-416,422-423,693-694,722-729,732-740
+packages/protocol/src/host-api/window-mods.ts
+  h_8a472ace01776f 1-144
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ee72310a3808fbdedded6176053a776497ad0e22",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
