@@ -436,6 +436,10 @@ public final class Executor {
       }
     } catch {
       // It stays the way it is: stopped means nothing more is typed. What was there is said, so it can be put back.
+      // A cell being written when it was stopped can't be read yet. Otherwise the sheet itself says what changed.
+      if !stopped(), (try? refresh()) != nil {
+        touched.removeAll { Cell($0.place, find($0.place)?.value).was == $0.was }
+      }
       guard !touched.isEmpty else { throw error }
       throw ControlError("\(error.localizedDescription) Changed before that: \(Cell.list(touched)).")
     }
@@ -541,13 +545,26 @@ public final class Executor {
     return nil
   }
 
+  /// The app a click at a point would reach.
+  func hit(_ point: CGPoint) -> pid_t? {
+    var found: AXUIElement?
+    var pid: pid_t = 0
+    guard
+      AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &found) == .success,
+      let found, AXUIElementGetPid(found, &pid) == .success
+    else { return nil }
+    return pid
+  }
+
   /// A click lands on whatever is on screen at that point, so the app and window it was meant for have to be there still.
   func aim(_ point: CGPoint, _ snapshot: Snapshot) throws {
     guard inFront(snapshot) else { throw ControlError("Another window came to the front, so nothing was clicked.") }
     let listed =
       CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
       as? [[String: Any]] ?? []
-    guard Executor.owner(of: point, in: listed, besides: getpid()) == snapshot.pid else {
+    // The Dock and some tools keep an invisible window over the whole screen that lets clicks through. Only what macOS
+    // finds at that point tells those from a window that is really in the way.
+    guard Executor.owner(of: point, in: listed, besides: getpid()) == snapshot.pid || hit(point) == snapshot.pid else {
       throw ControlError("Something else covers that control, so nothing was clicked.")
     }
   }
