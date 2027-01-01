@@ -1850,10 +1850,12 @@ export class ModManager {
       if (this.contentsOf(item).hash !== hash) continue;
 
       const paths = new Map(
-        [...entries].map(([path, entry]) => [
-          path,
-          entry.kind === 'link' ? entry.target : undefined,
-        ]),
+        [...entries]
+          .filter(([path]) => !isInGit(path))
+          .map(([path, entry]) => [
+            path,
+            entry.kind === 'link' ? entry.target : undefined,
+          ]),
       );
 
       // The window's script has a place of its own in the question, however large it is.
