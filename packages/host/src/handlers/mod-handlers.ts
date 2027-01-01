@@ -37,6 +37,10 @@ type ModHandlers = Pick<
   | 'modsOpenFolder'
   | 'modsExport'
   | 'modsOpenImport'
+  | 'modsOpenSource'
+  | 'modsOpenUpdate'
+  | 'modsCheckUpdates'
+  | 'modsForgetSource'
   | 'modsApplyImport'
   | 'modsDiscardImport'
   | 'modsRpc'
@@ -313,14 +317,34 @@ export function modHandlers(
 
       return {token, ...preview};
     },
+    modsOpenSource: async ({source}) => {
+      requireMods(ctx);
+      const {bundle, preview} = await ctx.mods.inspectSource(source);
+
+      return {token: holdImport(bundle), ...preview};
+    },
+    modsOpenUpdate: async id => {
+      requireMods(ctx);
+      const {bundle, preview} = await ctx.mods.inspectUpdate(id);
+
+      return {token: holdImport(bundle), ...preview};
+    },
+    modsCheckUpdates: id => {
+      requireMods(ctx);
+
+      return ctx.mods.checkUpdates(id);
+    },
+    modsForgetSource: id => {
+      requireMods(ctx);
+
+      return ctx.mods.forgetSource(id);
+    },
     modsApplyImport: async ({token, items}) => {
       requireMods(ctx);
       const bundle = heldImports.get(token);
 
       if (!bundle) {
-        throw new Error(
-          'This import session has expired. Open the file again.',
-        );
+        throw new Error('This import session has expired. Start again.');
       }
 
       const result = await ctx.mods.applyBundle(bundle, items);

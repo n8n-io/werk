@@ -42,6 +42,7 @@ import {
   type ModImportMcpState,
   type ModImportPreview,
   type ModImportPreviewItem,
+  type ModImportSource,
   type ModComposerBannerContribution,
   type ModEventPayload,
   type ModFile,
@@ -64,6 +65,7 @@ import {
   type ModSettingValue,
   type ModSettingView,
   type ModSlotKind,
+  type ModSourceView,
   type ModStatus,
   type ModStatusPillContribution,
   type ModThreadBadgeContribution,
@@ -101,8 +103,11 @@ import {
   packModBundle,
   type ReadModBundle,
   readModBundle,
+  readModFolder,
+  readModSource,
   sanitizeBundleFilename,
 } from './mod-bundle';
+import {changelogSince} from './mod-changelog';
 import {
   isContentHash,
   isDataFile,
@@ -122,7 +127,19 @@ import {
   resolveModMcpSlotBindings,
 } from './mod-mcp';
 import {notShown} from './mod-not-shown';
-import {DEFAULT_GROUP_ID, ModStore} from './mod-store';
+import {
+  asModSource,
+  compareVersions,
+  findModFolders,
+  parseModSource,
+  repositoryKey,
+  type ResolvedModSource,
+  resolveModSource,
+  webPageOf,
+  whereAt,
+  withModSource,
+} from './mod-sources';
+import {DEFAULT_GROUP_ID, ModStore, type StoredModSource} from './mod-store';
 import {placeModTypes} from './mod-types-file';
 import {
   cleanArtifact,
@@ -185,6 +202,13 @@ const MAX_WARNINGS = 20;
 /** How long a mod gets to draw a panel or page, and to answer a click or call. */
 const RENDER_TIMEOUT_MS = 5_000;
 const ACTION_TIMEOUT_MS = 30_000;
+/** When to ask mods' repositories for something newer: each once a day. */
+const CHECK_EVERY_MS = 24 * 60 * 60 * 1000;
+const LOOK_EVERY_MS = 60 * 60 * 1000;
+const FIRST_LOOK_MS = 30_000;
+/** In the user's mods folder: mods that were replaced while they held files found nowhere else. */
+const REPLACED_DIR = '.replaced';
+const MAX_REPLACED = 3;
 /** However often mods update their UI, the window hears about it at most this often. */
 const UI_PUSH_MS = 100;
 /** How often the script of a mod whose changes are allowed is looked at. */
@@ -281,6 +305,8 @@ export interface ModManagerDeps {
   };
   /** Whether this host has a window on its own computer, for the scripts mods run there. */
   hasWindow?: boolean;
+  /** This n8n Werk's version, for mods that need a newer one. */
+  appVersion?: string;
   /** Shorter waits for tests. */
   timeouts?: {renderMs?: number; actionMs?: number};
 }
@@ -811,6 +837,31 @@ function errorMessage(err: unknown): string {
   return String(err);
 }
 
+const describeSource = (
+  source: Pick<
+    ResolvedModSource,
+    'url' | 'name' | 'commit' | 'path' | 'follows' | 'ref'
+  >,
+): ModImportSource => {
+  const page = webPageOf(source);
+
+  return {
+    name: source.name,
+    at: whereAt(source),
+    follows: source.follows,
+    ...(page ? {page} : {}),
+  };
+};
+
+/** Names the window script in a folder; one that can't be used is for the scan to say. */
+function windowHash(folder: string, manifest: ModManifest): string | undefined {
+  try {
+    return readWindowScript(folder, manifest)?.hash;
+  } catch {
+    return undefined;
+  }
+}
+
 function readModFiles(folderPath: string): ModFile[] {
   const files: ModFile[] = [];
 
@@ -1165,6 +1216,10 @@ export class ModManager {
     this.deps.uiEffect?.(effect),
   );
 
+  /** Why the last check of a mod's repository found out nothing. */
+  private readonly sourceProblems = new Map<string, string>();
+  private sourceTimer: ReturnType<typeof setTimeout> | null = null;
+
   private readonly pendingPrompts = new Map<
     string,
     {
@@ -1199,6 +1254,7 @@ export class ModManager {
       await this.syncAllActive();
     }
 
+    this.watchSources();
     this.deps.changed();
     this.deps.uiChanged?.();
   }
@@ -1206,6 +1262,8 @@ export class ModManager {
   /** Stops every running mod and flushes persisted state. */
   async stop(): Promise<void> {
     this.started = false;
+    if (this.sourceTimer) clearTimeout(this.sourceTimer);
+    this.sourceTimer = null;
     const ids = [...this.active.keys()];
     await Promise.allSettled(ids.map(id => this.stopMod(id)));
     for (const id of this.allowedChanges.keys()) this.forgetAllowance(id);
@@ -1489,6 +1547,12 @@ export class ModManager {
         name: rec?.name ?? item.manifest.name,
         ...(rec?.name ? {officialName: item.manifest.name} : {}),
         description: item.manifest.description,
+        ...(item.manifest.version ? {version: item.manifest.version} : {}),
+        ...(() => {
+          const source = this.sourceView(item);
+
+          return source ? {source} : {};
+        })(),
         ...(() => {
           // The user's own icon wins over the mod's, which may be a file in its folder.
           const official = resolveModIcon(item.folderPath, item.manifest.icon);
@@ -2656,7 +2720,273 @@ export class ModManager {
     bytes: Uint8Array,
     filename: string,
   ): {bundle: ReadModBundle; preview: Omit<ModImportPreview, 'token'>} {
-    const bundle = readModBundle(bytes, filename);
+    return this.inspect(readModBundle(bytes, filename));
+  }
+
+  /** The same for a repository's mods, at the commit that would be installed. */
+  async inspectSource(text: string): Promise<{
+    bundle: ReadModBundle;
+    preview: Omit<ModImportPreview, 'token'>;
+  }> {
+    const source = await resolveModSource(parseModSource(text));
+
+    return this.inspect(await readModSource(source));
+  }
+
+  /** What an installed mod's repository has now. */
+  async inspectUpdate(modId: string): Promise<{
+    bundle: ReadModBundle;
+    preview: Omit<ModImportPreview, 'token'>;
+  }> {
+    const from = this.sourceOf(modId);
+    const source = await resolveModSource(asModSource(from));
+    const mod = await withModSource(source, root =>
+      this.findInSource(root, modId, from),
+    );
+
+    return this.inspect({
+      filename: source.name,
+      exportedAt: new Date().toISOString(),
+      mods: [mod],
+      source,
+    });
+  }
+
+  private sourceOf(modId: string): StoredModSource {
+    const source = this.store.record(modId)?.source;
+    if (!source || !this.discovered.has(modId))
+      throw new Error(`Mod "${modId}" wasn't installed from a repository.`);
+
+    return source;
+  }
+
+  /** A mod in its repository, also after its author moved it to another folder. */
+  private findInSource(
+    root: string,
+    modId: string,
+    from: StoredModSource,
+  ): ReadModBundle['mods'][number] {
+    const places = new Set([
+      ...findModFolders(root, from.path),
+      ...findModFolders(root),
+    ]);
+
+    let problem: string | undefined;
+
+    for (const path of places) {
+      try {
+        const mod = readModFolder(join(root, path));
+        if (mod.id === modId) return {...mod, ...(path ? {path} : {})};
+      } catch (err) {
+        if (path === (from.path ?? '')) problem = errorMessage(err);
+      }
+    }
+
+    throw new Error(
+      problem
+        ? `The newest version can't be used. ${problem}`
+        : `${from.name} no longer has this mod.`,
+    );
+  }
+
+  /** Asks the repositories of one mod, or of all, for something newer. Installs nothing. */
+  async checkUpdates(modId?: string): Promise<ModsView> {
+    if (modId) this.sourceOf(modId);
+    const byRepository = new Map<string, string[]>();
+
+    for (const id of modId ? [modId] : this.discovered.keys()) {
+      const source = this.store.record(id)?.source;
+      if (!source || source.follows === 'fixed') continue;
+      const key = JSON.stringify([source.url, source.chosen && source.ref]);
+      byRepository.set(key, [...(byRepository.get(key) ?? []), id]);
+    }
+
+    await Promise.all(
+      [...byRepository.values()].map(ids => this.checkRepository(ids)),
+    );
+
+    this.deps.changed();
+
+    return this.view();
+  }
+
+  /** Checks mods of one repository that follow the same thing in it. */
+  private async checkRepository(ids: readonly string[]): Promise<void> {
+    const before = new Map(ids.map(id => [id, this.sourceOf(id)]));
+
+    const settle = (id: string, patch: Partial<StoredModSource>): void => {
+      const now = this.store.record(id)?.source;
+      // It was updated or removed while the server answered.
+      if (!now || now.commit !== before.get(id)?.commit) return;
+      this.sourceProblems.delete(id);
+      this.store.updateRecord(id, {
+        source: {...now, checkedAt: new Date().toISOString(), ...patch},
+      });
+    };
+
+    try {
+      const first = before.get(ids[0]!)!;
+      const source = await resolveModSource(asModSource(first));
+      const at = {
+        follows: source.follows,
+        ref: source.ref,
+        commit: source.commit,
+      };
+
+      const moved = [...before].filter(([id, from]) => {
+        // A release that was taken back is no reason to go back a version.
+        const older =
+          from.follows === 'releases' &&
+          source.follows === 'releases' &&
+          compareVersions(source.ref, from.ref) < 0;
+
+        if (from.commit !== source.commit && !older) return true;
+        settle(id, {update: undefined});
+
+        return false;
+      });
+
+      if (moved.length === 0) return;
+
+      await withModSource(source, root => {
+        for (const [id, from] of moved) {
+          try {
+            const mod = this.findInSource(root, id, from);
+
+            // The repository moved on, but not this mod in it.
+            settle(
+              id,
+              mod.contentHash === from.filesHash
+                ? {...at, update: undefined}
+                : {update: at},
+            );
+          } catch (err) {
+            this.sourceProblems.set(id, errorMessage(err));
+          }
+        }
+      });
+    } catch (err) {
+      for (const id of ids) this.sourceProblems.set(id, errorMessage(err));
+    }
+  }
+
+  /** Checks once a day while the app runs, and soon after it starts when that is due. Being offline is no problem to show. */
+  private watchSources(): void {
+    const look = async (): Promise<void> => {
+      const due = [...this.discovered.keys()].filter(id => {
+        const checkedAt = this.store.record(id)?.source?.checkedAt;
+
+        return (
+          checkedAt && Date.now() - Date.parse(checkedAt) >= CHECK_EVERY_MS
+        );
+      });
+
+      if (due.length === 0 || this.store.paused) return;
+      await this.checkUpdates().catch(() => undefined);
+      this.sourceProblems.clear();
+    };
+
+    const wait = (ms: number): void => {
+      this.sourceTimer = setTimeout(() => {
+        void look().finally(() => {
+          if (this.started) wait(LOOK_EVERY_MS);
+        });
+      }, ms);
+
+      this.sourceTimer.unref?.();
+    };
+
+    wait(FIRST_LOOK_MS);
+  }
+
+  forgetSource(modId: string): ModsView {
+    this.sourceOf(modId);
+    this.sourceProblems.delete(modId);
+    this.store.updateRecord(modId, {source: undefined});
+    this.deps.changed();
+
+    return this.view();
+  }
+
+  private sourceView(item: DiscoveredMod): ModSourceView | undefined {
+    const source = this.store.record(item.id)?.source;
+    if (!source || item.scope !== 'user') return undefined;
+    const problem = this.sourceProblems.get(item.id);
+
+    return {
+      ...describeSource(source),
+      ...(source.checkedAt ? {checkedAt: source.checkedAt} : {}),
+      ...(source.update
+        ? {update: whereAt({...source, ...source.update})}
+        : {}),
+      edited: this.contentsOf(item).hash !== source.codeHash,
+      ...(problem ? {problem} : {}),
+    };
+  }
+
+  /** Why a mod can't be added here, in words for the user. */
+  private blockedBy(
+    entry: ReadModBundle['mods'][number],
+    source: ResolvedModSource | undefined,
+  ): string | undefined {
+    const tooNew = this.needsNewerWerk(entry.manifest);
+    if (tooNew) return tooNew;
+    const existing = this.discovered.get(entry.id);
+    if (existing?.scope !== 'user') return undefined;
+    const from = this.store.record(entry.id)?.source;
+
+    if (from && source && repositoryKey(from.url) !== repositoryKey(source.url))
+      return `You already have a mod called "${entry.id}", from ${from.name}. Remove that one first.`;
+
+    if (existsSync(join(existing.folderPath, '.git')))
+      return 'The folder of the one you have is a git repository of its own. Move it out of the mods folder first, so none of its history is lost.';
+
+    return undefined;
+  }
+
+  private needsNewerWerk(manifest: ModManifest): string | undefined {
+    const {appVersion} = this.deps;
+    const oldest = manifest.werk?.slice('>='.length);
+
+    return oldest && appVersion && compareVersions(appVersion, oldest) < 0
+      ? `Needs n8n Werk ${oldest} or newer. This is ${appVersion}.`
+      : undefined;
+  }
+
+  /** Whether replacing a mod would lose files that came from nowhere else. */
+  private hasOwnFiles(
+    item: DiscoveredMod,
+    replacement: ReadModBundle['mods'][number],
+  ): boolean {
+    try {
+      const hash = hashModFiles(collectModFiles(item.folderPath));
+
+      return (
+        hash !== replacement.contentHash &&
+        hash !== this.store.record(item.id)?.source?.filesHash
+      );
+    } catch {
+      return true;
+    }
+  }
+
+  /** Whether the user, or anyone else here, changed its code. What a mod saves in its folder is no edit. */
+  private wasEdited(
+    item: DiscoveredMod,
+    replacement: ReadModBundle['mods'][number],
+  ): boolean {
+    if (item.scope !== 'user' || !this.hasOwnFiles(item, replacement))
+      return false;
+
+    const source = this.store.record(item.id)?.source;
+
+    return !source || this.contentsOf(item).hash !== source.codeHash;
+  }
+
+  private inspect(bundle: ReadModBundle): {
+    bundle: ReadModBundle;
+    preview: Omit<ModImportPreview, 'token'>;
+  } {
     const mods: ModImportPreviewItem[] = [];
 
     for (const entry of bundle.mods) {
@@ -2729,7 +3059,38 @@ export class ModManager {
         });
       }
 
+      const blocked = this.blockedBy(entry, bundle.source);
+      const installedVersion = existing?.manifest.version;
+      const changelog = entry.files.get('CHANGELOG.md');
+      const whatsNew =
+        changelog &&
+        installedVersion &&
+        changelogSince(
+          Buffer.from(changelog).toString('utf8'),
+          installedVersion,
+        );
+
+      const needs = entry.manifest.requires?.filter(
+        need =>
+          !this.discovered.has(need.id) &&
+          !bundle.mods.some(other => other.id === need.id),
+      );
+
+      // Added again, it follows the repository from then on.
+      if (
+        conflict?.kind === 'identical' &&
+        bundle.source &&
+        this.store.record(entry.id)?.source?.commit !== bundle.source.commit
+      )
+        conflict = {kind: 'connect'};
+
       mods.push({
+        ...(entry.manifest.version ? {version: entry.manifest.version} : {}),
+        ...(installedVersion ? {installedVersion} : {}),
+        ...(whatsNew ? {whatsNew} : {}),
+        ...(existing && this.wasEdited(existing, entry) ? {edited: true} : {}),
+        ...(needs?.length ? {needs} : {}),
+        ...(blocked ? {blocked} : {}),
         id: entry.id,
         name: entry.manifest.name,
         description: entry.manifest.description,
@@ -2757,6 +3118,8 @@ export class ModManager {
         filename: bundle.filename,
         exportedAt: bundle.exportedAt,
         mods,
+        ...(bundle.source ? {source: describeSource(bundle.source)} : {}),
+        ...(bundle.skipped ? {skipped: bundle.skipped} : {}),
       },
     };
   }
@@ -2776,6 +3139,7 @@ export class ModManager {
       targetDir: string;
       stagingDir: string;
       backupDir: string;
+      keepOld: boolean;
       movedOld: boolean;
       swapped: boolean;
     }
@@ -2794,6 +3158,9 @@ export class ModManager {
         if (!entry) {
           throw new Error(`Mod "${pick.id}" is not in this archive.`);
         }
+
+        const blocked = this.blockedBy(entry, bundle.source);
+        if (blocked) throw new Error(`${entry.manifest.name}: ${blocked}`);
 
         const existing = this.discovered.get(entry.id);
         const isReplace = Boolean(existing && existing.scope === 'user');
@@ -2825,7 +3192,13 @@ export class ModManager {
           writeFileSync(dest, fileBytes, {flag: 'wx'});
         }
 
+        const keepOld =
+          isReplace && existing ? this.hasOwnFiles(existing, entry) : false;
+
+        if (keepOld) this.carryOver(existing!, entry, stagingDir);
+
         plan.push({
+          keepOld,
           pick,
           entry,
           isReplace,
@@ -2924,14 +3297,34 @@ export class ModManager {
         needsSetupCount++;
       }
 
+      const codeHash = this.contents.read(
+        step.targetDir,
+        undefined,
+        countsInOwn,
+      ).hash;
+
       this.runtimeErrors.delete(entry.id);
+      this.sourceProblems.delete(entry.id);
       this.store.updateRecord(entry.id, {
         approved: true,
         // The import dialog showed all of this, and what it newly asks for.
         agreedAsks: modAsks(entry.manifest),
         approvedPath: step.targetDir,
-        approvedHash: this.contents.read(step.targetDir, undefined, countsInOwn)
-          .hash,
+        approvedHash: codeHash,
+        approvedWindow: windowHash(step.targetDir, entry.manifest),
+        source: bundle.source && {
+          url: bundle.source.url,
+          name: bundle.source.name,
+          ...(entry.path ? {path: entry.path} : {}),
+          follows: bundle.source.follows,
+          ref: bundle.source.ref,
+          chosen: bundle.source.chosen,
+          commit: bundle.source.commit,
+          filesHash: entry.contentHash,
+          files: [...entry.files.keys()],
+          codeHash,
+          checkedAt: new Date().toISOString(),
+        },
         enabled: shouldEnable,
         groupId,
       });
@@ -2959,7 +3352,8 @@ export class ModManager {
     for (const step of plan) {
       if (step.movedOld && existsSync(step.backupDir)) {
         try {
-          rmSync(step.backupDir, {recursive: true, force: true});
+          if (step.keepOld) this.keepReplaced(step.entry.id, step.backupDir);
+          else rmSync(step.backupDir, {recursive: true, force: true});
         } catch {
           // Best-effort cleanup: never interrupt import or skip runtime refresh if a backup file is locked.
         }
@@ -2969,6 +3363,44 @@ export class ModManager {
     const view = await this.refresh({forceIds});
 
     return {view, importedCount, enabledCount, needsSetupCount};
+  }
+
+  /** Takes along what the mod itself saved in its folder, such as a log or a database. */
+  private carryOver(
+    item: DiscoveredMod,
+    replacement: ReadModBundle['mods'][number],
+    stagingDir: string,
+  ): void {
+    const installed = this.store.record(item.id)?.source?.files;
+    // Without knowing what came with it, nobody can tell which files are its own.
+    if (!installed) return;
+    const came = new Set([...installed, ...replacement.files.keys()]);
+
+    for (const [path, bytes] of collectModFiles(item.folderPath)) {
+      if (came.has(path) || !isDataFile(path)) continue;
+      const dest = join(stagingDir, ...path.split('/'));
+      mkdirSync(dirname(dest), {recursive: true});
+      writeFileSync(dest, bytes, {flag: 'wx'});
+    }
+  }
+
+  /** Puts a replaced mod where the user can get their changes back from, and lets go of the oldest. */
+  private keepReplaced(modId: string, folder: string): void {
+    const kept = join(this.deps.userDir, REPLACED_DIR);
+    mkdirSync(kept, {recursive: true});
+    const when = new Date().toISOString().slice(0, 23).replace(/[T:.]/g, '-');
+    renameSync(
+      folder,
+      join(kept, `${modId}@${when}-${randomUUID().slice(0, 4)}`),
+    );
+
+    const older = readdirSync(kept)
+      .filter(name => name.startsWith(`${modId}@`))
+      .sort()
+      .slice(0, -MAX_REPLACED);
+
+    for (const name of older)
+      rmSync(join(kept, name), {recursive: true, force: true});
   }
 
   async remove(modId: string): Promise<ModsView> {
@@ -3990,7 +4422,7 @@ export class ModManager {
           if (takenIn) this.takeIn(manifest, folderPath);
 
           let script: WindowScript | undefined;
-          let problem: string | undefined;
+          let problem = this.needsNewerWerk(manifest);
 
           try {
             script = readWindowScript(folderPath, manifest);

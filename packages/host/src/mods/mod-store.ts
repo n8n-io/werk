@@ -1,4 +1,8 @@
-import type {ModGroup, ModSettingValue} from '@n8n-werk/protocol/host-api/mods';
+import type {
+  ModFollows,
+  ModGroup,
+  ModSettingValue,
+} from '@n8n-werk/protocol/host-api/mods';
 
 import type {DocumentStore} from '../data/storage';
 import type {SecretCipher} from '../env';
@@ -21,6 +25,25 @@ export const DEFAULT_MOD_GROUPS: readonly ModGroup[] = [
   {id: 'appearance', name: 'Appearance'},
 ];
 
+/** Where a mod was installed from, to find what is newer and to tell the user's own changes from the author's. */
+export interface StoredModSource {
+  url: string;
+  name: string;
+  path?: string;
+  follows: ModFollows;
+  ref: string;
+  chosen: boolean;
+  commit: string;
+  /** Names all files as they were installed (`hashModFiles`). */
+  filesHash: string;
+  /** Their paths, to know which files in the folder the mod made itself. */
+  files: string[];
+  /** Names the code as it was installed (`ModContents.hash`). */
+  codeHash: string;
+  checkedAt?: string;
+  update?: {follows: ModFollows; ref: string; commit: string};
+}
+
 export interface StoredModRecord {
   enabled: boolean;
   /** Workspace IDs where this mod is enabled; absent means all workspaces. */
@@ -34,6 +57,7 @@ export interface StoredModRecord {
   agreedAsks?: string[];
   /** The window script a person approved (`WindowScript.hash`). */
   approvedWindow?: string;
+  source?: StoredModSource;
   groupId?: string;
   /** Lucide icon name the user picked, overriding the manifest's icon. */
   icon?: string;

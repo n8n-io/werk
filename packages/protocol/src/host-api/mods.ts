@@ -135,6 +135,13 @@ export const ModMcpSlotSpec = z.object({
 });
 export type ModMcpSlotSpec = z.infer<typeof ModMcpSlotSpec>;
 
+/** A mod another one works with, and the repository to get it from. */
+export const ModRequirement = z.object({
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
+  from: z.string().min(1).max(300).optional(),
+});
+export type ModRequirement = z.infer<typeof ModRequirement>;
+
 /** Shape of a mod's `mod.json` manifest on disk. */
 export const ModManifest = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/),
@@ -142,6 +149,15 @@ export const ModManifest = z.object({
   description: z.string().min(1).max(240),
   icon: z.string().max(256).optional(),
   group: z.string().min(1).max(60).optional(),
+  /** Its own version, such as "1.2.0". Only shown, so one that reads oddly stops nothing. */
+  version: z.string().min(1).max(64).optional().catch(undefined),
+  /** The oldest n8n Werk it runs in, as ">=0.1.97". */
+  werk: z
+    .string()
+    .regex(/^>=\d+\.\d+\.\d+$/, 'write it as ">=0.1.97"')
+    .optional(),
+  /** Mods it does nothing without. */
+  requires: z.array(ModRequirement).max(10).optional(),
   host: z.string().min(1).max(120).optional(),
   /** A script that runs in the app's window (`window-mods.ts`). Needs `window.control`, and a person's approval. */
   window: z.string().min(1).max(120).optional(),
@@ -281,6 +297,9 @@ export interface ModView {
   customIcon?: string;
   /** The manifest's icon, present only when the user picked another one. */
   officialIcon?: string;
+  version?: string;
+  /** The repository it was installed from. */
+  source?: ModSourceView;
   scope: ModScope;
   workspaceId?: string;
   workspaceName?: string;
@@ -930,6 +949,8 @@ export interface ModImportMcpPreflight {
 
 export type ModImportConflict =
   | {kind: 'identical'}
+  /** The same files are installed, but not yet from this commit of the repository. */
+  | {kind: 'connect'}
   | {
       kind: 'replace';
       changedFilesCount: number;
@@ -939,6 +960,42 @@ export type ModImportConflict =
       kind: 'workspace-shadow';
       workspaceName: string;
     };
+
+export interface ModImportSkipped {
+  path: string;
+  why: string;
+}
+
+/** The repository mods in an import come from, and where in it. */
+export interface ModImportSource {
+  /** "owner/repo" */
+  name: string;
+  /** "v1.2.0", or "main at 1a2b3c4". */
+  at: string;
+  follows: ModFollows;
+  /** To read this exact commit on the web. */
+  page?: string;
+}
+
+/** What an installed mod gets updates from: the newest release, the tip of a branch, or none as it stays at one commit. */
+export type ModFollows = 'releases' | 'branch' | 'fixed';
+
+/** Where an installed mod came from. */
+export interface ModSourceView extends ModImportSource {
+  checkedAt?: string;
+  /** What the last check found, as in `at`. */
+  update?: string;
+  /** The code in its folder isn't what was installed any more. */
+  edited: boolean;
+  /** Why the check the user asked for found out nothing. */
+  problem?: string;
+}
+
+export const ModSourceInput = z.object({
+  /** `owner/repo`, a link, or a git address, each with `@ref` or without. */
+  source: z.string().trim().min(1).max(2000),
+});
+export type ModSourceInput = z.infer<typeof ModSourceInput>;
 
 export interface ModImportPreviewItem {
   id: string;
@@ -954,9 +1011,23 @@ export interface ModImportPreviewItem {
   conflict?: ModImportConflict;
   files: ModFile[];
   notShown: ModNotShown[];
+  version?: string;
+  /** Of the one it replaces. */
+  installedVersion?: string;
+  /** What its changelog says about the versions since the installed one. */
+  whatsNew?: string;
+  /** The installed one's files were changed after it was installed. They are kept beside it. */
+  edited?: boolean;
+  /** Mods it needs that are neither here nor installed. */
+  needs?: ModRequirement[];
+  /** Why it can't be added. */
+  blocked?: string;
 }
 
 export interface ModImportPreview {
+  /** The repository, when it isn't a file. */
+  source?: ModImportSource;
+  skipped?: ModImportSkipped[];
   token: string;
   filename: string;
   exportedAt: string;
