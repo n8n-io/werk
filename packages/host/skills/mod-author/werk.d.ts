@@ -266,6 +266,12 @@ export interface ModManifest {
   description: string;
   icon?: string;
   group?: string;
+  /** Its own version, such as "1.2.0". Only shown, so one that reads oddly stops nothing. */
+  version?: string;
+  /** The oldest n8n Werk it runs in, as ">=0.1.97". */
+  werk?: string;
+  /** Mods it does nothing without. */
+  requires?: Array<ModRequirement>;
   host?: string;
   /** A script that runs in the app's window (`window-mods.ts`). Needs `window.control`, and a person's approval. */
   window?: string;
@@ -1499,6 +1505,11 @@ export interface TodoUpdateInput {
   statusId?: string;
   dismissed?: boolean;
   checklist?: Array<TodoChecklistItem>;
+}
+
+export interface ModRequirement {
+  id: string;
+  from?: string;
 }
 
 export type ModSettingSpec =
