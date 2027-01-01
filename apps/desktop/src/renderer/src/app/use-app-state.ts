@@ -1366,6 +1366,11 @@ export function useAppState(callbacks: Callbacks) {
         return true;
       } catch (err) {
         dispatch({type: 'error', text: ipcErrorMessage(err)});
+        setRestored({
+          text,
+          files: attachments,
+          ...(references?.length ? {references} : {}),
+        });
 
         return false;
       }

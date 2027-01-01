@@ -51,6 +51,7 @@ export function botLook(
     .map(m => ({
       id: m.id,
       text: m.text.trim() || m.attachments.map(a => a.name).join(', '),
+      ...(m.references?.length ? {references: m.references} : {}),
     }));
 
   const peers = botPeers(view, bot.id);

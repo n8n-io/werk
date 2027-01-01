@@ -29,6 +29,26 @@ const BRACKET_REF: MessageReference = {
 const src = '../src/renderer/src';
 const load = async <T>(file: string) => (await import(`${src}/${file}`)) as T;
 
+let fillDraftFn: (
+  key: string,
+  text: string,
+  references?: readonly MessageReference[],
+) => void;
+
+let keptDraftsApi: {
+  get: (key: string) => unknown;
+  getReferences: (key: string) => MessageReference[];
+  drop: (key: string) => void;
+};
+
+let botLookFn: (
+  bot: never,
+  view: null,
+  queued?: readonly unknown[],
+) => {
+  sent?: Array<{id: string; text: string; references?: MessageReference[]}>;
+};
+
 let ReferenceChipList: ComponentType<{
   references: readonly MessageReference[];
   onRemove?: (id: string) => void;
@@ -43,6 +63,19 @@ let reduce: (
 ) => {items: Array<Record<string, unknown>>};
 
 before(async () => {
+  const botLookPath = '../src/renderer/src/features/bots/bot-look.tsx';
+  ({botLook: botLookFn} = (await import(botLookPath)) as {
+    botLook: typeof botLookFn;
+  });
+
+  const keptDraftsPath = '../src/renderer/src/features/composer/kept-drafts.ts';
+  ({fillDraft: fillDraftFn, keptDrafts: keptDraftsApi} = (await import(
+    keptDraftsPath
+  )) as {
+    fillDraft: typeof fillDraftFn;
+    keptDrafts: typeof keptDraftsApi;
+  });
+
   ({ReferenceChipList} = await load<{
     ReferenceChipList: typeof ReferenceChipList;
   }>('components/reference-chip.tsx'));
@@ -114,4 +147,86 @@ test('transcript reducer preserves references on turn.started and turn.steered a
   assert.equal(userItems.length, 2);
   assert.deepEqual(userItems[0]?.references, [RADOME_REF]);
   assert.deepEqual(userItems[1]?.references, [BRACKET_REF]);
+});
+
+test('fillDraft validates combined reference size and keeps existing draft on overflow', t => {
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const prevWindow = globalThis.window;
+  const dispatched: string[] = [];
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      dispatchEvent: (ev: Event) => {
+        dispatched.push(ev.type);
+
+        return true;
+      },
+    },
+  });
+
+  try {
+    const key = 'thread-overflow-test';
+    const makeBigRef = (id: string, label: string): MessageReference => ({
+      id,
+      label,
+      data: {blob: 'x'.repeat(12_000)},
+    });
+
+    fillDraftFn(key, 'first batch', [
+      makeBigRef('r1', '@part_1'),
+      makeBigRef('r2', '@part_2'),
+      makeBigRef('r3', '@part_3'),
+    ]);
+
+    assert.equal(keptDraftsApi.getReferences(key).length, 3);
+    const beforeText = keptDraftsApi.get(key);
+
+    assert.throws(
+      () =>
+        fillDraftFn(key, 'second batch', [
+          makeBigRef('r4', '@part_4'),
+          makeBigRef('r5', '@part_5'),
+          makeBigRef('r6', '@part_6'),
+        ]),
+      /exceed|limit/i,
+    );
+
+    assert.deepEqual(keptDraftsApi.get(key), beforeText);
+    assert.equal(keptDraftsApi.getReferences(key).length, 3);
+    assert.equal(dispatched.length, 1);
+
+    keptDraftsApi.drop(key);
+  } finally {
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: prevWindow,
+    });
+  }
+});
+
+test('botLook forwards references on pending steering messages', () => {
+  const look = botLookFn(
+    {
+      id: 'bot-1',
+      name: 'CAD Bot',
+      face: 'cat',
+      job: 'Help with CAD',
+      threadId: 'thread-bot-1',
+      workspaceId: 'ws-1',
+    } as never,
+    null,
+    [
+      {
+        id: 'q-1',
+        text: '',
+        attachments: [],
+        references: [RADOME_REF],
+        steering: true,
+        queuedAt: Date.now(),
+      },
+    ],
+  );
+
+  assert.equal(look.sent?.length, 1);
+  assert.equal(look.sent?.[0]?.references?.[0]?.label, '@radome_lid');
 });

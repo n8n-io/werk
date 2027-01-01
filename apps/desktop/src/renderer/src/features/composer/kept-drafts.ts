@@ -1,4 +1,8 @@
-import {MAX_MESSAGE_REFERENCES, MessageReference} from '@n8n-werk/protocol';
+import {
+  MAX_MESSAGE_REFERENCES,
+  MessageReference,
+  MessageReferenceList,
+} from '@n8n-werk/protocol';
 import {useSyncExternalStore} from 'react';
 
 import {markFreshlyOpened} from '@/lib/archive';
@@ -312,9 +316,7 @@ export function fillDraft(
   text: string,
   references?: readonly MessageReference[],
 ): void {
-  const had = keptDrafts.get(key) ?? [];
-  const next = text ? appendText(had, text) : had;
-  if (next !== had) keptDrafts.set(key, next);
+  let mergedRefs: MessageReference[] | undefined;
 
   if (references?.length) {
     const existing = keptDrafts.getReferences(key);
@@ -325,11 +327,25 @@ export function fillDraft(
       if (seen.has(ref.id)) continue;
       seen.add(ref.id);
       merged.push(ref);
-      if (merged.length >= MAX_MESSAGE_REFERENCES) break;
     }
 
-    keptDrafts.setReferences(key, merged);
+    const parsed = MessageReferenceList.safeParse(merged);
+
+    if (!parsed.success) {
+      const reason =
+        parsed.error.issues[0]?.message ??
+        'Combined references exceed the per-message limit.';
+
+      throw new Error(reason);
+    }
+
+    mergedRefs = parsed.data;
   }
+
+  const had = keptDrafts.get(key) ?? [];
+  const next = text ? appendText(had, text) : had;
+  if (next !== had) keptDrafts.set(key, next);
+  if (mergedRefs) keptDrafts.setReferences(key, mergedRefs);
 
   window.dispatchEvent(new CustomEvent(FILL_DRAFT_EVENT, {detail: key}));
 }

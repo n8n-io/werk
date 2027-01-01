@@ -1,7 +1,8 @@
-import type {
-  MessageReference,
-  MessageWhileRunning,
-  SkillInfo,
+import {
+  MessageReferenceList,
+  type MessageReference,
+  type MessageWhileRunning,
+  type SkillInfo,
 } from '@n8n-werk/protocol';
 import {
   MAX_ATTACHMENT_BYTES,
@@ -614,6 +615,8 @@ export function Composer({
 
       for (const ref of restored.references) {
         if (seen.has(ref.id)) continue;
+        const candidate = [...merged, ref];
+        if (!MessageReferenceList.safeParse(candidate).success) continue;
         seen.add(ref.id);
         merged.push(ref);
       }
