@@ -1,5 +1,5 @@
 import {execFile} from 'node:child_process';
-import {mkdtemp, rm} from 'node:fs/promises';
+import {mkdtemp, readdir, rm, stat} from 'node:fs/promises';
 import {devNull, tmpdir} from 'node:os';
 import {basename, isAbsolute, join} from 'node:path';
 import {promisify} from 'node:util';
@@ -364,36 +364,73 @@ const MAX_MODS = 100;
 const MAX_FILES = 2_500;
 const MAX_BYTES = 25 * 1024 * 1024;
 
+/** The most to download for them, as the rest of the repository comes along. */
+const MAX_DOWNLOAD_BYTES = 500 * 1024 * 1024;
+const LOOK_MS = 500;
+
+const tooLarge = (name: string): Error =>
+  new Error(
+    `${name} is too large: at most ${MAX_MODS} mods, ${MAX_FILES} files and 25 MB together. Paste the link to one mod's folder in it.`,
+  );
+
+/** Downloads one commit, and stops when it turns out larger than any repository of mods should be. */
+async function download(source: ResolvedModSource, to: string): Promise<void> {
+  const stop = new AbortController();
+  const packs = join(to, '.git', 'objects', 'pack');
+
+  const look = setInterval(() => {
+    void readdir(packs)
+      .then(names => Promise.all(names.map(name => stat(join(packs, name)))))
+      .then(files => {
+        if (
+          files.reduce((sum, file) => sum + file.size, 0) > MAX_DOWNLOAD_BYTES
+        )
+          stop.abort();
+      })
+      // Nothing is there yet, or git just renamed it.
+      .catch(() => undefined);
+  }, LOOK_MS);
+
+  try {
+    await git(['init', '-q', '--template=', to]);
+    await git(
+      [
+        'fetch',
+        '-q',
+        '--depth',
+        '1',
+        '--no-tags',
+        '--',
+        source.url,
+        source.fetch,
+      ],
+      to,
+      stop.signal,
+    );
+  } catch (err) {
+    throw new Error(
+      stop.signal.aborted
+        ? `${source.name} is too large to download for a mod.`
+        : whyNot(source.name, err),
+      {cause: err},
+    );
+  } finally {
+    clearInterval(look);
+  }
+}
+
 /**
  * Gets the mods in one commit into a folder that is gone once `read` is done, which gets that folder and the mods'
- * folders in it. Nothing in it is run. `anywhere` looks in the whole repository after the source's own folder.
+ * folders in it. Nothing in it is run.
  */
 export async function withModSource<T>(
   source: ResolvedModSource,
   read: (root: string, folders: string[]) => T | Promise<T>,
-  anywhere = false,
 ): Promise<T> {
   const made = await mkdtemp(join(tmpdir(), 'n8n-werk-mod-source-'));
 
   try {
-    try {
-      await git(['init', '-q', '--template=', made]);
-      await git(
-        [
-          'fetch',
-          '-q',
-          '--depth',
-          '1',
-          '--no-tags',
-          '--',
-          source.url,
-          source.fetch,
-        ],
-        made,
-      );
-    } catch (err) {
-      throw new Error(whyNot(source.name, err), {cause: err});
-    }
+    await download(source, made);
 
     const got = (
       await git(['rev-parse', '--verify', 'FETCH_HEAD^{commit}'], made)
@@ -411,25 +448,18 @@ export async function withModSource<T>(
       });
 
     const paths = files.map(file => file.path);
-    const folders = [
-      ...new Set([
-        ...findModFolders(paths, source.path),
-        ...(anywhere ? findModFolders(paths) : []),
-      ]),
-    ];
+    const folders = findModFolders(paths, source.path);
+    if (folders.length > MAX_MODS) throw tooLarge(source.name);
 
     const wanted = files.filter(({path}) =>
       folders.some(folder => !folder || path.startsWith(`${folder}/`)),
     );
 
     if (
-      folders.length > MAX_MODS ||
       wanted.length > MAX_FILES ||
       wanted.reduce((sum, file) => sum + file.size, 0) > MAX_BYTES
     )
-      throw new Error(
-        `${source.name} is too large: at most ${MAX_MODS} mods, ${MAX_FILES} files and 25 MB together. Paste the link to one mod's folder in it.`,
-      );
+      throw tooLarge(source.name);
 
     // Only the mods, however much else there is.
     if (folders.length > 0)
@@ -481,9 +511,14 @@ export async function startRepository(folder: string): Promise<void> {
   await git(['init', '-q', '-b', 'main', folder]);
 }
 
-async function git(args: string[], cwd?: string): Promise<string> {
+async function git(
+  args: string[],
+  cwd?: string,
+  signal?: AbortSignal,
+): Promise<string> {
   const {stdout} = await run('git', args, {
     ...(cwd ? {cwd} : {}),
+    ...(signal ? {signal} : {}),
     timeout: GIT_TIMEOUT_MS,
     maxBuffer: 16 * 1024 * 1024,
     windowsHide: true,
