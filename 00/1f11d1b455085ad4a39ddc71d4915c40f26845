@@ -1,0 +1,22 @@
+apps/desktop/src/renderer/src/features/mods/mod-right-sidebar.tsx
+  h_8a472ace01776f 809-813,1442-1448
+apps/desktop/src/renderer/src/features/mods/mods-tab.tsx
+  h_8a472ace01776f 719,930-933
+apps/desktop/src/renderer/src/features/mods/use-mods.ts
+  h_8a472ace01776f 72-73,305-306
+examples/mods/README.md
+  h_8a472ace01776f 302-318
+packages/host/skills/mod-author/SKILL.md
+  h_8a472ace01776f 11,21-31,41-42,57-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "001f11d1b455085ad4a39ddc71d4915c40f26845",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
