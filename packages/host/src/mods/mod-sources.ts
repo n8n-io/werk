@@ -395,6 +395,9 @@ async function download(source: ResolvedModSource, to: string): Promise<void> {
     await git(['init', '-q', '--template=', to]);
     await git(
       [
+        // Always one pack, never many files of its own, so that what came in can be measured.
+        '-c',
+        'fetch.unpackLimit=1',
         'fetch',
         '-q',
         '--depth',

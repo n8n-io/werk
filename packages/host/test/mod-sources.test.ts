@@ -458,6 +458,13 @@ test('mods of one repository are picked one by one, and only what changed has an
   await h.update('one');
   assert.equal(h.store.record('one')?.source?.path, 'mods/one');
 
+  // Also when something of it stays behind that can't be used.
+  repo.git('mv', 'mods/one', 'uno');
+  repo.write({'mods/one/mod.json': manifest({id: 'one', host: 'gone.ts'})});
+  repo.commit();
+  await h.update('one');
+  assert.equal(h.store.record('one')?.source?.path, 'uno');
+
   repo.git('rm', '-rq', 'mods/two');
   repo.commit();
   await h.mods.checkUpdates('two');
