@@ -196,7 +196,7 @@ test('more of the connected apps is something new too', async t => {
     [{mcp: {'*': ['*']}}, [{server: '*', tools: ['*']}]],
     [
       {mcpSlots: [{...slot, match: ['linear', 'gmail']}]},
-      [{server: 'gmail', tools: ['*'], matches: 'one'}],
+      [{server: 'gmail or linear', tools: ['*'], matches: 'one'}],
     ],
     // One app that fits, or every one of them, is another thing to agree to.
     [
@@ -722,6 +722,37 @@ test('an agent cannot call what a mod keeps for people, and can call the rest wi
   assert.deepEqual(viewOf(m, 'mail').peopleOnlyMethods, ['send']);
 });
 
+test('one slot for either of two apps is not agreeing to both', async t => {
+  const h = await harness(t);
+  const slot = {id: 'code', label: 'Code', match: ['github', 'linear']};
+  const slots = (...mcpSlots: unknown[]) => ({
+    permissions: ['mcp.read'],
+    mcpSlots,
+  });
+
+  writeMod(h.own, 'notes', slots(slot), HOST);
+  const m = await h.open();
+  writeMod(
+    h.own,
+    'notes',
+    slots(
+      {...slot, match: ['github']},
+      {...slot, id: 'issues', match: ['linear']},
+    ),
+  );
+
+  await m.refresh();
+  assert.equal(viewOf(m, 'notes').newAsks?.apps.length, 2);
+
+  // All that fit were agreed to here, so one of them is less.
+  writeMod(h.own, 'notes', slots({...slot, multiple: true}));
+  await m.refresh();
+  await approveShown(m, 'notes');
+  writeMod(h.own, 'notes', slots({...slot, match: ['linear']}));
+  await m.refresh();
+  assert.equal(viewOf(m, 'notes').newAsks, undefined);
+});
+
 test('new access to change things in an app is named as that', async t => {
   const h = await harness(t);
   const base = {
@@ -810,6 +841,29 @@ export default {onStart() { globalThis.started = true; }};`,
   await loading;
   await m.allowChanges('slow', false);
   await reload;
+  assert.equal(world.started, undefined);
+
+  // Nor when the approved file is back before it has loaded.
+  put(join(dir, 'host.mjs'), HOST);
+  await m.refresh();
+  await m.allowChanges('slow', true);
+  const again = new Promise<void>(resolve => (world.loading = resolve));
+  put(
+    join(dir, 'host.mjs'),
+    `globalThis.loading(); await new Promise(r => setTimeout(r, 150)); // again
+export default {onStart() { globalThis.started = true; }};`,
+  );
+
+  const second = m.refresh({forceIds: ['slow']});
+  await again;
+  put(join(dir, 'host.mjs'), HOST);
+  await m.allowChanges('slow', false);
+  await second;
+  await new Promise(resolve => setTimeout(resolve, 250));
+  assert.equal(world.started, undefined);
+  assert.equal(viewOf(m, 'slow').status, 'active');
+  put(join(dir, 'host.mjs'), '// changed');
+  await m.refresh();
   await new Promise(resolve => setTimeout(resolve, 250));
   assert.equal(world.started, undefined);
   assert.equal(viewOf(m, 'slow').status, 'needs-review');

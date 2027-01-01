@@ -711,3 +711,52 @@ test('adding a mod again without a version lets go of the one it stayed at', asy
   assert.equal(preview.mods[0]?.conflict?.kind, 'connect');
   assert.equal(h.see()?.source?.follows, 'releases');
 });
+
+test('one mod of a repository with very many is installed by its folder, and updated', async t => {
+  const repo = repository();
+  const files: Record<string, string> = {};
+
+  for (let n = 0; n <= 100; n++) {
+    files[`mods/m${n}/mod.json`] = manifest({id: `m${n}`});
+    files[`mods/m${n}/host.ts`] = says(`${n}`);
+  }
+
+  repo.write(files);
+  repo.commit();
+  const h = await werk();
+  t.after(() => h.mods.stop());
+  await assert.rejects(h.mods.inspectSource(repo.dir), /at most 100 mods/);
+
+  const {readModSource} = await import('../src/mods/mod-bundle.ts');
+  const {resolveModSource} = await import('../src/mods/mod-sources.ts');
+  const one = async () =>
+    readModSource(
+      await resolveModSource({
+        urls: [repo.dir],
+        name: 'many',
+        path: 'mods/m7',
+      }),
+    );
+
+  await h.mods.applyBundle(await one(), [{id: 'm7', enable: true}]);
+  repo.write({'mods/m7/host.ts': says('new')});
+  repo.commit();
+  await h.mods.checkUpdates();
+  assert.ok(h.see('m7')?.source?.update);
+  await h.update('m7');
+  assert.equal(await h.mods.callRpc('m7', 'say', {}), 'new');
+});
+
+test('a branch that was chosen is let go of when the mod is added again without one', async t => {
+  const repo = repository();
+  repo.write({'mod.json': manifest(), 'host.ts': says('one')});
+  repo.commit();
+  const h = await werk();
+  t.after(() => h.mods.stop());
+  await h.install(repo.dir);
+  const source = h.store.record('hello')!.source!;
+  h.store.updateRecord('hello', {source: {...source, chosen: true}});
+  const preview = await h.install(repo.dir);
+  assert.equal(preview.mods[0]?.conflict?.kind, 'connect');
+  assert.equal(h.store.record('hello')?.source?.chosen, false);
+});

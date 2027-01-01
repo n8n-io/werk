@@ -14,14 +14,22 @@ const APP = 'app:';
 type Reach = 'named' | 'one' | 'all';
 const REACHES: readonly Reach[] = ['named', 'one', 'all'];
 
+/** `apps` has more than one when a slot takes whichever it finds: one slot for two apps is less than a slot for each. */
 const appAsk = (
-  server: string,
+  apps: readonly string[],
   tool: string,
   write: boolean,
   reach: Reach,
-): string => APP + JSON.stringify([server.toLowerCase(), tool, write, reach]);
+): string =>
+  APP +
+  JSON.stringify([
+    [...new Set(apps.map(app => app.toLowerCase()))].sort(),
+    tool,
+    write,
+    reach,
+  ]);
 
-const parseApp = (ask: string): [string, string, boolean, Reach] =>
+const parseApp = (ask: string): [string[], string, boolean, Reach] =>
   JSON.parse(ask.slice(APP.length));
 
 export function modAsks(manifest: ModManifest): string[] {
@@ -30,19 +38,18 @@ export function modAsks(manifest: ModManifest): string[] {
   const writes = permissions.includes('mcp.write');
 
   for (const [server, tools] of Object.entries(manifest.mcp ?? {}))
-    for (const tool of tools) asks.add(appAsk(server, tool, writes, 'named'));
+    for (const tool of tools) asks.add(appAsk([server], tool, writes, 'named'));
 
   for (const slot of manifest.mcpSlots ?? [])
-    for (const server of slot.match ?? [slot.id])
-      for (const tool of slot.tools ?? ['*'])
-        asks.add(
-          appAsk(
-            server,
-            tool,
-            writes && Boolean(slot.write),
-            slot.multiple ? 'all' : 'one',
-          ),
-        );
+    for (const tool of slot.tools ?? ['*'])
+      asks.add(
+        appAsk(
+          slot.match ?? [slot.id],
+          tool,
+          writes && Boolean(slot.write),
+          slot.multiple ? 'all' : 'one',
+        ),
+      );
 
   return [...asks].sort();
 }
@@ -51,16 +58,17 @@ function covers(agreed: string, ask: string): boolean {
   if (agreed === ask) return true;
   if (!agreed.startsWith(APP) || !ask.startsWith(APP)) return false;
 
-  const [server, tool, write, reach] = parseApp(agreed);
-  const [askServer, askTool, askWrite, askReach] = parseApp(ask);
+  const [apps, tool, write, reach] = parseApp(agreed);
+  const [askApps, askTool, askWrite, askReach] = parseApp(ask);
+  const same = apps.join('\0') === askApps.join('\0');
 
-  return (
-    (server === '*' ||
-      (server === askServer &&
-        REACHES.indexOf(reach) >= REACHES.indexOf(askReach))) &&
-    (tool === '*' || tool === askTool) &&
-    (write || !askWrite)
-  );
+  const reaches =
+    apps.includes('*') ||
+    (same && REACHES.indexOf(reach) >= REACHES.indexOf(askReach)) ||
+    // Every app that fits was agreed to, so some of them are too.
+    (reach === 'all' && askApps.every(app => apps.includes(app)));
+
+  return reaches && (tool === '*' || tool === askTool) && (write || !askWrite);
 }
 
 /** What it asks for beyond what a person agreed to; asking for less, or in another order, is nothing new. */
@@ -82,7 +90,8 @@ export function describeAsks(asks: readonly string[]): ModNewAsks {
       continue;
     }
 
-    const [server, tool, write, reach] = parseApp(ask);
+    const [names, tool, write, reach] = parseApp(ask);
+    const server = names.join(' or ');
     const key = JSON.stringify([server, write, reach]);
     const app = apps.get(key) ?? {
       server,

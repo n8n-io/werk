@@ -845,7 +845,8 @@ const isSameSource = (
   repositoryKey(from.url) === repositoryKey(source.url) &&
   from.commit === source.commit &&
   from.follows === source.follows &&
-  (!source.chosen || (from.chosen && from.ref === source.ref));
+  from.chosen === source.chosen &&
+  from.ref === source.ref;
 
 const describeSource = (
   source: Pick<
@@ -1229,6 +1230,9 @@ export class ModManager {
   /** Why the last check of a mod's repository found out nothing. */
   private readonly sourceProblems = new Map<string, string>();
   private sourceTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** How often a mod's changes stopped being allowed, for a start that was under way then. */
+  private readonly revoked = new Map<string, number>();
 
   private readonly pendingPrompts = new Map<
     string,
@@ -1978,6 +1982,8 @@ export class ModManager {
   }
 
   private forgetAllowance(modId: string): void {
+    if (this.allowedChanges.has(modId))
+      this.revoked.set(modId, (this.revoked.get(modId) ?? 0) + 1);
     this.allowedChanges.get(modId)?.unwatch();
     this.allowedChanges.delete(modId);
   }
@@ -2766,11 +2772,9 @@ export class ModManager {
     if (from.follows === 'releases' && source.follows !== 'releases')
       throw new Error(`${from.name} has no release any more.`);
 
-    const mod = await withModSource(
-      source,
-      (root, folders) => this.findInSource(root, folders, modId, from),
-      true,
-    );
+    const {[modId]: mod} = await this.readUpdates(source, {[modId]: from});
+    if (!mod || mod instanceof Error)
+      throw mod ?? new Error(`${from.name} no longer has this mod.`);
 
     return this.inspect({
       filename: source.name,
@@ -2788,29 +2792,44 @@ export class ModManager {
     return source;
   }
 
-  /** A mod in its repository, also after its author moved it to another folder. */
-  private findInSource(
-    root: string,
-    folders: readonly string[],
-    modId: string,
-    from: StoredModSource,
-  ): ReadModBundle['mods'][number] {
-    let problem: string | undefined;
+  /**
+   * Installed mods as their repository has them at a commit, or why one can't be had: each where it was, or else
+   * wherever its author moved it. `from` are mods that were in the same folder of it.
+   */
+  private async readUpdates(
+    source: ResolvedModSource,
+    from: Readonly<Record<string, StoredModSource>>,
+  ): Promise<Record<string, ReadModBundle['mods'][number] | Error>> {
+    const found: Record<string, ReadModBundle['mods'][number] | Error> = {};
+    const path = Object.values(from)[0]?.path;
 
-    for (const path of folders) {
-      try {
-        const mod = readModFolder(join(root, path));
-        if (mod.id === modId) return {...mod, ...(path ? {path} : {})};
-      } catch (err) {
-        if (path === (from.path ?? '')) problem = errorMessage(err);
+    const look = (root: string, folders: readonly string[]): void => {
+      for (const folder of folders) {
+        try {
+          const mod = readModFolder(join(root, folder));
+          if (from[mod.id] && !found[mod.id])
+            found[mod.id] = {...mod, ...(folder ? {path: folder} : {})};
+        } catch (err) {
+          // Where a mod was, this is about that one; elsewhere it's about some other.
+          if (folder !== (path ?? '')) continue;
+          for (const id of Object.keys(from))
+            found[id] ??= new Error(
+              `The newest version can't be used. ${errorMessage(err)}`,
+            );
+        }
       }
-    }
+    };
 
-    throw new Error(
-      problem
-        ? `The newest version can't be used. ${problem}`
-        : `${from.name} no longer has this mod.`,
-    );
+    // Its own folder first: how much else there is in the repository doesn't matter then.
+    await withModSource({...source, path}, look);
+
+    if (path && Object.keys(from).some(id => !found[id]))
+      await withModSource({...source, path: undefined}, look);
+
+    for (const id of Object.keys(from))
+      found[id] ??= new Error(`${source.name} no longer has this mod.`);
+
+    return found;
   }
 
   /** Asks the repositories of one mod, or of all, for something newer. Installs nothing. */
@@ -2881,26 +2900,21 @@ export class ModManager {
 
       if (moved.length === 0) return;
 
-      const read = (root: string, folders: string[]): void => {
-        for (const [id, from] of moved) {
-          try {
-            const mod = this.findInSource(root, folders, id, from);
+      const found = await this.readUpdates(source, Object.fromEntries(moved));
 
-            // The repository moved on, but not this mod in it.
-            settle(
-              id,
-              mod.contentHash === from.filesHash
-                ? {...at, update: undefined}
-                : {update: at},
-            );
-          } catch (err) {
-            this.sourceProblems.set(id, errorMessage(err));
-          }
-        }
-      };
+      for (const [id, from] of moved) {
+        const mod = found[id];
 
-      // Each of its mods may be in a folder of its own, or moved since.
-      await withModSource({...source, path: first.path}, read, true);
+        if (mod instanceof Error) this.sourceProblems.set(id, mod.message);
+        // The repository moved on, but not this mod in it.
+        else
+          settle(
+            id,
+            mod?.contentHash === from.filesHash
+              ? {...at, update: undefined}
+              : {update: at},
+          );
+      }
     } catch (err) {
       for (const id of ids) this.sourceProblems.set(id, errorMessage(err));
     }
@@ -6315,14 +6329,17 @@ export class ModManager {
 
     let loadedDef: HostModDefinition | undefined;
 
+    const revoked = this.revoked.get(item.id);
+
     try {
       const fingerprint = this.modFingerprint(item);
       const def = await this.loadHostModule(item);
 
-      // While it loaded, its changes may have stopped being allowed, or it was changed, turned off or removed.
+      // While it loaded, its changes may have stopped being allowed, or it was changed, turned off or removed. What was
+      // loaded can be a change that is gone from the folder by now, so what is there isn't enough to go by.
       item.contents = undefined;
 
-      if (!this.mayStart(item)) {
+      if (this.revoked.get(item.id) !== revoked || !this.mayStart(item)) {
         setImmediate(() => void this.refresh().catch(() => {}));
 
         return;
