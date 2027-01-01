@@ -5865,6 +5865,7 @@ export function App() {
 
       let outgoing = text;
       let usedDraft = false;
+      const draftRevision = includeDraft ? keptDrafts.revision(draftKey) : '';
       const draftRefs = includeDraft ? keptDrafts.getReferences(draftKey) : [];
 
       if (includeDraft) {
@@ -5902,9 +5903,10 @@ export function App() {
               undefined,
               undefined,
               draftRefs.length > 0 ? draftRefs : undefined,
+              usedDraft,
             );
 
-      if (ok && usedDraft) {
+      if (ok && usedDraft && keptDrafts.revision(draftKey) === draftRevision) {
         resetNewThread(draftKey);
       }
     },
