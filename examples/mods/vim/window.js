@@ -3427,7 +3427,7 @@
     /^(cursor|visual|copy|scroll|search\.(next|previous)$|werk:mod:)/;
 
   const LEAVES = /^werk:(next-tab|prev-tab|next-needy)$/;
-  const COPIES = /^(copy|werk:mod:)/;
+  const COPIES = /^(copy|visual\.copy$|werk:mod:)/;
   const ESCAPE_MS = 200;
   const LINE_PX = 60;
   const SETTLE_MS = [100, 300, 1e3];
