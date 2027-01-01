@@ -1264,6 +1264,7 @@ export function useAppState(callbacks: Callbacks) {
       threadId?: string | null,
       typed?: boolean,
       references?: MessageReference[],
+      skipRestore?: boolean,
     ): Promise<boolean> => {
       const attempt = {stopped: false};
       attemptRef.current = attempt;
@@ -1271,7 +1272,7 @@ export function useAppState(callbacks: Callbacks) {
       const targetDraftKey = threadId ?? openThread.current ?? undefined;
 
       const giveBack = () => {
-        if (!intent)
+        if (!intent && !skipRestore)
           pushRestored({
             text,
             files: attachments,
