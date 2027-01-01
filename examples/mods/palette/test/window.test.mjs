@@ -14,6 +14,7 @@ function load(overrides = {}) {
     ui: {style: css => got.styles.push(css)},
     palette: {replace: fn => (got.replace = fn), open: () => true},
     storage: {get: () => undefined},
+    host: {call: () => Promise.reject(new Error('no host'))},
   };
 
   const document = {querySelectorAll: () => [], activeElement: null};

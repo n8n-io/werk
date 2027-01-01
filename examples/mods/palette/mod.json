@@ -1,8 +1,24 @@
 {
   "id": "palette",
   "name": "My palette",
-  "description": "Cmd+K opens a compact palette with pins, hidden commands, aliases and a ranking that learns from use.",
+  "description": "Cmd+K finds threads, files and commands in one place, starts a thread from what you typed, and learns what you use.",
   "icon": "command",
+  "host": "host.ts",
   "window": "window.js",
-  "permissions": ["window.control"]
+  "permissions": [
+    "window.control",
+    "workspace.read",
+    "threads.events",
+    "threads.draft",
+    "ui.slots"
+  ],
+  "settings": [
+    {
+      "key": "compact",
+      "type": "boolean",
+      "label": "Compact",
+      "description": "Smaller rows, so more of them fit.",
+      "default": false
+    }
+  ]
 }
