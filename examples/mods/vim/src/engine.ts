@@ -95,10 +95,13 @@ const STAY_NORMAL_MS = 1500;
 const NOTE_MS = 1600;
 const SENT_MS = 500;
 /**
- * What acts on the cursor, and so waits until it has arrived; a plugin's commands may too. Nothing else waits: it may
- * move the keyboard (writing, a search, a pane, the terminal), and the keys after it are then not Vim's to hold.
+ * What acts on the cursor, and so waits until it has arrived; a plugin's commands may too. So does what leaves for
+ * another tab or thread, as a copy typed before it is of the text here. Nothing else waits: it may move the keyboard
+ * (writing, a search, a pane, the terminal), and the keys after it are then not Vim's to hold.
  */
-const WAITS = /^(cursor|visual|copy|scroll|search\.(next|previous)$|werk:mod:)/;
+const WAITS =
+  /^(cursor|visual|copy|scroll|search\.(next|previous)$|werk:(mod:|(next-tab|prev-tab|next-needy)$))/;
+
 /** How quickly the two characters of `insertEscape` must follow each other. */
 const ESCAPE_MS = 200;
 const LINE_PX = 60;

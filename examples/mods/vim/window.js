@@ -3424,7 +3424,7 @@
   const NOTE_MS = 1600;
   const SENT_MS = 500;
   const WAITS =
-    /^(cursor|visual|copy|scroll|search\.(next|previous)$|werk:mod:)/;
+    /^(cursor|visual|copy|scroll|search\.(next|previous)$|werk:(mod:|(next-tab|prev-tab|next-needy)$))/;
 
   const ESCAPE_MS = 200;
   const LINE_PX = 60;
