@@ -1753,6 +1753,13 @@ export class ModManager {
     return this.view();
   }
 
+  /** Names what a person is shown. A window's script is named too: any file can be one, also of a kind that isn't counted. */
+  private shownHash(item: DiscoveredMod): string {
+    const {hash} = this.contentsOf(item);
+
+    return item.window ? `${hash} ${item.window.hash}` : hash;
+  }
+
   /** Reads the files that are shown between two reads of the whole folder, so all three are of the same moment. */
   private reviewOf(item: DiscoveredMod): ModReview {
     for (let tries = 0; !item.review && tries < 3; tries++) {
@@ -1772,7 +1779,7 @@ export class ModManager {
       const shown = item.window ? [{name: item.window.file}] : [];
       item.files = files;
       item.review = {
-        hash,
+        hash: this.shownHash(item),
         changed: Boolean(this.store.record(item.id)?.approvedHash),
         on: Boolean(this.store.record(item.id)?.enabled),
         notShown: notShown(paths, [...files, ...shown]),
@@ -1796,11 +1803,11 @@ export class ModManager {
     if (!item) throw new Error(`Mod "${modId}" not found.`);
     if (item.parseError) throw new Error(item.parseError);
 
-    const waits = !this.isApproved(item, this.store.record(modId));
     // The host's code is read from disk when it starts; the window's is the text the last scan read.
     if (item.manifest.host) item.contents = undefined;
+    const waits = !this.isApproved(item, this.store.record(modId));
 
-    if (waits && this.contentsOf(item).hash !== shown) {
+    if (waits && this.shownHash(item) !== shown) {
       // So that what is shown next is what's there now.
       await this.refresh();
 
@@ -1811,16 +1818,21 @@ export class ModManager {
 
     this.runtimeErrors.delete(modId);
     this.store.updateRecord(modId, {
-      approved: true,
-      approvedPath: item.folderPath,
-      approvedHash: this.contentsOf(item).hash,
-      approvedWindow: item.window?.hash,
-      agreedAsks: modAsks(item.manifest),
+      // Approved already, such as in another window: then nobody was shown anything new to agree to.
+      ...(waits
+        ? {
+            approved: true,
+            approvedPath: item.folderPath,
+            approvedHash: this.contentsOf(item).hash,
+            approvedWindow: item.window?.hash,
+            agreedAsks: modAsks(item.manifest),
+          }
+        : {}),
       enabled: enable,
     });
 
     const allowed = this.allowedChanges.get(modId);
-    if (allowed) allowed.others = this.otherFilesHash(item);
+    if (allowed && waits) allowed.others = this.otherFilesHash(item);
 
     if (this.started && enable && !this.store.paused) {
       await this.startMod(item);
@@ -5815,6 +5827,18 @@ export class ModManager {
     };
   }
 
+  private mayStart(item: DiscoveredMod): boolean {
+    const rec = this.store.record(item.id);
+
+    return (
+      this.started &&
+      !this.store.paused &&
+      this.discovered.get(item.id)?.folderPath === item.folderPath &&
+      Boolean(rec?.enabled) &&
+      this.isApproved(item, rec)
+    );
+  }
+
   private async startMod(item: DiscoveredMod): Promise<void> {
     await this.stopMod(item.id);
     if (!item.manifest.host) return;
@@ -5833,6 +5857,16 @@ export class ModManager {
     try {
       const fingerprint = this.modFingerprint(item);
       const def = await this.loadHostModule(item);
+
+      // While it loaded, its changes may have stopped being allowed, or it was changed, turned off or removed.
+      item.contents = undefined;
+
+      if (!this.mayStart(item)) {
+        setImmediate(() => void this.refresh().catch(() => {}));
+
+        return;
+      }
+
       loadedDef = def;
       const active: ActiveMod = {
         canOpenBrowserTab:

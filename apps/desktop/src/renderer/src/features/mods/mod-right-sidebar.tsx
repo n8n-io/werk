@@ -715,6 +715,15 @@ export function ModRightSidebar({
                   <Button
                     size="sm"
                     variant="outline"
+                    // A shared one can only be worked on once its host has run.
+                    disabled={
+                      paused && mod.scope === 'workspace' && mod.hasHost
+                    }
+                    title={
+                      paused && mod.scope === 'workspace' && mod.hasHost
+                        ? 'Resume mods first'
+                        : undefined
+                    }
                     onClick={byHand(() => approve(true))}
                   >
                     Approve and allow changes until I quit

@@ -265,7 +265,14 @@ export interface ModReview {
 export interface ModNewAsks {
   permissions: ModPermission[];
   /** Tools of connected apps; `*` is any app, or all its tools. */
-  apps: Array<{server: string; tools: string[]}>;
+  apps: Array<{
+    server: string;
+    tools: string[];
+    /** It can also change things there. */
+    write?: boolean;
+    /** `server` is a part of the name: one app that has it, or all that do. */
+    matches?: 'one' | 'all';
+  }>;
 }
 
 export interface ModView {

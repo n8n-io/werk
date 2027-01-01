@@ -1069,8 +1069,8 @@ export function ImportModsDialog({
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
                         <DropdownMenuItem
-                          onClick={() =>
-                            void submitImport([
+                          onClick={byHand(() =>
+                            submitImport([
                               ...pickedMods.map(m => ({
                                 id: m.id,
                                 enable: true,
@@ -1079,8 +1079,8 @@ export function ImportModsDialog({
                                 id: m.id,
                                 enable: false,
                               })),
-                            ])
-                          }
+                            ]),
+                          )}
                         >
                           {pickedCount > 0
                             ? `Also add the other ${remainingNewCount}, turned off`
@@ -1327,7 +1327,7 @@ function ModDetailView({
         <span className="text-[12px] text-muted-soft/65">
           Runs code on your computer.
         </span>
-        <Button size="sm" disabled={busy} onClick={onTogglePick}>
+        <Button size="sm" disabled={busy} onClick={byHand(onTogglePick)}>
           {busy
             ? 'Adding…'
             : isSingle

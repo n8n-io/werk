@@ -38,10 +38,23 @@ export const PERMISSION_LABELS: Record<ModPermission, string> = {
 export function newAskLines({permissions, apps}: ModNewAsks): string[] {
   return [
     ...permissions.map(perm => PERMISSION_LABELS[perm] ?? perm),
-    ...apps.map(
-      ({server, tools}) =>
-        `${server === '*' ? 'Any connected app' : server}: ${tools.includes('*') ? 'all tools' : tools.join(', ')}`,
-    ),
+    ...apps.map(({server, tools, write, matches}) => {
+      const which = {
+        one: `An app with “${server}” in its name`,
+        all: `Every app with “${server}” in its name`,
+      };
+
+      const app =
+        server === '*'
+          ? 'Any connected app'
+          : matches
+            ? which[matches]
+            : server;
+
+      const what = tools.includes('*') ? 'all tools' : tools.join(', ');
+
+      return `${app}: ${what}${write ? ', also to change things' : ''}`;
+    }),
   ];
 }
 

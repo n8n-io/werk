@@ -139,7 +139,10 @@ export interface ModAppToolOptions {
 const newAskWords = ({permissions, apps}: ModNewAsks): string =>
   [
     ...permissions,
-    ...apps.map(({server, tools}) => `${server}: ${tools.join(', ')}`),
+    ...apps.map(
+      ({server, tools, write}) =>
+        `${server}: ${tools.join(', ')}${write ? ' (also writes)' : ''}`,
+    ),
   ].join('; ');
 
 /** What a mod that isn't approved waits for, which only the user can give. */
