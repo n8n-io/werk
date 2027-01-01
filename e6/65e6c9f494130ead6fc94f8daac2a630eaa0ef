@@ -1,0 +1,14 @@
+packages/host/skills/mod-author/werk.d.ts
+  h_8a472ace01776f 269-274,1510-1514
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e665e6c9f494130ead6fc94f8daac2a630eaa0ef",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
