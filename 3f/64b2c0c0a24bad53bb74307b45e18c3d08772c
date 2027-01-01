@@ -1,0 +1,14 @@
+packages/host/src/mods/mod-manager.ts
+  h_8a472ace01776f 1853-1858
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3f64b2c0c0a24bad53bb74307b45e18c3d08772c",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
