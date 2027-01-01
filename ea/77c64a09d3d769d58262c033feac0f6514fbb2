@@ -1,0 +1,32 @@
+packages/host/src/handlers/mod-handlers.ts
+  h_8a472ace01776f 44,343-350
+packages/host/src/mods/mod-manager.ts
+  h_8a472ace01776f 19-27,146,151,944-950,952,954-955,959-960,965-971,1591-1594,2965-2967,3395-3472,3503-3506,3525-3529,4471-4478,4484-4493,4547-4551,4600-4605
+packages/host/src/mods/mod-sources.ts
+  h_8a472ace01776f 437-441
+packages/host/src/mods/mod-starter.ts
+  h_8a472ace01776f 1-267
+packages/host/src/mods/mod-store.ts
+  h_8a472ace01776f 87-88,245-251,288-305
+packages/host/src/mods/mod-tool.ts
+  h_8a472ace01776f 44,47,50,52-71,229-232,570-589
+packages/host/test/mod-own-repo.test.ts
+  h_8a472ace01776f 1-291
+packages/protocol/src/host-api/ipc-channels.ts
+  h_8a472ace01776f 395
+packages/protocol/src/host-api/ipc.ts
+  h_8a472ace01776f 1921-1922
+packages/protocol/src/host-api/mods.ts
+  h_8a472ace01776f 307-310
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ea77c64a09d3d769d58262c033feac0f6514fbb2",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
