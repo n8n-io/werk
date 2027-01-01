@@ -1,0 +1,36 @@
+packages/host/src/composition/mods.ts
+  h_8a472ace01776f 173
+packages/host/src/handlers/mod-handlers.ts
+  h_8a472ace01776f 40-43,320-341,347
+packages/host/src/mods/mod-bundle.ts
+  h_8a472ace01776f 15,22-27,92-93,100-103,167,182,244-259,267,614,625-706
+packages/host/src/mods/mod-changelog.ts
+  h_8a472ace01776f 1-21
+packages/host/src/mods/mod-manager.ts
+  h_8a472ace01776f 45,68,106-107,110,130-142,205-211,308-309,840-864,1219-1222,1257,1265-1266,1550-1555,2723-2989,3062-3086,3088-3093,3121-3122,3142,3162-3164,3195-3199,3201,3300-3305,3307,3313-3327,3355-3356,3368-3405,4425
+packages/host/src/mods/mod-sources.ts
+  h_8a472ace01776f 1-454
+packages/host/src/mods/mod-store.ts
+  h_8a472ace01776f 1-5,28-46,60
+packages/host/test/mod-sources.test.ts
+  h_8a472ace01776f 1-629
+packages/host/test/no-fs.test.ts
+  h_8a472ace01776f 47-48
+packages/protocol/src/host-api/ipc-channels.ts
+  h_8a472ace01776f 391-394
+packages/protocol/src/host-api/ipc.ts
+  h_8a472ace01776f 170,1913-1921
+packages/protocol/src/host-api/mods.ts
+  h_8a472ace01776f 138-144,152-160,300-302,952-953,964-999,1014-1024,1028-1030
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f6e2e93fdbf18155cdad094bb1a305fe31364a8c",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
