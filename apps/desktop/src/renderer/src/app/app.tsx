@@ -742,7 +742,7 @@ export function App() {
     botQueueState,
     sending,
     chimed,
-    restored,
+    restoredByKey,
     clearRestored,
     draft,
     send: sendMessage,
@@ -4584,8 +4584,15 @@ export function App() {
             ? null
             : session.promptSuggestion
         }
-        restored={restored}
-        onRestored={clearRestored}
+        restored={
+          restoredByKey[draftKey]?.[0] ?? restoredByKey['']?.[0] ?? null
+        }
+        onRestored={() => {
+          const item =
+            restoredByKey[draftKey]?.[0] ?? restoredByKey['']?.[0] ?? null;
+
+          if (item) clearRestored(item);
+        }}
         onComposingChange={openBotOf ? undefined : setThreadComposing}
         attachments={attachments}
         onSend={(text, files, typed, references) => {
@@ -5857,14 +5864,19 @@ export function App() {
       }
 
       let outgoing = text;
+      let usedDraft = false;
+      const draftRefs = includeDraft ? keptDrafts.getReferences(draftKey) : [];
 
       if (includeDraft) {
         const segs = keptDrafts.get(draftKey);
         const draftBody = segs ? segmentsToText(segs).trim() : '';
 
-        if (draftBody) {
-          outgoing = outgoing ? `${draftBody}\n\n${outgoing}` : draftBody;
-          resetNewThread(draftKey);
+        if (draftBody || draftRefs.length > 0) {
+          if (draftBody) {
+            outgoing = outgoing ? `${draftBody}\n\n${outgoing}` : draftBody;
+          }
+
+          usedDraft = true;
         }
       }
 
@@ -5872,15 +5884,28 @@ export function App() {
         outgoing = withComments(outgoing);
       }
 
-      if (transcript.running || sending) {
-        await queue(
-          outgoing,
-          [],
-          undefined,
-          mode === 'steer' ? 'steer' : 'queue',
-        );
-      } else {
-        await send(outgoing, []);
+      const ok =
+        transcript.running || sending
+          ? await queue(
+              outgoing,
+              [],
+              undefined,
+              mode === 'steer' ? 'steer' : 'queue',
+              undefined,
+              undefined,
+              draftRefs.length > 0 ? draftRefs : undefined,
+            )
+          : await send(
+              outgoing,
+              [],
+              undefined,
+              undefined,
+              undefined,
+              draftRefs.length > 0 ? draftRefs : undefined,
+            );
+
+      if (ok && usedDraft) {
+        resetNewThread(draftKey);
       }
     },
     stopTurn: threadId => {
