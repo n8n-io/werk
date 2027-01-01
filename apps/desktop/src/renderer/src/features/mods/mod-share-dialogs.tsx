@@ -184,7 +184,7 @@ const PERMISSION_META: Record<
   'window.control': {
     icon: AppWindowIcon,
     title: 'The whole window',
-    detail: `${WINDOW_CONTROL_LABEL}. Waits for you to approve its code`,
+    detail: `${WINDOW_CONTROL_LABEL}`,
     shortLabel: 'control the whole window',
   },
   network: {
