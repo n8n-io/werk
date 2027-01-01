@@ -16,7 +16,15 @@ import {
   writeFileSync,
 } from 'node:fs';
 import * as nodeModule from 'node:module';
-import {dirname, extname, isAbsolute, join, relative, resolve} from 'node:path';
+import {
+  basename,
+  dirname,
+  extname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
 import {
@@ -134,10 +142,12 @@ import {
   repositoryKey,
   type ResolvedModSource,
   resolveModSource,
+  startRepository,
   webPageOf,
   whereAt,
   withModSource,
 } from './mod-sources';
+import {type ModStarter, starterFiles} from './mod-starter';
 import {DEFAULT_GROUP_ID, ModStore, type StoredModSource} from './mod-store';
 import {placeModTypes} from './mod-types-file';
 import {
@@ -942,24 +952,34 @@ function ensureModResolveHook(): void {
 
         if (!version) return res;
 
-        if (
-          target.searchParams.has(MOD_RELOAD_PARAM) ||
-          target.pathname.toLowerCase().includes('/node_modules/')
-        ) {
-          return res;
+        // Nobody is asked about a change in there.
+        if (isInGit(parent.pathname) || !isInGit(target.pathname)) {
+          if (
+            target.searchParams.has(MOD_RELOAD_PARAM) ||
+            target.pathname.toLowerCase().includes('/node_modules/')
+          )
+            return res;
+
+          target.searchParams.set(MOD_RELOAD_PARAM, version);
+
+          return {...res, url: target.href};
         }
-
-        target.searchParams.set(MOD_RELOAD_PARAM, version);
-
-        return {...res, url: target.href};
       } catch {
         return res;
       }
+
+      throw new Error(`A mod can't run "${specifier}", as git keeps it.`);
     },
   });
 }
 
-const countsInOwn = (path: string): boolean => !isDataFile(path);
+/** What git keeps for itself changes with every fetch. So it's no part of a mod, and nothing in it is ever run. */
+const isInGit = (path: string): boolean =>
+  path.split(/[\\/]/).some(part => part.toLowerCase() === '.git');
+
+/** Of the user's own mods: what runs. Werk itself writes the types for editors. */
+const countsInOwn = (path: string): boolean =>
+  !isDataFile(path) && !isInGit(path) && path !== '.types/werk.d.ts';
 
 const MAX_MOD_LOGS = 100;
 const MAX_MOD_LOG_MESSAGE_CHARS = 2_000;
@@ -1226,6 +1246,8 @@ export class ModManager {
   private readonly appActions = new ModAppActions(effect =>
     this.deps.uiEffect?.(effect),
   );
+
+  private readonly removing = new Map<string, Promise<ModsView>>();
 
   /** Why the last check of a mod's repository found out nothing. */
   private readonly sourceProblems = new Map<string, string>();
@@ -1582,6 +1604,10 @@ export class ModManager {
         ...(item.workspaceId ? {workspaceId: item.workspaceId} : {}),
         ...(item.workspaceName ? {workspaceName: item.workspaceName} : {}),
         folderPath: item.folderPath,
+        ...(this.isLinked(item) ? {linked: true} : {}),
+        ...(item.scope === 'user' && existsSync(join(item.folderPath, '.git'))
+          ? {repository: true}
+          : {}),
         groupId: rec?.groupId ?? DEFAULT_GROUP_ID,
         enabled,
         ...(rec?.enabledWorkspaces !== undefined
@@ -2991,6 +3017,9 @@ export class ModManager {
     if (from && source && repositoryKey(from.url) !== repositoryKey(source.url))
       return `You already have a mod called "${entry.id}", from ${from.name}. Remove that one first.`;
 
+    if (this.isLinked(existing))
+      return `You run this mod from ${existing.folderPath}. Remove it from the list first, which leaves that folder as it is.`;
+
     if (existsSync(join(existing.folderPath, '.git')))
       return 'The folder of the one you have is a git repository of its own. Move it out of the mods folder first, so none of its history is lost.';
 
@@ -3421,6 +3450,107 @@ export class ModManager {
     return {view, importedCount, enabledCount, needsSetupCount};
   }
 
+  private isLinked(item: DiscoveredMod): boolean {
+    return (
+      item.scope === 'user' &&
+      this.store.linkedFolders.some(folder => folder.path === item.folderPath)
+    );
+  }
+
+  /** Makes a mod in a git repository of its own, with everything to share it. It waits for the user's approval. */
+  async create(input: {
+    id: string;
+    name: string;
+    description: string;
+    starter: ModStarter;
+    /** Where to make it, when not in the mods folder. */
+    folder?: string;
+  }): Promise<{folder: string; repository: boolean; view: ModsView}> {
+    if (this.discovered.has(input.id))
+      throw new Error(`There is already a mod called "${input.id}".`);
+
+    if (input.folder && !isAbsolute(input.folder))
+      throw new Error('Give the whole path of the folder.');
+
+    const folder = resolve(input.folder ?? join(this.deps.userDir, input.id));
+
+    const own = resolve(this.deps.userDir);
+    const isOwn = isInsideDir(own, folder);
+
+    // Werk finds mods only right in there, so one that is deeper or hidden would never show up.
+    if (isOwn && (dirname(folder) !== own || basename(folder).startsWith('.')))
+      throw new Error(
+        'In the mods folder, a mod has a folder of its own right in it, whose name starts with no dot.',
+      );
+
+    const existed = existsSync(folder);
+    if (existed && readdirSync(folder).length > 0)
+      throw new Error(`${folder} isn't empty.`);
+
+    try {
+      const files = starterFiles(input, this.deps.appVersion);
+
+      for (const [path, text] of Object.entries(files)) {
+        const file = join(folder, ...path.split('/'));
+        mkdirSync(dirname(file), {recursive: true});
+        writeFileSync(file, text, {flag: 'wx'});
+      }
+    } catch (err) {
+      // It was empty, so all in it is from here. Half a mod would only be in the way of trying again.
+      for (const name of existsSync(folder) ? readdirSync(folder) : [])
+        rmSync(join(folder, name), {recursive: true, force: true});
+      if (!existed) rmSync(folder, {recursive: true, force: true});
+
+      throw err;
+    }
+
+    // Without git there is still a mod; the user can share it later.
+    const repository = await startRepository(folder).then(
+      () => true,
+      () => false,
+    );
+
+    if (!isOwn) this.store.linkFolder(folder, input.id);
+
+    return {folder, repository, view: await this.refresh()};
+  }
+
+  /** Runs a mod from the folder its author works in. An installed copy of it makes place, and keeps its settings. */
+  async linkFolder(path: string): Promise<ModsView> {
+    const folder = realpathSync(path);
+
+    if (!existsSync(join(folder, 'mod.json')))
+      throw new Error(
+        'There is no mod.json in that folder. Pick the folder of one mod.',
+      );
+
+    mkdirSync(this.deps.userDir, {recursive: true});
+
+    if (isInsideDir(realpathSync(this.deps.userDir), folder))
+      throw new Error('That folder is in the mods folder already.');
+
+    const {manifest} = readModFolder(folder);
+    const existing = this.discovered.get(manifest.id);
+
+    if (existing?.scope === 'user') {
+      if (this.isLinked(existing))
+        throw new Error(
+          existing.folderPath === folder
+            ? `${existing.manifest.name} runs from that folder already.`
+            : `${existing.manifest.name} runs from ${existing.folderPath}. Remove that one first.`,
+        );
+
+      await this.stopMod(manifest.id);
+      this.pruneCacheForMod(manifest.id);
+      this.keepReplaced(manifest.id, existing.folderPath);
+      this.store.updateRecord(manifest.id, {source: undefined});
+    }
+
+    this.store.linkFolder(folder, manifest.id);
+
+    return this.refresh({forceIds: [manifest.id]});
+  }
+
   /** Takes along what the mod itself saved in its folder, such as a log or a database. */
   private carryOver(
     item: DiscoveredMod,
@@ -3451,7 +3581,10 @@ export class ModManager {
     );
 
     const older = readdirSync(kept)
-      .filter(name => name.startsWith(`${modId}@`))
+      .filter(
+        name =>
+          name.startsWith(`${modId}@`) && !existsSync(join(kept, name, '.git')),
+      )
       .sort()
       .slice(0, -MAX_REPLACED);
 
@@ -3459,8 +3592,21 @@ export class ModManager {
       rmSync(join(kept, name), {recursive: true, force: true});
   }
 
-  async remove(modId: string): Promise<ModsView> {
+  /** A second call while a mod is still stopping waits for the first. */
+  remove(modId: string): Promise<ModsView> {
+    const removing =
+      this.removing.get(modId) ??
+      this.removeNow(modId).finally(() => this.removing.delete(modId));
+
+    this.removing.set(modId, removing);
+
+    return removing;
+  }
+
+  private async removeNow(modId: string): Promise<ModsView> {
     const item = this.discovered.get(modId);
+    // As it is now: whether its folder may be deleted must not change while it stops.
+    const linked = item !== undefined && this.isLinked(item);
     await this.stopMod(modId);
     this.pruneCacheForMod(modId);
     this.runtimeErrors.delete(modId);
@@ -3470,7 +3616,11 @@ export class ModManager {
     if (item) {
       this.discovered.delete(modId);
 
-      if (existsSync(item.folderPath)) {
+      if (linked) this.store.unlinkFolder(item.folderPath);
+      // Its history may be nowhere else.
+      else if (existsSync(join(item.folderPath, '.git')))
+        this.keepReplaced(modId, item.folderPath);
+      else if (existsSync(item.folderPath)) {
         rmSync(item.folderPath, {recursive: true, force: true});
       }
     }
@@ -4412,19 +4562,30 @@ export class ModManager {
         return;
       }
 
-      const folders = entries.filter(
-        entry =>
-          entry.isDirectory() &&
-          !entry.name.startsWith('.') &&
-          existsSync(join(rootDir, entry.name, 'mod.json')),
-      );
+      const folders = entries
+        .filter(
+          entry =>
+            entry.isDirectory() &&
+            !entry.name.startsWith('.') &&
+            existsSync(join(rootDir, entry.name, 'mod.json')),
+        )
+        .map(entry => join(rootDir, entry.name));
 
       // A workspace's folder is part of a repository, so it only gets them once there is a mod to write.
       if (scope === 'user' || folders.length > 0)
         this.placeTypes(rootDir, workspace?.dir);
 
-      for (const entry of folders) {
-        const folderPath = join(rootDir, entry.name);
+      read(folders, scope, workspace);
+    };
+
+    const read = (
+      folders: readonly string[],
+      scope: ModScope,
+      workspace?: {id: string; name: string},
+      knownId?: string,
+    ) => {
+      for (const folderPath of folders) {
+        const entry = {name: knownId ?? basename(folderPath)};
         const manifestPath = join(folderPath, 'mod.json');
 
         const files = readModFiles(folderPath);
@@ -4478,7 +4639,11 @@ export class ModManager {
           if (takenIn) this.takeIn(manifest, folderPath);
 
           let script: WindowScript | undefined;
-          let problem = this.needsNewerWerk(manifest);
+          let problem =
+            this.needsNewerWerk(manifest) ??
+            [manifest.host, manifest.window]
+              .filter(file => file !== undefined && isInGit(file))
+              .map(file => `"${file}" is in git's own folder.`)[0];
 
           try {
             script = readWindowScript(folderPath, manifest);
@@ -4527,6 +4692,18 @@ export class ModManager {
     // User mods take precedence on id collisions.
     scanRoot(this.deps.userDir, 'user');
 
+    // One whose folder is gone is shown with an error rather than left out, so it can be removed or brought back.
+    for (const {path, id} of this.store.linkedFolders)
+      read([path], 'user', undefined, id);
+
+    for (const item of next.values()) {
+      if (item.scope !== 'user' || item.parseError) continue;
+      if (this.isLinked(item)) this.store.linkFolder(item.folderPath, item.id);
+      // One in a repository of its own names the types there, wherever it is cloned.
+      if (existsSync(join(item.folderPath, '.git')))
+        this.placeTypes(item.folderPath);
+    }
+
     for (const ws of this.deps.workspaceRoots()) {
       scanRoot(join(ws.dir, '.n8n-werk', 'mods'), 'workspace', {
         id: ws.workspaceId,
@@ -4571,7 +4748,10 @@ export class ModManager {
       this.pruneCacheForMod(item.id, loading);
       item.contents = this.contents.read(
         item.folderPath,
-        path => this.loadingFiles.has(path),
+        path =>
+          this.loadingFiles.has(path) ||
+          // Large, and nothing in it is ever run.
+          (item.scope === 'user' && isInGit(basename(path))),
         // One that is shared changes only when someone in the team changes it.
         item.scope === 'user' ? countsInOwn : undefined,
       );

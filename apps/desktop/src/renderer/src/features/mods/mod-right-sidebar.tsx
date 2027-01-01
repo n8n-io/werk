@@ -824,6 +824,11 @@ export function ModRightSidebar({
                       onCheckedChange={(v: boolean) => void onToggle(v)}
                     />
                   </div>
+                  {mod.linked && (
+                    <p className="type-caption text-pretty break-all text-muted-ink">
+                      Runs from {mod.folderPath}
+                    </p>
+                  )}
                   <ModChanges mod={mod} onAllowChanges={onAllowChanges} />
                   {mod.window && <ModWindowStatus mod={mod} paused={paused} />}
                   <div
@@ -1444,9 +1449,13 @@ export function ModRightSidebar({
           <DialogHeader>
             <DialogTitle>Remove &ldquo;{mod.name}&rdquo;?</DialogTitle>
             <DialogDescription className="break-words">
-              {mod.scope === 'workspace'
-                ? `This permanently deletes the mod folder from ${mod.workspaceName ?? 'this workspace'} (${mod.folderPath}) and removes any saved keys.`
-                : `This permanently deletes the mod folder (${mod.folderPath}) and removes any saved keys.`}
+              {mod.linked
+                ? `It stops running and its saved keys are removed. Your folder (${mod.folderPath}) stays as it is.`
+                : mod.repository
+                  ? 'It stops running and its saved keys are removed. Its folder is a git repository, so it is moved to “.replaced” in the mods folder rather than deleted.'
+                  : mod.scope === 'workspace'
+                    ? `This permanently deletes the mod folder from ${mod.workspaceName ?? 'this workspace'} (${mod.folderPath}) and removes any saved keys.`
+                    : `This permanently deletes the mod folder (${mod.folderPath}) and removes any saved keys.`}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

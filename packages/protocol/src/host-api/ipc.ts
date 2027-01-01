@@ -1918,6 +1918,8 @@ export const invokes = {
   modsCheckUpdates: returns<ModsView>()(z.tuple([ModId.optional()])),
   /** Leaves a mod as it is and stops following its repository. */
   modsForgetSource: returns<ModsView>()(z.tuple([ModId])),
+  /** Lets the user pick the folder they work on a mod in, and runs it from there. Null when they pick none. */
+  modsLinkFolder: returns<ModsView | null>()(none),
   /** Installs selected mods from a previously inspected .werkmod archive or repository. */
   modsApplyImport: returns<ModApplyImportResult>()(
     z.tuple([ModApplyImportInput]),

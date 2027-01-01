@@ -46,6 +46,8 @@ const ALLOWED: Record<string, string> = {
     "the user's and workspace's mod folders on disk: names all that is in them, for approving",
   'mods/mod-sources.ts':
     "git: gets a mod's repository into a temporary folder and finds the mods in it",
+  'mods/mod-starter.ts':
+    "only text: the test a new mod's repository starts with reads that repository",
   'mods/mod-types-file.ts':
     'writes the types for mod authors beside the mods in those folders',
   'mods/mod-bundle.ts':

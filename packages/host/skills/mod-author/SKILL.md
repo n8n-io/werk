@@ -8,7 +8,7 @@ A **mod** is a folder containing a `mod.json` manifest and a `host.ts` entrypoin
 ## Workflow (on-demand reload, no file watcher)
 
 1. Call `werk_mods` (in the tool catalog's `werk` namespace) with `action: "list"` first. This gives you the exact `userDir` path on this machine and lists existing mods, their ids, folders, statuses, and errors.
-2. Create or edit files in:
+2. Start a new mod with `werk_mods` `action: "new"` (`id`, `name`, `description`, `starter: "host" | "window"`). It makes a git repository in the standard layout, so that the mod can be shared later; see [A mod is a repository](#a-mod-is-a-repository). Pass `folder` only when the user names a place of their own. Then create or edit files in:
    - **User mod** (personal, active across all workspaces): `<userDir>/<id>/`. A new one stays in `needs-review` until the user approves it in Settings → Mods, and so does one whose code changed: tell the user, and that **Approve and allow changes until I quit** there lets you go on editing without asking each time. You can't approve it, and must not try. What a mod keeps in its folder as data (`.json`, `.log`, `.sqlite`, images) is no change to its code; `ctx.storage` is still the better place.
    - **Workspace mod** (shared in a repo): `<workspace>/.n8n-werk/mods/<id>/` (legacy `.n8n-loop/mods/<id>/` is also scanned; stays in `needs-review` until the user approves it in Settings → Mods).
 3. Call `werk_mods` with `action: "reload"` (and optional `id`) right after writing or editing files. n8n Werk rescans disk, hot-reloads changed or previously errored mods, and returns the live status, registered UI slots, and any load/runtime error.
@@ -17,6 +17,17 @@ A **mod** is a folder containing a `mod.json` manifest and a `host.ts` entrypoin
 6. Verify any panel, rail page, or artefact tab with `werk_mods` `action: "check"` (`id`, optional `kind: "panel" | "rail" | "artifact"`, `slotId`, `theme: "dark" | "light" | "both"`, and interactive `steps: [{click?, fill?, waitFor?, eval?}]`). It wires a live RPC bridge to your mod's real `ctx.rpc` handlers, waits for initial RPCs to settle, runs any interactive steps, checks for JS/asset errors and unknown `<werk-icon>` fallbacks, and captures dark/light PNG screenshots — inspect the screenshots to verify native visual fit in both themes, and never spin up a throwaway localhost server.
 7. Read runtime logs and HTML iframe errors with `werk_mods` `action: "logs"` (`id`, optional `limit`, `clear`) instead of adding temporary debug RPC methods.
 8. Once verified, you can open a rail page or panel directly for the user with `werk_mods` `action: "open"` (`id`, optional `kind`, `slotId`). If reload, RPC, check, or logs report an error, fix the file and reload again in the same turn.
+
+## A mod is a repository
+
+One mod, one git repository, with `mod.json` at its top. `action: "new"` writes the whole layout: `mod.json`, `host.ts` or `window.js`, `README.md`, `CHANGELOG.md`, `LICENSE`, `test/mod.test.mjs` and a CI check.
+
+- **Install:** the user opens Settings → Mods → Add → From GitHub and pastes `owner/repo`, a link to a folder in a repository, or `owner/repo@v1.2.0` to stay at a version. Private ones work with git's sign-in on their computer. Only the user can add or update a mod. When they ask you to install one, tell them this; don't clone it into the mods folder.
+- **Commit what runs:** Werk never builds a mod and never runs `npm install`. Commit the built `window.js` or `host.ts` with no packages to import. Put the build in `build.mjs`: `npm test` then checks that the committed file is what it makes.
+- **Release:** raise `version` in `mod.json`, add a `## [x.y.z]` heading to `CHANGELOG.md` with what is new for users, commit, and tag `vx.y.z`. People get the newest such tag, or the newest commit when there is none. They see those changelog entries before they update.
+- **Run `npm test` before you commit.** Commit in the mod's own repository. Push, or make the repository on GitHub, only when the user asks; suggest the name `werk-<id>` and the topic `werk-mod`.
+- **Several mods in one repository** also work, each in a folder at its top or in `mods/`.
+- **A mod from someone else's repository** (`from:` in `list`): a change to its files is replaced by the next update, with a copy kept in `.replaced`. Say so before you change it. The user can press "Make it my own" on its page first.
 
 ## Manifest (`mod.json`)
 
@@ -27,6 +38,8 @@ A **mod** is a folder containing a `mod.json` manifest and a `host.ts` entrypoin
   "description": "Start, stop, and inspect local n8n instances from a sidebar panel.",
   "icon": "terminal",
   "group": "Workspace",
+  "version": "1.2.0",
+  "werk": ">=0.1.97",
   "host": "host.ts",
   "permissions": ["ui.slots", "workspace.read"],
   "secrets": [
@@ -41,6 +54,9 @@ A **mod** is a folder containing a `mod.json` manifest and a `host.ts` entrypoin
 ```
 
 - `id`: lowercase kebab-case (`/^[a-z0-9][a-z0-9-]{0,63}$/`).
+- `version` (optional): the mod's own, as in its newest changelog entry and tag.
+- `werk` (optional): the oldest n8n Werk it runs in, written `>=x.y.z`. An older one says so rather than failing.
+- `requires` (optional): mods it does nothing without, as `[{"id": "vim", "from": "owner/werk-vim"}]`. The user is told which they lack.
 - `icon`, here and on every panel, rail page, command, menu item, badge, pill and banner: any Lucide icon's kebab-case name from lucide.dev/icons (e.g. `git-branch`, `chart-line`, `tree-palm`). A name Lucide doesn't have shows a generic blocks icon.
 - `permissions`: declare everything the mod uses — **enforced at runtime**. Declare them all from the start: when a mod asks for one more (or for more in `mcp` or `mcpSlots`), it stops until the user agrees in Settings → Mods, and you can't agree for them. Valid values: `ui.slots`, `app.control`, `browser.open`, `workspace.read`, `mcp.read`, `mcp.write`, `agent.tools`, `threads.events`, `threads.deliver`, `threads.draft`, `threads.create`, `threads.prompt`, `threads.approvals`, `threads.attachments`, `bots.read`, `bots.events`, `bots.prompt`, `bots.triggers`, `tasks.read`, `tasks.write`, `network`, `window.control` (only for `window`, below).
 - `window`: optional script that runs in the app's own window; see "A script in the window".
