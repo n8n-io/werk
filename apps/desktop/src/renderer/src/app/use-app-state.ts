@@ -168,6 +168,8 @@ export interface Restored {
   text: string;
   files: PendingAttachment[];
   references?: MessageReference[];
+  /** Draft key this failed submission belongs to, so it never restores into another thread. */
+  draftKey?: string;
 }
 
 interface Callbacks {
@@ -1255,6 +1257,7 @@ export function useAppState(callbacks: Callbacks) {
       const attempt = {stopped: false};
       attemptRef.current = attempt;
       setSending(true);
+      const targetDraftKey = threadId ?? openThread.current ?? undefined;
 
       const giveBack = () => {
         if (!intent)
@@ -1262,6 +1265,7 @@ export function useAppState(callbacks: Callbacks) {
             text,
             files: attachments,
             ...(references?.length ? {references} : {}),
+            ...(targetDraftKey ? {draftKey: targetDraftKey} : {}),
           });
 
         return false;
@@ -1352,6 +1356,8 @@ export function useAppState(callbacks: Callbacks) {
       typed?: boolean,
       references?: MessageReference[],
     ): Promise<boolean> => {
+      const targetDraftKey = threadId ?? openThread.current ?? undefined;
+
       try {
         await host.queueMessage({
           text,
@@ -1366,11 +1372,15 @@ export function useAppState(callbacks: Callbacks) {
         return true;
       } catch (err) {
         dispatch({type: 'error', text: ipcErrorMessage(err)});
-        setRestored({
-          text,
-          files: attachments,
-          ...(references?.length ? {references} : {}),
-        });
+
+        if (typed && !intent) {
+          setRestored({
+            text,
+            files: attachments,
+            ...(references?.length ? {references} : {}),
+            ...(targetDraftKey ? {draftKey: targetDraftKey} : {}),
+          });
+        }
 
         return false;
       }

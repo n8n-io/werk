@@ -47,7 +47,7 @@ import {
 } from '@/lib/focus';
 import {host, previewSrc} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
-import {notify} from '@/lib/notify';
+import {notify, showNotice} from '@/lib/notify';
 import {sendKeyLabel, useSendKey} from '@/lib/send-key';
 import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
@@ -283,6 +283,7 @@ export function Composer({
     text: string;
     files: PendingAttachment[];
     references?: MessageReference[];
+    draftKey?: string;
   } | null;
   onRestored?: () => void;
   /** Files to send with the message; the composer adds pasted and picked files to them. */
@@ -576,8 +577,56 @@ export function Composer({
 
   // Put a stopped message back, ahead of anything typed since, its `[Image n]` as chips again.
   const {add} = attachments;
+  const warnedRestoreRef = useRef<typeof restored>(null);
   useEffect(() => {
-    if (!restored) return;
+    if (!restored) {
+      warnedRestoreRef.current = null;
+
+      return;
+    }
+
+    if (restored.draftKey && restored.draftKey !== draftKey) return;
+
+    // Validate the complete merged reference list before mutating the draft so a failed
+    // message never silently drops references or corrupts the current draft.
+    let nextRefs = keptDrafts.getReferences(draftKey);
+
+    if (restored.references?.length) {
+      const seen = new Set(nextRefs.map(r => r.id));
+      const merged = [...nextRefs];
+
+      for (const ref of restored.references) {
+        if (seen.has(ref.id)) continue;
+        seen.add(ref.id);
+        merged.push(ref);
+      }
+
+      const parsed = MessageReferenceList.safeParse(merged);
+
+      if (!parsed.success) {
+        if (warnedRestoreRef.current !== restored) {
+          warnedRestoreRef.current = restored;
+          const reason =
+            parsed.error.issues[0]?.message ??
+            'Combined references exceed the per-message limit.';
+
+          showNotice({
+            id: 'composer-restore-overflow',
+            tone: 'error',
+            title: 'Could not restore failed message into this draft',
+            lines: [
+              reason,
+              'Remove some attached references or clear the draft to recover it.',
+            ],
+          });
+        }
+
+        return;
+      }
+
+      nextRefs = parsed.data;
+    }
+
     const originalFiles = restored.files.map(a => a.file);
     const added = add(originalFiles);
     const byPosition = mapAcceptedAttachments(originalFiles, added);
@@ -607,22 +656,8 @@ export function Composer({
       ? [...message, '\n', ...current]
       : message;
 
-    let nextRefs = keptDrafts.getReferences(draftKey);
-
     if (restored.references?.length) {
-      const seen = new Set(nextRefs.map(r => r.id));
-      const merged = [...nextRefs];
-
-      for (const ref of restored.references) {
-        if (seen.has(ref.id)) continue;
-        const candidate = [...merged, ref];
-        if (!MessageReferenceList.safeParse(candidate).success) continue;
-        seen.add(ref.id);
-        merged.push(ref);
-      }
-
-      keptDrafts.setReferences(draftKey, merged);
-      nextRefs = keptDrafts.getReferences(draftKey);
+      keptDrafts.setReferences(draftKey, nextRefs);
     }
 
     if (input.current) {
@@ -636,8 +671,9 @@ export function Composer({
       setDraft({key: draftKey, segments: next, references: nextRefs});
     }
 
+    warnedRestoreRef.current = null;
     onRestored?.();
-  }, [restored, onRestored, add, draftKey]);
+  }, [restored, onRestored, add, draftKey, draft.references]);
 
   const Stack = docked ? ComposerDock : 'div';
 
