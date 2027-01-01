@@ -95,12 +95,13 @@ const STAY_NORMAL_MS = 1500;
 const NOTE_MS = 1600;
 const SENT_MS = 500;
 /**
- * What acts on the cursor, and so waits until it has arrived; a plugin's commands may too. So does what leaves for
- * another tab or thread, as a copy typed before it is of the text here. Nothing else waits: it may move the keyboard
- * (writing, a search, a pane, the terminal), and the keys after it are then not Vim's to hold.
+ * What acts on the cursor, and so waits until it has arrived; a plugin's commands may too. Nothing else waits: it may
+ * move the keyboard (writing, a search, a pane, the terminal), and the keys after it are then not Vim's to hold.
  */
-const WAITS =
-  /^(cursor|visual|copy|scroll|search\.(next|previous)$|werk:(mod:|(next-tab|prev-tab|next-needy)$))/;
+const WAITS = /^(cursor|visual|copy|scroll|search\.(next|previous)$|werk:mod:)/;
+/** What leaves for another tab or thread. It waits only behind a copy, which is of the text here. */
+const LEAVES = /^werk:(next-tab|prev-tab|next-needy)$/;
+const COPIES = /^(copy|werk:mod:)/;
 
 /** How quickly the two characters of `insertEscape` must follow each other. */
 const ESCAPE_MS = 200;
@@ -621,6 +622,7 @@ export function startVim(host: VimHost) {
     const {keymaps} = host.config();
     const contexts = contextsNow(focused());
     let before = '';
+    let copies = false;
 
     const tokens = [...waiting.map(tokenOf), token];
 
@@ -628,8 +630,14 @@ export function startVim(host: VimHost) {
       const keys = before === '' ? (each ?? '') : `${before} ${each}`;
       const match = matchKeys(keymaps, contexts, keys);
       const last = index === tokens.length - 1;
+
       if (match.kind === 'pending') before = keys;
-      else if (last && match.kind === 'run' && !WAITS.test(match.action)) {
+      else if (
+        last &&
+        match.kind === 'run' &&
+        !WAITS.test(match.action) &&
+        !(copies && LEAVES.test(match.action))
+      ) {
         typed = before;
         const own = before === '' ? 0 : before.split(' ').length;
         if (waiting.length > own)
@@ -637,7 +645,10 @@ export function startVim(host: VimHost) {
           later(() => note('Not all done: the text was still loading'), 0);
 
         return true;
-      } else before = '';
+      } else {
+        before = '';
+        if (match.kind === 'run' && COPIES.test(match.action)) copies = true;
+      }
     }
 
     return false;
