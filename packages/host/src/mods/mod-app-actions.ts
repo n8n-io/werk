@@ -15,10 +15,11 @@ import type {
 /** How long the window gets to answer. It only runs what it already has, so this is for one that has gone away. */
 const ANSWER_MS = 5_000;
 
-/** What is being handled, for the mod that is handling it. `press` goes once it's answered. */
+/** One call into a mod, for the mod that handles it. Once it's answered, `answered` is set and `press` goes. */
 interface Handled {
   modId: string;
   press: string | undefined;
+  answered: boolean;
 }
 
 const refused = (reason: string): AppActionResult => ({ok: false, reason});
@@ -45,14 +46,25 @@ export class ModAppActions {
    */
   handling(modId: string, press: string | undefined) {
     // Always set, also without a press, so a call made from inside another one's handling doesn't inherit its press.
-    const handled: Handled = {modId, press};
+    const handled: Handled = {modId, press, answered: false};
 
     return {
       run: <T>(call: () => T): T => this.handled.run(handled, call),
       done: () => {
         handled.press = undefined;
+        handled.answered = true;
       },
     };
+  }
+
+  /**
+   * Whether the code asking runs in answer to a call into this mod: a command, a menu item or an RPC call. Another call
+   * the mod handles at the same time doesn't count, nor what one left running.
+   */
+  isAnswering(modId: string): boolean {
+    const handled = this.handled.getStore();
+
+    return handled?.modId === modId && !handled.answered;
   }
 
   run(modId: string, modName: string, id: unknown): Promise<AppActionResult> {

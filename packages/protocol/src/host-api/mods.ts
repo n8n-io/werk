@@ -237,10 +237,35 @@ export interface ModWindowView {
   hash: string;
   /** A person approved it before, and since then its code or its permissions changed. */
   changed: boolean;
-  /** Its changes run without asking until the app closes. */
-  allowsChanges: boolean;
   /** Why this host has no window for it to run in; absent when it does. */
   unavailable?: string;
+}
+
+/** Something in a mod that its files as shown leave out. */
+export interface ModNotShown {
+  /** A file, or a folder ending in `/`; empty for all that didn't fit in the list. */
+  path: string;
+  files: number;
+  /** Where a link leads. What is there isn't part of the mod, so a change to it isn't noticed. */
+  leadsTo?: string;
+}
+
+/** What a person is asked to approve. */
+export interface ModReview {
+  /** Names all that is in the mod's folder. An approval says it back, and is for exactly that. */
+  hash: string;
+  /** A person approved it before, and since then it changed. */
+  changed: boolean;
+  /** It would run if it was approved: nobody turned it off. */
+  on: boolean;
+  notShown: ModNotShown[];
+}
+
+/** What a mod asks for that nobody agreed to yet. */
+export interface ModNewAsks {
+  permissions: ModPermission[];
+  /** Tools of connected apps; `*` is any app, or all its tools. */
+  apps: Array<{server: string; tools: string[]}>;
 }
 
 export interface ModView {
@@ -269,6 +294,12 @@ export interface ModView {
   error?: string;
   errorCount: number;
   permissions: ModPermission[];
+  /** Present when it asks for more than a person agreed to, which stops it. */
+  newAsks?: ModNewAsks;
+  /** Its changes run without asking until the app closes. */
+  allowsChanges: boolean;
+  /** Present while it waits for a person; `files` is what was read together with it. */
+  review?: ModReview;
   mcp?: Record<string, string[]>;
   mcpSlots?: ModMcpSlotBindingView[];
   settings: ModSettingView[];
@@ -279,6 +310,8 @@ export interface ModView {
   /** Present when the mod has a script for the window. */
   window?: ModWindowView;
   rpcMethods: string[];
+  /** Those of `rpcMethods` that agents can't call. */
+  peopleOnlyMethods?: string[];
   tools: string[];
   triggerEvents: ModTriggerEventSpec[];
   files: ModFile[];
@@ -920,6 +953,7 @@ export interface ModImportPreviewItem {
   settings?: Record<string, ModSettingValue>;
   conflict?: ModImportConflict;
   files: ModFile[];
+  notShown: ModNotShown[];
 }
 
 export interface ModImportPreview {

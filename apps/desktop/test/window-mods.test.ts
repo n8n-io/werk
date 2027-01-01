@@ -648,7 +648,7 @@ test('none start with Shift held or --no-window-mods, nor on the web, and the pa
 
   const mod = {
     id: 'vim',
-    window: {file: 'w.js', hash: 'h', changed: false, allowsChanges: false},
+    window: {file: 'w.js', hash: 'h', changed: false},
   } as ModView;
 
   const none = {mods: new Map<string, never>(), off: null};

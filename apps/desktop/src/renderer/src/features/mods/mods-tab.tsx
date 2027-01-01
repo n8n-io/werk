@@ -58,6 +58,7 @@ import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/ui/tabs';
 import {Textarea} from '@/components/ui/textarea';
 import {cn} from '@/lib/utils';
 
+import {reviewWords} from './mod-permissions';
 import {
   ExportModsDialog,
   ImportModsDialog,
@@ -113,8 +114,7 @@ function rowDetail(
       ? 'Changed since you approved it. Review it to run it again.'
       : 'Wants to control the window. Review it to turn it on.';
 
-  if (mod.status === 'needs-review')
-    return `Shared in ${mod.workspaceName ?? 'this workspace'}. Review it to turn it on.`;
+  if (mod.status === 'needs-review') return reviewWords(mod).row;
 
   if (mod.enabled && mod.enabledWorkspaces !== undefined) {
     const liveIds = new Set(workspaces.map(w => w.id));

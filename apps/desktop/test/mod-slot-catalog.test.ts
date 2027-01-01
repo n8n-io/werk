@@ -31,6 +31,7 @@ function makeMod(
     groupId: 'default',
     enabled: true,
     approved: true,
+    allowsChanges: false,
     status: 'active',
     errorCount: 0,
     permissions: [],

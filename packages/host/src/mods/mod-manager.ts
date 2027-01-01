@@ -57,6 +57,7 @@ import {
   type ModRailNav,
   type ModRailSidebar,
   type ModRenderContext,
+  type ModReview,
   type ModScope,
   type ModSetSlotLabelInput,
   type ModSettingSpec,
@@ -92,6 +93,7 @@ import type {
 import type {ShowViewInput} from '@n8n-werk/protocol/host-api/views';
 
 import {ModAppActions} from './mod-app-actions';
+import {describeAsks, modAsks, newAsks} from './mod-asks';
 import {
   collectModFiles,
   countChangedFiles,
@@ -101,6 +103,12 @@ import {
   readModBundle,
   sanitizeBundleFilename,
 } from './mod-bundle';
+import {
+  isContentHash,
+  isDataFile,
+  type ModContents,
+  ModContentsReader,
+} from './mod-contents';
 import {
   resolveModHeaderActionIcons,
   resolveModIcon,
@@ -113,6 +121,7 @@ import {
   type ModMcpBridge,
   resolveModMcpSlotBindings,
 } from './mod-mcp';
+import {notShown} from './mod-not-shown';
 import {DEFAULT_GROUP_ID, ModStore} from './mod-store';
 import {placeModTypes} from './mod-types-file';
 import {
@@ -134,11 +143,7 @@ import {
   MOD_UI_KIT_CSS,
   MOD_UI_KIT_FONT_CSS,
 } from './mod-ui-kit';
-import {
-  permissionsKey,
-  readWindowScript,
-  type WindowScript,
-} from './mod-window';
+import {readWindowScript, type WindowScript} from './mod-window';
 import type {
   BotModEvent,
   BotPromptAddition,
@@ -288,6 +293,10 @@ interface DiscoveredMod {
   workspaceName?: string;
   folderPath: string;
   files: ModFile[];
+  /** All that is in its folder, read when first needed after a scan (`contentsOf`). */
+  contents?: ModContents;
+  /** What a person is asked to approve, put together when it's first shown. */
+  review?: ModReview;
   /** Its script for the window, as read by the last scan: what a person is shown is what runs. */
   window?: WindowScript;
   parseError?: string;
@@ -296,12 +305,10 @@ interface DiscoveredMod {
 /** What a person allowed to change without asking. Never saved, so it ends with the app. */
 interface AllowedChanges {
   folderPath: string;
-  /** Other permissions are another question. */
-  permissions: string;
-  /** The rest of the mod, as it was then (`otherFilesHash`): only the script may change. */
+  /** The rest of a shared mod, as it was then (`otherFilesHash`): only its script may change. */
   others: string;
-  /** The script's file, which is watched. */
-  path: string;
+  /** The window script's file, which is watched; none for a mod without one. */
+  path?: string;
   /** Stops watching it. */
   unwatch(): void;
 }
@@ -335,7 +342,10 @@ interface ActiveMod {
   tools: Map<string, ModToolDef>;
   triggerEvents: Map<string, ModTriggerEventSpec>;
   triggerEmitTimestamps: number[];
-  rpcHandlers: Map<string, (payload: unknown) => unknown | Promise<unknown>>;
+  rpcHandlers: Map<
+    string,
+    {run: (payload: unknown) => unknown; peopleOnly: boolean}
+  >;
   panels: Map<string, ModPanelDef>;
   railPages: Map<string, ModRailPageDef>;
   artifacts: Map<string, ModArtifactDef>;
@@ -351,8 +361,6 @@ interface ActiveMod {
   statusPills: Map<string, ModStatusPillInput>;
   composerBanners: Map<string, ModComposerBannerInput>;
   starting: boolean;
-  /** Commands, menu items and RPC calls being handled now: what a user's click runs. */
-  handling: number;
   /** Interactive user prompts currently open for this mod (pauses the 30s action timeout). */
   prompting: number;
   /** Changes when the mod starts or is reloaded, so its open panels draw again. */
@@ -889,6 +897,8 @@ function ensureModResolveHook(): void {
   });
 }
 
+const countsInOwn = (path: string): boolean => !isDataFile(path);
+
 const MAX_MOD_LOGS = 100;
 const MAX_MOD_LOG_MESSAGE_CHARS = 2_000;
 const FINGERPRINT_EXTS = new Set([
@@ -1136,6 +1146,9 @@ export class ModManager {
   private readonly loadedHosts = new Set<string>();
   /** How often a reload of a mod's window script was asked for, which starts it again with the same code. */
   private readonly windowReloads = new Map<string, number>();
+  private readonly contents: ModContentsReader;
+  /** Files this writes next to a mod's entry while it loads. */
+  private readonly loadingFiles = new Set<string>();
   private loadSeq = 0;
   // From the clock, so a window that outlives the host doesn't see an old number again.
   private uiVersion = Date.now();
@@ -1167,7 +1180,11 @@ export class ModManager {
   constructor(
     private readonly store: ModStore,
     private readonly deps: ModManagerDeps,
-  ) {}
+  ) {
+    this.contents = new ModContentsReader(
+      join(deps.userDir, '.cache', 'folders.json'),
+    );
+  }
 
   get userDir(): string {
     return this.deps.userDir;
@@ -1497,6 +1514,11 @@ export class ModManager {
         ...(error ? {error} : {}),
         errorCount,
         permissions: item.manifest.permissions ?? [],
+        ...(() => {
+          const asks = this.newAsks(item, rec);
+
+          return asks.length > 0 ? {newAsks: describeAsks(asks)} : {};
+        })(),
         ...(item.manifest.mcp ? {mcp: item.manifest.mcp} : {}),
         ...(item.manifest.mcpSlots?.length
           ? {
@@ -1527,8 +1549,18 @@ export class ModManager {
           ? {window: this.windowView(item, item.window, rec)}
           : {}),
         rpcMethods: active ? [...active.rpcHandlers.keys()].sort() : [],
+        ...(() => {
+          const kept = [...(active?.rpcHandlers ?? [])]
+            .filter(([, handler]) => handler.peopleOnly)
+            .map(([method]) => method);
+
+          return kept.length > 0 ? {peopleOnlyMethods: kept.sort()} : {};
+        })(),
         tools: active ? [...active.tools.keys()].sort() : [],
         triggerEvents: active ? [...active.triggerEvents.values()] : [],
+        allowsChanges: this.changesAllowed(item),
+        ...(status === 'needs-review' ? {review: this.reviewOf(item)} : {}),
+        // After "review", which reads them again to be sure that they are what its hash names.
         files: item.files,
       });
     }
@@ -1721,20 +1753,57 @@ export class ModManager {
     return this.view();
   }
 
+  /** Reads the files that are shown between two reads of the whole folder, so all three are of the same moment. */
+  private reviewOf(item: DiscoveredMod): ModReview {
+    for (let tries = 0; !item.review && tries < 3; tries++) {
+      const {hash, entries} = this.contentsOf(item);
+      const files = readModFiles(item.folderPath);
+      item.contents = undefined;
+      if (this.contentsOf(item).hash !== hash) continue;
+
+      const paths = new Map(
+        [...entries].map(([path, entry]) => [
+          path,
+          entry.kind === 'link' ? entry.target : undefined,
+        ]),
+      );
+
+      // The window's script has a place of its own in the question, however large it is.
+      const shown = item.window ? [{name: item.window.file}] : [];
+      item.files = files;
+      item.review = {
+        hash,
+        changed: Boolean(this.store.record(item.id)?.approvedHash),
+        on: Boolean(this.store.record(item.id)?.enabled),
+        notShown: notShown(paths, [...files, ...shown]),
+      };
+    }
+
+    // Written to without a pause, so there's nothing to approve yet.
+    return item.review ?? {hash: '', changed: true, on: false, notShown: []};
+  }
+
   /**
-   * Approves a mod. One with a script for the window also needs `windowHash`, the code the person was shown: when
-   * that isn't what would run any more, nothing is approved.
+   * Approves a mod. `shown` names what the person was shown (`ModReview.hash`): when that isn't what would run any
+   * more, nothing is approved.
    */
   async approve(
     modId: string,
     enable = true,
-    windowHash?: string,
+    shown?: string,
   ): Promise<ModsView> {
     const item = this.discovered.get(modId);
     if (!item) throw new Error(`Mod "${modId}" not found.`);
     if (item.parseError) throw new Error(item.parseError);
 
-    if (item.window && item.window.hash !== windowHash) {
+    const waits = !this.isApproved(item, this.store.record(modId));
+    // The host's code is read from disk when it starts; the window's is the text the last scan read.
+    if (item.manifest.host) item.contents = undefined;
+
+    if (waits && this.contentsOf(item).hash !== shown) {
+      // So that what is shown next is what's there now.
+      await this.refresh();
+
       throw new Error(
         'This mod changed since its code was shown. Look at it again before you approve it.',
       );
@@ -1744,8 +1813,9 @@ export class ModManager {
     this.store.updateRecord(modId, {
       approved: true,
       approvedPath: item.folderPath,
-      approvedHash: this.modContentHash(item),
+      approvedHash: this.contentsOf(item).hash,
       approvedWindow: item.window?.hash,
+      agreedAsks: modAsks(item.manifest),
       enabled: enable,
     });
 
@@ -1768,8 +1838,6 @@ export class ModManager {
     this.forgetAllowance(modId);
 
     if (allow) {
-      if (!item.window)
-        throw new Error('Only for a mod that runs code in the window.');
       if (!this.isApproved(item, this.store.record(modId)))
         throw new Error('Review and approve this mod first.');
       if (
@@ -1781,9 +1849,11 @@ export class ModManager {
 
       this.allowedChanges.set(modId, {
         folderPath: item.folderPath,
-        permissions: permissionsKey(item.manifest),
         others: this.otherFilesHash(item),
-        ...this.watchWindow(item.window.path),
+        // A host's code runs again when the mod is reloaded, a window's as soon as it's saved.
+        ...(item.window
+          ? this.watchWindow(item.window.path)
+          : {unwatch: () => {}}),
       });
     } else if (this.started) {
       // What ran only because changes were allowed waits for approval again.
@@ -1798,8 +1868,17 @@ export class ModManager {
   private watchWindow(path: string): Pick<AllowedChanges, 'path' | 'unwatch'> {
     const onSaved = () => void this.refresh().catch(() => {});
     watchFile(path, {interval: WINDOW_WATCH_MS, persistent: false}, onSaved);
+    // Watching starts from a first look at the file a moment from now, so a save before that needs a look of its own.
+    const first = setTimeout(onSaved, WINDOW_WATCH_MS);
+    first.unref();
 
-    return {path, unwatch: () => unwatchFile(path, onSaved)};
+    return {
+      path,
+      unwatch: () => {
+        clearTimeout(first);
+        unwatchFile(path, onSaved);
+      },
+    };
   }
 
   /** Watches the scripts that may change where they are now: `mod.json` can name another file. */
@@ -1822,7 +1901,6 @@ export class ModManager {
 
     return (
       allowed?.folderPath === item.folderPath &&
-      allowed.permissions === permissionsKey(item.manifest) &&
       allowed.others === this.otherFilesHash(item)
     );
   }
@@ -1842,7 +1920,6 @@ export class ModManager {
       changed: Boolean(
         rec?.approvedWindow && rec.approvedWindow !== script.hash,
       ),
-      allowsChanges: this.changesAllowed(item),
       ...(this.deps.hasWindow
         ? {}
         : {
@@ -2667,6 +2744,10 @@ export class ModManager {
         ...(entry.settings ? {settings: entry.settings} : {}),
         ...(conflict ? {conflict} : {}),
         files: entry.viewableFiles,
+        notShown: notShown(
+          new Map([...entry.files.keys()].map(path => [path, undefined])),
+          entry.viewableFiles,
+        ),
       });
     }
 
@@ -2846,6 +2927,11 @@ export class ModManager {
       this.runtimeErrors.delete(entry.id);
       this.store.updateRecord(entry.id, {
         approved: true,
+        // The import dialog showed all of this, and what it newly asks for.
+        agreedAsks: modAsks(entry.manifest),
+        approvedPath: step.targetDir,
+        approvedHash: this.contents.read(step.targetDir, undefined, countsInOwn)
+          .hash,
         enabled: shouldEnable,
         groupId,
       });
@@ -3526,7 +3612,6 @@ export class ModManager {
     });
 
     active.running.add(end);
-    active.handling += 1;
     const handled = this.appActions.handling(modId, press);
 
     try {
@@ -3626,9 +3711,23 @@ export class ModManager {
       throw err;
     } finally {
       handled.done();
-      active.handling -= 1;
       active.running.delete(end);
     }
+  }
+
+  /** As `callRpc`, for an agent: not what the mod keeps for people. */
+  async callRpcAsAgent(
+    modId: string,
+    method: string,
+    payload: unknown,
+    workspaceId?: string,
+  ): Promise<unknown> {
+    if (this.active.get(modId)?.rpcHandlers.get(method)?.peopleOnly)
+      throw new Error(
+        `Mod "${modId}" keeps "${method}" for the user, so agents can't call it. Ask the user to do it in the app.`,
+      );
+
+    return this.callRpc(modId, method, payload, workspaceId);
   }
 
   async callRpc(
@@ -3658,7 +3757,7 @@ export class ModManager {
       modId,
       active,
       `rpc:${method}`,
-      () => handler(payload),
+      () => handler.run(payload),
       press,
     );
   }
@@ -3879,11 +3978,16 @@ export class ModManager {
             ? this.store.ensureGroup(manifest.group)
             : DEFAULT_GROUP_ID;
 
+          // Anything can write into the user's folder, also another mod, so what appears in it waits for them.
+          const takenIn = scope === 'user' && !this.store.asksAboutOwn;
+
           this.store.ensureRecord(manifest.id, {
             enabled: scope === 'user',
-            approved: scope === 'user',
+            approved: takenIn,
             groupId,
           });
+
+          if (takenIn) this.takeIn(manifest, folderPath);
 
           let script: WindowScript | undefined;
           let problem: string | undefined;
@@ -3952,6 +4056,61 @@ export class ModManager {
     this.discovered.clear();
     for (const [id, item] of next) this.discovered.set(id, item);
     this.followWindows();
+    this.store.askAboutOwn();
+    this.contents.keepOnly(new Set([...next.values()].map(i => i.folderPath)));
+    for (const item of next.values()) this.renewApproval(item);
+  }
+
+  /** One of the user's own mods from before the app asked about them goes on with what it is and has now. */
+  private takeIn(manifest: ModManifest, folderPath: string): void {
+    const rec = this.store.record(manifest.id);
+    if (!rec?.approved || isContentHash(rec.approvedHash)) return;
+
+    this.store.updateRecord(manifest.id, {
+      approvedPath: folderPath,
+      approvedHash: this.contents.read(folderPath, undefined, countsInOwn).hash,
+      agreedAsks: modAsks(manifest),
+    });
+  }
+
+  private contentsOf(item: DiscoveredMod): ModContents {
+    if (!item.contents) {
+      const loading = [...this.loadingFiles].find(file =>
+        dirname(file).startsWith(item.folderPath),
+      );
+
+      // What a start that was cut off left behind is no part of the mod.
+      this.pruneCacheForMod(item.id, loading);
+      item.contents = this.contents.read(
+        item.folderPath,
+        path => this.loadingFiles.has(path),
+        // One that is shared changes only when someone in the team changes it.
+        item.scope === 'user' ? countsInOwn : undefined,
+      );
+    }
+
+    return item.contents;
+  }
+
+  /** An approval from before every folder counted holds for what is there now, if what it did count is unchanged. */
+  private renewApproval(item: DiscoveredMod): void {
+    const rec = this.store.record(item.id);
+
+    if (
+      item.scope !== 'workspace' ||
+      item.parseError ||
+      !rec?.approved ||
+      !rec.approvedHash ||
+      isContentHash(rec.approvedHash) ||
+      rec.approvedPath !== item.folderPath ||
+      rec.approvedHash !== this.oldContentHash(item)
+    )
+      return;
+
+    this.store.updateRecord(item.id, {
+      approvedHash: this.contentsOf(item).hash,
+      agreedAsks: modAsks(item.manifest),
+    });
   }
 
   /**
@@ -3966,11 +4125,18 @@ export class ModManager {
       (isSameFile(resolve(item.folderPath, host), item.window.path) ||
         importedByHosts.has(item.window.path));
 
-    return this.modContentHash(item, shared ? undefined : item.window.within);
+    const script = shared
+      ? undefined
+      : join(item.folderPath, item.window.within);
+
+    return this.contents.read(
+      item.folderPath,
+      path => path === script || this.loadingFiles.has(path),
+    ).hash;
   }
 
-  /** `except` is a file ("folder/name") whose content doesn't count. */
-  private modContentHash(item: DiscoveredMod, except?: string): string {
+  /** What an approval named before: without `node_modules`, `.cache`, and folders deeper than eight. */
+  private oldContentHash(item: DiscoveredMod): string {
     const hash = createHash('sha256');
     hash.update(item.folderPath);
     hash.update('\0');
@@ -4015,7 +4181,7 @@ export class ModManager {
             walk(full, rel, depth + 1);
           } else if (st.isFile()) {
             hash.update('F:' + rel + '\0');
-            if (rel !== except) hash.update(readFileSync(full));
+            hash.update(readFileSync(full));
             hash.update('\0');
           }
         } catch {
@@ -4029,22 +4195,31 @@ export class ModManager {
     return hash.digest('hex');
   }
 
+  /** What it asks for that nobody agreed to; none for a mod that was never approved, as all of it is asked then. */
+  private newAsks(
+    item: DiscoveredMod,
+    rec: ReturnType<ModStore['record']>,
+  ): string[] {
+    if (item.parseError || !rec?.approved || !rec.agreedAsks) return [];
+
+    return newAsks(item.manifest, rec.agreedAsks);
+  }
+
   private isApproved(
     item: DiscoveredMod,
     rec: ReturnType<ModStore['record']>,
   ): boolean {
-    if (item.window) {
-      if (this.changesAllowed(item)) return true;
-      // Also for the user's own mods, which otherwise start on.
-      if (rec?.approvedWindow !== item.window.hash) return false;
-    }
+    // Before anything that lets changes run: more access is another question.
+    if (this.newAsks(item, rec).length > 0) return false;
 
-    if (item.scope === 'user') return rec?.approved ?? true;
+    if (this.changesAllowed(item)) return true;
+    if (item.window && rec?.approvedWindow !== item.window.hash) return false;
 
     return Boolean(
       rec?.approved &&
-      rec.approvedPath === item.folderPath &&
-      rec.approvedHash === this.modContentHash(item),
+      // The user's own folder may move with the app's data.
+      (item.scope === 'user' || rec.approvedPath === item.folderPath) &&
+      rec.approvedHash === this.contentsOf(item).hash,
     );
   }
 
@@ -4274,8 +4449,9 @@ export class ModManager {
         `${MOD_CACHE_PREFIX}${item.id}-${version}.mjs`,
       );
 
-      writeFileSync(importPath, stripped, 'utf8');
+      this.loadingFiles.add(importPath);
       tempCacheFile = importPath;
+      writeFileSync(importPath, stripped, 'utf8');
       this.pruneCacheForMod(item.id, importPath);
     }
 
@@ -4302,6 +4478,8 @@ export class ModManager {
         } catch {
           // Best-effort cleanup.
         }
+
+        this.loadingFiles.delete(tempCacheFile);
       }
     }
 
@@ -4332,6 +4510,14 @@ export class ModManager {
           `Mod "${modId}" requires the "${perm}" permission in mod.json.`,
         );
       }
+    };
+
+    // What takes over the window, only in answer to something: not from a timer or a finished turn.
+    const onlyAnswering = (what: string) => {
+      if (!this.appActions.isAnswering(modId))
+        throw new Error(
+          `${what} only works while the mod handles a command, menu item or RPC call.`,
+        );
     };
 
     const notifyUi = () => {
@@ -4572,11 +4758,12 @@ export class ModManager {
         },
       },
       rpc: {
-        handle: (method, fn) => {
-          active.rpcHandlers.set(method, fn);
+        handle: (method, fn, options) => {
+          const handler = {run: fn, peopleOnly: options?.peopleOnly === true};
+          active.rpcHandlers.set(method, handler);
 
           return () => {
-            if (active.rpcHandlers.get(method) === fn) {
+            if (active.rpcHandlers.get(method) === handler) {
               active.rpcHandlers.delete(method);
             }
           };
@@ -4725,11 +4912,7 @@ export class ModManager {
         draft: async input => {
           requirePerm('threads.draft');
 
-          // It takes over the window, so only in answer to something: not from a timer or a finished turn.
-          if (!active.handling)
-            throw new Error(
-              'threads.draft only works while the mod handles a command, menu item or RPC call.',
-            );
+          onlyAnswering('threads.draft');
 
           this.deps.draftThread(
             parseDraftInput(input),
@@ -4996,11 +5179,7 @@ export class ModManager {
         openThread: async threadId => {
           requirePerm('ui.slots');
 
-          if (!active.handling) {
-            throw new Error(
-              'ui.openThread only works while the mod handles a command, menu item or RPC call.',
-            );
-          }
+          onlyAnswering('ui.openThread');
 
           const cleanId = cleanPlainText(
             threadId,
@@ -5023,11 +5202,7 @@ export class ModManager {
         openFile: async (path, options) => {
           requirePerm('ui.slots');
 
-          if (!active.handling) {
-            throw new Error(
-              'ui.openFile only works while the mod handles a command, menu item or RPC call.',
-            );
-          }
+          onlyAnswering('ui.openFile');
 
           const clean = parseOpenFileInput(path, options);
           this.deps.uiEffect?.({
@@ -5040,11 +5215,7 @@ export class ModManager {
         openPanel: async panelId => {
           requirePerm('ui.slots');
 
-          if (!active.handling) {
-            throw new Error(
-              'ui.openPanel only works while the mod handles a command, menu item or RPC call.',
-            );
-          }
+          onlyAnswering('ui.openPanel');
 
           const cleanId = cleanPlainText(
             panelId,
@@ -5069,11 +5240,7 @@ export class ModManager {
         closePanel: async () => {
           requirePerm('ui.slots');
 
-          if (!active.handling) {
-            throw new Error(
-              'ui.closePanel only works while the mod handles a command, menu item or RPC call.',
-            );
-          }
+          onlyAnswering('ui.closePanel');
 
           this.deps.uiEffect?.({
             kind: 'close-panel',
@@ -5131,11 +5298,7 @@ export class ModManager {
         openRailPage: async pageId => {
           requirePerm('ui.slots');
 
-          if (!active.handling) {
-            throw new Error(
-              'ui.openRailPage only works while the mod handles a command, menu item or RPC call.',
-            );
-          }
+          onlyAnswering('ui.openRailPage');
 
           const cleanId = cleanPlainText(
             pageId,
@@ -5160,11 +5323,7 @@ export class ModManager {
         openExternal: async rawUrl => {
           requirePerm('ui.slots');
 
-          if (!active.handling) {
-            throw new Error(
-              'ui.openExternal only works while the mod handles a command, menu item or RPC call.',
-            );
-          }
+          onlyAnswering('ui.openExternal');
 
           if (
             typeof rawUrl !== 'string' ||
@@ -5204,11 +5363,7 @@ export class ModManager {
         confirm: async input => {
           requirePerm('ui.slots');
 
-          if (!active.handling) {
-            throw new Error(
-              'ui.confirm only works while the mod handles a command, menu item or RPC call.',
-            );
-          }
+          onlyAnswering('ui.confirm');
 
           if (!input || typeof input !== 'object') {
             throw new Error('ui.confirm: expected an object with a title.');
@@ -5265,11 +5420,7 @@ export class ModManager {
         pick: async input => {
           requirePerm('ui.slots');
 
-          if (!active.handling) {
-            throw new Error(
-              'ui.pick only works while the mod handles a command, menu item or RPC call.',
-            );
-          }
+          onlyAnswering('ui.pick');
 
           if (!input || typeof input !== 'object') {
             throw new Error(
@@ -5348,11 +5499,7 @@ export class ModManager {
         prompt: async input => {
           requirePerm('ui.slots');
 
-          if (!active.handling) {
-            throw new Error(
-              'ui.prompt only works while the mod handles a command, menu item or RPC call.',
-            );
-          }
+          onlyAnswering('ui.prompt');
 
           if (!input || typeof input !== 'object') {
             throw new Error('ui.prompt: expected an object with a title.');
@@ -5672,6 +5819,15 @@ export class ModManager {
     await this.stopMod(item.id);
     if (!item.manifest.host) return;
 
+    // Its code is read from disk now, which may be long after the scan that found it approved.
+    item.contents = undefined;
+
+    if (!this.isApproved(item, this.store.record(item.id))) {
+      setImmediate(() => void this.refresh().catch(() => {}));
+
+      return;
+    }
+
     let loadedDef: HostModDefinition | undefined;
 
     try {
@@ -5711,7 +5867,6 @@ export class ModManager {
         statusPills: new Map(),
         composerBanners: new Map(),
         starting: true,
-        handling: 0,
         prompting: 0,
         version: ++this.uiVersion,
         failures: new Map(),

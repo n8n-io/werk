@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {randomBytes} from 'node:crypto';
+import {pbkdf2, randomBytes} from 'node:crypto';
 import {
   mkdirSync,
   mkdtempSync,
@@ -11,6 +11,7 @@ import {
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {type TestContext, test} from 'node:test';
+import {promisify} from 'node:util';
 
 import ts from 'typescript';
 
@@ -130,7 +131,7 @@ const viewOf = (m: ModManager) => {
 };
 
 const approveShown = (m: ModManager) =>
-  m.approve('vim', true, m.windowCode('vim').hash);
+  m.approve('vim', true, viewOf(m).review?.hash);
 
 /** Saves the script and waits until that made another run of it. */
 const saveAndWait = async (m: ModManager, save: () => void) => {
@@ -155,13 +156,14 @@ test("the user's own mod waits too, and only the code that was shown is approved
 
   const shown = m.windowCode('vim');
   assert.equal(shown.text, 'one()');
+  const asked = viewOf(m).review?.hash;
   await assert.rejects(m.approve('vim', true), /changed since its code/);
   await assert.rejects(m.setEnabled('vim', true), /approve/);
 
   // Someone saves another version between showing it and the press.
   writeMod(h.userDir, 'two()');
   await m.refresh();
-  await assert.rejects(m.approve('vim', true, shown.hash), /changed since/);
+  await assert.rejects(m.approve('vim', true, asked), /changed since/);
   assert.deepEqual(m.windowRuns(), []);
 
   await approveShown(m);
@@ -173,9 +175,9 @@ test('what runs is the text that was approved, not what is on disk by then', asy
   const h = await harness(t);
   writeMod(h.userDir, 'one()');
   const m = await h.open();
-  const shown = m.windowCode('vim');
+  const asked = viewOf(m).review?.hash;
   writeMod(h.userDir, 'swapped()');
-  await m.approve('vim', true, shown.hash);
+  await m.approve('vim', true, asked);
   assert.equal(m.windowCode('vim').text, 'one()');
 
   await m.refresh();
@@ -216,7 +218,7 @@ test('allowed changes run without asking, until the app closes', async t => {
   await assert.rejects(m.allowChanges('vim', true), /approve this mod first/);
   await approveShown(m);
   await m.allowChanges('vim', true);
-  assert.equal(viewOf(m).window?.allowsChanges, true);
+  assert.equal(viewOf(m).allowsChanges, true);
 
   // Saving is enough.
   await saveAndWait(m, () => writeMod(h.userDir, 'two()'));
@@ -235,7 +237,27 @@ test('allowed changes run without asking, until the app closes', async t => {
   const next = await h.open();
   assert.equal(viewOf(next).status, 'needs-review');
   assert.equal(viewOf(next).window?.changed, true);
-  assert.equal(viewOf(next).window?.allowsChanges, false);
+  assert.equal(viewOf(next).allowsChanges, false);
+});
+
+test('a save right after changes are allowed runs too, however busy the computer is', async t => {
+  const h = await harness(t);
+  writeMod(h.userDir, 'one()');
+  const m = await h.open();
+  await approveShown(m);
+
+  // Holds up Node's file work, so the watcher's first look at the file comes after the save.
+  const busy = Array.from({length: 16}, () =>
+    promisify(pbkdf2)('a', 'b', 400_000, 64, 'sha512'),
+  );
+
+  await m.allowChanges('vim', true);
+  writeMod(h.userDir, 'two()');
+  await Promise.all(busy);
+
+  for (let i = 0; i < 60 && m.windowCode('vim').text !== 'two()'; i++)
+    await new Promise(r => setTimeout(r, 50));
+  assert.equal(m.windowCode('vim').text, 'two()');
 });
 
 test('in a mod shared in a workspace only the script may change, not its other files', async t => {
@@ -254,7 +276,7 @@ test('in a mod shared in a workspace only the script may change, not its other f
   writeFileSync(host, 'not reviewed');
   await m.refresh();
   assert.equal(viewOf(m).status, 'needs-review');
-  assert.equal(viewOf(m).window?.allowsChanges, false);
+  assert.equal(viewOf(m).allowsChanges, false);
   assert.deepEqual(m.windowRuns(), []);
 
   // Once that is approved too, the script may go on changing.
@@ -292,7 +314,7 @@ test('allowed changes of a script never reach the host of a mod shared in a work
 
     const m = await h.open();
     // Before its host was loaded, nobody knows what that imports.
-    await m.approve('vim', false, m.windowCode('vim').hash);
+    await m.approve('vim', false, viewOf(m).review?.hash);
     await assert.rejects(m.allowChanges('vim', true), /on first/);
     await m.setEnabled('vim', true);
     await m.allowChanges('vim', true);
@@ -487,7 +509,7 @@ test('its settings reach the script, and changing one needs no new approval', as
   });
 
   const m = await h.open();
-  await m.approve('vim', true, m.windowCode('vim').hash);
+  await approveShown(m);
   const [before] = m.windowRuns();
   // One with neither a value nor a default is left out.
   assert.deepEqual(before?.settings, {leader: 'Space', on: false});

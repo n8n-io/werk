@@ -116,10 +116,10 @@ export function modHandlers(
 
       return ctx.mods.setWorkspaces(id, workspaceIds);
     },
-    modsApprove: (id, enable, windowHash) => {
+    modsApprove: (id, enable, shown) => {
       requireMods(ctx);
 
-      return Promise.resolve(ctx.mods.approve(id, enable, windowHash)).then(
+      return Promise.resolve(ctx.mods.approve(id, enable, shown)).then(
         result => {
           ctx.telemetry?.track('mod_action', {action: 'approved'});
 

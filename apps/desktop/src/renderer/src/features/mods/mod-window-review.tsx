@@ -3,20 +3,18 @@ import type {
   ModWindowCode,
   ModWindowView,
 } from '@n8n-werk/protocol/host-api/mods';
-import {type MouseEvent, useEffect, useState} from 'react';
+import {useEffect, useState} from 'react';
 
 import {Button} from '@/components/ui/button';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
+import {byHand} from './by-hand';
 import {ModCodeViewer} from './mod-code-viewer';
+import {NewAsks} from './mod-new-asks';
+import {NotShown} from './mod-not-shown';
 import {useWindowModsState, type WindowModState} from './window/loader';
 import {WINDOW_CONTROL_LABEL, whyWindowModIdle} from './window/status';
-
-/** Only the user's own press counts: a script in the window can click too, and must not approve one. */
-const byHand = (fn: () => unknown) => (e: MouseEvent) => {
-  if (e.nativeEvent.isTrusted) void fn();
-};
 
 /**
  * The question before a mod's script runs in the window: what it can do, and exactly the code that would run, which is
@@ -25,11 +23,15 @@ const byHand = (fn: () => unknown) => (e: MouseEvent) => {
 export function ModWindowReview({
   mod,
   script,
+  refused,
   onApprove,
+  onOpenFolder,
 }: {
   mod: ModView;
   script: ModWindowView;
-  onApprove: (windowHash: string) => Promise<void>;
+  refused: string | null;
+  onApprove: () => Promise<void>;
+  onOpenFolder: () => Promise<void>;
 }) {
   const [shown, setShown] = useState<
     ({for: string} & (ModWindowCode | {error: string})) | null
@@ -68,19 +70,25 @@ export function ModWindowReview({
         {mod.scope === 'workspace' &&
           ` It is shared in ${mod.workspaceName ?? 'this workspace'}.`}
       </p>
+      <NewAsks mod={mod} intro="It now also wants to:" />
       {current && 'error' in current ? (
         <p className="mt-3 type-caption text-error-ink">{current.error}</p>
       ) : (
         <ModCodeViewer
           className="mt-3"
-          files={[{name: script.file, content: code?.text ?? 'Loading…'}]}
+          files={[
+            {name: script.file, content: code?.text ?? 'Loading…'},
+            ...mod.files.filter(file => file.name !== script.file),
+          ]}
         />
       )}
+      <NotShown items={mod.review?.notShown} onOpenFolder={onOpenFolder} />
+      <Refused why={refused} />
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button
           size="sm"
           disabled={!code}
-          onClick={byHand(() => code && onApprove(code.hash))}
+          onClick={byHand(() => code && onApprove())}
         >
           Approve and turn on
         </Button>
@@ -89,28 +97,32 @@ export function ModWindowReview({
   );
 }
 
-/** How an approved mod's script is doing in this window, and whether its changes run without asking. */
-export function ModWindowStatus({
+/** Says why a press on Approve approved nothing. */
+export function Refused({why}: {why: string | null}) {
+  return why ? (
+    <p role="alert" className="mt-2 type-caption text-pretty text-error-ink">
+      {why}
+    </p>
+  ) : null;
+}
+
+/** What happens when an approved mod changes, which the user can put off while working on it. */
+export function ModChanges({
   mod,
-  script,
-  paused,
   onAllowChanges,
 }: {
   mod: ModView;
-  script: ModWindowView;
-  paused: boolean;
   onAllowChanges: (allow: boolean) => Promise<void>;
 }) {
-  const state = useWindowModsState();
-  const own = state.mods.get(mod.id);
-  const on = mod.enabled && !paused;
-  const idle = on ? whyWindowModIdle(mod, state) : null;
+  const running = mod.window
+    ? `saving ${mod.window.file} runs it at once`
+    : 'changes to it run when it is reloaded';
 
   return (
     <div className="flex flex-col gap-2 type-caption">
       <p className="text-pretty text-muted-ink">
-        {script.allowsChanges
-          ? `Until you quit, saving ${script.file} runs it at once, whoever changed it.`
+        {mod.allowsChanges
+          ? `Until you quit, ${running}, whoever made them.`
           : 'After a change it stops and asks you again. While you work on it, you can let changes run.'}
       </p>
       {/* A button rather than a switch, whose press reaches here as a script's. */}
@@ -118,18 +130,40 @@ export function ModWindowStatus({
         size="sm"
         variant="outline"
         className="self-start"
-        onClick={byHand(() => onAllowChanges(!script.allowsChanges))}
+        onClick={byHand(() => onAllowChanges(!mod.allowsChanges))}
       >
-        {script.allowsChanges
+        {mod.allowsChanges
           ? 'Ask me after changes again'
           : 'Allow changes until I quit'}
       </Button>
+    </div>
+  );
+}
+
+/** How an approved mod's script is doing in this window. */
+export function ModWindowStatus({
+  mod,
+  paused,
+}: {
+  mod: ModView;
+  paused: boolean;
+}) {
+  const state = useWindowModsState();
+  const own = state.mods.get(mod.id);
+  const on = mod.enabled && !paused;
+  const idle = on ? whyWindowModIdle(mod, state) : null;
+  const errors = on ? (own?.errors ?? []) : [];
+  const stuck = on && own?.phase === 'stuck';
+  if (!idle && !stuck && errors.length === 0) return null;
+
+  return (
+    <div className="flex flex-col gap-2 type-caption">
       {idle && (
         <p role="status" className="text-pretty text-ink">
           {idle}
         </p>
       )}
-      {on && own?.phase === 'stuck' && (
+      {stuck && (
         <Button
           size="sm"
           variant="outline"
@@ -139,7 +173,7 @@ export function ModWindowStatus({
           Reload window
         </Button>
       )}
-      {on && own && own.errors.length > 0 && <Errors errors={own.errors} />}
+      {errors.length > 0 && <Errors errors={errors} />}
     </div>
   );
 }

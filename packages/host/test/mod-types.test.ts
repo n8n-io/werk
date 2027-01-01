@@ -131,6 +131,10 @@ function mistakes(file: string): string[] {
   });
 }
 
+/** Presses Approve on what is shown now. */
+const approveShown = (m: ModManager, id: string, enable = true) =>
+  m.approve(id, enable, m.view().mods.find(mod => mod.id === id)?.review?.hash);
+
 test('the types mod authors get match the real ones', async () => {
   assert.equal(
     readFileSync(MOD_TYPES_FILE, 'utf8').replaceAll('\r\n', '\n'),
@@ -255,7 +259,7 @@ test('a workspace gets the types once it has a mod, out of sight of git, and kee
 
   rmSync(join(h.workspaceMods, '.types', 'custom.d.ts'));
 
-  await h.manager.approve('shared');
+  await approveShown(h.manager, 'shared');
   await h.manager.setEnabled('shared', true);
   writeFileSync(h.typesFile, 'export type Newer = true;\n');
   await h.manager.refresh();
