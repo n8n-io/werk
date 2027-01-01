@@ -5,6 +5,8 @@ import {devNull, tmpdir} from 'node:os';
 import {basename, isAbsolute, join, relative, sep} from 'node:path';
 import {promisify} from 'node:util';
 
+import type {ModFollows} from '@n8n-werk/protocol/host-api/mods';
+
 const run = promisify(execFile);
 const GIT_TIMEOUT_MS = 120_000;
 const COMMIT = /^[0-9a-f]{40}$/;
@@ -25,9 +27,6 @@ export interface ModSource {
   /** The folder in the repository to look in. */
   path?: string;
 }
-
-/** `releases` is the newest tag such as v1.2.0, `branch` the tip of `ref`. `fixed` stays at `ref`. */
-export type ModFollows = 'releases' | 'branch' | 'fixed';
 
 /** One exact commit of a repository, and how it was chosen. */
 export interface ResolvedModSource {
