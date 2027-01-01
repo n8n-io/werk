@@ -101,7 +101,7 @@ const SENT_MS = 500;
 const WAITS = /^(cursor|visual|copy|scroll|search\.(next|previous)$|werk:mod:)/;
 /** What leaves for another tab or thread. It waits only behind a copy, which is of the text here. */
 const LEAVES = /^werk:(next-tab|prev-tab|next-needy)$/;
-const COPIES = /^(copy|werk:mod:)/;
+const COPIES = /^(copy|visual\.copy$|werk:mod:)/;
 
 /** How quickly the two characters of `insertEscape` must follow each other. */
 const ESCAPE_MS = 200;
