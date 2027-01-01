@@ -1,0 +1,28 @@
+apps/desktop/src/renderer/src/app/app.tsx
+  h_8a472ace01776f 9013
+apps/desktop/src/renderer/src/features/mods/mod-right-sidebar.tsx
+  h_8a472ace01776f 52,145,148,809-816
+apps/desktop/src/renderer/src/features/mods/mod-share-dialogs.tsx
+  h_8a472ace01776f 5,37,596-600,638,645-646,652,715,737,739,748,789-791,804-805,830-834,849-851,856-858,862-871,971-972,974-975,1005-1011,1109-1110,1119-1120,1139-1174,1177-1178,1189-1190,1226,1276-1284,1286-1319,1443,1445-1449,1451-1460
+apps/desktop/src/renderer/src/features/mods/mod-source-status.ts
+  h_8a472ace01776f 1-22
+apps/desktop/src/renderer/src/features/mods/mod-source.tsx
+  h_8a472ace01776f 1-279
+apps/desktop/src/renderer/src/features/mods/mods-tab.tsx
+  h_8a472ace01776f 11,14,79,317,523-528,790-798,888-893,914-931,1493-1504
+apps/desktop/src/renderer/src/features/mods/use-mods.ts
+  h_8a472ace01776f 66-73,83-97,300-303
+apps/desktop/test/mod-source.test.ts
+  h_8a472ace01776f 1-41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "726debb0c9efd3156418145b2b79b5f393a9a5e6",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
