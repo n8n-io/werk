@@ -16,14 +16,10 @@ let remove: (() => void) | undefined;
 let picker: Picker | undefined;
 let repaintTimer: ReturnType<typeof setTimeout> | undefined;
 
-/**
- * Editors, terminals and diagrams take plain colour values, which the app reads again when its own theme changes. There
- * is nothing in `werk` to say that the colours changed, so this tells the app its stored theme did: it reads it, finds
- * the same one, and repaints. Where the app stops listening for that, they follow at the next light or dark switch.
- */
+/** Editors, terminals and diagrams take plain colour values, which the app reads again when it's told to. */
 function repaint() {
   clearTimeout(repaintTimer);
-  dispatchEvent(new StorageEvent('storage', {key: 'rokura:theme'}));
+  werk.theme.changed();
 }
 
 /** Shows a theme, or Werk's own for null. */
@@ -52,11 +48,13 @@ function keep(id: string | null) {
 
 function choose() {
   if (picker) return;
+  const back = werk.focus.save();
   picker = openPicker(werk.ui.root(), {
     themes: THEMES,
     current: kept,
+    mode: werk.theme.mode(),
     refocus() {
-      werk.focus.set('composer');
+      if (!back()) werk.focus.set('composer');
     },
     preview(id) {
       if (!show(id)) return;
@@ -115,6 +113,4 @@ werk.commands.register({
 werk.onStop(() => {
   picker?.close(false);
   clearTimeout(repaintTimer);
-  // Taken out here, before the repaint, so editors and terminals read Werk's own colours.
-  if (show(null)) repaint();
 });

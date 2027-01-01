@@ -109,6 +109,56 @@ export class TextCursor {
     return this.#at();
   }
 
+  /**
+   * Shows another mod where the cursor is, in the one place every mod can read and write: the page's selection. It is
+   * collapsed on the cursor, or in visual mode what is selected. Returns what takes the cursor to where it was put
+   * since; `false`: nowhere else. Not in a document, where a selection would take the keyboard.
+   */
+  lend(): () => boolean {
+    const region = this.#region();
+    const head = this.#at();
+    const selection = getSelection();
+    if (
+      region === null ||
+      head === undefined ||
+      selection === null ||
+      region.isContentEditable
+    )
+      return () => false;
+    if (this.#selecting === undefined)
+      selection.collapse(head.node, head.offset);
+    else this.#select();
+    const lent = placeOf(selection);
+
+    return () => {
+      const now = placeOf(selection);
+      if (now.every((part, i) => part === lent[i])) return false;
+
+      return this.follow();
+    };
+  }
+
+  /** Goes where the page's selection is: a collapsed one moves the cursor (and the end of a selection), another selects. */
+  follow(): boolean {
+    const region = this.#region();
+    const selection = getSelection();
+    if (selection === null || !selection.isCollapsed) {
+      if (!this.adopt()) return false;
+      this.#reveal();
+
+      return true;
+    }
+
+    const {focusNode, focusOffset} = selection;
+    if (region === null || focusNode === null || !region.contains(focusNode))
+      return false;
+    const to = drawnNear(region, focusNode, focusOffset);
+    if (to === undefined) return false;
+    this.goTo(to.node, to.offset);
+
+    return true;
+  }
+
   /** Takes the place a pointer chose: a press moves the cursor, a drag is a visual selection. */
   adopt(): boolean {
     const selection = getSelection();
@@ -532,6 +582,13 @@ export class TextCursor {
     else if (below > 0) scroller.scrollBy({top: below, behavior: 'instant'});
   }
 }
+
+const placeOf = (selection: Selection) => [
+  selection.anchorNode,
+  selection.anchorOffset,
+  selection.focusNode,
+  selection.focusOffset,
+];
 
 // The text a reader sees, as its characters.
 

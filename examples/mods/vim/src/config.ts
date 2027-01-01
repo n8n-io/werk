@@ -71,6 +71,81 @@ const NAMED: Readonly<Record<string, string>> = Object.fromEntries(
   ].map(([written, token]) => [String(written).toLowerCase(), String(token)]),
 );
 
+/**
+ * The mod's settings (`mod.json`) as `configOf` reads them. The three with several lines hold one thing each:
+ * `normal Leader z = werk:settings (Settings)`, `normal C-e` and `Leader g = go`. What a line begins with is anything
+ * the user wrote, so these objects inherit nothing it could name; `configOf` says which of it is wrong.
+ */
+export function settingsOf(get: (key: string) => unknown): {
+  raw: Record<string, unknown>;
+  problems: string[];
+} {
+  const problems: string[] = [];
+  const text = (key: string) => String(get(key) ?? '').trim();
+
+  /** `read` takes a line in, or says why it can't. */
+  const lines = (
+    key: string,
+    name: string,
+    read: (line: string) => string | undefined,
+  ) =>
+    text(key)
+      .split('\n')
+      .forEach((line, at) => {
+        const why = line.trim() === '' ? undefined : read(line.trim());
+        if (why !== undefined)
+          problems.push(`${name}, line ${at + 1}: "${line.trim()}" ${why}`);
+      });
+
+  const bare = <T>() => Object.create(null) as Record<string, T>;
+  const map = bare<Record<string, unknown>>();
+  const unmap = bare<string[]>();
+  const groups = bare<string>();
+
+  lines('map', 'Your own keys', line => {
+    const [, when, keys, runs, label] =
+      /^(\w+)\s+(.+?)\s+=\s+([^()]+?)(?:\s+\((.+)\))?$/.exec(line) ?? [];
+
+    if (!when || !keys || !runs) return "isn't one";
+    const own = (map[when] ??= bare());
+    if (keys in own) return 'is mapped already, further up';
+    const run = runs.split(/\s*\|\s*/);
+    own[keys] = {
+      run: run.length > 1 ? run : runs,
+      ...(label ? {label} : {}),
+    };
+
+    return undefined;
+  });
+
+  lines('unmap', 'Keys to leave out', line => {
+    const [, when, keys] = /^(\w+)\s+(.+)$/.exec(line) ?? [];
+    if (!when || !keys) return "isn't one";
+    (unmap[when] ??= []).push(keys);
+
+    return undefined;
+  });
+
+  lines('groups', 'Menu names', line => {
+    const [, keys, name] = /^(.+?)\s+=\s+(.+)$/.exec(line) ?? [];
+    if (!keys || !name) return "isn't one";
+    groups[keys] = name;
+
+    return undefined;
+  });
+
+  const raw = {
+    leader: text('leader') || undefined,
+    insertEscape: text('insertEscape') || undefined,
+    defaults: get('defaults'),
+    map,
+    unmap,
+    groups,
+  };
+
+  return {raw, problems};
+}
+
 type Read<T> = {readonly value: T} | {readonly why: string};
 
 /** One key as written (`j`, `C-d`, `Space`), as a press is named. */

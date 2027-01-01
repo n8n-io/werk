@@ -1,5 +1,8 @@
 import {join} from 'node:path';
 
+import type {CoreEvent} from '@n8n-werk/protocol';
+import type {ThreadStatus} from '@n8n-werk/protocol/host-api/types';
+
 import type {AppContext} from '../app-context';
 import type {StoredBot} from '../bots/bots';
 import {ModManager} from '../mods/mod-manager';
@@ -74,6 +77,28 @@ export function createModThread(
     ...(input.groupKey ? {groupKey: input.groupKey} : {}),
     updatedAt: thread.updatedAt,
   };
+}
+
+/**
+ * Whether a thread waits for the user. A mod hears of an approval just before the thread's status follows it, so then
+ * its events say: what was asked since the turn began, and not answered.
+ */
+export function isWaiting(
+  status: ThreadStatus,
+  events: readonly CoreEvent[],
+): boolean {
+  const last = events.at(-1)?.type;
+  if (last !== 'approval.request' && last !== 'approval.resolved')
+    return status === 'waiting';
+  const open = new Set<string>();
+
+  for (const event of events)
+    if (event.type === 'approval.request') open.add(event.requestId);
+    else if (event.type === 'approval.resolved') open.delete(event.requestId);
+    else if (event.type === 'turn.started' || event.type === 'turn.finished')
+      open.clear();
+
+  return open.size > 0;
 }
 
 /** Asks the clients to open a new thread's page with the mod's text in it. The user sends it, or doesn't. */
@@ -211,6 +236,10 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
         projectId: t.workspaceId,
         branch: ctx.store.worktreeOf(t.workspaceId, t.id)?.name,
         running: ctx.threads.busy(t.id),
+        waiting: isWaiting(
+          ctx.threads.status(t.id),
+          ctx.threads.cachedEvents(t.id),
+        ),
         updatedAt: t.updatedAt,
       }));
     },

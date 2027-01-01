@@ -1,12 +1,11 @@
 // The entry: the mode label, the menu, the hint labels and the search field over the page, and when Vim keys are on.
 
 import type {WerkWindow} from '../../../../packages/protocol/src/host-api/window-mods.ts';
-import {type Config, configOf} from './config.ts';
+import {type Config, configOf, settingsOf} from './config.ts';
 import {startVim, type VimState} from './engine.ts';
 import {CSS_TEXT} from './style.ts';
 
 declare const werk: WerkWindow;
-declare const VIM_SETTINGS: Record<string, unknown>;
 
 /** On the page's root while Werk's own Vim-style navigation is on. */
 const BUILT_IN = 'data-vim-navigation';
@@ -20,17 +19,16 @@ const element = <K extends keyof HTMLElementTagNameMap>(
 ): HTMLElementTagNameMap[K] =>
   Object.assign(document.createElement(tag), {className, textContent: text});
 
-/** `VIM_SETTINGS`, with what is stored under `settings` over it. */
+/** What the user set in Settings → Mods → Vim. */
 function readConfig(): Config {
-  const stored = werk.storage.get<Record<string, unknown>>('settings') ?? {};
+  const {raw, problems} = settingsOf(key => werk.settings.get(key));
+  const read = configOf(raw, /Mac/.test(navigator.platform));
 
-  return configOf(
-    JSON.parse(JSON.stringify({...VIM_SETTINGS, ...stored})),
-    /Mac/.test(navigator.platform),
-  );
+  return {...read, problems: [...problems, ...read.problems]};
 }
 
-const config = readConfig();
+let config = readConfig();
+let last: VimState | undefined;
 werk.ui.style(CSS_TEXT);
 const ui = element('div', 'vim-mod-ui');
 const bar = element('div', 'vim-mod-bar');
@@ -83,6 +81,7 @@ function searchField(): HTMLInputElement {
 }
 
 function draw(state: VimState): void {
+  last = state;
   root();
   const {mode, pending, note, hints, links, searching} = state;
   const parts: HTMLElement[] = [];
@@ -139,6 +138,7 @@ function start(): void {
   ui.append(layer, bar);
   engine = startVim({
     config: () => config,
+    capture: handler => werk.keys.capture(handler),
     run: id => werk.commands.run(id),
     insert: text => werk.composer.insert(text),
     focusComposer: () => werk.focus.set('composer'),
@@ -171,6 +171,11 @@ const watcher = new MutationObserver(apply);
 watcher.observe(document.documentElement, {
   attributes: true,
   attributeFilter: [BUILT_IN],
+});
+
+werk.settings.onChange(() => {
+  config = readConfig();
+  if (engine && last) draw(last);
 });
 
 werk.commands.register({

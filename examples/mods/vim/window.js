@@ -1,23 +1,5 @@
 // Vim in the whole window, for n8n Werk. A port of pi-vim (MIT, github.com/sudoish/pi-vim).
-// Built from examples/mods/vim/src by build.mjs: change the settings below here, anything else in src/.
-
-/** Your own keys. Change them here (the mod has to be approved again after a change). README.md says how. */
-// oxlint-disable-next-line no-unused-vars -- read by the code below, in window.js
-const VIM_SETTINGS = {
-  /** The key `Leader` stands for. */
-  leader: 'Space',
-  /** Two characters that leave the message box when typed quickly, such as 'jk'. */
-  insertEscape: undefined,
-  /** false drops every key the mod comes with. */
-  defaults: true,
-  /** By where you are: {normal: {'Leader g': 'werk:settings', H: 'session.previous'}} */
-  map: {},
-  /** {normal: ['C-e', 'C-y']} */
-  unmap: {},
-  /** Names for your menu's groups: {'Leader g': 'go'} */
-  groups: {},
-};
-
+// Built from src/ by build.mjs. Your own keys are in Settings → Mods → Vim.
 (() => {
   // src/keymap.ts
   const ACTIONS = {
@@ -309,6 +291,66 @@ const VIM_SETTINGS = {
       String(token),
     ]),
   );
+
+  function settingsOf(get) {
+    const problems = [];
+    const text = key => String(get(key) ?? '').trim();
+    const lines = (key, name, read) =>
+      text(key)
+        .split('\n')
+        .forEach((line, at) => {
+          const why = line.trim() === '' ? void 0 : read(line.trim());
+          if (why !== void 0)
+            problems.push(`${name}, line ${at + 1}: "${line.trim()}" ${why}`);
+        });
+
+    const bare = () => /* @__PURE__ */ Object.create(null);
+    const map = bare();
+    const unmap2 = bare();
+    const groups = bare();
+    lines('map', 'Your own keys', line => {
+      const [, when, keys, runs, label] =
+        /^(\w+)\s+(.+?)\s+=\s+([^()]+?)(?:\s+\((.+)\))?$/.exec(line) ?? [];
+
+      if (!when || !keys || !runs) return "isn't one";
+      const own = (map[when] ??= bare());
+      if (keys in own) return 'is mapped already, further up';
+      const run = runs.split(/\s*\|\s*/);
+      own[keys] = {
+        run: run.length > 1 ? run : runs,
+        ...(label ? {label} : {}),
+      };
+
+      return void 0;
+    });
+
+    lines('unmap', 'Keys to leave out', line => {
+      const [, when, keys] = /^(\w+)\s+(.+)$/.exec(line) ?? [];
+      if (!when || !keys) return "isn't one";
+      (unmap2[when] ??= []).push(keys);
+
+      return void 0;
+    });
+
+    lines('groups', 'Menu names', line => {
+      const [, keys, name] = /^(.+?)\s+=\s+(.+)$/.exec(line) ?? [];
+      if (!keys || !name) return "isn't one";
+      groups[keys] = name;
+
+      return void 0;
+    });
+
+    const raw = {
+      leader: text('leader') || void 0,
+      insertEscape: text('insertEscape') || void 0,
+      defaults: get('defaults'),
+      map,
+      unmap: unmap2,
+      groups,
+    };
+
+    return {raw, problems};
+  }
 
   function keyOf(written2, leader) {
     if (written2.toLowerCase() === 'leader') return {value: leader};
@@ -883,11 +925,8 @@ const VIM_SETTINGS = {
     return selecting ? 'visual' : 'normal';
   }
 
-  const inOtherMod = element2 =>
-    element2?.closest('[data-werk-mod]:not([data-werk-mod="vim"])') != null;
-
   function contextsAt(element2, selecting) {
-    if (isTerminal(element2) || inOtherMod(element2)) return [];
+    if (isTerminal(element2)) return [];
     if (isEditor(element2)) return ['editor'];
     const open = overlay();
 
@@ -1234,6 +1273,55 @@ const VIM_SETTINGS = {
     get point() {
       return this.#at();
     }
+    /**
+     * Shows another mod where the cursor is, in the one place every mod can read and write: the page's selection. It is
+     * collapsed on the cursor, or in visual mode what is selected. Returns what takes the cursor to where it was put
+     * since; `false`: nowhere else. Not in a document, where a selection would take the keyboard.
+     */
+    lend() {
+      const region = this.#region();
+      const head = this.#at();
+      const selection = getSelection();
+      if (
+        region === null ||
+        head === void 0 ||
+        selection === null ||
+        region.isContentEditable
+      )
+        return () => false;
+      if (this.#selecting === void 0)
+        selection.collapse(head.node, head.offset);
+      else this.#select();
+      const lent = placeOf(selection);
+
+      return () => {
+        const now = placeOf(selection);
+        if (now.every((part, i) => part === lent[i])) return false;
+
+        return this.follow();
+      };
+    }
+    /** Goes where the page's selection is: a collapsed one moves the cursor (and the end of a selection), another selects. */
+    follow() {
+      const region = this.#region();
+      const selection = getSelection();
+
+      if (selection === null || !selection.isCollapsed) {
+        if (!this.adopt()) return false;
+        this.#reveal();
+
+        return true;
+      }
+
+      const {focusNode, focusOffset} = selection;
+      if (region === null || focusNode === null || !region.contains(focusNode))
+        return false;
+      const to = drawnNear(region, focusNode, focusOffset);
+      if (to === void 0) return false;
+      this.goTo(to.node, to.offset);
+
+      return true;
+    }
     /** Takes the place a pointer chose: a press moves the cursor, a drag is a visual selection. */
     adopt() {
       const selection = getSelection();
@@ -1258,7 +1346,7 @@ const VIM_SETTINGS = {
       const forward =
         anchorNode === startContainer && anchorOffset === startOffset;
 
-      const [first, last] = forward
+      const [first, last2] = forward
         ? [
             drawnNear(region, anchorNode, anchorOffset),
             drawnBefore(region, focusNode, focusOffset),
@@ -1268,8 +1356,8 @@ const VIM_SETTINGS = {
             drawnBefore(region, anchorNode, anchorOffset),
           ];
 
-      if (first === void 0 || last === void 0) return false;
-      [this.#anchor, this.#head] = forward ? [first, last] : [last, first];
+      if (first === void 0 || last2 === void 0) return false;
+      [this.#anchor, this.#head] = forward ? [first, last2] : [last2, first];
       this.#selecting = 'chars';
       this.#drawn = true;
 
@@ -1637,6 +1725,13 @@ const VIM_SETTINGS = {
     }
   };
 
+  const placeOf = selection => [
+    selection.anchorNode,
+    selection.anchorOffset,
+    selection.focusNode,
+    selection.focusOffset,
+  ];
+
   function readable(text) {
     const parent = text.parentElement;
     if (
@@ -1687,11 +1782,11 @@ const VIM_SETTINGS = {
     if (way === 'forward') return textsFrom(region, region, way);
     const end = document.createTreeWalker(region, NodeFilter.SHOW_ALL);
     while (end.lastChild() !== null);
-    const last = end.currentNode;
+    const last2 = end.currentNode;
 
     return (function* () {
-      if (last instanceof Text && readable(last)) yield last;
-      yield* textsFrom(region, last, way);
+      if (last2 instanceof Text && readable(last2)) yield last2;
+      yield* textsFrom(region, last2, way);
     })();
   }
 
@@ -2249,10 +2344,10 @@ const VIM_SETTINGS = {
       for (const {element: element2, top} of drawn) {
         const line = numbers.get(top) ?? base + Math.round(top / height);
         const text = (element2.textContent ?? '').replaceAll('\xA0', ' ');
-        const last = lines.at(-1);
+        const last2 = lines.at(-1);
 
-        if (numbers.size > 0 && !numbers.has(top) && last !== void 0) {
-          lines[lines.length - 1] = {...last, text: last.text + text};
+        if (numbers.size > 0 && !numbers.has(top) && last2 !== void 0) {
+          lines[lines.length - 1] = {...last2, text: last2.text + text};
           continue;
         }
 
@@ -2446,17 +2541,17 @@ const VIM_SETTINGS = {
           return box.top >= view.top - 1 && box.bottom <= view.bottom + 1;
         });
 
-        const [first, last] = [inside[0]?.line ?? 1, inside.at(-1)?.line ?? 1];
+        const [first, last2] = [inside[0]?.line ?? 1, inside.at(-1)?.line ?? 1];
         const height = inside[0]?.element.offsetHeight || 20;
         let by = 0;
         if (line < first + (first > 1 ? MARGIN2 : 0))
           by = line - first - MARGIN2;
-        else if (line > last - MARGIN2) by = line - last + MARGIN2;
+        else if (line > last2 - MARGIN2) by = line - last2 + MARGIN2;
         const tail = this.#lines().at(-1)?.element.getBoundingClientRect();
         if (by > 0 && tail !== void 0 && tail.bottom < view.bottom - height)
           return;
         by = Math.min(Math.max(1, inside.length - MARGIN2), by);
-        const now = `${first}:${last}`;
+        const now = `${first}:${last2}`;
         stuck = now === before ? stuck + 1 : 0;
         if (by === 0 || stuck > 2) return;
         before = now;
@@ -2489,9 +2584,9 @@ const VIM_SETTINGS = {
 
       this.#following = void 0;
       const lines = this.#lines();
-      const last = lines.at(-1)?.line;
-      if (last !== void 0 && this.#head.line > last)
-        this.#head = {...this.#head, line: last};
+      const last2 = lines.at(-1)?.line;
+      if (last2 !== void 0 && this.#head.line > last2)
+        this.#head = {...this.#head, line: last2};
       this.#draw();
     }
     #text(line) {
@@ -3392,6 +3487,28 @@ const VIM_SETTINGS = {
       },
     };
 
+    const leaveControl = () => {
+      if (choices() === null && isControl(focused())) focusPane();
+    };
+
+    const runMods = (id, n) => {
+      const {dataset} = document.documentElement;
+      const at = focused();
+      const back =
+        code() === null && !isTyping(at) ? textCursor.lend() : void 0;
+
+      dataset.vimCount = String(n);
+
+      try {
+        const result = host.run(id);
+        if (result.ok && back?.() && focused() === at) leaveControl();
+
+        return result;
+      } finally {
+        delete dataset.vimCount;
+      }
+    };
+
     const run = (action, label, n) => {
       if (isOwn(action)) {
         if (!own[action](n)) note(`Not here: ${label || action}`);
@@ -3402,7 +3519,7 @@ const VIM_SETTINGS = {
           const id = part.slice('werk:'.length);
           if (/^(next-tab|prev-tab|next-needy)$/.test(id))
             stayNormalUntil = performance.now() + STAY_NORMAL_MS;
-          const result = host.run(id);
+          const result = id.startsWith('mod:') ? runMods(id, n) : host.run(id);
 
           if (result.ok) {
             reason = '';
@@ -3416,19 +3533,12 @@ const VIM_SETTINGS = {
         settle();
       }
 
-      if (
-        /^(cursor|visual|search)\.(?!press|open)/.test(action) &&
-        choices() === null &&
-        isControl(focused())
-      )
-        focusPane();
+      if (/^(cursor|visual|search)\.(?!press|open)/.test(action))
+        leaveControl();
       sync();
     };
 
-    const take = event => {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    };
+    const take = event => event.preventDefault();
 
     const readLink = (event, token) => {
       take(event);
@@ -3472,8 +3582,6 @@ const VIM_SETTINGS = {
     };
 
     const pressed = event => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229)
-        return;
       if (!event.isTrusted || state.searching) return;
       pointing = false;
       const at = focused();
@@ -3575,13 +3683,19 @@ const VIM_SETTINGS = {
     };
 
     const on = {capture: true, signal: stop3.signal};
-    window.addEventListener('keydown', pressed, on);
+    const release = host.capture(event => {
+      pressed(event);
+
+      return event.defaultPrevented;
+    });
+
     window.addEventListener(
       'keyup',
       event => {
         if (event.key !== ' ' || !spaced) return;
         spaced = false;
         take(event);
+        event.stopImmediatePropagation();
       },
       on,
     );
@@ -3623,6 +3737,16 @@ const VIM_SETTINGS = {
     );
 
     window.addEventListener('focusout', () => later(sync, 0), on);
+    document.addEventListener(
+      'vim-follow',
+      () => {
+        if (code() === null && !isTyping(focused()) && textCursor.follow())
+          leaveControl();
+        sync();
+      },
+      on,
+    );
+
     window.addEventListener(
       'pointerdown',
       event => {
@@ -3668,6 +3792,7 @@ const VIM_SETTINGS = {
       searchDone,
       stop() {
         stopped = true;
+        release();
         stop3.abort();
         for (const timer of timers) clearTimeout(timer);
         if (noteTimer !== void 0) clearTimeout(noteTimer);
@@ -3711,15 +3836,14 @@ const VIM_SETTINGS = {
     Object.assign(document.createElement(tag), {className, textContent: text});
 
   function readConfig() {
-    const stored = werk.storage.get('settings') ?? {};
+    const {raw, problems} = settingsOf(key => werk.settings.get(key));
+    const read = configOf(raw, /Mac/.test(navigator.platform));
 
-    return configOf(
-      JSON.parse(JSON.stringify({...VIM_SETTINGS, ...stored})),
-      /Mac/.test(navigator.platform),
-    );
+    return {...read, problems: [...problems, ...read.problems]};
   }
 
-  const config = readConfig();
+  let config = readConfig();
+  let last;
   werk.ui.style(CSS_TEXT);
   const ui = element('div', 'vim-mod-ui');
   const bar = element('div', 'vim-mod-bar');
@@ -3772,6 +3896,7 @@ const VIM_SETTINGS = {
   }
 
   function draw(state) {
+    last = state;
     root();
     const {mode, pending, note, hints, links, searching} = state;
     const parts = [];
@@ -3827,6 +3952,7 @@ const VIM_SETTINGS = {
     ui.append(layer, bar);
     engine = startVim({
       config: () => config,
+      capture: handler => werk.keys.capture(handler),
       run: id => werk.commands.run(id),
       insert: text => werk.composer.insert(text),
       focusComposer: () => werk.focus.set('composer'),
@@ -3858,6 +3984,11 @@ const VIM_SETTINGS = {
   watcher.observe(document.documentElement, {
     attributes: true,
     attributeFilter: [BUILT_IN],
+  });
+
+  werk.settings.onChange(() => {
+    config = readConfig();
+    if (engine && last) draw(last);
   });
 
   werk.commands.register({

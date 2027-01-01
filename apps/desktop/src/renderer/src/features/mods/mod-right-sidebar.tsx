@@ -37,6 +37,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
+import {Textarea} from '@/components/ui/textarea';
 import {cn} from '@/lib/utils';
 
 import {ModCodeViewer} from './mod-code-viewer';
@@ -1210,42 +1211,57 @@ export function ModRightSidebar({
                               {setting.description}
                             </p>
                           )}
-                          <Input
-                            id={`mod-setting-${setting.key}`}
-                            type={setting.type === 'number' ? 'number' : 'text'}
-                            min={
-                              setting.type === 'number'
-                                ? setting.min
-                                : undefined
-                            }
-                            max={
-                              setting.type === 'number'
-                                ? setting.max
-                                : undefined
-                            }
-                            step={
-                              setting.type === 'number'
-                                ? setting.step
-                                : undefined
-                            }
-                            value={displayed}
-                            onChange={e =>
-                              setDraftSetting(setting.key, e.target.value)
-                            }
-                            onKeyDown={e => {
-                              if (e.key === 'Enter' && hasDraftSettings) {
-                                e.preventDefault();
-                                void saveDraftSettings();
+                          {setting.type === 'string' && setting.multiline ? (
+                            <Textarea
+                              id={`mod-setting-${setting.key}`}
+                              value={displayed}
+                              onChange={e =>
+                                setDraftSetting(setting.key, e.target.value)
                               }
-                            }}
-                            placeholder={
-                              setting.placeholder ??
-                              (setting.default !== undefined
-                                ? String(setting.default)
-                                : undefined)
-                            }
-                            className="h-8 type-caption"
-                          />
+                              spellCheck={false}
+                              placeholder={setting.placeholder}
+                              className="max-h-60 font-mono type-caption"
+                            />
+                          ) : (
+                            <Input
+                              id={`mod-setting-${setting.key}`}
+                              type={
+                                setting.type === 'number' ? 'number' : 'text'
+                              }
+                              min={
+                                setting.type === 'number'
+                                  ? setting.min
+                                  : undefined
+                              }
+                              max={
+                                setting.type === 'number'
+                                  ? setting.max
+                                  : undefined
+                              }
+                              step={
+                                setting.type === 'number'
+                                  ? setting.step
+                                  : undefined
+                              }
+                              value={displayed}
+                              onChange={e =>
+                                setDraftSetting(setting.key, e.target.value)
+                              }
+                              onKeyDown={e => {
+                                if (e.key === 'Enter' && hasDraftSettings) {
+                                  e.preventDefault();
+                                  void saveDraftSettings();
+                                }
+                              }}
+                              placeholder={
+                                setting.placeholder ??
+                                (setting.default !== undefined
+                                  ? String(setting.default)
+                                  : undefined)
+                              }
+                              className="h-8 type-caption"
+                            />
+                          )}
                         </div>
                       );
                     })}

@@ -13,6 +13,7 @@ import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {showNotice} from '@/lib/notify';
 import {IS_MAC} from '@/lib/platform';
+import {colorsChanged, getColorMode, watchColorMode} from '@/lib/theme';
 
 import type {
   WindowModBridge,
@@ -22,9 +23,12 @@ import {
   addWindowCommand,
   answerQuestion,
   currentApp,
+  isApprovalWaiting,
   listCommands,
   replacePalette,
   runCommand,
+  saveFocus,
+  watchApproval,
   watchQuestions,
 } from './app-side';
 import {announceOpens} from './outside';
@@ -41,9 +45,14 @@ export interface WindowModState {
   errors: readonly {message: string; count: number}[];
 }
 
+type Settings = ModWindowRun['settings'];
+
 interface Running extends WindowModState {
   run: string;
   name: string;
+  settings: Settings;
+  /** Tells the mod its settings, once it listens. */
+  tellSettings?: (settings: Settings) => void;
   /** Ends it; null once it has ended. Returns what went wrong. */
   stop: (() => string[]) | null;
 }
@@ -107,6 +116,7 @@ function startOne(item: ModWindowRun, code: string, storage: object): void {
   const mod: Running = {
     run: item.run,
     name,
+    settings: item.settings,
     phase: 'running',
     errors: [],
     stop: () => {
@@ -148,6 +158,14 @@ function startOne(item: ModWindowRun, code: string, storage: object): void {
     stored: Object.fromEntries(
       Object.entries(storage).map(([k, v]) => [k, JSON.stringify(v)]),
     ),
+    settings: item.settings,
+    watchSettings: fn => {
+      mod.tellSettings = fn;
+
+      return () => {
+        mod.tellSettings = undefined;
+      };
+    },
     ready: stop => {
       // Only the kit's, which comes first; the mod can reach this too.
       kitStop ??= stop;
@@ -162,7 +180,9 @@ function startOne(item: ModWindowRun, code: string, storage: object): void {
     },
     listCommands: () => (live ? listCommands() : []),
     runCommand: command =>
-      live ? runCommand(command) : {ok: false, reason: 'This mod has stopped.'},
+      live
+        ? runCommand(command, isUserPressing())
+        : {ok: false, reason: 'This mod has stopped.'},
     addCommand: ({id: commandId, title, keywords}, run) =>
       live
         ? until(
@@ -177,6 +197,15 @@ function startOne(item: ModWindowRun, code: string, storage: object): void {
           )
         : () => {},
     setFocus: region => live && currentApp().focus(region),
+    saveFocus: () => (live ? saveFocus() : () => false),
+    openPalette: query => live && currentApp().openPalette(query),
+    colorMode: getColorMode,
+    watchColorMode: fn => (live ? until(watchColorMode(fn)) : () => {}),
+    colorsChanged: () => {
+      if (live) colorsChanged();
+    },
+    approvalWaiting: () => live && isApprovalWaiting(),
+    watchApproval: fn => (live ? until(watchApproval(fn)) : () => {}),
     composerText: () => (live ? composerText() : ''),
     insertInComposer: text => live && insertInComposer(text),
     replacePalette: open => (live ? until(replacePalette(open)) : () => {}),
@@ -246,6 +275,19 @@ function finish(id: string, mod: Running, phase?: 'failed'): void {
 /** Nothing starts before the window is loaded again, once a mod didn't stop. */
 const isStuck = (id: string) => running.get(id)?.phase === 'stuck';
 
+/** Only what changed since, so a mod isn't called each time the list of mods is made again. */
+function tellSettings(mod: Running, next: Settings): void {
+  const keys = new Set([...Object.keys(mod.settings), ...Object.keys(next)]);
+  if ([...keys].every(key => mod.settings[key] === next[key])) return;
+  mod.settings = next;
+
+  try {
+    mod.tellSettings?.(next);
+  } catch (err) {
+    console.error(`${mod.name} didn't take its settings:`, err);
+  }
+}
+
 async function syncOnce(isCurrent: () => boolean): Promise<void> {
   const wanted = await host.modsWindowList();
   if (!isCurrent()) return;
@@ -267,7 +309,13 @@ async function syncOnce(isCurrent: () => boolean): Promise<void> {
 
   for (const item of wanted) {
     const before = running.get(item.id);
-    if (before?.run === item.run || isStuck(item.id)) continue;
+    if (isStuck(item.id)) continue;
+
+    if (before?.run === item.run) {
+      tellSettings(before, item.settings);
+      continue;
+    }
+
     // Before the rest is asked for, as it may store something while it stops.
     if (before) finish(item.id, before);
     if (isStuck(item.id)) continue;

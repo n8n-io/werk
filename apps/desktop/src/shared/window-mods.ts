@@ -34,6 +34,8 @@ export interface WindowModBridge {
   readonly hasHost: boolean;
   /** What the mod stored before, by key, as JSON. */
   readonly stored: Record<string, string>;
+  /** The mod's settings when it started, by key. */
+  readonly settings: Record<string, string | number | boolean>;
   /** The kit is up; `stop` ends the mod and says what went wrong doing so. */
   ready(stop: () => string[]): void;
   /** The mod's script ran to its end, or threw. */
@@ -47,9 +49,21 @@ export interface WindowModBridge {
     run: () => void,
   ): () => void;
   setFocus(region: WerkRegion): boolean;
+  /** Remembers where the keyboard is; what it returns puts it back. */
+  saveFocus(): () => boolean;
   composerText(): string;
   insertInComposer(text: string): boolean;
   replacePalette(open: () => boolean): () => void;
+  openPalette(query: string): boolean;
+  colorMode(): 'light' | 'dark';
+  watchColorMode(fn: (mode: 'light' | 'dark') => void): () => void;
+  colorsChanged(): void;
+  approvalWaiting(): boolean;
+  watchApproval(fn: (waiting: boolean) => void): () => void;
+  /** Hears all of the mod's settings each time one changed. */
+  watchSettings(
+    fn: (settings: Record<string, string | number | boolean>) => void,
+  ): () => void;
   watchQuestions(fn: (questions: WerkQuestion[]) => void): () => void;
   answerQuestion(
     id: string,

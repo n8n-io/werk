@@ -72,6 +72,7 @@ async function createHarness(
           title: id,
           workspaceId: w,
           running: false,
+          waiting: false,
           updatedAt: 1,
         })),
     threadMeta: threadId => {

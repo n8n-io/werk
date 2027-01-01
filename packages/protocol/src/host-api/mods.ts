@@ -44,6 +44,8 @@ export const ModSettingSpec = z.discriminatedUnion('type', [
     description: z.string().max(240).optional(),
     placeholder: z.string().max(120).optional(),
     default: z.string().max(2000).optional(),
+    /** Shown as a field of several lines. */
+    multiline: z.boolean().optional(),
   }),
   z.object({
     key: ModSettingKey,
@@ -307,6 +309,8 @@ export interface ModWindowRun {
   /** Changes when it has to start again: other code, or a reload someone asked for. */
   run: string;
   hasHost: boolean;
+  /** Its settings' values for all workspaces, or their defaults. */
+  settings: Record<string, ModSettingValue>;
 }
 
 /** A window script itself, for showing it and for running it. */

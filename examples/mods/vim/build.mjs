@@ -1,6 +1,5 @@
 // Makes window.js from src/ with the repository's own esbuild (the one tsx brings).
 import {execFileSync} from 'node:child_process';
-import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 
@@ -14,7 +13,12 @@ buildSync({
   bundle: true,
   format: 'iife',
   target: 'chrome130',
-  banner: {js: readFileSync(path('src/settings.js'), 'utf8')},
+  banner: {
+    js: [
+      '// Vim in the whole window, for n8n Werk. A port of pi-vim (MIT, github.com/sudoish/pi-vim).',
+      '// Built from src/ by build.mjs. Your own keys are in Settings → Mods → Vim.',
+    ].join('\n'),
+  },
   legalComments: 'inline',
 });
 

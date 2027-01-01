@@ -1,9 +1,8 @@
 // The engine: one listener reads every key before the page does, works out from where the keyboard is what it means
 // (`page.ts`, `keys.ts`), and runs it: a motion (`cursor.ts`, `monaco.ts`), or a command of the app by its id.
 //
-// `werk.keys` isn't enough for this: it knows runs of keys, and no modes, counts or keys read before a field gets them.
-// What it keeps of its rules: a key a shortcut of the app took is left alone, so is every Cmd key, and nothing is read
-// in a terminal or an editor.
+// The keys come from `werk.keys.capture`: what the app's shortcuts and other mods' panels leave. Every Cmd key is left
+// alone too, and nothing is read in a terminal or an editor.
 
 import type {Config} from './config.ts';
 import {TextCursor} from './cursor.ts';
@@ -70,6 +69,8 @@ export interface VimState {
 }
 
 export interface VimHost {
+  /** Hears every key press that may be the mod's, and takes those it says yes to. Returns how to stop. */
+  capture(handler: (event: KeyboardEvent) => boolean): () => void;
   config(): Config;
   run(id: string): {ok: true} | {ok: false; reason: string};
   insert(text: string): boolean;
@@ -758,7 +759,7 @@ export function startVim(host: VimHost) {
     'search.next': times(() => void find('forward')),
     'search.previous': times(() => void find('backward')),
     'palette.open': () => {
-      // Werk has no command that opens the palette, so this presses its shortcut.
+      // Its shortcut, so that a palette another mod put in its place opens: `werk.palette.open` is always Werk's.
       const mac = /Mac/.test(navigator.platform);
       document.body.dispatchEvent(
         new KeyboardEvent('keydown', {
@@ -775,6 +776,35 @@ export function startVim(host: VimHost) {
     },
   };
 
+  /** Moving in the text takes the keyboard back from a button pressed before, or Enter would press that again. */
+  const leaveControl = () => {
+    if (choices() === null && isControl(focused())) focusPane();
+  };
+
+  /**
+   * Another mod's command, which may move the cursor (README.md, "Plugins"): it finds it as the page's selection, with
+   * the count typed before the keys, and the cursor goes where it leaves it.
+   */
+  const runMods = (id: string, n: number) => {
+    const {dataset} = document.documentElement;
+    const at = focused();
+    // While something is typed, the page's selection is that field's.
+    const back =
+      code() === null && !isTyping(at) ? textCursor.lend() : undefined;
+
+    dataset.vimCount = String(n);
+
+    try {
+      const result = host.run(id);
+      // A command that put the keyboard somewhere itself knows best.
+      if (result.ok && back?.() && focused() === at) leaveControl();
+
+      return result;
+    } finally {
+      delete dataset.vimCount;
+    }
+  };
+
   const run = (action: Action, label: string, n: number) => {
     if (isOwn(action)) {
       if (!own[action](n)) note(`Not here: ${label || action}`);
@@ -785,7 +815,7 @@ export function startVim(host: VimHost) {
         const id = part.slice('werk:'.length);
         if (/^(next-tab|prev-tab|next-needy)$/.test(id))
           stayNormalUntil = performance.now() + STAY_NORMAL_MS;
-        const result = host.run(id);
+        const result = id.startsWith('mod:') ? runMods(id, n) : host.run(id);
 
         if (result.ok) {
           reason = '';
@@ -799,20 +829,11 @@ export function startVim(host: VimHost) {
       settle();
     }
 
-    // Moving in the text takes the keyboard back from a button pressed before, or Enter would press that again.
-    if (
-      /^(cursor|visual|search)\.(?!press|open)/.test(action) &&
-      choices() === null &&
-      isControl(focused())
-    )
-      focusPane();
+    if (/^(cursor|visual|search)\.(?!press|open)/.test(action)) leaveControl();
     sync();
   };
 
-  const take = (event: Event) => {
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  };
+  const take = (event: Event) => event.preventDefault();
 
   /** A key while labels show: one of a label's, or the end of them. */
   const readLink = (event: KeyboardEvent, token: string) => {
@@ -859,8 +880,6 @@ export function startVim(host: VimHost) {
   };
 
   const pressed = (event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.isComposing || event.keyCode === 229)
-      return;
     if (!event.isTrusted || state.searching) return;
     pointing = false;
     const at = focused();
@@ -972,13 +991,19 @@ export function startVim(host: VimHost) {
   };
 
   const on = {capture: true, signal: stop.signal} as const;
-  window.addEventListener('keydown', pressed, on);
+  const release = host.capture(event => {
+    pressed(event);
+
+    return event.defaultPrevented;
+  });
+
   window.addEventListener(
     'keyup',
     event => {
       if (event.key !== ' ' || !spaced) return;
       spaced = false;
       take(event);
+      event.stopImmediatePropagation();
     },
     on,
   );
@@ -1024,6 +1049,17 @@ export function startVim(host: VimHost) {
   );
 
   window.addEventListener('focusout', () => later(sync, 0), on);
+  // From a plugin whose motion ends later, such as after a letter was typed: the cursor goes to the page's selection.
+  document.addEventListener(
+    'vim-follow',
+    () => {
+      if (code() === null && !isTyping(focused()) && textCursor.follow())
+        leaveControl();
+      sync();
+    },
+    on,
+  );
+
   window.addEventListener(
     'pointerdown',
     event => {
@@ -1069,6 +1105,7 @@ export function startVim(host: VimHost) {
     searchDone,
     stop() {
       stopped = true;
+      release();
       stop.abort();
       for (const timer of timers) clearTimeout(timer);
       if (noteTimer !== undefined) clearTimeout(noteTimer);

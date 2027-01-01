@@ -4,5 +4,52 @@
   "description": "Normal, insert and visual mode in the whole window: a cursor in conversations and files, link hints, a Space menu and search.",
   "icon": "keyboard",
   "window": "window.js",
-  "permissions": ["window.control"]
+  "permissions": ["window.control"],
+  "settings": [
+    {
+      "key": "leader",
+      "type": "string",
+      "label": "Leader",
+      "description": "The key that opens the menu, and what Leader stands for below.",
+      "default": "Space"
+    },
+    {
+      "key": "insertEscape",
+      "type": "string",
+      "label": "Leave the message box with",
+      "description": "Two characters that do it when typed quickly. Empty for none.",
+      "placeholder": "jk"
+    },
+    {
+      "key": "defaults",
+      "type": "boolean",
+      "label": "The keys the mod comes with",
+      "description": "Off leaves only your own.",
+      "default": true
+    },
+    {
+      "key": "map",
+      "type": "string",
+      "multiline": true,
+      "label": "Your own keys",
+      "description": "One a line: where, the keys, = and what they run, with a name for the menu if you like. README.md lists them.",
+      "placeholder": "normal Leader z = werk:settings (Settings)\nnormal H = werk:nav-back"
+    },
+    {
+      "key": "unmap",
+      "type": "string",
+      "multiline": true,
+      "label": "Keys to leave out",
+      "description": "One a line: where, and the keys.",
+      "placeholder": "normal C-e"
+    },
+    {
+      "key": "groups",
+      "type": "string",
+      "multiline": true,
+      "label": "Names in the menu",
+      "description": "One a line: the keys that begin a group, = and its name.",
+      "placeholder": "Leader g = go"
+    }
+  ]
 }

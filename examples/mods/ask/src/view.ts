@@ -1,3 +1,7 @@
+import type {
+  WerkQuestion,
+  WerkQuestionItem,
+} from '../../../../packages/host/skills/mod-author/werk';
 /** The panel's elements for one state. Text only ever goes in as text. */
 import {
   type Draft,
@@ -9,7 +13,6 @@ import {
   valueOf,
   words,
 } from './flow';
-import type {WerkQuestion, WerkQuestionItem} from './werk';
 
 export interface View {
   question: WerkQuestion;

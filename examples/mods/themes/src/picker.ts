@@ -12,7 +12,9 @@ export interface PickerOptions {
   current: string | null;
   /** Shows a theme without keeping it. */
   preview(id: string | null): void;
-  /** Where the keyboard goes when what had it is gone, such as the palette that opened this. */
+  /** The side of a theme its dots show. */
+  mode: 'light' | 'dark';
+  /** Puts the keyboard back where it was. */
   refocus(): void;
   /** Ended: `id` is what was chosen, or what was there before. */
   done(id: string | null): void;
@@ -56,10 +58,6 @@ const make = (tag: string, className: string, text = ''): HTMLElement => {
 
 export function openPicker(root: HTMLElement, o: PickerOptions): Picker {
   const ids = [null, ...o.themes.map(t => t.id)];
-  const before = document.activeElement;
-  const mode =
-    document.documentElement.dataset.colorMode === 'light' ? 'light' : 'dark';
-
   let at = Math.max(0, ids.indexOf(o.current));
   let open = true;
   let blurred: ReturnType<typeof setTimeout> | undefined;
@@ -84,7 +82,7 @@ export function openPicker(root: HTMLElement, o: PickerOptions): Picker {
     if (theme) {
       const dots = make('span', 'themes-dots');
       dots.setAttribute('aria-hidden', 'true');
-      const side = sideOf(theme, mode);
+      const side = sideOf(theme, o.mode);
 
       for (const color of [side.bg, side.accent, side.green, side.yellow]) {
         const dot = make('span', 'themes-dot');
@@ -133,15 +131,7 @@ export function openPicker(root: HTMLElement, o: PickerOptions): Picker {
     dialog.remove();
 
     // Back to where the keyboard was, unless something else has taken it since.
-    if (focused) {
-      if (
-        before instanceof HTMLElement &&
-        before !== document.body &&
-        before.isConnected
-      )
-        before.focus();
-      else o.refocus();
-    }
+    if (focused) o.refocus();
 
     o.done(keep ? ids[at]! : o.current);
   }

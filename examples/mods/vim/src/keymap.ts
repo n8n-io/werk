@@ -1,5 +1,5 @@
-// The keys the mod comes with: pi-vim's, on Werk's page. Yours go in `VIM_SETTINGS` at the top of window.js, over
-// these (`README.md`, "Your own keys"; `config.ts` reads it).
+// The keys the mod comes with: pi-vim's, on Werk's page. Yours go over these, from the mod's settings (`README.md`,
+// "Your own keys"; `config.ts` reads them).
 //
 // A binding is `[keys, action, label]` under the context it works in. An action is one of the mod's own (`ACTIONS`), or
 // `werk:<id>`: any command of the app or of a mod, by the id `werk.commands.list()` gives it.

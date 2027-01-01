@@ -728,6 +728,7 @@ test('registers UI slots (panel, rail, command, thread badge/menu, status pills)
         workspaceId: 'proj-1',
         branch: 'fix/login',
         running: false,
+        waiting: false,
         updatedAt: 1000,
       },
     ],

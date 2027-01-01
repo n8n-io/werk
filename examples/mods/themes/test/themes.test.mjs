@@ -76,7 +76,8 @@ test('follows light and dark, and leaves "Increase contrast" its colours', () =>
 function start(stored = {}) {
   const styles = new Set();
   const commands = new Map();
-  const events = [];
+  /** How often the app was told to read the colours again. */
+  let repaints = 0;
   const stops = [];
   const store = new Map(Object.entries(stored));
 
@@ -91,6 +92,7 @@ function start(stored = {}) {
         return () => styles.delete(style);
       },
     },
+    theme: {mode: () => 'dark', changed: () => void repaints++},
     storage: {
       get: k => store.get(k),
       set: (k, v) => store.set(k, v),
@@ -98,16 +100,8 @@ function start(stored = {}) {
     },
   };
 
-  class StorageEvent {
-    constructor(type, init) {
-      Object.assign(this, init, {type});
-    }
-  }
-
   vm.runInNewContext(read('../window.js'), {
     werk,
-    StorageEvent,
-    dispatchEvent: e => events.push(e.key),
     setTimeout,
     clearTimeout,
   });
@@ -118,7 +112,7 @@ function start(stored = {}) {
 
   const stop = () => stops.forEach(fn => fn());
 
-  return {commands, events, store, themeCss, stop};
+  return {commands, repaints: () => repaints, store, themeCss, stop};
 }
 
 test('a command picks a theme and keeps it; Werk’s own takes it all out', () => {
@@ -134,7 +128,7 @@ test('a command picks a theme and keeps it; Werk’s own takes it all out', () =
   assert.equal(mod.themeCss().length, 1);
   assert.match(mod.themeCss()[0], /#282828/);
   assert.equal(mod.store.get('theme'), 'gruvbox');
-  assert.deepEqual(mod.events, ['rokura:theme', 'rokura:theme']);
+  assert.equal(mod.repaints(), 2);
 
   mod.commands.get('own').run();
   assert.deepEqual(mod.themeCss(), []);
@@ -175,14 +169,13 @@ test('the palette puts the theme you type first, with or without the colon', () 
   );
 });
 
-test('starts in the kept theme, and stopping takes it out but keeps the choice', () => {
+test('starts in the kept theme, and stopping keeps the choice', () => {
   const mod = start({theme: 'one-dark'});
   assert.equal(mod.themeCss().length, 1);
+  assert.equal(mod.repaints(), 1);
+  // The app takes the CSS out and reads the colours again by itself.
   mod.stop();
-  assert.deepEqual(mod.themeCss(), []);
   assert.equal(mod.store.get('theme'), 'one-dark');
-  // Told the app to repaint after taking its CSS out.
-  assert.equal(mod.events.length, 2);
 });
 
 test('a kept theme that is gone shows Werk’s own', () => {

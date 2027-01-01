@@ -193,6 +193,8 @@ import {ModRailSidebar} from '@/features/mods/mod-rail-sidebar';
 import {provideApp, useWindowCommands} from '@/features/mods/window/app-side';
 import {
   askedIn,
+  isAny,
+  isApprovalAsked,
   isAsked,
   NOTHING_ASKED,
 } from '@/features/mods/window/questions';
@@ -2596,11 +2598,17 @@ export function App() {
   });
 
   const asked = useItemsDerived(transcript.items, isAsked, askedIn);
+  const approvalWaiting = useItemsDerived(
+    transcript.items,
+    isApprovalAsked,
+    isAny,
+  );
 
   useWindowMods({
     enabled: modsOn && Boolean(settings && workspace && session),
     thread: threadId,
     asked: showingThreadArea ? asked : NOTHING_ASKED,
+    approvalWaiting: showingThreadArea && approvalWaiting,
   });
 
   useModNotices(modsOn, modId => {
@@ -5022,6 +5030,12 @@ export function App() {
   provideApp({
     rows: paletteCommands,
     openRow: id => palette.current?.open(id),
+    openPalette: query => {
+      palette.current?.openOwn(query);
+
+      return palette.current !== null;
+    },
+    focusBeforePalette: () => palette.current?.focusBefore() ?? null,
     focus: focusRegion,
     answer: (id, questions, answers) =>
       answer(id, true, undefined, {kind: 'question', questions, answers}),

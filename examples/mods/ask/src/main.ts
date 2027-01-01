@@ -2,6 +2,10 @@
  * The agent's questions one at a time, above the message box. It never answers by itself: `send` runs only from the
  * user's own key or click, which the app also checks.
  */
+import type {
+  WerkQuestion,
+  WerkQuestionItem,
+} from '../../../../packages/host/skills/mod-author/werk';
 import {
   actionFor,
   answersOf,
@@ -20,7 +24,6 @@ import {
 } from './flow';
 import {CSS_TEXT} from './style';
 import {content, rowCount} from './view';
-import type {WerkQuestion, WerkQuestionItem} from './werk';
 
 const HIDDEN = 'data-werk-ask-hidden';
 const NOT_SENT =

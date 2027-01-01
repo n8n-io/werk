@@ -1883,6 +1883,14 @@ export class ModManager {
               name: this.displayName(item.id),
               run,
               hasHost: Boolean(item.manifest.host),
+              settings: Object.fromEntries(
+                resolveModSettings(
+                  item.manifest.settings,
+                  this.store.allSettings(item.id),
+                ).flatMap(s =>
+                  s.value === undefined ? [] : [[s.key, s.value]],
+                ),
+              ),
             },
           ]
         : [];

@@ -21,6 +21,7 @@ import {ModStore} from '../src/mods/mod-store.ts';
 import {modAppTool} from '../src/mods/mod-tool.ts';
 
 const TYPES = join(import.meta.dirname, '../skills/mod-author/werk.d.ts');
+const EXAMPLES = join(import.meta.dirname, '../../../examples/mods');
 const SKILL = join(import.meta.dirname, '../skills/mod-author/SKILL.md');
 
 async function harness(t: TestContext, extra: Partial<ModManagerDeps> = {}) {
@@ -103,6 +104,23 @@ function writeMod(
 
   return dir;
 }
+
+/** What TypeScript says about a file in a mods folder, as an editor would show it. */
+const problems = (file: string) =>
+  ts
+    .getPreEmitDiagnostics(
+      ts.createProgram([file], {
+        allowJs: true,
+        noEmit: true,
+        strict: true,
+        target: ts.ScriptTarget.ES2022,
+        types: [],
+        module: ts.ModuleKind.ESNext,
+        moduleResolution: ts.ModuleResolutionKind.Bundler,
+        allowImportingTsExtensions: true,
+      }),
+    )
+    .map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n'));
 
 const viewOf = (m: ModManager) => {
   const mod = m.view().mods.find(x => x.id === 'vim');
@@ -458,6 +476,44 @@ test('what the script stores is kept apart from its host, and goes with the mod'
   assert.deepEqual(next.windowCode('vim').storage, {});
 });
 
+test('its settings reach the script, and changing one needs no new approval', async t => {
+  const h = await harness(t);
+  writeMod(h.userDir, '1', {
+    settings: [
+      {key: 'leader', type: 'string', label: 'Leader', default: 'Space'},
+      {key: 'map', type: 'string', label: 'Keys', multiline: true},
+      {key: 'on', type: 'boolean', label: 'On', default: false},
+    ],
+  });
+
+  const m = await h.open();
+  await m.approve('vim', true, m.windowCode('vim').hash);
+  const [before] = m.windowRuns();
+  // One with neither a value nor a default is left out.
+  assert.deepEqual(before?.settings, {leader: 'Space', on: false});
+
+  m.setSettings('vim', {
+    leader: ',',
+    on: true,
+    map: 'H = nav-back\nL = nav-forward',
+  });
+
+  const [after] = m.windowRuns();
+  assert.equal(after?.run, before.run);
+  assert.deepEqual(after?.settings, {
+    leader: ',',
+    map: 'H = nav-back\nL = nav-forward',
+    on: true,
+  });
+
+  // One workspace's own value isn't the window's, which shows them all.
+  m.setSettings('vim', {leader: ';'}, 'w1');
+  assert.equal(m.windowRuns()[0]?.settings.leader, ',');
+
+  m.setSettings('vim', {leader: null});
+  assert.equal(m.windowRuns()[0]?.settings.leader, 'Space');
+});
+
 test("the skill's window example type-checks", async t => {
   const h = await harness(t);
   const example = readFileSync(SKILL, 'utf8')
@@ -468,22 +524,48 @@ test("the skill's window example type-checks", async t => {
   const dir = writeMod(h.userDir, example);
   await h.open();
 
-  const problems = (file: string) =>
-    ts
-      .getPreEmitDiagnostics(
-        ts.createProgram([file], {
-          allowJs: true,
-          noEmit: true,
-          strict: true,
-          target: ts.ScriptTarget.ES2022,
-          types: [],
-        }),
-      )
-      .map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n'));
-
   assert.deepEqual(problems(join(dir, 'window.js')), []);
 
   writeFileSync(join(dir, 'window.js'), `${example}\nwerk.focus.set('moon');`);
   assert.match(problems(join(dir, 'window.js')).join('\n'), /"moon"/);
   assert.equal(dirname(dir), h.userDir);
+});
+
+test("the guide's starter is the one in examples, and all of its code type-checks", async t => {
+  const text = (path: string) =>
+    readFileSync(join(EXAMPLES, path), 'utf8').replaceAll('\r\n', '\n');
+
+  const blocks = (kind: string) =>
+    [
+      ...text('README.md').matchAll(
+        new RegExp('```' + kind + '\\n([\\s\\S]*?)```', 'g'),
+      ),
+    ].map(m => m[1]!);
+
+  const code = blocks('js');
+  assert.equal(blocks('json')[0], text('starter/mod.json'));
+  assert.equal(code[0], text('starter/window.js'));
+  assert.ok(text('starter/window.js').split('\n').length <= 61);
+  assert.equal(code.length, 7);
+
+  const h = await harness(t);
+  const m = await h.open();
+
+  for (const [i, block] of code.entries()) {
+    const dir = writeMod(
+      h.userDir,
+      i
+        ? `// @ts-check\n/// <reference path="../.types/werk.d.ts" />\n${block}`
+        : block,
+      JSON.parse(text('starter/mod.json')) as Record<string, unknown>,
+    );
+
+    await m.refresh();
+    assert.deepEqual([block, ...problems(join(dir, 'window.js'))], [block]);
+  }
+
+  assert.match(
+    String(m.view().mods[0]?.settings[0]?.value),
+    /Write a test that fails/,
+  );
 });
