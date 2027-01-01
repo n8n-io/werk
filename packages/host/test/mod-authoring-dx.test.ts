@@ -433,6 +433,9 @@ test('reload picks up edited imported helper modules, check never disables a wor
   const tool = modAppTool(h.manager);
   const ctx = {policy: 'yolo' as const};
 
+  // The user is working on it, so its changes run without a question each time.
+  await h.manager.allowChanges('hardened-mod', true);
+
   // 1. Transitive helper module edit is picked up on reload
   assert.equal(
     await h.manager.callRpc('hardened-mod', 'val', undefined),

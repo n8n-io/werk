@@ -28,8 +28,10 @@ export interface StoredModRecord {
   approved: boolean;
   /** Folder path that was approved (required for workspace-scoped mods so deleting a user mod never auto-approves a shadowing workspace mod). */
   approvedPath?: string;
-  /** SHA-256 content hash of the workspace mod when approved; changes to manifest or code trigger re-review. */
+  /** Names what was in the mod's folder when it was approved (`ModContents.hash`); anything else is asked about. */
   approvedHash?: string;
+  /** What a person agreed the mod may ask for (`modAsks`). Absent from before this was kept. */
+  agreedAsks?: string[];
   /** The window script a person approved (`WindowScript.hash`). */
   approvedWindow?: string;
   groupId?: string;
@@ -56,6 +58,8 @@ export interface StoredModRecord {
 
 interface StoredModsDoc {
   paused: boolean;
+  /** The user's own mods that were there when the app began to ask about those are taken in; others wait. */
+  asksAboutOwn?: boolean;
   groups: ModGroup[];
   mods: Record<string, StoredModRecord>;
 }
@@ -211,6 +215,7 @@ export class ModStore {
 
         doc = {
           paused: Boolean(parsed.paused),
+          asksAboutOwn: parsed.asksAboutOwn === true,
           groups,
           mods,
         };
@@ -235,6 +240,16 @@ export class ModStore {
 
   get paused(): boolean {
     return this.doc.paused;
+  }
+
+  get asksAboutOwn(): boolean {
+    return this.doc.asksAboutOwn === true;
+  }
+
+  askAboutOwn(): void {
+    if (this.doc.asksAboutOwn) return;
+    this.doc.asksAboutOwn = true;
+    this.scheduleSave();
   }
 
   setPaused(paused: boolean): void {
@@ -314,7 +329,10 @@ export class ModStore {
 
   ensureRecord(
     modId: string,
-    defaults: {enabled: boolean; approved: boolean; groupId: string},
+    defaults: Pick<
+      StoredModRecord,
+      'enabled' | 'approved' | 'agreedAsks' | 'groupId'
+    >,
   ): StoredModRecord {
     const existing = this.doc.mods[modId];
     if (existing) return existing;
@@ -322,6 +340,7 @@ export class ModStore {
     const created: StoredModRecord = {
       enabled: defaults.enabled,
       approved: defaults.approved,
+      ...(defaults.agreedAsks ? {agreedAsks: defaults.agreedAsks} : {}),
       groupId: defaults.groupId,
     };
 

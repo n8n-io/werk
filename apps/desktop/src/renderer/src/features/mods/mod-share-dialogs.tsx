@@ -51,7 +51,9 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {cn} from '@/lib/utils';
 
+import {byHand} from './by-hand';
 import {ModCodeViewer} from './mod-code-viewer';
+import {NotShown} from './mod-not-shown';
 import {WINDOW_CONTROL_LABEL} from './window/status';
 
 const PERMISSION_META: Record<
@@ -1031,11 +1033,11 @@ export function ImportModsDialog({
                     size="sm"
                     disabled={pickedCount === 0 || busy}
                     className={cn(remainingNewCount > 0 && 'rounded-r-none')}
-                    onClick={() =>
-                      void submitImport(
+                    onClick={byHand(() =>
+                      submitImport(
                         pickedMods.map(m => ({id: m.id, enable: true})),
-                      )
-                    }
+                      ),
+                    )}
                   >
                     {busy
                       ? 'Adding…'
@@ -1067,8 +1069,8 @@ export function ImportModsDialog({
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
                         <DropdownMenuItem
-                          onClick={() =>
-                            void submitImport([
+                          onClick={byHand(() =>
+                            submitImport([
                               ...pickedMods.map(m => ({
                                 id: m.id,
                                 enable: true,
@@ -1077,8 +1079,8 @@ export function ImportModsDialog({
                                 id: m.id,
                                 enable: false,
                               })),
-                            ])
-                          }
+                            ]),
+                          )}
                         >
                           {pickedCount > 0
                             ? `Also add the other ${remainingNewCount}, turned off`
@@ -1187,7 +1189,10 @@ function ModDetailView({
         )}
 
         {tab === 'files' ? (
-          <ModCodeViewer files={mod.files} className="max-h-[380px]" />
+          <>
+            <ModCodeViewer files={mod.files} className="max-h-[380px]" />
+            <NotShown items={mod.notShown} />
+          </>
         ) : (
           <div className="flex flex-col gap-5">
             {mod.conflict?.kind === 'replace' && (
@@ -1322,7 +1327,7 @@ function ModDetailView({
         <span className="text-[12px] text-muted-soft/65">
           Runs code on your computer.
         </span>
-        <Button size="sm" disabled={busy} onClick={onTogglePick}>
+        <Button size="sm" disabled={busy} onClick={byHand(onTogglePick)}>
           {busy
             ? 'Adding…'
             : isSingle

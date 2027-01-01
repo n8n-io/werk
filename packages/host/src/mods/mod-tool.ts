@@ -1,5 +1,6 @@
 import {fail, ok, toolFromDef, type Tool, type ToolImage} from '@n8n-werk/core';
 import {
+  type ModNewAsks,
   ModRenderContext,
   type ModUiSnapshot,
   type ModsView,
@@ -135,11 +136,28 @@ export interface ModAppToolOptions {
   inspect?: PageInspector;
 }
 
+const newAskWords = ({permissions, apps}: ModNewAsks): string =>
+  [
+    ...permissions,
+    ...apps.map(
+      ({server, tools, write}) =>
+        `${server}: ${tools.join(', ')}${write ? ' (also writes)' : ''}`,
+    ),
+  ].join('; ');
+
 /** What a mod that isn't approved waits for, which only the user can give. */
-const waitsForUser = (mod: ModView): string =>
-  mod.window
-    ? `Mod "${mod.id}" runs code in the window${mod.window.changed ? ', which changed since the user approved it' : ''}, so it waits for the user's approval. Ask the user to review it in Settings → Mods.`
-    : `Mod "${mod.id}" is a workspace mod waiting for user approval. Ask the user to review and approve it in Settings → Mods.`;
+const waitsForUser = (mod: ModView): string => {
+  if (mod.newAsks)
+    return `Mod "${mod.id}" asks for more than the user agreed to (${newAskWords(mod.newAsks)}), so it waits for their approval. Ask the user to review it in Settings → Mods.`;
+
+  if (mod.window)
+    return `Mod "${mod.id}" runs code in the window${mod.window.changed ? ', which changed since the user approved it' : ''}, so it waits for the user's approval. Ask the user to review it in Settings → Mods.`;
+
+  if (mod.review?.changed)
+    return `Mod "${mod.id}" changed since the user approved it, so it waits for them. Ask the user to review it in Settings → Mods; "Approve and allow changes until I quit" there lets you go on without asking each time.`;
+
+  return `Mod "${mod.id}" is ${mod.scope === 'workspace' ? 'a workspace mod' : 'new'}, waiting for user approval. Ask the user to review and approve it in Settings → Mods; "Approve and allow changes until I quit" there lets you go on working on it.`;
+};
 
 function windowState(mod: ModView, script: ModWindowView): string {
   if (!mod.approved)
@@ -148,7 +166,7 @@ function windowState(mod: ModView, script: ModWindowView): string {
       : "waits for the user's approval in Settings → Mods";
   if (script.unavailable) return script.unavailable;
 
-  return script.allowsChanges
+  return mod.allowsChanges
     ? 'approved, and its changes run without asking until the app closes'
     : 'approved; a change to it waits for the user again';
 }
@@ -191,11 +209,16 @@ function formatMod(mod: ModView, ui: ModUiSnapshot): string {
   ];
 
   if (mod.error) parts.push(`  error: ${mod.error}`);
+  if (mod.status === 'needs-review') parts.push(`  ${waitsForUser(mod)}`);
   if (mod.window)
     parts.push(
       `  window script: ${mod.window.file} (${windowState(mod, mod.window)})`,
     );
-  if (mod.rpcMethods.length) parts.push(`  rpc: ${mod.rpcMethods.join(', ')}`);
+  const kept = mod.peopleOnlyMethods ?? [];
+  const callable = mod.rpcMethods.filter(method => !kept.includes(method));
+  if (callable.length) parts.push(`  rpc: ${callable.join(', ')}`);
+  if (kept.length)
+    parts.push(`  only the user can call, in the app: ${kept.join(', ')}`);
   if (mod.tools.length)
     parts.push(`  tools (namespace mod:${mod.id}): ${mod.tools.join(', ')}`);
   if (mod.triggerEvents.length)
@@ -609,7 +632,7 @@ export function modAppTool(mods: ModManager, opts?: ModAppToolOptions): Tool {
 
           if (opts?.inspect && firstRender.url) {
             const bridge = await startModCheckRpcBridge((method, payload) =>
-              mods.callRpc(input.id!, method, payload),
+              mods.callRpcAsAgent(input.id!, method, payload),
             );
 
             try {
@@ -762,7 +785,7 @@ export function modAppTool(mods: ModManager, opts?: ModAppToolOptions): Tool {
             return fail(`Mod "${input.id}" is not enabled in this workspace.`);
           }
 
-          const value = await mods.callRpc(
+          const value = await mods.callRpcAsAgent(
             input.id,
             input.method,
             input.payload,

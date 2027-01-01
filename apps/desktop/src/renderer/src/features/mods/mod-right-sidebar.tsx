@@ -38,41 +38,24 @@ import {
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
 import {Textarea} from '@/components/ui/textarea';
+import {dismissNotice} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
+import {byHand} from './by-hand';
 import {ModCodeViewer} from './mod-code-viewer';
 import {type ModAccessLine, ModContributions} from './mod-contributions';
+import {NewAsks} from './mod-new-asks';
+import {NotShown} from './mod-not-shown';
+import {modNoticeId} from './mod-notice';
+import {PERMISSION_LABELS, reviewWords} from './mod-permissions';
 import {NameAndIconDialog} from './mod-slot-label';
-import {ModWindowReview, ModWindowStatus} from './mod-window-review';
+import {
+  ModChanges,
+  ModWindowReview,
+  ModWindowStatus,
+  Refused,
+} from './mod-window-review';
 import {modIcon} from './use-mod-ui';
-
-const PERMISSION_LABELS: Record<ModPermission, string> = {
-  'threads.events': 'Watch thread activity',
-  'threads.deliver': 'Send messages into bot threads',
-  'threads.draft': 'Open a new thread with a prompt filled in',
-  'threads.create': 'Create and embed native Werk threads owned by this mod',
-  'threads.prompt': 'Add dynamic context to threads',
-  'threads.approvals': 'Answer approval prompts',
-  'threads.attachments': 'Save and read thread attachments',
-  'agent.tools': 'Register tools that agents can call in threads and bots',
-  'bots.read': 'See your bots',
-  'bots.events': 'React when bots change',
-  'bots.prompt': 'Add instructions to bots',
-  'bots.triggers': 'Emit custom events that bots can subscribe to',
-  'ui.slots': 'Add panels, pages, badges, and commands to n8n Werk',
-  'app.control':
-    'Run app actions when you press its controls, such as opening a thread or splitting a pane',
-  'browser.open':
-    'Open local URLs in your signed-in Werk browser without another prompt',
-  'workspace.read': 'Read workspace and thread metadata',
-  'mcp.read': 'Read data from connected MCP apps',
-  'mcp.write': 'Run write actions on connected MCP apps (with your approval)',
-  'tasks.read': 'Read your tasks across connected sources',
-  'tasks.write': 'Create, update, and link tasks to threads',
-  network: 'Connect to the internet',
-  'window.control':
-    'See and control the whole window, including approving what the agent asks',
-};
 
 /**
  * What a mod can do behind the scenes, each line with the tools, events or apps it covers. Adding to the app is left
@@ -167,8 +150,8 @@ export function ModRightSidebar({
   onChangeWorkspaces: (workspaceIds: string[] | null) => Promise<void>;
   /** Resolves to whether the mod works now. */
   onRetry: () => Promise<boolean>;
-  /** `windowHash` is the code that was shown, for a mod with a script for the window. */
-  onApprove: (windowHash?: string) => Promise<void>;
+  /** `shown` names what the user was shown (`ModReview.hash`). Resolves to why it wasn't approved, or null. */
+  onApprove: (shown?: string, allowChanges?: boolean) => Promise<string | null>;
   onAllowChanges: (allow: boolean) => Promise<void>;
   onChangeGroup: (groupId: string) => Promise<void>;
   /** Null goes back to the manifest's icon. */
@@ -474,11 +457,28 @@ export function ModRightSidebar({
     }));
   }
 
+  // The notice that led here would lie over the question.
+  useEffect(() => dismissNotice(modNoticeId(mod.id)), [mod.id]);
+
+  // Why the last press on Approve did nothing, such as files that changed while they were read.
+  const [refusedFor, setRefused] = useState<{
+    modId: string;
+    why: string;
+  } | null>(null);
+
+  const refused = refusedFor?.modId === mod.id ? refusedFor.why : null;
   const broken = mod.status === 'error';
   const needsReview = mod.status === 'needs-review';
   const hasDraftSecrets = Object.values(draftSecrets).some(
     v => v.trim().length > 0,
   );
+
+  async function approve(allowChanges = false) {
+    const modId = mod.id;
+    setRefused(null);
+    const why = await onApprove(mod.review?.hash, allowChanges);
+    if (why) setRefused({modId, why});
+  }
 
   async function tryAgain() {
     const modId = mod.id;
@@ -641,15 +641,15 @@ export function ModRightSidebar({
           <ModWindowReview
             mod={mod}
             script={mod.window}
-            onApprove={onApprove}
+            refused={refused}
+            onApprove={approve}
+            onOpenFolder={onOpenFolder}
           />
         )}
         {(broken || (needsReview && !mod.window)) && (
           <div className="mx-4 mt-1 mb-2 rounded-(--radius-control) border border-hairline-soft bg-surface p-3">
             <p className="type-small font-medium text-ink">
-              {broken
-                ? 'This mod isn’t working'
-                : `Shared in ${mod.workspaceName ?? 'this workspace'}`}
+              {broken ? 'This mod isn’t working' : reviewWords(mod).title}
             </p>
             <p
               role="status"
@@ -657,8 +657,17 @@ export function ModRightSidebar({
             >
               {broken
                 ? `${retry === 'failed' ? 'Tried again, but it still fails. ' : ''}n8n Werk can find out why and repair it.`
-                : 'It stays off until you approve it. Check what it can do first.'}
+                : reviewWords(mod).detail}
             </p>
+            {!broken && (
+              <>
+                <NewAsks mod={mod} />
+                <NotShown
+                  items={mod.review?.notShown}
+                  onOpenFolder={onOpenFolder}
+                />
+              </>
+            )}
             {broken && mod.error && (
               <details key={mod.id} className="group/error mt-1.5 type-caption">
                 <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-(--radius-xs) text-muted-ink hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring">
@@ -674,6 +683,7 @@ export function ModRightSidebar({
                 </p>
               </details>
             )}
+            {!broken && <Refused why={refused} />}
             <div className="mt-3 flex flex-wrap items-center gap-2">
               {broken ? (
                 <>
@@ -699,8 +709,24 @@ export function ModRightSidebar({
                 </>
               ) : (
                 <>
-                  <Button size="sm" onClick={() => void onApprove()}>
+                  <Button size="sm" onClick={byHand(() => approve())}>
                     Approve and turn on
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    // A shared one can only be worked on once its host has run.
+                    disabled={
+                      paused && mod.scope === 'workspace' && mod.hasHost
+                    }
+                    title={
+                      paused && mod.scope === 'workspace' && mod.hasHost
+                        ? 'Resume mods first'
+                        : undefined
+                    }
+                    onClick={byHand(() => approve(true))}
+                  >
+                    Approve and allow changes until I quit
                   </Button>
                   <Button
                     size="sm"
@@ -786,14 +812,8 @@ export function ModRightSidebar({
                       onCheckedChange={(v: boolean) => void onToggle(v)}
                     />
                   </div>
-                  {mod.window && (
-                    <ModWindowStatus
-                      mod={mod}
-                      script={mod.window}
-                      paused={paused}
-                      onAllowChanges={onAllowChanges}
-                    />
-                  )}
+                  <ModChanges mod={mod} onAllowChanges={onAllowChanges} />
+                  {mod.window && <ModWindowStatus mod={mod} paused={paused} />}
                   <div
                     className="flex flex-col gap-2"
                     data-mod-workspaces-section={mod.id}
