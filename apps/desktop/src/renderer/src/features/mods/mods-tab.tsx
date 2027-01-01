@@ -716,7 +716,7 @@ export function ModsTab({
     setNewModPrompt('');
     setNewModSlot(null);
     onAskLoop(
-      `Create a new n8n Werk mod in ${dir}/<mod-id>/ with a mod.json manifest and host.ts entrypoint, then reload it with werk_mods so it appears in Settings → Mods right away.${slotContext} What I want it to do: ${clean}`,
+      `Create a new n8n Werk mod. Start it with werk_mods action "new", which makes it in ${dir}/<mod-id>/ as a git repository I can share, then build it there and reload it.${slotContext} What I want it to do: ${clean}`,
     );
   }
 
@@ -926,6 +926,10 @@ export function ModsTab({
               <DropdownMenuItem onClick={() => void handleOpenImportPicker()}>
                 <FileIcon className="size-3.5" />
                 From a file…
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void mods.linkFolder()}>
+                <FolderOpenIcon className="size-3.5" />
+                From a folder you work in…
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>

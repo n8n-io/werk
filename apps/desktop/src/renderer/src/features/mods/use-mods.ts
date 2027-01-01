@@ -69,6 +69,8 @@ export interface ModsState {
   openUpdate: (id: string) => Promise<OpenedImport>;
   /** Looks for updates of one mod, or of all. */
   checkUpdates: (id?: string) => Promise<void>;
+  /** Lets the user pick the folder they work on a mod in, and runs it from there. */
+  linkFolder: () => Promise<void>;
   /** Stops following a mod's repository. */
   forgetSource: (id: string) => Promise<void>;
   applyImport: (
@@ -300,6 +302,8 @@ export function useMods(active: boolean): ModsState {
     openSource: source => opened(host.modsOpenSource({source})),
     openUpdate: id => opened(host.modsOpenUpdate(id)),
     checkUpdates: id => run(() => host.modsCheckUpdates(id)),
+    linkFolder: () =>
+      run(async () => (await host.modsLinkFolder()) ?? host.modsList()),
     forgetSource: id => run(() => host.modsForgetSource(id)),
     applyImport: async (token, items) => {
       const seq = ++seqRef.current;

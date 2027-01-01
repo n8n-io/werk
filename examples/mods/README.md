@@ -299,6 +299,23 @@ The agent knows how mods work. Settings → Mods → **New mod**, or in any thre
 It can write the files and reload the mod, but not approve it: that's yours, in Settings → Mods. Allow changes there
 while you work on it together. To change one you have, open its page and press **Ask n8n Werk to change it**.
 
+## Share it
+
+A mod is a git repository with `mod.json` at its top. Ask Werk's agent for a new one, and it makes the whole repository:
+the mod, a README, a changelog, a test and a check for GitHub.
+
+1. **Publish it.** Commit, and push it to GitHub, as a public or a private repository. Call it `werk-<name>` and give it
+   the topic `werk-mod`, so that others find it.
+2. **Others add it** with **Settings** → **Mods** → **Add** → **From GitHub**, and paste `owner/repo`. They see what it
+   can do and its code before it runs.
+3. **Release a new version.** Raise `version` in `mod.json`, say what is new in `CHANGELOG.md` under the same number, and
+   push a tag such as `v1.1.0`. Werk looks once a day and shows people what is new. Nothing updates by itself.
+
+Commit what runs: Werk never builds a mod and never installs packages for it. To work on one you have as a repository
+elsewhere, use **Add** → **From a folder you work in**.
+
+The examples here can be added the same way, each by the link to its folder on GitHub.
+
 ## Good to know
 
 - **It's all in one file:** `.types/werk.d.ts` in your mods folder has everything `werk` can do, with comments.
