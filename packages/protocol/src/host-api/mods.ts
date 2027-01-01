@@ -270,7 +270,7 @@ export interface ModNewAsks {
     tools: string[];
     /** It can also change things there. */
     write?: boolean;
-    /** `server` is a part of the name: one app that has it, or all that do. */
+    /** `server` is a part of the name, or several with "or" between: one app that has it, or all that do. */
     matches?: 'one' | 'all';
   }>;
 }

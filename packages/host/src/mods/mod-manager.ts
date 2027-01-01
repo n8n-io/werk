@@ -1165,6 +1165,9 @@ export class ModManager {
     this.deps.uiEffect?.(effect),
   );
 
+  /** How often a mod's changes stopped being allowed, for a start that was under way then. */
+  private readonly revoked = new Map<string, number>();
+
   private readonly pendingPrompts = new Map<
     string,
     {
@@ -1904,6 +1907,8 @@ export class ModManager {
   }
 
   private forgetAllowance(modId: string): void {
+    if (this.allowedChanges.has(modId))
+      this.revoked.set(modId, (this.revoked.get(modId) ?? 0) + 1);
     this.allowedChanges.get(modId)?.unwatch();
     this.allowedChanges.delete(modId);
   }
@@ -5854,14 +5859,17 @@ export class ModManager {
 
     let loadedDef: HostModDefinition | undefined;
 
+    const revoked = this.revoked.get(item.id);
+
     try {
       const fingerprint = this.modFingerprint(item);
       const def = await this.loadHostModule(item);
 
-      // While it loaded, its changes may have stopped being allowed, or it was changed, turned off or removed.
+      // While it loaded, its changes may have stopped being allowed, or it was changed, turned off or removed. What was
+      // loaded can be a change that is gone from the folder by now, so what is there isn't enough to go by.
       item.contents = undefined;
 
-      if (!this.mayStart(item)) {
+      if (this.revoked.get(item.id) !== revoked || !this.mayStart(item)) {
         setImmediate(() => void this.refresh().catch(() => {}));
 
         return;
