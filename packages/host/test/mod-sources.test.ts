@@ -216,6 +216,8 @@ test('refuses secrets, options and what is no repository', () => {
     'hello',
     '--upload-pack=x/y',
     'ext::sh -c whoami',
+    '-x@example.com:a/b',
+    'git@-x.example.com:a/b',
     'https://github.com/a',
     'a/b@--output=x',
     'a/b@',

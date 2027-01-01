@@ -73,10 +73,25 @@ async function listFiles(dir: string): Promise<string[]> {
   }
 }
 
-/** The files changed since the last commit, those that are gone left out. */
+/** The files changed since the last commit, or all of them before the first one. Those that are gone are left out. */
 async function changedFiles(dir: string): Promise<string[]> {
+  const hasCommit = await git(dir, 'rev-parse', '-q', '--verify', 'HEAD').then(
+    () => true,
+    () => false,
+  );
+
   const [changed, added, gone] = await Promise.all([
-    git(dir, 'diff', '--name-only', '--relative', '-z', 'HEAD'),
+    hasCommit
+      ? git(
+          dir,
+          'diff',
+          '--name-only',
+          '--relative',
+          '--diff-filter=d',
+          '-z',
+          'HEAD',
+        )
+      : git(dir, 'ls-files', '-z', '-c'),
     git(dir, 'ls-files', '-z', '-o', '--exclude-standard'),
     git(dir, 'ls-files', '-z', '-d'),
   ]).catch(() => [[], [], []]);
@@ -217,10 +232,12 @@ function start(ctx: HostModContext) {
     'draft',
     payload => {
       const threadId = text(payload, 'thread');
+      // A page whose thread hasn't started has no id yet, but a key: `new:<workspace>:<place>`.
+      const unsent = /^new:([^:]+):/.exec(threadId)?.[1];
 
       return ctx.threads.draft({
         prompt: text(payload, 'prompt'),
-        ...(threadId ? {threadId} : {}),
+        ...(unsent ? {workspaceId: unsent} : threadId ? {threadId} : {}),
       });
     },
     people,

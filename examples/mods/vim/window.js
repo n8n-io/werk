@@ -3426,6 +3426,8 @@
   const WAITS =
     /^(cursor|visual|copy|scroll|search\.(next|previous)$|werk:mod:)/;
 
+  const LEAVES = /^werk:(next-tab|prev-tab|next-needy)$/;
+  const COPIES = /^(copy|werk:mod:)/;
   const ESCAPE_MS = 200;
   const LINE_PX = 60;
   const SETTLE_MS = [100, 300, 1e3];
@@ -3886,21 +3888,31 @@
       const {keymaps} = host.config();
       const contexts = contextsNow(focused());
       let before = '';
+      let copies = false;
       const tokens = [...waiting.map(tokenOf), token];
 
       for (const [index, each] of tokens.entries()) {
         const keys = before === '' ? (each ?? '') : `${before} ${each}`;
         const match = matchKeys(keymaps, contexts, keys);
         const last2 = index === tokens.length - 1;
+
         if (match.kind === 'pending') before = keys;
-        else if (last2 && match.kind === 'run' && !WAITS.test(match.action)) {
+        else if (
+          last2 &&
+          match.kind === 'run' &&
+          !WAITS.test(match.action) &&
+          !(copies && LEAVES.test(match.action))
+        ) {
           typed = before;
           const own2 = before === '' ? 0 : before.split(' ').length;
           if (waiting.length > own2)
             later(() => note('Not all done: the text was still loading'), 0);
 
           return true;
-        } else before = '';
+        } else {
+          before = '';
+          if (match.kind === 'run' && COPIES.test(match.action)) copies = true;
+        }
       }
 
       return false;

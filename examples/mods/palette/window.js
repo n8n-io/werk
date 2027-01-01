@@ -1193,6 +1193,7 @@
       let items = [];
       let selected = 0;
       let chosen = false;
+      let enterWaits = false;
       let menu = null;
       const scrim = el('div', 'myp-scrim');
       const box = el('div', 'myp-box');
@@ -1298,6 +1299,7 @@
 
       const choose = i => {
         chosen = true;
+        enterWaits = false;
         select(i);
       };
 
@@ -1418,6 +1420,12 @@
           : [];
       };
 
+      const filesToCome = () =>
+        thread !== void 0 &&
+        filesFor !== input.value &&
+        (scope === 'files' ||
+          (scope === 'all' && input.value.trim().length > 1));
+
       const render = (keep, at = 0) => {
         const source = {
           commands,
@@ -1457,12 +1465,24 @@
         const kept = keep ? items.findIndex(item => item.id === keep) : -1;
         selected = 0;
         select(kept >= 0 ? kept : at);
+
+        if (!chosen && items[0]?.kind === 'draft' && filesToCome()) {
+          list
+            .querySelector('[aria-selected="true"]')
+            ?.setAttribute('aria-selected', 'false');
+
+          input.removeAttribute('aria-activedescendant');
+          selected = -1;
+          drawFoot();
+        }
       };
 
       const redraw = () => {
         if (aliasing) return;
         const top = list.scrollTop;
-        render(chosen ? items[selected]?.id : void 0, chosen ? selected : 0);
+        const item = items[selected];
+        const stays = chosen || (input.value.trim() && item?.kind !== 'file');
+        render(stays ? item?.id : void 0, chosen ? selected : 0);
         list.scrollTop = top;
       };
 
@@ -1479,6 +1499,10 @@
               files = paths;
               filesFor = query;
               redraw();
+              if (!enterWaits) return;
+              enterWaits = false;
+              status.textContent = '';
+              run();
             };
 
             werk2.host
@@ -1491,6 +1515,7 @@
 
       const search = () => {
         chosen = false;
+        enterWaits = false;
         status.textContent = '';
         closeMenu();
         render();
@@ -1557,6 +1582,7 @@
         input.value = typed;
         searching();
         render(id);
+        findFiles();
         if (keepIt)
           status.textContent = alias
             ? `“${title}” is now “${alias}”.`
@@ -1699,6 +1725,14 @@
 
       const run = () => {
         const item = items[selected];
+
+        if (!chosen && filesToCome() && (!item || item.kind === 'file')) {
+          enterWaits = true;
+          status.textContent = 'Looking for files…';
+
+          return;
+        }
+
         if (!item) return;
         if (item.kind === 'more') return setScope(item.scope);
 
