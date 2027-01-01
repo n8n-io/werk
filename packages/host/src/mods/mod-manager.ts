@@ -26,7 +26,21 @@ import {
   type ToolNamespace,
   type Tools,
 } from '@n8n-werk/core';
-import type {Attachment, ClientMsg, CoreEvent} from '@n8n-werk/protocol';
+import {
+  type Attachment,
+  type ClientMsg,
+  type CoreEvent,
+  MAX_MESSAGE_REFERENCES,
+  MAX_MESSAGE_REFERENCES_BYTES,
+  MAX_REFERENCE_ID_LENGTH,
+  MAX_REFERENCE_KIND_LENGTH,
+  MAX_REFERENCE_LABEL_LENGTH,
+  MAX_REFERENCE_SOURCE_LENGTH,
+  MAX_REFERENCE_SUMMARY_LENGTH,
+  type MessageReference,
+  measureMessageReferenceBytes,
+  sanitizePlainJsonObject,
+} from '@n8n-werk/protocol';
 import type {Bot} from '@n8n-werk/protocol/host-api/bots';
 import {isLucideIconName} from '@n8n-werk/protocol/host-api/icons';
 import {
@@ -732,8 +746,161 @@ function parseOpenFileInput(
   };
 }
 
+/** Validates and normalizes structured per-message references passed by a mod. */
+function parseModReferences(
+  raw: unknown,
+  apiName: string,
+  defaultSource: string,
+): MessageReference[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw))
+    throw new Error(`${apiName}: references must be an array.`);
+  if (raw.length === 0) return undefined;
+  if (raw.length > MAX_MESSAGE_REFERENCES)
+    throw new Error(
+      `${apiName}: at most ${MAX_MESSAGE_REFERENCES} references are allowed per message.`,
+    );
+
+  const seenIds = new Set<string>();
+  const normalized: MessageReference[] = [];
+  const fallbackSource = defaultSource
+    .trim()
+    .slice(0, MAX_REFERENCE_SOURCE_LENGTH);
+
+  for (const [i, entry] of raw.entries()) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error(`${apiName}: references[${i}] must be an object.`);
+    }
+
+    const item = entry as Record<string, unknown>;
+
+    if (typeof item.label !== 'string' || !item.label.trim()) {
+      throw new Error(
+        `${apiName}: references[${i}].label must be a non-empty string.`,
+      );
+    }
+
+    const label = item.label.trim();
+
+    if (label.length > MAX_REFERENCE_LABEL_LENGTH) {
+      throw new Error(
+        `${apiName}: references[${i}].label is longer than ${MAX_REFERENCE_LABEL_LENGTH} characters.`,
+      );
+    }
+
+    let id: string;
+
+    if (item.id === undefined) {
+      id = `ref-${i + 1}-${randomUUID().slice(0, 8)}`;
+    } else if (typeof item.id !== 'string' || !item.id.trim()) {
+      throw new Error(
+        `${apiName}: references[${i}].id must be a non-empty string.`,
+      );
+    } else {
+      id = item.id.trim();
+
+      if (id.length > MAX_REFERENCE_ID_LENGTH) {
+        throw new Error(
+          `${apiName}: references[${i}].id is longer than ${MAX_REFERENCE_ID_LENGTH} characters.`,
+        );
+      }
+    }
+
+    if (seenIds.has(id)) {
+      throw new Error(`${apiName}: duplicate reference id "${id}".`);
+    }
+
+    seenIds.add(id);
+
+    let kind: string | undefined;
+
+    if (item.kind !== undefined) {
+      if (typeof item.kind !== 'string' || !item.kind.trim()) {
+        throw new Error(
+          `${apiName}: references[${i}].kind must be a non-empty string.`,
+        );
+      }
+
+      kind = item.kind.trim();
+
+      if (kind.length > MAX_REFERENCE_KIND_LENGTH) {
+        throw new Error(
+          `${apiName}: references[${i}].kind is longer than ${MAX_REFERENCE_KIND_LENGTH} characters.`,
+        );
+      }
+    }
+
+    let summary: string | undefined;
+
+    if (item.summary !== undefined) {
+      if (typeof item.summary !== 'string' || !item.summary.trim()) {
+        throw new Error(
+          `${apiName}: references[${i}].summary must be a non-empty string.`,
+        );
+      }
+
+      summary = item.summary.trim();
+
+      if (summary.length > MAX_REFERENCE_SUMMARY_LENGTH) {
+        throw new Error(
+          `${apiName}: references[${i}].summary is longer than ${MAX_REFERENCE_SUMMARY_LENGTH} characters.`,
+        );
+      }
+    }
+
+    let source: string | undefined;
+
+    if (item.source !== undefined) {
+      if (typeof item.source !== 'string' || !item.source.trim()) {
+        throw new Error(
+          `${apiName}: references[${i}].source must be a non-empty string.`,
+        );
+      }
+
+      source = item.source.trim();
+
+      if (source.length > MAX_REFERENCE_SOURCE_LENGTH) {
+        throw new Error(
+          `${apiName}: references[${i}].source is longer than ${MAX_REFERENCE_SOURCE_LENGTH} characters.`,
+        );
+      }
+    } else if (fallbackSource) {
+      source = fallbackSource;
+    }
+
+    let data: Record<string, unknown> | undefined;
+
+    if (item.data !== undefined) {
+      data = sanitizePlainJsonObject(
+        item.data,
+        `${apiName}: references[${i}].data`,
+      );
+    }
+
+    normalized.push({
+      id,
+      label,
+      ...(kind ? {kind} : {}),
+      ...(summary ? {summary} : {}),
+      ...(source ? {source} : {}),
+      ...(data !== undefined ? {data} : {}),
+    });
+  }
+
+  if (measureMessageReferenceBytes(normalized) > MAX_MESSAGE_REFERENCES_BYTES) {
+    throw new Error(
+      `${apiName}: references exceed the ${MAX_MESSAGE_REFERENCES_BYTES}-byte total limit.`,
+    );
+  }
+
+  return normalized;
+}
+
 /** Checks what a mod passed to `ctx.threads.draft`, which arrives from untyped JS. */
-function parseDraftInput(input: unknown): ModDraftThreadInput {
+function parseDraftInput(
+  input: unknown,
+  modName: string,
+): ModDraftThreadInput & {references?: MessageReference[]} {
   if (!input || typeof input !== 'object')
     throw new Error('threads.draft: expected an object with a prompt.');
   const raw = input as Record<string, unknown>;
@@ -742,12 +909,33 @@ function parseDraftInput(input: unknown): ModDraftThreadInput {
     if (raw[key] !== undefined && typeof raw[key] !== 'string')
       throw new Error(`threads.draft: ${key} must be a string.`);
 
-  const {prompt, workspaceId, projectId, threadId} =
+  if (
+    raw.target !== undefined &&
+    raw.target !== 'new' &&
+    raw.target !== 'thread'
+  ) {
+    throw new Error('threads.draft: target must be "new" or "thread".');
+  }
+
+  const {prompt, workspaceId, projectId, threadId, target} =
     raw as Partial<ModDraftThreadInput> & {projectId?: string};
 
+  if (target === 'thread' && !threadId?.trim()) {
+    throw new Error(
+      'threads.draft: threadId is required when target is "thread".',
+    );
+  }
+
+  const references = parseModReferences(
+    raw.references,
+    'threads.draft',
+    modName,
+  );
+
   const resolvedWorkspaceId = workspaceId ?? projectId;
-  const text = prompt?.trim();
-  if (!text) throw new Error('threads.draft: prompt is required.');
+  const text = (prompt ?? '').trim();
+  if (!text && !references?.length)
+    throw new Error('threads.draft: prompt is required.');
   if (text.length > MAX_DRAFT)
     throw new Error(
       `threads.draft: prompt is longer than ${MAX_DRAFT} characters.`,
@@ -757,6 +945,8 @@ function parseDraftInput(input: unknown): ModDraftThreadInput {
     prompt: text,
     ...(resolvedWorkspaceId && {workspaceId: resolvedWorkspaceId}),
     ...(threadId && {threadId}),
+    ...(target && {target}),
+    ...(references?.length ? {references} : {}),
   };
 }
 
@@ -4350,8 +4540,33 @@ export class ModManager {
         deliver: (threadId, message) => {
           requirePerm('threads.deliver');
 
+          if (!message || typeof message !== 'object') {
+            throw new Error('bots.deliver: expected a message object.');
+          }
+
+          if (typeof message.text !== 'string') {
+            throw new Error('bots.deliver: text must be a string.');
+          }
+
+          const references = parseModReferences(
+            message.references,
+            'bots.deliver',
+            this.displayName(item.id),
+          );
+
+          if (
+            !message.text.trim() &&
+            !message.attachments?.length &&
+            !references?.length
+          ) {
+            throw new Error(
+              'bots.deliver: message needs text, an attachment, or a reference.',
+            );
+          }
+
           return this.deps.deliver(threadId, {
             ...message,
+            ...(references?.length ? {references} : {}),
             external: message.external ?? {modId},
           });
         },
@@ -4445,10 +4660,8 @@ export class ModManager {
               'threads.draft only works while the mod handles a command, menu item or RPC call.',
             );
 
-          this.deps.draftThread(
-            parseDraftInput(input),
-            this.displayName(item.id),
-          );
+          const modName = this.displayName(item.id);
+          this.deps.draftThread(parseDraftInput(input, modName), modName);
         },
       },
       emit: (event, data) => {

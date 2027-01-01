@@ -5,6 +5,7 @@ import type {
   McpUpdateCard,
   MemoryProposalRef,
   MessageIntent,
+  MessageReference,
   PendingAction,
   PermissionRule,
   RecalledEntry,
@@ -85,6 +86,8 @@ export type Item =
       text: string;
       threadId: string;
       attachments: Attachment[];
+      /** Structured references attached to this message, shown as inspectable chips in chat. */
+      references?: MessageReference[];
       /** Set when the app wrote the message for the user, e.g. asking the agent to commit. */
       intent?: MessageIntent;
       /** Sent to steer a running turn, so it's part of that turn rather than the start of one. */
@@ -794,6 +797,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         text: e.text,
         threadId: e.sessionId,
         attachments: e.attachments ?? [],
+        ...(e.references?.length ? {references: e.references} : {}),
         intent: e.intent,
         ...(e.edited && {edited: true}),
         ...(switched && {
@@ -842,6 +846,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           text: e.text,
           threadId: e.sessionId,
           attachments: e.attachments ?? [],
+          ...(e.references?.length ? {references: e.references} : {}),
           ...(e.intent && {intent: e.intent}),
           steered: true,
           steeredAt: e.at,

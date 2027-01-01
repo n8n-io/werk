@@ -163,8 +163,30 @@ export default {
 - `ctx.workspace`: `workspaces()` / `list()` (id, name, dirs; legacy alias `projects()`), `threads(workspaceId?)` (id, title, workspaceId, branch, running, updatedAt), `enabledIds()` (`string[] | null`, `null` = all workspaces), `isEnabled(workspaceId)`, `onEnabledChange((ids: string[] | null) => ...)`
 - `ctx.mcp` (needs `mcp.read`, plus `mcp.write` for approval-gated writes): `servers()`, `slot(slotId)` (resolves server names bound to a portable `mcpSlots` entry), `status(server)`, `call(server, tool, args?, {timeoutMs?, signal?})`, `listResources(server)`, `readResource(server, uri)`, `onChange(fn)`
 - `ctx.onThreadEvent(fn)`, `ctx.onTurnFinished(fn)`, `ctx.onBotEvent(fn)`, `ctx.extendBotPrompt(fn)`, `ctx.extendThreadPrompt(fn)` (needs `threads.prompt`: injects dynamic context into threads)
-- `ctx.bots`: `all()`, `get(id)`, `ofThread(threadId)`, `deliver(threadId, {text, attachments?, external?})`
-- `ctx.threads`: `events(threadId)`, `running(threadId)`, `owner(threadId)`, `respondApproval(threadId, msg)`, `saveAttachment(threadId, input)`, `workspaceDirs(threadId)`, `create({title?, workspaceId?, groupKey?, modelId?, mcpServers?, systemPrompt?})` (needs `threads.create`), `listMine(groupKey?)`, `draft({prompt, workspaceId?, threadId?})` (defaults to the most recent workspace when `workspaceId`/`threadId` are omitted; legacy `projectId` also accepted) (needs `threads.draft`: opens a new thread's page with `prompt` in its box; the user reads, edits and sends it, so it runs with their usual model and access. Pass the command/menu `context.threadId` to open it where that thread works, or a `workspaceId` for that workspace's main checkout. Only works while handling a command, menu item or RPC call. It returns nothing, as no thread exists until the user sends. Does nothing in the CLI)
+- `ctx.bots`: `all()`, `get(id)`, `ofThread(threadId)`, `deliver(threadId, {text, attachments?, references?, external?})` (needs `threads.deliver`)
+- `ctx.threads`: `events(threadId)`, `running(threadId)`, `owner(threadId)`, `respondApproval(threadId, msg)`, `saveAttachment(threadId, input)`, `workspaceDirs(threadId)`, `create({title?, workspaceId?, groupKey?, modelId?, mcpServers?, systemPrompt?})` (needs `threads.create`), `listMine(groupKey?)`, `draft({prompt, workspaceId?, threadId?, target?, references?})` (defaults to the most recent workspace when `workspaceId`/`threadId` are omitted; legacy `projectId` also accepted) (needs `threads.draft`: opens a new thread composer by default, or fills an existing thread's composer when `target: 'thread'` and `threadId` are passed. Pre-fills `prompt` and optional `references` as removable, inspectable chips so the user can edit before sending. Only works while handling a command, menu item or RPC call. Does nothing in the CLI)
+  - **Structured chat references (`references?: ModMessageReference[]`)**: attach up to 16 structured references per message on `ctx.bots.deliver` or `ctx.threads.draft` (`{id?, label, kind?, summary?, source?, data?}`, up to 16 KB JSON per item / 64 KB total). Chat renders each reference as a compact, accessible, inspectable chip (using `label`, never raw JSON), and passes `data` to the assistant as untrusted message-scoped data. Example:
+    ```js
+    ctx.threads.draft({
+      target: 'thread',
+      threadId: context.threadId,
+      prompt: '@Werk make it grey',
+      references: [
+        {
+          id: 'part-radome-lid',
+          label: '@radome_lid',
+          kind: 'cad-part',
+          summary: 'Radome lid shell (142 × 142 × 38 mm)',
+          data: {
+            modelPath: 'cad/drone_assembly.glb',
+            partId: 'radome_lid',
+            coordinates: {x: 0, y: 12.5, z: 44.0},
+            measurementsMm: {width: 142, depth: 142, height: 38},
+          },
+        },
+      ],
+    });
+    ```
 - `ctx.tasks` (needs `tasks.read`, plus `tasks.write` for mutations; linked `thread.summary` requires `threads.events`): `list(filter?)`, `get(id)`, `forThread(threadId)`, `create(input)` (`runInLoop` is rejected; use `ctx.threads.create` + `ctx.tasks.linkThread`), `update(id, patch)`, `linkThread(taskId, threadId)`, `unlinkThread(taskId)`, `onChange(fn)`
 - `ctx.log`: `info(...)`, `warn(...)`, `error(...)`
 

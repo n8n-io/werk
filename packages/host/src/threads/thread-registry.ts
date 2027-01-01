@@ -22,6 +22,7 @@ import {
 import {
   type Attachment,
   type CoreEvent,
+  type MessageReference,
   type McpUpdateCard,
   memoryMarks,
   type PermissionRule,
@@ -539,7 +540,12 @@ export class ThreadRegistry {
     t.seen.add(item.messageId);
     t.handed.push({item, until});
     if (message)
-      session.steer(message.text, message.attachments, message.intent);
+      session.steer(
+        message.text,
+        message.attachments,
+        message.intent,
+        message.references,
+      );
     else if (expired) session.expire(expired.requestId, expired.afterMs);
     else if (control)
       void session.handle(control).catch(err => {
@@ -1264,7 +1270,7 @@ export class ThreadRegistry {
   async rewind(
     threadId: string,
     turns: number,
-  ): Promise<{attachments: Attachment[]}> {
+  ): Promise<{attachments: Attachment[]; references: MessageReference[]}> {
     if (this.running(threadId))
       throw new Error('Wait for the agent to finish before editing.');
 
@@ -1339,7 +1345,10 @@ export class ThreadRegistry {
     await write;
     this.deps.onThreadChanged(threadId);
 
-    return {attachments: target.attachments ?? []};
+    return {
+      attachments: target.attachments ?? [],
+      references: target.references ?? [],
+    };
   }
 
   /** Whether the loaded thread skipped an out-of-range checkpoint and needs repair before further writes. */

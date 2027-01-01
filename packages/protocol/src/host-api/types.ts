@@ -7,6 +7,7 @@ import type {
   CoreEvent,
   ExternalOrigin,
   MessageIntent,
+  MessageReference,
   ModelCapabilities,
   ModelReasoning,
   NetworkAccess,
@@ -1277,6 +1278,8 @@ export interface QueuedMessage {
   text: string;
   /** Already saved with the thread, so they're ready when the message goes out. */
   attachments: Attachment[];
+  /** Structured references attached to this message, shown as inspectable chips in chat. */
+  references?: MessageReference[];
   intent?: MessageIntent;
   external?: ExternalOrigin;
   /** The user wrote it themselves in the composer (see `turn.started`). */

@@ -8,6 +8,7 @@ import {
   type CoreEventInput,
   type ExternalOrigin,
   type MessageIntent,
+  type MessageReference,
   type RecalledEntry,
   STEERED,
   type TurnStatus,
@@ -17,7 +18,10 @@ import type {ModelMessage, ToolResultPart} from 'ai';
 
 import type {Jobs} from '../../execution/jobs.ts';
 import {SCRIPT_MODE_SECTION} from '../../harness/script-mode.ts';
-import {userContent} from '../../intelligence/attachments.ts';
+import {
+  formatMessageReferencesForModel,
+  userContent,
+} from '../../intelligence/attachments.ts';
 import {
   announcedContext,
   buildContext,
@@ -446,6 +450,8 @@ export class Session {
           options,
           msg.external,
           msg.typed,
+          undefined,
+          msg.references ?? [],
         );
 
         return;
@@ -598,11 +604,18 @@ export class Session {
     text: string,
     attachments: Attachment[] = [],
     intent?: MessageIntent,
+    references: MessageReference[] = [],
   ): boolean {
     if (!this.running) return false;
     if (attachments.length && !this.opts.readAttachment)
       throw new Error("This session can't receive attachments");
-    const steer: Steer = {text, attachments, ...(intent && {intent})};
+    const steer: Steer = {
+      text,
+      attachments,
+      references,
+      ...(intent && {intent}),
+    };
+
     this.steers.push(steer);
     this.replyQuickly(steer);
     // An agent waiting on a command gets the message now rather than when the wait ends.
@@ -663,6 +676,7 @@ export class Session {
         at: Date.now(),
         text: steer.text,
         ...(steer.attachments.length ? {attachments: steer.attachments} : {}),
+        ...(steer.references.length ? {references: steer.references} : {}),
         ...(steer.intent && {intent: steer.intent}),
       });
 
@@ -677,11 +691,22 @@ export class Session {
   private keepShownSteers(): void {
     for (const steer of this.steers.filter(s => s.shown)) {
       steer.asking?.abort();
+      const steeredText = `${steer.text}${repliedNote(steer.reply)}`;
+      const steeredContent = steer.references.length
+        ? [
+            {type: PART.text, text: steeredText},
+            {
+              type: PART.text,
+              text: formatMessageReferencesForModel(steer.references),
+            },
+          ]
+        : steeredText;
+
       this.messages.push(
         withTime(
           {
             role: ROLE.user,
-            content: `${steer.text}${repliedNote(steer.reply)}`,
+            content: steeredContent,
             providerOptions: STEERED,
           },
           Date.now(),
@@ -847,6 +872,7 @@ export class Session {
     external?: ExternalOrigin,
     typed?: true,
     open?: OpenTurn,
+    references: MessageReference[] = [],
   ): Promise<TurnResult | undefined> {
     if (this.running)
       throw new Error('A turn is already running in this session');
@@ -957,6 +983,7 @@ export class Session {
         at: startedAt,
         text,
         ...(attachments.length ? {attachments} : {}),
+        ...(references.length ? {references} : {}),
         ...(intent ? {intent} : {}),
         ...(external ? {external} : {}),
         ...(edited ? {edited: true} : {}),
@@ -974,9 +1001,10 @@ export class Session {
     try {
       if (!open) {
         const inputs = this.opts.modelInputs ?? DEFAULT_MODEL_INPUTS;
-        const content = read
-          ? await userContent(text, attachments, read, inputs)
-          : text;
+        const content =
+          read || references.length
+            ? await userContent(text, attachments, read, inputs, references)
+            : text;
 
         // Dated, so observations can say when things happened.
         // A message the app wrote (commit, continue) is marked, so memory never reads its wording as the user's.
@@ -1793,14 +1821,15 @@ export class Session {
 
     while (this.steers.length) {
       const steer = this.steers[0]!;
-      const {text, attachments, intent} = steer;
+      const {text, attachments, references, intent} = steer;
       this.takingSteer = true;
       let content: Awaited<ReturnType<typeof userContent>> | string;
 
       try {
-        content = read
-          ? await userContent(text, attachments, read, inputs)
-          : text;
+        content =
+          read || references.length
+            ? await userContent(text, attachments, read, inputs, references)
+            : text;
       } finally {
         this.takingSteer = false;
       }
@@ -1821,6 +1850,7 @@ export class Session {
           at: Date.now(),
           text,
           ...(attachments.length ? {attachments} : {}),
+          ...(references.length ? {references} : {}),
           ...(intent && {intent}),
         });
 
@@ -2022,6 +2052,7 @@ export class Session {
 interface Steer {
   text: string;
   attachments: Attachment[];
+  references: MessageReference[];
   /** Who sent it, when it wasn't the user typing it, e.g. another thread; the transcript shows it the same way. */
   intent?: MessageIntent;
   /** The quick reply being written for it, if any (see `SessionOptions.quickReply`). */

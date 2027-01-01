@@ -2,6 +2,7 @@ import {
   type MemoryLearned,
   memoryScopeKey,
   type RecalledEntry,
+  type MessageReference,
 } from '@n8n-werk/protocol';
 import {stripHandoff} from '@n8n-werk/protocol/host-api/bots';
 import type {
@@ -40,6 +41,7 @@ import {CostTag} from '@/components/cost-tag';
 import {ChevronRightIcon, ForkIcon, SpinnerIcon} from '@/components/icons';
 import {Markdown} from '@/components/markdown';
 import {Mascot} from '@/components/mascot';
+import {ReferenceChipList} from '@/components/reference-chip';
 import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ArtifactCard} from '@/features/artifacts';
@@ -1645,12 +1647,24 @@ export function TranscriptView({
                                                     key={m.id}
                                                     data-sent
                                                     data-user-bubble
-                                                    className="my-2 flex max-w-[80%] flex-col items-end self-end"
+                                                    className="my-2 flex max-w-[80%] flex-col items-end gap-1.5 self-end"
                                                   >
-                                                    <UserMessageText
-                                                      tint={bot.color}
-                                                      text={m.text}
-                                                    />
+                                                    {m.references &&
+                                                      m.references.length >
+                                                        0 && (
+                                                        <ReferenceChipList
+                                                          references={
+                                                            m.references
+                                                          }
+                                                          align="end"
+                                                        />
+                                                      )}
+                                                    {m.text.trim() && (
+                                                      <UserMessageText
+                                                        tint={bot.color}
+                                                        text={m.text}
+                                                      />
+                                                    )}
                                                   </div>
                                                 ))}
                                               {running && bot && (
@@ -2734,6 +2748,9 @@ function GroupedItemBody({
               ))}
             </div>
           )}
+          {item.references && item.references.length > 0 && (
+            <ReferenceChipList references={item.references} align="end" />
+          )}
           {commit ? (
             <CommitRequest
               id={item.id}
@@ -3071,7 +3088,7 @@ export interface BotLook {
    * Messages the user sent while it works that it hasn't put in the conversation yet: they show as sent at once, as in a
    * chat, and take their place in the conversation when it replies to them or reads them.
    */
-  sent?: {id: string; text: string}[];
+  sent?: {id: string; text: string; references?: MessageReference[]}[];
   /** The user's other bots, so the ones it talks to show by name and open on a click. */
   peers?: readonly BotPeer[];
   delegatedWaiting?: readonly WaitingSource[];

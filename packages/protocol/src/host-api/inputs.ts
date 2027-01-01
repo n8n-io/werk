@@ -6,6 +6,7 @@ import {
   FavoriteModel,
   FeatureFlagId,
   MAX_ATTACHMENTS,
+  MessageReferenceList,
   MAX_BOT_TEAM_MAX_DEPTH,
   MessageIntent,
   MessageWhileRunning,
@@ -167,6 +168,7 @@ export const MessageInput = z
   .strictObject({
     text: text(200_000),
     attachments: z.array(AttachmentInput).max(MAX_ATTACHMENTS),
+    references: MessageReferenceList.optional(),
     intent: MessageIntent.optional(),
     /** When starting a blank thread in the main checkout, make a new worktree from the default branch and start there. */
     freshWorktree: z.boolean().optional(),
@@ -179,8 +181,8 @@ export const MessageInput = z
     source: z.enum(['cli']).optional(),
   })
   .refine(
-    m => m.text.trim() || m.attachments.length,
-    'A message needs text or an attachment.',
+    m => m.text.trim() || m.attachments.length || m.references?.length,
+    'A message needs text, an attachment, or a reference.',
   );
 export type MessageInput = z.infer<typeof MessageInput>;
 
@@ -196,6 +198,7 @@ export const StartThreadInput = z
     id: Id.optional(),
     text: text(200_000),
     attachments: z.array(AttachmentInput).max(MAX_ATTACHMENTS),
+    references: MessageReferenceList.optional(),
     /** An enabled model, by name or id. */
     model: text(200).optional(),
     effort: text(40).optional(),
@@ -211,8 +214,8 @@ export const StartThreadInput = z
     observeOnFinish: z.boolean().optional(),
   })
   .refine(
-    m => m.text.trim() || m.attachments.length,
-    'A message needs text or an attachment.',
+    m => m.text.trim() || m.attachments.length || m.references?.length,
+    'A message needs text, an attachment, or a reference.',
   );
 export type StartThreadInput = z.infer<typeof StartThreadInput>;
 
@@ -220,6 +223,7 @@ export const QueueMessageInput = z
   .strictObject({
     text: text(200_000),
     attachments: z.array(AttachmentInput).max(MAX_ATTACHMENTS),
+    references: MessageReferenceList.optional(),
     intent: MessageIntent.optional(),
     /** Overrides `messageWhileRunning` (and the bot steer default) for this message. */
     mode: MessageWhileRunning.optional(),
@@ -232,8 +236,8 @@ export const QueueMessageInput = z
     typed: z.literal(true).optional(),
   })
   .refine(
-    m => m.text.trim() || m.attachments.length,
-    'A message needs text or an attachment.',
+    m => m.text.trim() || m.attachments.length || m.references?.length,
+    'A message needs text, an attachment, or a reference.',
   );
 export type QueueMessageInput = z.infer<typeof QueueMessageInput>;
 

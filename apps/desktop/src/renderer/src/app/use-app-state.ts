@@ -1,6 +1,7 @@
 import type {
   CoreEvent,
   MessageIntent,
+  MessageReference,
   MessageWhileRunning,
 } from '@n8n-werk/protocol';
 import type {
@@ -166,6 +167,9 @@ function sameWorkspaceSwitch(a: AppState, b: AppState): boolean {
 export interface Restored {
   text: string;
   files: PendingAttachment[];
+  references?: MessageReference[];
+  /** Draft key this failed submission belongs to, so it never restores into another thread. */
+  draftKey?: string;
 }
 
 interface Callbacks {
@@ -274,7 +278,18 @@ export function useAppState(callbacks: Callbacks) {
   // clears the composer; the message waits here until that blank thread is shown.
   const turns = useRef(0);
   const restoreOnShow = useRef<Restored | null>(null);
-  const [restored, setRestored] = useState<Restored | null>(null);
+  const [restoredByKey, setRestoredByKey] = useState<
+    Record<string, Restored[]>
+  >({});
+
+  const pushRestored = useCallback((item: Restored) => {
+    const k = item.draftKey ?? '';
+    setRestoredByKey(prev => ({
+      ...prev,
+      [k]: [...(prev[k] ?? []), item],
+    }));
+  }, []);
+
   // A thread opened here and shown at once, while main switches to it and sends its session.
   const opening = useRef<{
     thread: string;
@@ -431,7 +446,7 @@ export function useAppState(callbacks: Callbacks) {
       }
 
       if (restoreOnShow.current) {
-        setRestored(restoreOnShow.current);
+        pushRestored(restoreOnShow.current);
         restoreOnShow.current = null;
       }
 
@@ -673,10 +688,18 @@ export function useAppState(callbacks: Callbacks) {
 
         if (event.withdrawn && text !== null) {
           const sent = lastSent.current;
-          const message = {text, files: sent?.text === text ? sent.files : []};
+          const same = sent?.text === text;
+          const message: Restored = {
+            text,
+            files: same ? sent.files : [],
+            ...(same && sent.references?.length
+              ? {references: sent.references}
+              : {}),
+          };
+
           turns.current = Math.max(0, turns.current - 1);
           if (turns.current === 0) restoreOnShow.current = message;
-          else setRestored(message);
+          else pushRestored(message);
         }
       }
     }
@@ -1224,7 +1247,7 @@ export function useAppState(callbacks: Callbacks) {
       offBots();
       offSettings();
     };
-  }, [dispatch, store]);
+  }, [dispatch, store, pushRestored]);
 
   /**
    * Sends a message. If the user stops it before a turn starts, the message is given back through `restored`; messages
@@ -1240,18 +1263,32 @@ export function useAppState(callbacks: Callbacks) {
       intent?: MessageIntent,
       threadId?: string | null,
       typed?: boolean,
+      references?: MessageReference[],
+      skipRestore?: boolean,
     ): Promise<boolean> => {
       const attempt = {stopped: false};
       attemptRef.current = attempt;
       setSending(true);
+      const targetDraftKey = threadId ?? openThread.current ?? undefined;
 
       const giveBack = () => {
-        if (!intent) setRestored({text, files: attachments});
+        if (!intent && !skipRestore)
+          pushRestored({
+            text,
+            files: attachments,
+            ...(references?.length ? {references} : {}),
+            ...(targetDraftKey ? {draftKey: targetDraftKey} : {}),
+          });
 
         return false;
       };
 
-      if (!intent) lastSent.current = {text, files: attachments};
+      if (!intent)
+        lastSent.current = {
+          text,
+          files: attachments,
+          ...(references?.length ? {references} : {}),
+        };
 
       try {
         const inputs = await toAttachmentInputs(attachments);
@@ -1275,6 +1312,7 @@ export function useAppState(callbacks: Callbacks) {
         const input = {
           text,
           attachments: inputs,
+          ...(references?.length ? {references} : {}),
           ...(intent ? {intent} : {}),
           ...(wantFresh ? {freshWorktree: true} : {}),
           ...(typed && !intent ? {typed: true as const} : {}),
@@ -1303,16 +1341,30 @@ export function useAppState(callbacks: Callbacks) {
         }
       }
     },
-    [dispatch],
+    [dispatch, pushRestored],
   );
 
   /** The composer has taken the given-back message. */
-  const clearRestored = useCallback(() => setRestored(null), []);
+  const clearRestored = useCallback((item?: Restored) => {
+    setRestoredByKey(prev => {
+      const k = item?.draftKey ?? '';
+      const list = prev[k];
+      if (!list || list.length === 0) return prev;
+      const idx = item ? list.indexOf(item) : 0;
+      if (idx === -1) return prev;
+      const nextList = [...list.slice(0, idx), ...list.slice(idx + 1)];
+      const next = {...prev};
+      if (nextList.length > 0) next[k] = nextList;
+      else delete next[k];
+
+      return next;
+    });
+  }, []);
 
   /** Puts text in the composer, ahead of anything already typed, for the user to finish and send. */
   const draft = useCallback(
-    (text: string) => setRestored({text, files: []}),
-    [],
+    (text: string) => pushRestored({text, files: []}),
+    [pushRestored],
   );
 
   /**
@@ -1328,11 +1380,15 @@ export function useAppState(callbacks: Callbacks) {
       threadId?: string | null,
       /** As for `send`: only the composer passes it. */
       typed?: boolean,
+      references?: MessageReference[],
     ): Promise<boolean> => {
+      const targetDraftKey = threadId ?? openThread.current ?? undefined;
+
       try {
         await host.queueMessage({
           text,
           attachments: await toAttachmentInputs(attachments),
+          ...(references?.length ? {references} : {}),
           ...(intent ? {intent} : {}),
           ...(mode ? {mode} : {}),
           ...(threadId ? {threadId} : {}),
@@ -1343,10 +1399,19 @@ export function useAppState(callbacks: Callbacks) {
       } catch (err) {
         dispatch({type: 'error', text: ipcErrorMessage(err)});
 
+        if (typed && !intent) {
+          pushRestored({
+            text,
+            files: attachments,
+            ...(references?.length ? {references} : {}),
+            ...(targetDraftKey ? {draftKey: targetDraftKey} : {}),
+          });
+        }
+
         return false;
       }
     },
-    [dispatch],
+    [dispatch, pushRestored],
   );
 
   /** Sends a queued message now, steers the running turn with it, or drops it. */
@@ -1518,7 +1583,7 @@ export function useAppState(callbacks: Callbacks) {
     queued,
     botQueueState,
     sending,
-    restored,
+    restoredByKey,
     clearRestored,
     draft,
     send,

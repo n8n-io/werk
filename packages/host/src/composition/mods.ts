@@ -1,5 +1,7 @@
 import {join} from 'node:path';
 
+import type {MessageReference} from '@n8n-werk/protocol';
+
 import type {AppContext} from '../app-context';
 import type {StoredBot} from '../bots/bots';
 import {ModManager} from '../mods/mod-manager';
@@ -76,7 +78,7 @@ export function createModThread(
   };
 }
 
-/** Asks the clients to open a new thread's page with the mod's text in it. The user sends it, or doesn't. */
+/** Asks the clients to open a thread composer (new or existing) with the mod's text and optional references. The user sends it, or doesn't. */
 export function draftModThread(
   ctx: AppContext,
   input: ModDraftThreadInput,
@@ -86,6 +88,29 @@ export function draftModThread(
 
   if (input.threadId && !thread)
     throw new Error(`There is no thread with id ${input.threadId}.`);
+
+  const references = input.references?.length
+    ? (input.references as MessageReference[])
+    : undefined;
+
+  if (input.target === 'thread') {
+    if (!thread)
+      throw new Error(
+        'threads.draft: threadId is required when target is "thread".',
+      );
+
+    ctx.events.push('modThreadDraft', {
+      modName,
+      workspaceId: thread.workspaceId,
+      worktreeId: thread.worktreeId ?? null,
+      placement: ctx.env.cloudOnly ? 'cloud' : (thread.placement ?? 'local'),
+      threadId: thread.id,
+      prompt: input.prompt,
+      ...(references ? {references} : {}),
+    });
+
+    return;
+  }
 
   let workspaceId = input.workspaceId ?? input.projectId ?? thread?.workspaceId;
 
@@ -123,6 +148,7 @@ export function draftModThread(
         ? 'cloud'
         : (near?.placement ?? 'local'),
     prompt: input.prompt,
+    ...(references ? {references} : {}),
   });
 }
 
@@ -228,6 +254,9 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
       ctx.bots.deliver(threadId, {
         text: message.text,
         attachments: message.attachments ?? [],
+        ...(message.references?.length
+          ? {references: message.references as MessageReference[]}
+          : {}),
         ...(message.external ? {external: message.external} : {}),
       }),
     events: threadId => ctx.threads.cachedEvents(threadId),
