@@ -40,12 +40,18 @@ test('says what a mod newly asks for as things it does', () => {
       apps: [
         {server: 'github', tools: ['get_file', 'list_issues']},
         {server: '*', tools: ['*']},
+        {server: 'linear', tools: ['save_issue'], write: true},
+        {server: 'mail', tools: ['*'], matches: 'one'},
+        {server: 'mail', tools: ['*'], matches: 'all', write: true},
       ],
     }),
     [
       'Connect to the internet',
       'github: get_file, list_issues',
       'Any connected app: all tools',
+      'linear: save_issue, also to change things',
+      'An app with “mail” in its name: all tools',
+      'Every app with “mail” in its name: all tools, also to change things',
     ],
   );
 });

@@ -17,7 +17,7 @@ import {afterEach, test, type TestContext} from 'node:test';
 
 import {fileStorage} from '../src/data/file-storage.ts';
 import {KeyCipher} from '../src/key-cipher.ts';
-import {ModManager} from '../src/mods/mod-manager.ts';
+import {ModManager, type ModManagerDeps} from '../src/mods/mod-manager.ts';
 import {ModStore} from '../src/mods/mod-store.ts';
 
 const made: string[] = [];
@@ -49,7 +49,11 @@ const git = (cwd: string, ...args: string[]): string =>
     {cwd, encoding: 'utf8', env: {...process.env, GIT_TRACE2_EVENT: '0'}},
   ).trim();
 
-async function werk(t: TestContext, dataDir = tempDir()) {
+async function werk(
+  t: TestContext,
+  dataDir = tempDir(),
+  extra: Partial<ModManagerDeps> = {},
+) {
   const userDir = join(dataDir, 'mods');
   mkdirSync(userDir, {recursive: true});
   const store = await ModStore.open(
@@ -76,6 +80,7 @@ async function werk(t: TestContext, dataDir = tempDir()) {
     draftThread: () => {},
     hasWindow: true,
     appVersion: '0.1.97',
+    ...extra,
   });
 
   await mods.start();
@@ -85,6 +90,7 @@ async function werk(t: TestContext, dataDir = tempDir()) {
   return {
     dataDir,
     userDir,
+    store,
     mods,
     see,
     approve: (id = 'hello') => mods.approve(id, true, see(id)?.review?.hash),
@@ -279,13 +285,69 @@ test('refuses a folder with something in it, one without a mod, and a name that 
     /in the mods folder already/,
   );
 
-  // Its folder went away: it says so, and can be taken off the list.
-  const gone = join(tempDir(), 'gone');
+  // Werk would never find these.
+  for (const folder of [join(h.userDir, 'a', 'b'), join(h.userDir, '.b')])
+    await assert.rejects(
+      h.mods.create({...hello, id: 'b', starter: 'host', folder}),
+      /right in it/,
+    );
+
+  // Its folder went away: it says so under its own name, and is taken off the list with what was kept for it.
+  const gone = join(tempDir(), 'hello');
   await h.mods.create({...hello, id: 'other', starter: 'host', folder: gone});
   rmSync(gone, {recursive: true});
   await h.mods.refresh();
-  assert.equal(h.see('gone')?.status, 'error');
-  await h.mods.remove('gone');
-  assert.equal(h.see('gone'), undefined);
+  assert.equal(h.see('other')?.status, 'error');
+  await h.mods.remove('other');
+  assert.equal(h.see('other'), undefined);
+  assert.ok(h.see('hello'));
   assert.match(readFileSync(join(full, 'notes.txt'), 'utf8'), /mine/);
+});
+
+test('removing a linked mod twice while it stops leaves its folder alone', async t => {
+  const h = await werk(t);
+  const folder = join(tempDir(), 'werk-slow');
+  mkdirSync(folder);
+  writeFileSync(
+    join(folder, 'mod.json'),
+    JSON.stringify({...hello, host: 'host.ts'}),
+  );
+
+  writeFileSync(
+    join(folder, 'host.ts'),
+    'export default {onStart() {}, onStop: () => new Promise(r => setTimeout(r, 80))};',
+  );
+
+  await h.mods.linkFolder(folder);
+  await h.approve();
+  assert.equal(h.see()?.status, 'active');
+  await Promise.all([h.mods.remove('hello'), h.mods.remove('hello')]);
+  assert.ok(existsSync(join(folder, 'host.ts')));
+  assert.equal(h.store.linkedFolders.length, 0);
+});
+
+test('a folder can be the first mod ever, and gets the types its files name', async t => {
+  const types = join(tempDir(), 'werk.d.ts');
+  writeFileSync(types, '// n8n Werk writes this file');
+  const h = await werk(t, tempDir(), {typesFile: types});
+  rmSync(h.userDir, {recursive: true});
+  const folder = join(tempDir(), 'werk-hello');
+  mkdirSync(folder);
+  writeFileSync(join(folder, 'mod.json'), JSON.stringify(hello));
+  await h.mods.linkFolder(folder);
+  assert.equal(h.see()?.linked, true);
+
+  const made = await h.mods.create({
+    ...hello,
+    id: 'typed',
+    starter: 'window',
+  });
+
+  assert.equal(made.repository, true);
+  assert.ok(existsSync(join(made.folder, '.types', 'werk.d.ts')));
+  // Which is no change to the mod.
+  await h.approve('typed');
+  writeFileSync(types, '// n8n Werk writes this file, newer');
+  await h.mods.refresh();
+  assert.equal(h.see('typed')?.status, 'active');
 });

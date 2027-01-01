@@ -10,8 +10,19 @@ import type {
  */
 const APP = 'app:';
 
-const appAsk = (server: string, tool: string, write: boolean): string =>
-  APP + JSON.stringify([server.toLowerCase(), tool, write]);
+/** Whether the words name one app, or find it by a part of its name: then one that fits, or all that do. */
+type Reach = 'named' | 'one' | 'all';
+const REACHES: readonly Reach[] = ['named', 'one', 'all'];
+
+const appAsk = (
+  server: string,
+  tool: string,
+  write: boolean,
+  reach: Reach,
+): string => APP + JSON.stringify([server.toLowerCase(), tool, write, reach]);
+
+const parseApp = (ask: string): [string, string, boolean, Reach] =>
+  JSON.parse(ask.slice(APP.length));
 
 export function modAsks(manifest: ModManifest): string[] {
   const permissions = manifest.permissions ?? [];
@@ -19,12 +30,19 @@ export function modAsks(manifest: ModManifest): string[] {
   const writes = permissions.includes('mcp.write');
 
   for (const [server, tools] of Object.entries(manifest.mcp ?? {}))
-    for (const tool of tools) asks.add(appAsk(server, tool, writes));
+    for (const tool of tools) asks.add(appAsk(server, tool, writes, 'named'));
 
   for (const slot of manifest.mcpSlots ?? [])
     for (const server of slot.match ?? [slot.id])
       for (const tool of slot.tools ?? ['*'])
-        asks.add(appAsk(server, tool, writes && Boolean(slot.write)));
+        asks.add(
+          appAsk(
+            server,
+            tool,
+            writes && Boolean(slot.write),
+            slot.multiple ? 'all' : 'one',
+          ),
+        );
 
   return [...asks].sort();
 }
@@ -33,14 +51,13 @@ function covers(agreed: string, ask: string): boolean {
   if (agreed === ask) return true;
   if (!agreed.startsWith(APP) || !ask.startsWith(APP)) return false;
 
-  const parse = (text: string) =>
-    JSON.parse(text.slice(APP.length)) as [string, string, boolean];
-
-  const [server, tool, write] = parse(agreed);
-  const [askServer, askTool, askWrite] = parse(ask);
+  const [server, tool, write, reach] = parseApp(agreed);
+  const [askServer, askTool, askWrite, askReach] = parseApp(ask);
 
   return (
-    (server === '*' || server === askServer) &&
+    (server === '*' ||
+      (server === askServer &&
+        REACHES.indexOf(reach) >= REACHES.indexOf(askReach))) &&
     (tool === '*' || tool === askTool) &&
     (write || !askWrite)
   );
@@ -57,7 +74,7 @@ export function newAsks(
 /** The same for a person to read. */
 export function describeAsks(asks: readonly string[]): ModNewAsks {
   const permissions: ModPermission[] = [];
-  const apps = new Map<string, Set<string>>();
+  const apps = new Map<string, ModNewAsks['apps'][number]>();
 
   for (const ask of asks) {
     if (!ask.startsWith(APP)) {
@@ -65,12 +82,17 @@ export function describeAsks(asks: readonly string[]): ModNewAsks {
       continue;
     }
 
-    const [server, tool] = JSON.parse(ask.slice(APP.length)) as string[];
-    apps.set(server!, (apps.get(server!) ?? new Set()).add(tool!));
+    const [server, tool, write, reach] = parseApp(ask);
+    const key = JSON.stringify([server, write, reach]);
+    const app = apps.get(key) ?? {
+      server,
+      tools: [],
+      ...(write ? {write} : {}),
+      ...(reach === 'named' ? {} : {matches: reach}),
+    };
+
+    apps.set(key, {...app, tools: [...app.tools, tool]});
   }
 
-  return {
-    permissions,
-    apps: [...apps].map(([server, tools]) => ({server, tools: [...tools]})),
-  };
+  return {permissions, apps: [...apps.values()]};
 }

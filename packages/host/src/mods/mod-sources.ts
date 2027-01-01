@@ -1,8 +1,7 @@
 import {execFile} from 'node:child_process';
-import {existsSync, readdirSync, realpathSync} from 'node:fs';
 import {mkdtemp, rm} from 'node:fs/promises';
 import {devNull, tmpdir} from 'node:os';
-import {basename, isAbsolute, join, relative, sep} from 'node:path';
+import {basename, isAbsolute, join} from 'node:path';
 import {promisify} from 'node:util';
 
 import type {ModFollows} from '@n8n-werk/protocol/host-api/mods';
@@ -360,10 +359,19 @@ function whyNot(name: string, err: unknown): string {
   return `Can’t read ${name}: ${said.split('\n')[0] || String(err)}`;
 }
 
-/** Gets exactly one commit into a folder that is gone once `read` is done. Nothing in it is run. */
+/** The most a repository's mods may hold together, as in a `.werkmod` file. */
+const MAX_MODS = 100;
+const MAX_FILES = 2_500;
+const MAX_BYTES = 25 * 1024 * 1024;
+
+/**
+ * Gets the mods in one commit into a folder that is gone once `read` is done, which gets that folder and the mods'
+ * folders in it. Nothing in it is run. `anywhere` looks in the whole repository after the source's own folder.
+ */
 export async function withModSource<T>(
   source: ResolvedModSource,
-  read: (folder: string) => T | Promise<T>,
+  read: (root: string, folders: string[]) => T | Promise<T>,
+  anywhere = false,
 ): Promise<T> {
   const made = await mkdtemp(join(tmpdir(), 'n8n-werk-mod-source-'));
 
@@ -394,24 +402,56 @@ export async function withModSource<T>(
     if (got !== source.commit)
       throw new Error(`${source.name} just changed. Try again.`);
 
-    await git(
-      [
-        // The same bytes on every system, no links out of the folder, and none of the user's hooks.
-        '-c',
-        'core.autocrlf=false',
-        '-c',
-        'core.symlinks=false',
-        '-c',
-        `core.hooksPath=${devNull}`,
-        'checkout',
-        '-q',
-        '--detach',
-        'FETCH_HEAD',
-      ],
-      made,
+    const files = (await git(['ls-tree', '-r', '-l', '-z', 'FETCH_HEAD'], made))
+      .split('\0')
+      .flatMap(line => {
+        const entry = /^\d+ blob \S+ +(\d+)\t([\s\S]+)$/.exec(line);
+
+        return entry ? [{size: Number(entry[1]), path: entry[2]!}] : [];
+      });
+
+    const paths = files.map(file => file.path);
+    const folders = [
+      ...new Set([
+        ...findModFolders(paths, source.path),
+        ...(anywhere ? findModFolders(paths) : []),
+      ]),
+    ];
+
+    const wanted = files.filter(({path}) =>
+      folders.some(folder => !folder || path.startsWith(`${folder}/`)),
     );
 
-    return await read(made);
+    if (
+      folders.length > MAX_MODS ||
+      wanted.length > MAX_FILES ||
+      wanted.reduce((sum, file) => sum + file.size, 0) > MAX_BYTES
+    )
+      throw new Error(
+        `${source.name} is too large: at most ${MAX_MODS} mods, ${MAX_FILES} files and 25 MB together. Paste the link to one mod's folder in it.`,
+      );
+
+    // Only the mods, however much else there is.
+    if (folders.length > 0)
+      await git(
+        [
+          // The same bytes on every system, no links out of the folder, and none of the user's hooks.
+          '-c',
+          'core.autocrlf=false',
+          '-c',
+          'core.symlinks=false',
+          '-c',
+          `core.hooksPath=${devNull}`,
+          'checkout',
+          '-q',
+          'FETCH_HEAD',
+          '--',
+          ...folders.map(folder => `:(top,literal)${folder}`),
+        ],
+        made,
+      );
+
+    return await read(made, folders);
   } finally {
     await rm(made, {recursive: true, force: true, maxRetries: 3}).catch(
       () => undefined,
@@ -419,27 +459,20 @@ export async function withModSource<T>(
   }
 }
 
-/** The folders of a repository that hold a mod, as paths from its top: itself alone, or those in it and in `mods/`. */
-export function findModFolders(root: string, path = ''): string[] {
-  const top = realpathSync(root);
-  const start = join(top, path);
-  if (!existsSync(start)) return [];
-  const within = relative(top, realpathSync(start));
-  if (within.startsWith('..') || isAbsolute(within)) return [];
-  const named = (folder: string): string =>
-    relative(top, folder).split(sep).join('/');
+/** The folders of a repository that hold a mod, from the paths of its files: `path` alone, or those in it and in `mods/`. */
+export function findModFolders(paths: readonly string[], path = ''): string[] {
+  const start = path.split('/').filter(Boolean).join('/');
+  const within = start ? `${start}/` : '';
+  if (paths.includes(`${within}mod.json`)) return [start];
 
-  if (existsSync(join(start, 'mod.json'))) return [named(start)];
+  return paths
+    .filter(file => file.startsWith(within) && file.endsWith('/mod.json'))
+    .map(file => file.slice(0, -'/mod.json'.length))
+    .filter(folder => {
+      const inside = folder.slice(within.length);
 
-  return [start, join(start, 'mods')]
-    .filter(folder => existsSync(folder))
-    .flatMap(folder =>
-      readdirSync(folder, {withFileTypes: true})
-        .filter(entry => entry.isDirectory() && !entry.name.startsWith('.'))
-        .map(entry => join(folder, entry.name)),
-    )
-    .filter(folder => existsSync(join(folder, 'mod.json')))
-    .map(named)
+      return !inside.startsWith('.') && /^(mods\/)?[^/.][^/]*$/.test(inside);
+    })
     .sort();
 }
 

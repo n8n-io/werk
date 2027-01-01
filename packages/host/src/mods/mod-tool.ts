@@ -160,7 +160,10 @@ export interface ModAppToolOptions {
 const newAskWords = ({permissions, apps}: ModNewAsks): string =>
   [
     ...permissions,
-    ...apps.map(({server, tools}) => `${server}: ${tools.join(', ')}`),
+    ...apps.map(
+      ({server, tools, write}) =>
+        `${server}: ${tools.join(', ')}${write ? ' (also writes)' : ''}`,
+    ),
   ].join('; ');
 
 /** What a mod that isn't approved waits for, which only the user can give. */
@@ -582,7 +585,7 @@ export function modAppTool(mods: ModManager, opts?: ModAppToolOptions): Tool {
           });
 
           return ok(
-            `Made ${made.folder}, a git repository with nothing committed yet. Edit its files, then reload. Its README says how to share it.\n\n${formatList(made.view, mods.uiSnapshot(), id)}`,
+            `Made ${made.folder}${made.repository ? ', a git repository with nothing committed yet' : '. Git could not make it a repository, so tell the user to install git before they share it'}. Edit its files, then reload. Its README says how to share it.\n\n${formatList(made.view, mods.uiSnapshot(), id)}`,
             `made ${id}`,
           );
         }

@@ -492,6 +492,13 @@ test('a tag or commit stays, a branch is followed, and a first release takes ove
   await h.mods.checkUpdates();
   assert.equal(h.see()?.source?.update, undefined);
 
+  // Nor does taking back all of them move anyone to unreleased code.
+  repo.git('tag', '-d', 'v1.0.0');
+  await h.mods.checkUpdates();
+  assert.equal(h.see()?.source?.update, undefined);
+  await assert.rejects(h.update('hello'), /no release any more/);
+  repo.git('tag', 'v1.0.0', first);
+
   const url = `file://${repo.dir}`;
   const pinned = {urls: [url], name: 'x'};
   const {resolveModSource} = await import('../src/mods/mod-sources.ts');
@@ -628,4 +635,79 @@ test('says plainly what went wrong', async t => {
   repo.write({'mod.json': manifest({id: 'Not Good'})});
   repo.commit();
   await assert.rejects(h.mods.inspectSource(repo.dir), /problem in "id"/);
+});
+
+test('the code that runs is always shown, also of a kind that usually is not', async t => {
+  const repo = repository();
+  repo.write({
+    'mod.json': manifest({host: './main.cjs'}),
+    'main.cjs': 'module.exports = {onStart() {}};',
+  });
+
+  repo.commit();
+  const h = await werk();
+  t.after(() => h.mods.stop());
+  const {preview} = await h.mods.inspectSource(repo.dir);
+  assert.ok(preview.mods[0]?.files.some(file => file.name === 'main.cjs'));
+});
+
+test('an update takes along what a mod saves as it stops', async t => {
+  const repo = repository();
+  const saves = `import {writeFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+const at = fileURLToPath(new URL('last.json', import.meta.url));
+export default {onStart() {}, onStop() { writeFileSync(at, '"bye"'); }};`;
+
+  repo.write({'mod.json': manifest(), 'host.ts': saves});
+  repo.commit('v1.0.0');
+  const h = await werk();
+  t.after(() => h.mods.stop());
+  await h.install(repo.dir);
+  repo.write({'host.ts': says('two')});
+  repo.commit('v1.1.0');
+  await h.update('hello');
+  assert.equal(
+    readFileSync(join(h.userDir, 'hello', 'last.json'), 'utf8'),
+    '"bye"',
+  );
+});
+
+test('a repository with too much in its mods is refused, and what else it holds does not count', async t => {
+  const repo = repository();
+  const big = 'x'.repeat(4 * 1024 * 1024);
+
+  for (let n = 0; n < 7; n++) {
+    repo.write({
+      [`mods/m${n}/mod.json`]: manifest({id: `m${n}`}),
+      [`mods/m${n}/host.ts`]: says('hi'),
+      [`mods/m${n}/data.txt`]: big + n,
+      [`other/${n}.txt`]: big + n,
+    });
+  }
+
+  repo.commit();
+  const h = await werk();
+  t.after(() => h.mods.stop());
+  await assert.rejects(h.mods.inspectSource(repo.dir), /is too large/);
+  repo.git('rm', '-rq', ...[2, 3, 4, 5, 6].map(n => `mods/m${n}`));
+  repo.commit();
+  const {preview} = await h.mods.inspectSource(repo.dir);
+  assert.equal(preview.mods.length, 2);
+});
+
+test('adding a mod again without a version lets go of the one it stayed at', async t => {
+  const repo = repository();
+  repo.write({'mod.json': manifest(), 'host.ts': says('one')});
+  repo.commit('v1.0.0');
+  const h = await werk();
+  t.after(() => h.mods.stop());
+  await h.install(repo.dir);
+  const source = h.store.record('hello')!.source!;
+  h.store.updateRecord('hello', {
+    source: {...source, follows: 'fixed', chosen: true},
+  });
+
+  const preview = await h.install(repo.dir);
+  assert.equal(preview.mods[0]?.conflict?.kind, 'connect');
+  assert.equal(h.see()?.source?.follows, 'releases');
 });

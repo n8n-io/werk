@@ -19,11 +19,7 @@ import {
 import {strFromU8, strToU8, unzipSync, zipSync} from 'fflate';
 import {z} from 'zod';
 
-import {
-  findModFolders,
-  type ResolvedModSource,
-  withModSource,
-} from './mod-sources';
+import {type ResolvedModSource, withModSource} from './mod-sources';
 
 const MAX_BUNDLE_MODS = 100;
 const MAX_FILES_PER_MOD = 200;
@@ -262,9 +258,14 @@ function buildViewableFiles(
 
   for (const key of keys) {
     if (out.length >= MAX_VIEW_FILES) break;
-    if (!VIEWABLE_EXTS.has(extname(key).toLowerCase())) continue;
     const bytes = files.get(key)!;
-    if (bytes.byteLength > MAX_VIEW_FILE_BYTES && !runs.includes(key)) continue;
+
+    if (
+      !runs.includes(key) &&
+      (!VIEWABLE_EXTS.has(extname(key).toLowerCase()) ||
+        bytes.byteLength > MAX_VIEW_FILE_BYTES)
+    )
+      continue;
     out.push({
       name: key,
       content: strFromU8(bytes),
@@ -626,11 +627,11 @@ export function readModBundle(
 export const readModSource = (
   source: ResolvedModSource,
 ): Promise<ReadModBundle> =>
-  withModSource(source, root => {
+  withModSource(source, (root, folders) => {
     const mods: ReadBundleMod[] = [];
     const skipped: ModImportSkipped[] = [];
 
-    for (const path of findModFolders(root, source.path)) {
+    for (const path of folders) {
       try {
         const mod = readModFolder(join(root, path));
         if (mods.some(other => other.id === mod.id))

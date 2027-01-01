@@ -80,12 +80,18 @@ export interface StoredModRecord {
   >;
 }
 
+export interface LinkedFolder {
+  path: string;
+  /** The mod's id when it was last read, to know whose it is while the folder is gone. */
+  id: string;
+}
+
 interface StoredModsDoc {
   paused: boolean;
   /** The user's own mods that were there when the app began to ask about those are taken in; others wait. */
   asksAboutOwn?: boolean;
   /** Folders elsewhere that hold one mod each, which run from there. */
-  linkedFolders?: string[];
+  linkedFolders?: LinkedFolder[];
   groups: ModGroup[];
   mods: Record<string, StoredModRecord>;
 }
@@ -245,7 +251,9 @@ export class ModStore {
           ...(Array.isArray(parsed.linkedFolders)
             ? {
                 linkedFolders: parsed.linkedFolders.filter(
-                  folder => typeof folder === 'string',
+                  folder =>
+                    typeof folder?.path === 'string' &&
+                    typeof folder.id === 'string',
                 ),
               }
             : {}),
@@ -285,19 +293,26 @@ export class ModStore {
     this.scheduleSave();
   }
 
-  get linkedFolders(): readonly string[] {
+  get linkedFolders(): readonly LinkedFolder[] {
     return this.doc.linkedFolders ?? [];
   }
 
-  linkFolder(folder: string): void {
-    if (this.linkedFolders.includes(folder)) return;
-    this.doc.linkedFolders = [...this.linkedFolders, folder];
+  /** Keeps a folder that is linked, and whose mod is in it now. */
+  linkFolder(path: string, id: string): void {
+    const known = this.linkedFolders.find(folder => folder.path === path);
+    if (known?.id === id) return;
+    this.doc.linkedFolders = known
+      ? this.linkedFolders.map(folder =>
+          folder === known ? {path, id} : folder,
+        )
+      : [...this.linkedFolders, {path, id}];
+
     this.scheduleSave();
   }
 
-  unlinkFolder(folder: string): void {
+  unlinkFolder(path: string): void {
     this.doc.linkedFolders = this.linkedFolders.filter(
-      other => other !== folder,
+      folder => folder.path !== path,
     );
 
     this.scheduleSave();
