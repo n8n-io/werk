@@ -70,7 +70,7 @@ export function parseModSource(raw: string): ModSource {
     return {urls: [clean], name: basename(clean).replace(/\.git$/, '')};
   }
 
-  const scp = /^([\w.-]+@[\w.-]+):([^@]+?)(?:@(.*))?$/.exec(text);
+  const scp = /^(\w[\w.-]*@\w[\w.-]*):([^@]+?)(?:@(.*))?$/.exec(text);
 
   if (scp && !text.includes('://'))
     return {
@@ -371,7 +371,16 @@ export async function withModSource<T>(
     try {
       await git(['init', '-q', '--template=', made]);
       await git(
-        ['fetch', '-q', '--depth', '1', '--no-tags', source.url, source.fetch],
+        [
+          'fetch',
+          '-q',
+          '--depth',
+          '1',
+          '--no-tags',
+          '--',
+          source.url,
+          source.fetch,
+        ],
         made,
       );
     } catch (err) {
