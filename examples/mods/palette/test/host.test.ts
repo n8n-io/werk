@@ -19,6 +19,7 @@ const write = (dir: string, path: string, text = '') => {
 function start(dirs: string[]) {
   const handlers = new Map<string, (payload: unknown) => unknown>();
   const open: string[] = [];
+  const drafts: unknown[] = [];
   mod.onStart({
     rpc: {
       handle: (
@@ -32,6 +33,7 @@ function start(dirs: string[]) {
     },
     threads: {
       workspaceDirs: () => dirs.map(name => ({name, path: join(root, name)})),
+      draft: async (input: unknown) => void drafts.push(input),
     },
     workspace: {
       workspaces: () => [{id: 'shop', name: 'storefront', dirs: []}],
@@ -48,6 +50,7 @@ function start(dirs: string[]) {
     ask: async (name: string, payload?: unknown) =>
       handlers.get(name)?.(payload),
     open,
+    drafts,
   };
 }
 
@@ -62,8 +65,9 @@ it('has threads last used first, without the bots’ own', async () => {
   );
 });
 
-it('finds files as git sees them, and the changed ones with nothing typed', async () => {
-  const git = (...args: string[]) =>
+const gitIn =
+  (dir: string) =>
+  (...args: string[]) =>
     execFileSync(
       'git',
       [
@@ -72,11 +76,45 @@ it('finds files as git sees them, and the changed ones with nothing typed', asyn
         '-c',
         'user.email=t@t',
         '-C',
-        join(root, 'repo'),
+        join(root, dir),
         ...args,
       ],
       {stdio: 'ignore'},
     );
+
+it('starts a thread beside the one on screen, or where an unsent one would', async () => {
+  const {ask, drafts} = start([]);
+  await ask('draft', {prompt: 'Hi', thread: 'a'});
+  await ask('draft', {prompt: 'Hi', thread: 'new:shop:local'});
+  await ask('draft', {prompt: 'Hi', thread: 'new:shop:tree/a'});
+  await ask('draft', {prompt: 'Hi'});
+
+  assert.deepEqual(drafts, [
+    {prompt: 'Hi', threadId: 'a'},
+    {prompt: 'Hi', workspaceId: 'shop'},
+    {prompt: 'Hi', workspaceId: 'shop'},
+    {prompt: 'Hi'},
+  ]);
+});
+
+it('has every file as changed before the first commit, and none removed with git', async () => {
+  const git = gitIn('fresh');
+  const changed = () => start(['fresh']).ask('files', {thread: 't', query: ''});
+  write('fresh', 'staged.ts', 'a');
+  git('init');
+  git('add', '.');
+  write('fresh', 'new.ts', 'b');
+  assert.deepEqual(await changed(), ['staged.ts', 'new.ts']);
+
+  git('add', '.');
+  git('commit', '-m', 'first', '--no-gpg-sign');
+  git('rm', 'staged.ts');
+  write('fresh', 'new.ts', 'c');
+  assert.deepEqual(await changed(), ['new.ts']);
+});
+
+it('finds files as git sees them, and the changed ones with nothing typed', async () => {
+  const git = gitIn('repo');
 
   write('repo', '.gitignore', 'out/\n');
   write('repo', 'src/cart.ts', 'a');

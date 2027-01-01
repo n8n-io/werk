@@ -228,6 +228,8 @@ export function createPalette(werk: WerkWindow): Palette {
     let selected = 0;
     /** Whether the user chose the row; if not, the first one stays selected as the list changes. */
     let chosen = false;
+    /** Enter was pressed while files were looked for: the first row is run once they're there. */
+    let enterWaits = false;
     let menu: {node: HTMLElement; actions: Action[]; at: number} | null = null;
 
     const scrim = el('div', 'myp-scrim');
@@ -339,6 +341,7 @@ export function createPalette(werk: WerkWindow): Palette {
 
     const choose = (i: number) => {
       chosen = true;
+      enterWaits = false;
       select(i);
     };
 
@@ -458,6 +461,12 @@ export function createPalette(werk: WerkWindow): Palette {
         : [];
     };
 
+    /** Whether files for what's typed now are still to come. */
+    const filesToCome = () =>
+      thread !== undefined &&
+      filesFor !== input.value &&
+      (scope === 'files' || (scope === 'all' && input.value.trim().length > 1));
+
     /** Draws the list. What the user chose stays selected, by `keep` or where it was. */
     const render = (keep?: string, at = 0) => {
       const source: Source = {
@@ -499,13 +508,27 @@ export function createPalette(werk: WerkWindow): Palette {
       const kept = keep ? items.findIndex(item => item.id === keep) : -1;
       selected = 0;
       select(kept >= 0 ? kept : at);
+
+      // Files would go above a new thread, so it isn't what Enter does until there turn out to be none.
+      if (!chosen && items[0]?.kind === 'draft' && filesToCome()) {
+        list
+          .querySelector('[aria-selected="true"]')
+          ?.setAttribute('aria-selected', 'false');
+
+        input.removeAttribute('aria-activedescendant');
+        selected = -1;
+        drawFoot();
+      }
     };
 
     /** Draws again without moving the user: something came in. */
     const redraw = () => {
       if (aliasing) return;
       const top = list.scrollTop;
-      render(chosen ? items[selected]?.id : undefined, chosen ? selected : 0);
+      const item = items[selected];
+      // With something typed, what Enter does stays the same too, but for a file when a better one is found.
+      const stays = chosen || (input.value.trim() && item?.kind !== 'file');
+      render(stays ? item?.id : undefined, chosen ? selected : 0);
       list.scrollTop = top;
     };
 
@@ -524,6 +547,10 @@ export function createPalette(werk: WerkWindow): Palette {
             files = paths;
             filesFor = query;
             redraw();
+            if (!enterWaits) return;
+            enterWaits = false;
+            status.textContent = '';
+            run();
           };
 
           werk.host
@@ -536,6 +563,7 @@ export function createPalette(werk: WerkWindow): Palette {
 
     const search = () => {
       chosen = false;
+      enterWaits = false;
       status.textContent = '';
       closeMenu();
       render();
@@ -602,6 +630,8 @@ export function createPalette(werk: WerkWindow): Palette {
       input.value = typed;
       searching();
       render(id);
+      // Those found meanwhile were left out.
+      findFiles();
       if (keepIt)
         status.textContent = alias
           ? `“${title}” is now “${alias}”.`
@@ -746,6 +776,14 @@ export function createPalette(werk: WerkWindow): Palette {
 
     const run = () => {
       const item = items[selected];
+
+      if (!chosen && filesToCome() && (!item || item.kind === 'file')) {
+        enterWaits = true;
+        status.textContent = 'Looking for files…';
+
+        return;
+      }
+
       if (!item) return;
 
       if (item.kind === 'more') return setScope(item.scope);
