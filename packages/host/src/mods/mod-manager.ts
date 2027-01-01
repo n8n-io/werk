@@ -2828,6 +2828,7 @@ export class ModManager {
   ): Promise<Record<string, ReadModBundle['mods'][number] | Error>> {
     const found: Record<string, ReadModBundle['mods'][number] | Error> = {};
     const path = Object.values(from)[0]?.path;
+    let problem: Error | undefined;
 
     const look = (root: string, folders: readonly string[]): void => {
       for (const folder of folders) {
@@ -2838,10 +2839,9 @@ export class ModManager {
         } catch (err) {
           // Where a mod was, this is about that one; elsewhere it's about some other.
           if (folder !== (path ?? '')) continue;
-          for (const id of Object.keys(from))
-            found[id] ??= new Error(
-              `The newest version can't be used. ${errorMessage(err)}`,
-            );
+          problem = new Error(
+            `The newest version can't be used. ${errorMessage(err)}`,
+          );
         }
       }
     };
@@ -2853,7 +2853,8 @@ export class ModManager {
       await withModSource({...source, path: undefined}, look);
 
     for (const id of Object.keys(from))
-      found[id] ??= new Error(`${source.name} no longer has this mod.`);
+      found[id] ??=
+        problem ?? new Error(`${source.name} no longer has this mod.`);
 
     return found;
   }
