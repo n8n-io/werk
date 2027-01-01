@@ -1,0 +1,82 @@
+apps/desktop/src/renderer/src/app/app.tsx
+  h_8a472ace01776f 8974-8975
+apps/desktop/src/renderer/src/features/mods/by-hand.ts
+  h_8a472ace01776f 1-6
+apps/desktop/src/renderer/src/features/mods/mod-new-asks.tsx
+  h_8a472ace01776f 1-22
+apps/desktop/src/renderer/src/features/mods/mod-not-shown.tsx
+  h_8a472ace01776f 1-44
+apps/desktop/src/renderer/src/features/mods/mod-notice.ts
+  h_8a472ace01776f 1-46
+apps/desktop/src/renderer/src/features/mods/mod-permissions.ts
+  h_8a472ace01776f 1-95
+apps/desktop/src/renderer/src/features/mods/mod-right-sidebar.tsx
+  h_8a472ace01776f 41,44,47-50,52-57,153-154,460-469,476-482,644-646,652,660,662-670,686,712,715-721,806-807
+apps/desktop/src/renderer/src/features/mods/mod-share-dialogs.tsx
+  h_8a472ace01776f 54,56,1036-1037,1039-1040,1192-1195
+apps/desktop/src/renderer/src/features/mods/mod-window-review.tsx
+  h_8a472ace01776f 6,12,14-15,26,28,32-34,73,79-82,85-86,91,100-110,117-119,124-125,133,135,139-160,166,176
+apps/desktop/src/renderer/src/features/mods/mods-tab.tsx
+  h_8a472ace01776f 61,117
+apps/desktop/src/renderer/src/features/mods/use-mod-notices.ts
+  h_8a472ace01776f 8-10,26,28,30,35-36,48,53-56
+apps/desktop/src/renderer/src/features/mods/use-mods.ts
+  h_8a472ace01776f 11,26-33,186-200
+apps/desktop/test/mod-review-words.test.ts
+  h_8a472ace01776f 1-118
+apps/desktop/test/mod-slot-catalog.test.ts
+  h_8a472ace01776f 34
+apps/desktop/test/window-mods.test.ts
+  h_8a472ace01776f 651
+packages/host/skills/mod-author/SKILL.md
+  h_8a472ace01776f 12,15,45,145,164-165,362
+packages/host/skills/mod-author/werk.d.ts
+  h_8a472ace01776f 67-70
+packages/host/src/handlers/mod-handlers.ts
+  h_8a472ace01776f 119,122
+packages/host/src/mods/mod-app-actions.ts
+  h_8a472ace01776f 18,22,49,55,60-69
+packages/host/src/mods/mod-asks.ts
+  h_8a472ace01776f 1-76
+packages/host/src/mods/mod-contents.ts
+  h_8a472ace01776f 1-260
+packages/host/src/mods/mod-manager.ts
+  h_8a472ace01776f 60,96,106-111,124,146,296-299,308,310-311,345-348,900-901,1149-1151,1183-1187,1517-1521,1552-1558,1561-1563,1756-1785,1787-1788,1793,1799-1806,1816,1818,1853-1856,1871-1873,1875-1881,2747-2750,2930-2934,3718-3732,3760,3981-3983,3986,3990-3991,4059-4113,4128-4135,4138-4139,4184,4198-4207,4212-4213,4215-4216,4220-4222,4452,4454,4481-4482,4515-4522,4761-4763,4766,4915,5182,5205,5218,5243,5301,5326,5366,5423,5502,5822-5830
+packages/host/src/mods/mod-not-shown.ts
+  h_8a472ace01776f 1-42
+packages/host/src/mods/mod-store.ts
+  h_8a472ace01776f 31,33-34,61-62,218,245-254,332-335,343
+packages/host/src/mods/mod-tool.ts
+  h_8a472ace01776f 3,139-144,146-157,166,209,214-218,632,785
+packages/host/src/mods/mod-window.ts
+  h_8a472ace01776f 25
+packages/host/src/mods/types.ts
+  h_8a472ace01776f 473-476
+packages/host/test/mod-authoring-dx.test.ts
+  h_8a472ace01776f 436-438
+packages/host/test/mod-protection.test.ts
+  h_8a472ace01776f 1-713
+packages/host/test/mod-types.test.ts
+  h_8a472ace01776f 134-137,262
+packages/host/test/mod-window.test.ts
+  h_8a472ace01776f 2,14,134,159,166,178,180,221,240-260,279,317,512
+packages/host/test/mods.test.ts
+  h_8a472ace01776f 56-59,405,498-500,682-684,970,1079-1090,1256,1271,1283,1403-1404,1425,1464,1471,2637,2938,3990-3992
+packages/host/test/no-fs.test.ts
+  h_8a472ace01776f 45-46
+packages/protocol/src/host-api/ipc.ts
+  h_8a472ace01776f 1870-1871,1874
+packages/protocol/src/host-api/mods.ts
+  h_8a472ace01776f 244-270,297-302,313-314,956
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8e4007a4f98b53247acd78af0a1244b048ac631d",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
