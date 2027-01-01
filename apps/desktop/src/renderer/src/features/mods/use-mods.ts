@@ -63,6 +63,14 @@ export interface ModsState {
   ) => Promise<
     {ok: true; preview: ModImportPreview | null} | {ok: false; error: string}
   >;
+  /** Gets the mods in a repository, to show before any is installed. */
+  openSource: (source: string) => Promise<OpenedImport>;
+  /** Gets what an installed mod's repository has now. */
+  openUpdate: (id: string) => Promise<OpenedImport>;
+  /** Looks for updates of one mod, or of all. */
+  checkUpdates: (id?: string) => Promise<void>;
+  /** Stops following a mod's repository. */
+  forgetSource: (id: string) => Promise<void>;
   applyImport: (
     token: string,
     items: Array<{id: string; enable: boolean}>,
@@ -71,6 +79,21 @@ export interface ModsState {
   >;
   discardImport: (token: string) => void;
 }
+
+/** An import that waits for the user's choice, or why there is none. */
+export type OpenedImport =
+  | {ok: true; preview: ModImportPreview}
+  | {ok: false; error: string};
+
+const opened = async (
+  preview: Promise<ModImportPreview>,
+): Promise<OpenedImport> => {
+  try {
+    return {ok: true, preview: await preview};
+  } catch (err) {
+    return {ok: false, error: ipcErrorMessage(err)};
+  }
+};
 
 export function useMods(active: boolean): ModsState {
   const [view, setView] = useState<ModsView | null>(null);
@@ -274,6 +297,10 @@ export function useMods(active: boolean): ModsState {
         return {ok: false as const, error: message};
       }
     },
+    openSource: source => opened(host.modsOpenSource({source})),
+    openUpdate: id => opened(host.modsOpenUpdate(id)),
+    checkUpdates: id => run(() => host.modsCheckUpdates(id)),
+    forgetSource: id => run(() => host.modsForgetSource(id)),
     applyImport: async (token, items) => {
       const seq = ++seqRef.current;
 

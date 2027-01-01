@@ -9010,6 +9010,7 @@ export function App() {
                             mods.selectMod(null, false);
                           }}
                           onAskLoop={askLoopAboutMod}
+                          sourceActions={mods}
                         />
                       </PanelAside>
                     )}

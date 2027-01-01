@@ -49,6 +49,7 @@ import {NotShown} from './mod-not-shown';
 import {modNoticeId} from './mod-notice';
 import {PERMISSION_LABELS, reviewWords} from './mod-permissions';
 import {NameAndIconDialog} from './mod-slot-label';
+import {ModSource, type ModSourceActions} from './mod-source';
 import {
   ModChanges,
   ModWindowReview,
@@ -141,8 +142,10 @@ export function ModRightSidebar({
   onExport,
   onRemove,
   onAskLoop,
+  sourceActions,
 }: {
   mod: ModView;
+  sourceActions: ModSourceActions;
   groups: readonly ModGroup[];
   workspaces?: readonly ModWorkspaceOption[];
   paused: boolean;
@@ -803,6 +806,14 @@ export function ModRightSidebar({
                       onCheckedChange={(v: boolean) => void onToggle(v)}
                     />
                   </div>
+                  {mod.source && (
+                    <ModSource
+                      key={mod.id}
+                      mod={mod}
+                      source={mod.source}
+                      {...sourceActions}
+                    />
+                  )}
                   <ModChanges mod={mod} onAllowChanges={onAllowChanges} />
                   {mod.window && <ModWindowStatus mod={mod} paused={paused} />}
                   <div
