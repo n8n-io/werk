@@ -68,6 +68,35 @@ test('view state set by one window reaches the others and outlives the host', as
   await again.dispose(1000);
 });
 
+test('entries changed by one window leave the ones another window removed or added alone', async () => {
+  const documents = new MemoryDocuments();
+  await documents.write(
+    VIEW_STATE_DOC,
+    JSON.stringify({drafts: {sent: ['hello'], other: ['keep me']}}),
+  );
+
+  const seen: unknown[] = [];
+  const state = new ViewState(documents, (_key, value) => seen.push(value));
+
+  // All at once, before the document was read: each builds on the one before.
+  await Promise.all([
+    state.update('drafts', {sent: null}),
+    state.update('drafts', {typed: ['new']}),
+    state.set('machineSides', {p1: 'cloud'}),
+  ]);
+
+  const drafts = {other: ['keep me'], typed: ['new']};
+  assert.deepEqual(await state.all(), {drafts, machineSides: {p1: 'cloud'}});
+  assert.deepEqual(JSON.parse((await documents.read(VIEW_STATE_DOC)) ?? ''), {
+    drafts,
+    machineSides: {p1: 'cloud'},
+  });
+
+  await state.update('drafts', {other: null, typed: null});
+  assert.equal(seen.at(-1), null, 'nothing left forgets the whole value');
+  assert.deepEqual(await state.all(), {machineSides: {p1: 'cloud'}});
+});
+
 test('view state lives behind Storage and refuses names and sizes that are not view state', async () => {
   const storage = memoryStorage();
   const host = await createHost({

@@ -1,3 +1,8 @@
+import {
+  type ViewStateEntries,
+  withViewStateEntries,
+} from '@n8n-werk/protocol/host-api/view-state';
+
 import {JsonDoc} from './data/json-doc';
 import type {DocumentStore} from './data/storage';
 
@@ -18,7 +23,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 export class ViewState {
   private readonly doc: JsonDoc<Record<string, unknown>>;
   private values: Record<string, unknown> = {};
-  private loaded = false;
+  private loading: Promise<void> | undefined;
   private pendingWrite: Promise<void> = Promise.resolve();
 
   constructor(
@@ -30,10 +35,19 @@ export class ViewState {
     });
   }
 
-  async load(): Promise<void> {
-    if (this.loaded) return;
-    this.values = await this.doc.read();
-    this.loaded = true;
+  /** Reads the document once, however many calls come in meanwhile: a second read would undo what the first set. */
+  load(): Promise<void> {
+    this.loading ??= this.doc
+      .read()
+      .then(values => {
+        this.values = values;
+      })
+      .catch((err: unknown) => {
+        this.loading = undefined;
+        throw err;
+      });
+
+    return this.loading;
   }
 
   async all(): Promise<Record<string, unknown>> {
@@ -44,6 +58,17 @@ export class ViewState {
 
   async set(key: string, value: unknown): Promise<void> {
     await this.load();
+    await this.keep(key, value);
+  }
+
+  /** Changes single entries of the map kept under `key` (null forgets one), leaving the others as they are. */
+  async update(key: string, changes: ViewStateEntries): Promise<void> {
+    await this.load();
+    await this.keep(key, withViewStateEntries(this.values[key], changes));
+  }
+
+  /** Takes the value in before its first wait, so changes made at the same time build on each other. */
+  private async keep(key: string, value: unknown): Promise<void> {
     const text =
       value === null || value === undefined ? undefined : JSON.stringify(value);
 

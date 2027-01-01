@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict';
 import {mock, test} from 'node:test';
 
+import {withViewStateEntries} from '@n8n-werk/protocol/host-api/view-state';
+
 const store = new Map<string, unknown>();
 
 mock.module('@/lib/view-state', {
   exports: {
     viewState: {
       get: (key: string) => store.get(key),
-      set: (key: string, value: unknown) => {
-        if (value === undefined) store.delete(key);
-        else store.set(key, value);
+      update: (key: string, entries: Record<string, unknown>) => {
+        const next = withViewStateEntries(store.get(key), entries);
+        if (next === undefined) store.delete(key);
+        else store.set(key, next);
       },
       subscribe: () => () => {},
     },
@@ -59,6 +62,30 @@ test('in-progress line drafts persist across reads and thread switches', async (
   removeReviewDraft('thread-1', firstKey);
   assert.deepEqual(getReviewDrafts('thread-1'), []);
   assert.equal(store.get('reviewDrafts'), undefined);
+});
+
+test('typing in one thread does not bring back drafts another window removed', async () => {
+  const {draftKey, startReviewDraft, updateReviewDraftText} = await load();
+  const draft = sampleDraft(1);
+  const key = draftKey('src/a.ts', draft);
+
+  for (const threadId of ['sent-elsewhere', 'open-here']) {
+    startReviewDraft(threadId, 'src/a.ts', draft);
+    updateReviewDraftText(threadId, key, 'note');
+  }
+
+  const {'sent-elsewhere': _, ...rest} = store.get('reviewDrafts') as Record<
+    string,
+    unknown
+  >;
+
+  store.set('reviewDrafts', rest);
+  updateReviewDraftText('open-here', key, 'more');
+  assert.deepEqual(Object.keys(store.get('reviewDrafts') as object), [
+    'open-here',
+  ]);
+
+  store.clear();
 });
 
 test('opening another draft keeps non-empty drafts and drops empty ones', async () => {

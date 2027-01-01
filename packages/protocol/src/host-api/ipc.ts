@@ -310,6 +310,9 @@ const Paths = z.array(z.string().min(1).max(4096)).max(10_000);
 export const KeepAwakeMode = z.enum(['off', 'agents', 'always']);
 export type KeepAwakeMode = z.infer<typeof KeepAwakeMode>;
 
+/** The name a view-state value is kept under. */
+const ViewStateKey = z.string().regex(/^[\w.-]{1,100}$/);
+
 /** macOS / OS microphone permission status for realtime voice control. */
 export type VoiceMicStatus =
   | 'granted'
@@ -1482,8 +1485,13 @@ export const invokes = {
    */
   getViewState: returns<Record<string, unknown>>()(none),
   /** Keeps one view-state value; null forgets it. */
-  setViewState: returns()(
-    z.tuple([z.string().regex(/^[\w.-]{1,100}$/), z.unknown()]),
+  setViewState: returns()(z.tuple([ViewStateKey, z.unknown()])),
+  /**
+   * Changes single entries of a view-state value that is a map (null forgets one) and leaves the rest as the host has
+   * them, so a window with an older copy can't bring back what another one removed.
+   */
+  updateViewState: returns()(
+    z.tuple([ViewStateKey, z.record(z.string(), z.unknown())]),
   ),
   /** The tabs beside the threads of a checkout: the project's main one, or a worktree. */
   getTabs: returns<ToolTab[]>()(z.tuple([Place])),

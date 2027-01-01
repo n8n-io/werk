@@ -1035,7 +1035,8 @@ export const ComposerInput = forwardRef<
   // Keep editable state and dynamic placeholder/ARIA attributes synchronized.
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
-    editor.setEditable(!disabled);
+    // Without an update event: a box that only opens would save its text as if it was just typed.
+    editor.setEditable(!disabled, false);
   }, [editor, disabled]);
 
   useEffect(() => {

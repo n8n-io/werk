@@ -75,16 +75,14 @@ const summaries = new Map<string, string>();
 /** Unsent follow-up or step question text per key, kept in memory across page switches. */
 const askDrafts = new Map<string, string>();
 
-function keep() {
-  const kept = [...drafts()]
-    .map(([id, list]) => [id, list.filter(d => d.text.trim() !== '')] as const)
-    .filter(([, list]) => list.length > 0)
-    .slice(-MAX_THREADS);
+/** Writes out one thread's drafts and leaves the others be: another window may have changed them since. */
+function keep(threadId: string) {
+  const list = getReviewDrafts(threadId).filter(d => d.text.trim() !== '');
 
-  viewState.set(
+  viewState.update(
     KEY,
-    kept.length ? Object.fromEntries(kept) : undefined,
-    WRITE_DELAY,
+    {[threadId]: list.length ? list : null},
+    {delay: WRITE_DELAY, max: MAX_THREADS},
   );
 }
 
@@ -132,7 +130,7 @@ export function updateReviewDraftText(
   target.text = text;
   drafts().delete(threadId);
   drafts().set(threadId, list);
-  keep();
+  keep(threadId);
 }
 
 export function removeReviewDraft(
@@ -143,7 +141,7 @@ export function removeReviewDraft(
   const next = (drafts().get(threadId) ?? []).filter(d => d.key !== key);
   if (next.length) drafts().set(threadId, next);
   else drafts().delete(threadId);
-  keep();
+  keep(threadId);
 
   return next;
 }

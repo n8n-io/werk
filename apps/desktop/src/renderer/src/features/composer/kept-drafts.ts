@@ -11,13 +11,13 @@ export {hasDraftContent};
 /** Where unsent text is kept between runs of the app, in the host's view state. */
 const KEY = 'drafts';
 
-/** When each draft was last opened or typed in, keyed the same way, in the host's view state. */
+/** When each draft was last typed in, keyed the same way, in the host's view state. */
 const AT_KEY = 'draftsAt';
 
 /** How many threads' drafts are kept; the ones typed in longest ago drop out first. */
 const MAX_DRAFTS = 100;
 
-/** How long typing has to pause before the drafts are written out. */
+/** How long typing has to pause before the draft is written out. */
 const WRITE_DELAY = 300;
 
 /** Text runs, link chips and mentions survive a restart; image chips don't, as their images aren't kept. */
@@ -75,26 +75,15 @@ const hasDraft = (key: string): boolean => {
   return (list !== undefined && hasDraftContent(list)) || hasAttachments(key);
 };
 
-function keep() {
-  const kept = [...drafts()]
-    .map(([k, list]) => [k, list.filter(isKept)] as const)
-    .filter(([, list]) => hasDraftContent(list))
-    .slice(-MAX_DRAFTS);
+/** Writes out one draft and leaves the others be: another window may have sent or changed them since. */
+function keep(key: string) {
+  const list = drafts().get(key)?.filter(isKept) ?? [];
+  const kept = hasDraftContent(list);
+  const at = timestamps().get(key);
+  const options = {delay: WRITE_DELAY, max: MAX_DRAFTS};
 
-  const keptKeys = new Set(kept.map(([k]) => k));
-  const keptAt = [...timestamps()].filter(([k]) => keptKeys.has(k));
-
-  viewState.set(
-    KEY,
-    kept.length ? Object.fromEntries(kept) : undefined,
-    WRITE_DELAY,
-  );
-
-  viewState.set(
-    AT_KEY,
-    keptAt.length ? Object.fromEntries(keptAt) : undefined,
-    WRITE_DELAY,
-  );
+  viewState.update(KEY, {[key]: kept ? list : null}, options);
+  viewState.update(AT_KEY, {[key]: kept && at ? at : null}, options);
 }
 
 /** What reads a draft as it's typed: the sidebar's rows for new threads being shaped. */
@@ -139,7 +128,7 @@ export const keptDrafts = {
 
     if (isNewThread(key) && !had && hasDraft(key)) markFreshlyOpened(key);
 
-    keep();
+    keep(key);
     // Set from inside the composer's state update, so readers hear of it once that render is done.
     queueMicrotask(notify);
   },
@@ -167,7 +156,7 @@ export const keptDrafts = {
     const removedAttachments = attachmentCounts.delete(key);
     if (!removedDraft && !removedAttachments) return;
     timestamps().delete(key);
-    keep();
+    keep(key);
     queueMicrotask(notify);
   },
 };

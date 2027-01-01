@@ -263,6 +263,7 @@ export const invokeChannels = {
   getUsageHourly: 'usage:get-hourly',
   getViewState: 'view:get-state',
   setViewState: 'view:set-state',
+  updateViewState: 'view:update-state',
   getTabs: 'tabs:list',
   openTerminalTab: 'tabs:open-terminal',
   restartTab: 'tabs:restart',
