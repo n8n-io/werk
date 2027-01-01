@@ -1,0 +1,20 @@
+examples/mods/palette/host.ts
+  h_8a472ace01776f 76,78-82,84-94,235-236,240
+examples/mods/palette/src/view.ts
+  h_8a472ace01776f 231-232,344,464-469,511-521,528-531,550-553,566,633-634,779-786
+examples/mods/palette/test/host.test.ts
+  h_8a472ace01776f 22,36,53,68-70,79,85-118
+examples/mods/palette/window.js
+  h_8a472ace01776f 1196,1302,1423-1428,1468-1477,1483-1485,1502-1505,1518,1585,1728-1735
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d00a68c969067907db611a032f5107bbf1c16dc0",
+  "prompts": {},
+  "humans": {
+    "h_8a472ace01776f": {
+      "author": "Thiago Pacheco <hi@sudoish.com>"
+    }
+  }
+}
