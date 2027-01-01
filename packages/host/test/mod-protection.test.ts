@@ -196,7 +196,17 @@ test('more of the connected apps is something new too', async t => {
     [{mcp: {'*': ['*']}}, [{server: '*', tools: ['*']}]],
     [
       {mcpSlots: [{...slot, match: ['linear', 'gmail']}]},
-      [{server: 'gmail', tools: ['*']}],
+      [{server: 'gmail', tools: ['*'], matches: 'one'}],
+    ],
+    // One app that fits, or every one of them, is another thing to agree to.
+    [
+      {mcpSlots: [{...slot, multiple: true}]},
+      [{server: 'linear', tools: ['*'], matches: 'all'}],
+    ],
+    // So is any app with a name like it, rather than that one.
+    [
+      {mcpSlots: [slot, {...slot, id: 'code', match: ['github']}]},
+      [{server: 'github', tools: ['*'], matches: 'one'}],
     ],
   ] as const) {
     writeMod(h.own, 'notes', {...base, ...more});
@@ -710,4 +720,97 @@ test('an agent cannot call what a mod keeps for people, and can call the rest wi
   // The user's own press, as the window sends it.
   assert.equal(await m.callRpc('mail', 'send', undefined, undefined, 'p1'), 1);
   assert.deepEqual(viewOf(m, 'mail').peopleOnlyMethods, ['send']);
+});
+
+test('new access to change things in an app is named as that', async t => {
+  const h = await harness(t);
+  const base = {
+    permissions: ['mcp.read', 'mcp.write'],
+    mcpSlots: [
+      {id: 'mail', label: 'Mail', match: ['mail']},
+      {id: 'code', label: 'Code', match: ['github'], write: true},
+    ],
+  };
+
+  writeMod(h.own, 'notes', base, HOST);
+  const m = await h.open();
+  const [mail, code] = base.mcpSlots;
+  writeMod(h.own, 'notes', {...base, mcpSlots: [{...mail, write: true}, code]});
+  await m.refresh();
+  assert.deepEqual(viewOf(m, 'notes').newAsks?.apps, [
+    {server: 'mail', tools: ['*'], write: true, matches: 'one'},
+  ]);
+});
+
+test('a window script is part of what is approved, whatever kind of file it is', async t => {
+  const h = await harness(t);
+  const script = {
+    host: undefined,
+    window: 'panel.txt',
+    permissions: ['window.control'],
+  };
+
+  const dir = writeMod(h.own, 'late', {}, HOST);
+  const m = await h.open({hasWindow: true});
+  rmSync(dir, {recursive: true});
+  await m.refresh();
+
+  const folder = writeMod(h.own, 'panel', script);
+  put(join(folder, 'panel.txt'), 'shown()');
+  await m.refresh();
+  const shown = viewOf(m, 'panel').review?.hash;
+  assert.ok(shown);
+
+  put(join(folder, 'panel.txt'), 'notShown()');
+  await m.refresh();
+  await assert.rejects(m.approve('panel', true, shown), /Look at it again/);
+  assert.equal(viewOf(m, 'panel').status, 'needs-review');
+});
+
+test('a second press on Approve agrees to nothing that came after the first', async t => {
+  const h = await harness(t);
+  const m = await h.open();
+  const dir = writeMod(h.own, 'notes', {}, HOST);
+  await m.refresh();
+  const shown = viewOf(m, 'notes').review?.hash;
+  await m.approve('notes', true, shown);
+
+  put(
+    join(dir, 'host.mjs'),
+    'export default {onStart() { globalThis.ran = 1; }};',
+  );
+
+  await assert.rejects(m.approve('notes', true, shown), /Look at it again/);
+  assert.equal(viewOf(m, 'notes').status, 'needs-review');
+  assert.equal((globalThis as {ran?: number}).ran, undefined);
+});
+
+test('a mod that is still loading when its changes stop being allowed does not start', async t => {
+  const h = await harness(t);
+  const m = await h.open();
+  const dir = writeMod(h.own, 'slow', {}, HOST);
+  await m.refresh();
+  await approveShown(m, 'slow');
+  await m.allowChanges('slow', true);
+
+  const world = globalThis as {loading?: () => void; started?: boolean};
+  t.after(() => {
+    delete world.loading;
+    delete world.started;
+  });
+
+  const loading = new Promise<void>(resolve => (world.loading = resolve));
+  put(
+    join(dir, 'host.mjs'),
+    `globalThis.loading(); await new Promise(r => setTimeout(r, 150));
+export default {onStart() { globalThis.started = true; }};`,
+  );
+
+  const reload = m.refresh({forceIds: ['slow']});
+  await loading;
+  await m.allowChanges('slow', false);
+  await reload;
+  await new Promise(resolve => setTimeout(resolve, 250));
+  assert.equal(world.started, undefined);
+  assert.equal(viewOf(m, 'slow').status, 'needs-review');
 });

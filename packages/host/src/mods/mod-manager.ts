@@ -130,7 +130,6 @@ import {notShown} from './mod-not-shown';
 import {
   asModSource,
   compareVersions,
-  findModFolders,
   parseModSource,
   repositoryKey,
   type ResolvedModSource,
@@ -836,6 +835,17 @@ function errorMessage(err: unknown): string {
 
   return String(err);
 }
+
+/** Whether a mod is at this commit already, and would follow the same from here. */
+const isSameSource = (
+  from: StoredModSource | undefined,
+  source: ResolvedModSource,
+): boolean =>
+  from !== undefined &&
+  repositoryKey(from.url) === repositoryKey(source.url) &&
+  from.commit === source.commit &&
+  from.follows === source.follows &&
+  (!source.chosen || (from.chosen && from.ref === source.ref));
 
 const describeSource = (
   source: Pick<
@@ -1817,6 +1827,13 @@ export class ModManager {
     return this.view();
   }
 
+  /** Names what a person is shown. A window's script is named too: any file can be one, also of a kind that isn't counted. */
+  private shownHash(item: DiscoveredMod): string {
+    const {hash} = this.contentsOf(item);
+
+    return item.window ? `${hash} ${item.window.hash}` : hash;
+  }
+
   /** Reads the files that are shown between two reads of the whole folder, so all three are of the same moment. */
   private reviewOf(item: DiscoveredMod): ModReview {
     for (let tries = 0; !item.review && tries < 3; tries++) {
@@ -1836,7 +1853,7 @@ export class ModManager {
       const shown = item.window ? [{name: item.window.file}] : [];
       item.files = files;
       item.review = {
-        hash,
+        hash: this.shownHash(item),
         changed: Boolean(this.store.record(item.id)?.approvedHash),
         on: Boolean(this.store.record(item.id)?.enabled),
         notShown: notShown(paths, [...files, ...shown]),
@@ -1860,11 +1877,11 @@ export class ModManager {
     if (!item) throw new Error(`Mod "${modId}" not found.`);
     if (item.parseError) throw new Error(item.parseError);
 
-    const waits = !this.isApproved(item, this.store.record(modId));
     // The host's code is read from disk when it starts; the window's is the text the last scan read.
     if (item.manifest.host) item.contents = undefined;
+    const waits = !this.isApproved(item, this.store.record(modId));
 
-    if (waits && this.contentsOf(item).hash !== shown) {
+    if (waits && this.shownHash(item) !== shown) {
       // So that what is shown next is what's there now.
       await this.refresh();
 
@@ -1875,16 +1892,21 @@ export class ModManager {
 
     this.runtimeErrors.delete(modId);
     this.store.updateRecord(modId, {
-      approved: true,
-      approvedPath: item.folderPath,
-      approvedHash: this.contentsOf(item).hash,
-      approvedWindow: item.window?.hash,
-      agreedAsks: modAsks(item.manifest),
+      // Approved already, such as in another window: then nobody was shown anything new to agree to.
+      ...(waits
+        ? {
+            approved: true,
+            approvedPath: item.folderPath,
+            approvedHash: this.contentsOf(item).hash,
+            approvedWindow: item.window?.hash,
+            agreedAsks: modAsks(item.manifest),
+          }
+        : {}),
       enabled: enable,
     });
 
     const allowed = this.allowedChanges.get(modId);
-    if (allowed) allowed.others = this.otherFilesHash(item);
+    if (allowed && waits) allowed.others = this.otherFilesHash(item);
 
     if (this.started && enable && !this.store.paused) {
       await this.startMod(item);
@@ -2740,8 +2762,14 @@ export class ModManager {
   }> {
     const from = this.sourceOf(modId);
     const source = await resolveModSource(asModSource(from));
-    const mod = await withModSource(source, root =>
-      this.findInSource(root, modId, from),
+
+    if (from.follows === 'releases' && source.follows !== 'releases')
+      throw new Error(`${from.name} has no release any more.`);
+
+    const mod = await withModSource(
+      source,
+      (root, folders) => this.findInSource(root, folders, modId, from),
+      true,
     );
 
     return this.inspect({
@@ -2763,17 +2791,13 @@ export class ModManager {
   /** A mod in its repository, also after its author moved it to another folder. */
   private findInSource(
     root: string,
+    folders: readonly string[],
     modId: string,
     from: StoredModSource,
   ): ReadModBundle['mods'][number] {
-    const places = new Set([
-      ...findModFolders(root, from.path),
-      ...findModFolders(root),
-    ]);
-
     let problem: string | undefined;
 
-    for (const path of places) {
+    for (const path of folders) {
       try {
         const mod = readModFolder(join(root, path));
         if (mod.id === modId) return {...mod, ...(path ? {path} : {})};
@@ -2792,22 +2816,31 @@ export class ModManager {
   /** Asks the repositories of one mod, or of all, for something newer. Installs nothing. */
   async checkUpdates(modId?: string): Promise<ModsView> {
     if (modId) this.sourceOf(modId);
+    await this.checkMods(modId ? [modId] : [...this.discovered.keys()]);
+
+    return this.view();
+  }
+
+  private async checkMods(ids: readonly string[]): Promise<void> {
     const byRepository = new Map<string, string[]>();
 
-    for (const id of modId ? [modId] : this.discovered.keys()) {
+    for (const id of ids) {
       const source = this.store.record(id)?.source;
       if (!source || source.follows === 'fixed') continue;
-      const key = JSON.stringify([source.url, source.chosen && source.ref]);
+      const key = JSON.stringify([
+        source.url,
+        source.chosen && source.ref,
+        source.path,
+      ]);
+
       byRepository.set(key, [...(byRepository.get(key) ?? []), id]);
     }
 
     await Promise.all(
-      [...byRepository.values()].map(ids => this.checkRepository(ids)),
+      [...byRepository.values()].map(mods => this.checkRepository(mods)),
     );
 
     this.deps.changed();
-
-    return this.view();
   }
 
   /** Checks mods of one repository that follow the same thing in it. */
@@ -2837,8 +2870,8 @@ export class ModManager {
         // A release that was taken back is no reason to go back a version.
         const older =
           from.follows === 'releases' &&
-          source.follows === 'releases' &&
-          compareVersions(source.ref, from.ref) < 0;
+          (source.follows !== 'releases' ||
+            compareVersions(source.ref, from.ref) < 0);
 
         if (from.commit !== source.commit && !older) return true;
         settle(id, {update: undefined});
@@ -2848,10 +2881,10 @@ export class ModManager {
 
       if (moved.length === 0) return;
 
-      await withModSource(source, root => {
+      const read = (root: string, folders: string[]): void => {
         for (const [id, from] of moved) {
           try {
-            const mod = this.findInSource(root, id, from);
+            const mod = this.findInSource(root, folders, id, from);
 
             // The repository moved on, but not this mod in it.
             settle(
@@ -2864,7 +2897,10 @@ export class ModManager {
             this.sourceProblems.set(id, errorMessage(err));
           }
         }
-      });
+      };
+
+      // Each of its mods may be in a folder of its own, or moved since.
+      await withModSource({...source, path: first.path}, read, true);
     } catch (err) {
       for (const id of ids) this.sourceProblems.set(id, errorMessage(err));
     }
@@ -2874,15 +2910,17 @@ export class ModManager {
   private watchSources(): void {
     const look = async (): Promise<void> => {
       const due = [...this.discovered.keys()].filter(id => {
-        const checkedAt = this.store.record(id)?.source?.checkedAt;
+        const source = this.store.record(id)?.source;
 
         return (
-          checkedAt && Date.now() - Date.parse(checkedAt) >= CHECK_EVERY_MS
+          source?.checkedAt !== undefined &&
+          source.follows !== 'fixed' &&
+          Date.now() - Date.parse(source.checkedAt) >= CHECK_EVERY_MS
         );
       });
 
       if (due.length === 0 || this.store.paused) return;
-      await this.checkUpdates().catch(() => undefined);
+      await this.checkMods(due).catch(() => undefined);
       this.sourceProblems.clear();
     };
 
@@ -3080,7 +3118,7 @@ export class ModManager {
       if (
         conflict?.kind === 'identical' &&
         bundle.source &&
-        this.store.record(entry.id)?.source?.commit !== bundle.source.commit
+        !isSameSource(this.store.record(entry.id)?.source, bundle.source)
       )
         conflict = {kind: 'connect'};
 
@@ -3192,13 +3230,8 @@ export class ModManager {
           writeFileSync(dest, fileBytes, {flag: 'wx'});
         }
 
-        const keepOld =
-          isReplace && existing ? this.hasOwnFiles(existing, entry) : false;
-
-        if (keepOld) this.carryOver(existing!, entry, stagingDir);
-
         plan.push({
-          keepOld,
+          keepOld: false,
           pick,
           entry,
           isReplace,
@@ -3216,6 +3249,14 @@ export class ModManager {
           await this.stopMod(step.entry.id);
           this.pruneCacheForMod(step.entry.id);
         }
+      }
+
+      // Only now, as a mod may save something when it stops.
+      for (const step of plan) {
+        const existing = this.discovered.get(step.entry.id);
+        if (!step.isReplace || !existing) continue;
+        step.keepOld = this.hasOwnFiles(existing, step.entry);
+        if (step.keepOld) this.carryOver(existing, step.entry, step.stagingDir);
       }
 
       for (const step of plan) {
@@ -6247,6 +6288,18 @@ export class ModManager {
     };
   }
 
+  private mayStart(item: DiscoveredMod): boolean {
+    const rec = this.store.record(item.id);
+
+    return (
+      this.started &&
+      !this.store.paused &&
+      this.discovered.get(item.id)?.folderPath === item.folderPath &&
+      Boolean(rec?.enabled) &&
+      this.isApproved(item, rec)
+    );
+  }
+
   private async startMod(item: DiscoveredMod): Promise<void> {
     await this.stopMod(item.id);
     if (!item.manifest.host) return;
@@ -6265,6 +6318,16 @@ export class ModManager {
     try {
       const fingerprint = this.modFingerprint(item);
       const def = await this.loadHostModule(item);
+
+      // While it loaded, its changes may have stopped being allowed, or it was changed, turned off or removed.
+      item.contents = undefined;
+
+      if (!this.mayStart(item)) {
+        setImmediate(() => void this.refresh().catch(() => {}));
+
+        return;
+      }
+
       loadedDef = def;
       const active: ActiveMod = {
         canOpenBrowserTab:

@@ -2,6 +2,7 @@ import type {
   ModGroup,
   ModImportPreview,
   ModImportPreviewItem,
+  ModImportSkipped,
   ModImportSource,
   ModPermission,
   ModView,
@@ -802,6 +803,7 @@ export function ImportModsDialog({
           <ModDetailView
             mod={detailsMod}
             source={bundle.source}
+            skipped={bundle.skipped}
             isUpdate={isUpdate}
             isSingle={Boolean(singleMod)}
             isPicked={picked.has(detailsMod.id)}
@@ -835,6 +837,7 @@ export function ImportModsDialog({
                 </DialogDescription>
               </DialogHeader>
             </div>
+            <Skipped items={bundle.skipped} />
             <div className="flex justify-end border-t border-hairline-soft bg-surface px-6 py-3.5">
               <Button size="sm" onClick={() => handleClose(false)}>
                 Done
@@ -859,15 +862,7 @@ export function ImportModsDialog({
               </DialogHeader>
             </div>
 
-            {bundle.skipped && (
-              <ul className="mx-6 mb-3 flex max-h-24 flex-col gap-1 overflow-y-auto type-caption text-muted-ink">
-                {bundle.skipped.map(({path, why}) => (
-                  <li key={path} className="text-pretty">
-                    {path} is left out. {why}
-                  </li>
-                ))}
-              </ul>
-            )}
+            <Skipped items={bundle.skipped} />
 
             {error && (
               <div className="mx-6 mb-3 flex items-center gap-2 rounded-lg border border-error-ink/25 bg-error-soft px-3 py-2 text-[12.5px] text-error-ink">
@@ -1136,6 +1131,19 @@ export function ImportModsDialog({
   );
 }
 
+/** Mods of a repository that can't be used, which the user may be looking for. */
+function Skipped({items}: {items?: ModImportSkipped[]}) {
+  return items?.length ? (
+    <ul className="mx-6 mb-3 flex max-h-24 flex-col gap-1 overflow-y-auto type-caption text-muted-ink">
+      {items.map(({path, why}) => (
+        <li key={path} className="text-pretty">
+          {path} is left out. {why}
+        </li>
+      ))}
+    </ul>
+  ) : null;
+}
+
 function SourceLine({
   source,
   named = true,
@@ -1175,6 +1183,7 @@ function Note({icon: Icon, children}: {icon: LucideIcon; children: ReactNode}) {
 function ModDetailView({
   mod,
   source,
+  skipped,
   isUpdate,
   isSingle,
   isPicked,
@@ -1187,6 +1196,7 @@ function ModDetailView({
 }: {
   mod: ModImportPreviewItem;
   source?: ModImportSource;
+  skipped?: ModImportSkipped[];
   isUpdate: boolean;
   isSingle: boolean;
   isPicked: boolean;
@@ -1225,6 +1235,9 @@ function ModDetailView({
           </DialogDescription>
           {source && <SourceLine source={source} />}
         </DialogHeader>
+        <div className="-mx-6 mt-2 empty:hidden">
+          <Skipped items={skipped} />
+        </div>
 
         <div className="mt-4 flex items-center gap-5 border-b border-hairline-soft">
           <button

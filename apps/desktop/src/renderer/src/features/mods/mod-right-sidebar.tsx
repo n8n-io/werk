@@ -718,6 +718,15 @@ export function ModRightSidebar({
                   <Button
                     size="sm"
                     variant="outline"
+                    // A shared one can only be worked on once its host has run.
+                    disabled={
+                      paused && mod.scope === 'workspace' && mod.hasHost
+                    }
+                    title={
+                      paused && mod.scope === 'workspace' && mod.hasHost
+                        ? 'Resume mods first'
+                        : undefined
+                    }
                     onClick={byHand(() => approve(true))}
                   >
                     Approve and allow changes until I quit
@@ -789,6 +798,15 @@ export function ModRightSidebar({
             <ModCodeViewer files={mod.files} />
           ) : (
             <div className="flex flex-col gap-4">
+              {/* Also while it waits or fails: an update may be what it needs. */}
+              {mod.source && (
+                <ModSource
+                  key={mod.id}
+                  mod={mod}
+                  source={mod.source}
+                  {...sourceActions}
+                />
+              )}
               {mod.approved && (!broken || mod.enabled) && (
                 <>
                   <div className="flex items-center justify-between gap-3 type-caption">
@@ -806,14 +824,6 @@ export function ModRightSidebar({
                       onCheckedChange={(v: boolean) => void onToggle(v)}
                     />
                   </div>
-                  {mod.source && (
-                    <ModSource
-                      key={mod.id}
-                      mod={mod}
-                      source={mod.source}
-                      {...sourceActions}
-                    />
-                  )}
                   <ModChanges mod={mod} onAllowChanges={onAllowChanges} />
                   {mod.window && <ModWindowStatus mod={mod} paused={paused} />}
                   <div
