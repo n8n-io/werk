@@ -12,11 +12,14 @@ import {
   MOD_BUNDLE_MAX_BYTES,
   type ModFile,
   ModId,
+  type ModImportSkipped,
   ModManifest,
   type ModSettingValue,
 } from '@n8n-werk/protocol/host-api/mods';
 import {strFromU8, strToU8, unzipSync, zipSync} from 'fflate';
 import {z} from 'zod';
+
+import {type ResolvedModSource, withModSource} from './mod-sources';
 
 const MAX_BUNDLE_MODS = 100;
 const MAX_FILES_PER_MOD = 200;
@@ -82,12 +85,18 @@ export interface ReadBundleMod {
   contentHash: string;
   /** Viewable text files for ModCodeViewer inspection. */
   viewableFiles: ModFile[];
+  /** Its folder in the repository it came from. */
+  path?: string;
 }
 
 export interface ReadModBundle {
   filename: string;
   exportedAt: string;
   mods: ReadBundleMod[];
+  /** The repository it came from, rather than a file. */
+  source?: ResolvedModSource;
+  /** Folders of it that look like a mod and can't be used. */
+  skipped?: ModImportSkipped[];
 }
 
 /**
@@ -151,7 +160,7 @@ export function collectModFiles(folderPath: string): Map<string, Uint8Array> {
 
       if (files.size >= MAX_FILES_PER_MOD) {
         throw new Error(
-          `Mod folder has more than ${MAX_FILES_PER_MOD} files and cannot be exported.`,
+          `Mod folder has more than ${MAX_FILES_PER_MOD} files, the most one can have.`,
         );
       }
 
@@ -166,7 +175,7 @@ export function collectModFiles(folderPath: string): Map<string, Uint8Array> {
       totalBytes += st.size;
 
       if (totalBytes > MAX_TOTAL_UNCOMPRESSED_BYTES) {
-        throw new Error('Selected mods exceed the 25 MB export size limit.');
+        throw new Error('Mod folder is larger than 25 MB.');
       }
 
       const rel = relative(rootReal, real).split(sep).join('/');
@@ -228,21 +237,35 @@ export function countChangedFiles(
   return changed;
 }
 
-function buildViewableFiles(files: ReadonlyMap<string, Uint8Array>): ModFile[] {
-  const keys = [...files.keys()].sort((a, b) => {
-    if (a === 'mod.json') return -1;
-    if (b === 'mod.json') return 1;
+/** What runs comes first, and is shown however long it is, so that an approval is never for code nobody could read. */
+function buildViewableFiles(
+  files: ReadonlyMap<string, Uint8Array>,
+  manifest: z.infer<typeof ModManifest>,
+): ModFile[] {
+  const runs = [manifest.window, manifest.host]
+    .filter(file => file !== undefined)
+    .map(file => posix.normalize(file));
 
-    return a.localeCompare(b);
-  });
+  const first = ['mod.json', ...runs];
+  const rank = (key: string): number =>
+    first.includes(key) ? first.indexOf(key) : first.length;
+
+  const keys = [...files.keys()].sort(
+    (a, b) => rank(a) - rank(b) || a.localeCompare(b),
+  );
 
   const out: ModFile[] = [];
 
   for (const key of keys) {
     if (out.length >= MAX_VIEW_FILES) break;
-    if (!VIEWABLE_EXTS.has(extname(key).toLowerCase())) continue;
     const bytes = files.get(key)!;
-    if (bytes.byteLength > MAX_VIEW_FILE_BYTES) continue;
+
+    if (
+      !runs.includes(key) &&
+      (!VIEWABLE_EXTS.has(extname(key).toLowerCase()) ||
+        bytes.byteLength > MAX_VIEW_FILE_BYTES)
+    )
+      continue;
     out.push({
       name: key,
       content: strFromU8(bytes),
@@ -589,7 +612,7 @@ export function readModBundle(
       settings: validSettings,
       files,
       contentHash: hashModFiles(files),
-      viewableFiles: buildViewableFiles(files),
+      viewableFiles: buildViewableFiles(files, manifest),
     });
   }
 
@@ -597,6 +620,88 @@ export function readModBundle(
     filename,
     exportedAt: parsedManifest.exportedAt,
     mods,
+  };
+}
+
+/** Reads the mods in a repository at one commit, as a `.werkmod` file with them would be read. Runs nothing. */
+export const readModSource = (
+  source: ResolvedModSource,
+): Promise<ReadModBundle> =>
+  withModSource(source, (root, folders) => {
+    const mods: ReadBundleMod[] = [];
+    const skipped: ModImportSkipped[] = [];
+
+    for (const path of folders) {
+      try {
+        const mod = readModFolder(join(root, path));
+        if (mods.some(other => other.id === mod.id))
+          throw new Error(`Another mod in it is also called "${mod.id}".`);
+        mods.push({...mod, ...(path ? {path} : {})});
+      } catch (err) {
+        skipped.push({
+          path: path || 'mod.json',
+          why: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    if (mods.length === 0) {
+      const where = source.path
+        ? `${source.path} in ${source.name}`
+        : source.name;
+
+      throw new Error(
+        skipped[0]
+          ? `The mod in ${where} can’t be used. ${skipped[0].why}`
+          : `There is no mod in ${where}. A mod has a mod.json at the top of the repository, in a folder there, or in a folder in “mods”.`,
+      );
+    }
+
+    return {
+      filename: source.name,
+      exportedAt: new Date().toISOString(),
+      mods,
+      source,
+      ...(skipped.length > 0 ? {skipped} : {}),
+    };
+  });
+
+export function readModFolder(folder: string): ReadBundleMod {
+  const files = collectModFiles(folder);
+  let json: unknown;
+
+  try {
+    json = JSON.parse(strFromU8(files.get('mod.json') ?? new Uint8Array()));
+  } catch {
+    throw new Error('Its mod.json is not valid JSON.');
+  }
+
+  const parsed = ModManifest.safeParse(json);
+
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const field = issue?.path.join('.');
+
+    throw new Error(
+      `Its mod.json has a problem${field ? ` in "${field}"` : ''}: ${issue?.message ?? 'it does not fit'}.`,
+    );
+  }
+
+  const manifest = parsed.data;
+
+  for (const file of [manifest.host, manifest.window])
+    if (file && !files.has(posix.normalize(file)))
+      throw new Error(
+        `Its mod.json names "${file}", which is not in the repository. A file that is built has to be committed.`,
+      );
+
+  return {
+    id: manifest.id,
+    manifest,
+    groupName: manifest.group ?? 'General',
+    files,
+    contentHash: hashModFiles(files),
+    viewableFiles: buildViewableFiles(files, manifest),
   };
 }
 

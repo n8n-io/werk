@@ -49,6 +49,7 @@ import {NotShown} from './mod-not-shown';
 import {modNoticeId} from './mod-notice';
 import {PERMISSION_LABELS, reviewWords} from './mod-permissions';
 import {NameAndIconDialog} from './mod-slot-label';
+import {ModSource, type ModSourceActions} from './mod-source';
 import {
   ModChanges,
   ModWindowReview,
@@ -141,8 +142,10 @@ export function ModRightSidebar({
   onExport,
   onRemove,
   onAskLoop,
+  sourceActions,
 }: {
   mod: ModView;
+  sourceActions: ModSourceActions;
   groups: readonly ModGroup[];
   workspaces?: readonly ModWorkspaceOption[];
   paused: boolean;
@@ -795,6 +798,15 @@ export function ModRightSidebar({
             <ModCodeViewer files={mod.files} />
           ) : (
             <div className="flex flex-col gap-4">
+              {/* Also while it waits or fails: an update may be what it needs. */}
+              {mod.source && (
+                <ModSource
+                  key={mod.id}
+                  mod={mod}
+                  source={mod.source}
+                  {...sourceActions}
+                />
+              )}
               {mod.approved && (!broken || mod.enabled) && (
                 <>
                   <div className="flex items-center justify-between gap-3 type-caption">

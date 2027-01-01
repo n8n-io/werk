@@ -2,6 +2,8 @@ import type {
   ModGroup,
   ModImportPreview,
   ModImportPreviewItem,
+  ModImportSkipped,
+  ModImportSource,
   ModPermission,
   ModView,
 } from '@n8n-werk/protocol/host-api/mods';
@@ -33,7 +35,7 @@ import {
   XIcon,
   ZapIcon,
 } from 'lucide-react';
-import {useMemo, useState} from 'react';
+import {type ReactNode, useMemo, useRef, useState} from 'react';
 
 import {Button} from '@/components/ui/button';
 import {
@@ -183,7 +185,7 @@ const PERMISSION_META: Record<
   'window.control': {
     icon: AppWindowIcon,
     title: 'The whole window',
-    detail: `${WINDOW_CONTROL_LABEL}. Waits for you to approve its code`,
+    detail: `${WINDOW_CONTROL_LABEL}`,
     shortLabel: 'control the whole window',
   },
   network: {
@@ -592,6 +594,11 @@ export function ExportModsDialog({
 /* -------------------------------------------------------------------------- */
 
 function rowSubtitle(mod: ModImportPreviewItem): string {
+  if (mod.blocked) return mod.blocked;
+
+  if (mod.conflict?.kind === 'connect')
+    return 'You have it already. Adding it here brings you its updates';
+
   if (mod.conflict?.kind === 'replace') {
     const newPerm = mod.newPermissions?.[0];
 
@@ -629,17 +636,21 @@ export function ImportModsDialog({
   open,
   onOpenChange,
   bundle,
+  isUpdate = false,
   onImport,
   onDiscard,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   bundle: ModImportPreview;
+  /** A newer version of a mod that is installed. */
+  isUpdate?: boolean;
   onImport: (
     items: Array<{id: string; enable: boolean}>,
   ) => Promise<{ok: true} | {ok: false; error: string}>;
   onDiscard: () => void;
 }) {
+  const content = useRef<HTMLDivElement>(null);
   const actionableMods = useMemo(
     () => bundle.mods.filter(m => m.conflict?.kind !== 'identical'),
     [bundle.mods],
@@ -702,7 +713,7 @@ export function ImportModsDialog({
   }, [actionableMods, groups, currentGroup, query, useRail]);
 
   const newMods = useMemo(
-    () => actionableMods.filter(m => !m.conflict),
+    () => actionableMods.filter(m => !m.conflict && !m.blocked),
     [actionableMods],
   );
 
@@ -724,8 +735,9 @@ export function ImportModsDialog({
     });
   };
 
+  const pickable = visibleMods.filter(m => !m.blocked);
   const allVisiblePicked =
-    visibleMods.length > 0 && visibleMods.every(m => picked.has(m.id));
+    pickable.length > 0 && pickable.every(m => picked.has(m.id));
 
   const toggleVisible = () => {
     setPicked(prev => {
@@ -734,7 +746,7 @@ export function ImportModsDialog({
       if (allVisiblePicked) {
         for (const m of visibleMods) next.delete(m.id);
       } else {
-        for (const m of visibleMods) next.add(m.id);
+        for (const m of pickable) next.add(m.id);
       }
 
       return next;
@@ -775,6 +787,9 @@ export function ImportModsDialog({
   return (
     <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent
+        // Else it starts on the link to the repository.
+        initialFocus={content}
+        ref={content}
         className={cn(
           'flex flex-col gap-0 overflow-hidden p-0',
           detailsMod
@@ -787,6 +802,9 @@ export function ImportModsDialog({
         {detailsMod ? (
           <ModDetailView
             mod={detailsMod}
+            source={bundle.source}
+            skipped={bundle.skipped}
+            isUpdate={isUpdate}
             isSingle={Boolean(singleMod)}
             isPicked={picked.has(detailsMod.id)}
             busy={busy}
@@ -811,12 +829,15 @@ export function ImportModsDialog({
                   Already installed
                 </DialogTitle>
                 <DialogDescription className="type-small text-muted-soft/65">
-                  {bundle.mods.length === 1
-                    ? `${bundle.mods[0]!.name} is already installed with the same files.`
-                    : `All ${bundle.mods.length} mods in this file are already installed with the same files.`}
+                  {isUpdate
+                    ? `${bundle.mods[0]!.name} has nothing newer.`
+                    : bundle.mods.length === 1
+                      ? `${bundle.mods[0]!.name} is already installed with the same files.`
+                      : `All ${bundle.mods.length} mods in ${bundle.source?.name ?? 'this file'} are already installed with the same files.`}
                 </DialogDescription>
               </DialogHeader>
             </div>
+            <Skipped items={bundle.skipped} />
             <div className="flex justify-end border-t border-hairline-soft bg-surface px-6 py-3.5">
               <Button size="sm" onClick={() => handleClose(false)}>
                 Done
@@ -828,13 +849,20 @@ export function ImportModsDialog({
             <div className="px-6 pt-5 pb-4">
               <DialogHeader className="gap-1">
                 <DialogTitle className="text-[16px] font-semibold">
-                  Import mods
+                  {bundle.source
+                    ? `Mods from ${bundle.source.name}`
+                    : 'Import mods'}
                 </DialogTitle>
                 <DialogDescription className="type-small text-muted-soft/65">
                   Pick the ones you want. They turn on when you add them.
                 </DialogDescription>
+                {bundle.source && (
+                  <SourceLine source={bundle.source} named={false} />
+                )}
               </DialogHeader>
             </div>
+
+            <Skipped items={bundle.skipped} />
 
             {error && (
               <div className="mx-6 mb-3 flex items-center gap-2 rounded-lg border border-error-ink/25 bg-error-soft px-3 py-2 text-[12.5px] text-error-ink">
@@ -935,9 +963,11 @@ export function ImportModsDialog({
                         key={mod.id}
                         role="button"
                         tabIndex={0}
-                        onClick={() => togglePick(mod.id)}
+                        aria-disabled={Boolean(mod.blocked)}
+                        onClick={() => !mod.blocked && togglePick(mod.id)}
                         onKeyDown={e => {
-                          if (e.target !== e.currentTarget) return;
+                          if (e.target !== e.currentTarget || mod.blocked)
+                            return;
 
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
@@ -967,11 +997,13 @@ export function ImportModsDialog({
                           Details
                         </button>
 
-                        <NeutralCheck
-                          checked={isPicked}
-                          ariaLabel={`Pick ${mod.name}`}
-                          onChange={() => togglePick(mod.id)}
-                        />
+                        {!mod.blocked && (
+                          <NeutralCheck
+                            checked={isPicked}
+                            ariaLabel={`Pick ${mod.name}`}
+                            onChange={() => togglePick(mod.id)}
+                          />
+                        )}
                       </div>
                     );
                   })}
@@ -1099,8 +1131,60 @@ export function ImportModsDialog({
   );
 }
 
+/** Mods of a repository that can't be used, which the user may be looking for. */
+function Skipped({items}: {items?: ModImportSkipped[]}) {
+  return items?.length ? (
+    <ul className="mx-6 mb-3 flex max-h-24 flex-col gap-1 overflow-y-auto type-caption text-muted-ink">
+      {items.map(({path, why}) => (
+        <li key={path} className="text-pretty">
+          {path} is left out. {why}
+        </li>
+      ))}
+    </ul>
+  ) : null;
+}
+
+function SourceLine({
+  source,
+  named = true,
+}: {
+  source: ModImportSource;
+  named?: boolean;
+}) {
+  return (
+    <p className="type-caption text-muted-ink">
+      {named ? `${source.name}, ${source.at}` : source.at}
+      {source.page && (
+        <>
+          {' · '}
+          <a
+            href={source.page}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline underline-offset-2 hover:text-ink"
+          >
+            Read it on GitHub
+          </a>
+        </>
+      )}
+    </p>
+  );
+}
+
+function Note({icon: Icon, children}: {icon: LucideIcon; children: ReactNode}) {
+  return (
+    <div className="flex items-start gap-2.5 rounded-[10px] border border-hairline-soft bg-surface-card px-3.5 py-2.5 text-[12.5px] leading-snug text-muted-ink">
+      <Icon className="mt-0.5 size-3.5 shrink-0 text-muted-soft" />
+      <span className="min-w-0 text-pretty break-words">{children}</span>
+    </div>
+  );
+}
+
 function ModDetailView({
   mod,
+  source,
+  skipped,
+  isUpdate,
   isSingle,
   isPicked,
   busy,
@@ -1111,6 +1195,9 @@ function ModDetailView({
   onTogglePick,
 }: {
   mod: ModImportPreviewItem;
+  source?: ModImportSource;
+  skipped?: ModImportSkipped[];
+  isUpdate: boolean;
   isSingle: boolean;
   isPicked: boolean;
   busy: boolean;
@@ -1146,7 +1233,11 @@ function ModDetailView({
           <DialogDescription className="type-small text-muted-soft/65">
             {mod.description}
           </DialogDescription>
+          {source && <SourceLine source={source} />}
         </DialogHeader>
+        <div className="-mx-6 mt-2 empty:hidden">
+          <Skipped items={skipped} />
+        </div>
 
         <div className="mt-4 flex items-center gap-5 border-b border-hairline-soft">
           <button
@@ -1195,13 +1286,50 @@ function ModDetailView({
           </>
         ) : (
           <div className="flex flex-col gap-5">
+            {mod.blocked && <Note icon={AlertCircleIcon}>{mod.blocked}</Note>}
+
+            {mod.conflict?.kind === 'connect' && (
+              <Note icon={RefreshCwIcon}>
+                You have this mod already, with the same files. Adding it from
+                here brings you its updates.
+              </Note>
+            )}
+
             {mod.conflict?.kind === 'replace' && (
-              <div className="flex items-start gap-2.5 rounded-[10px] border border-hairline-soft bg-surface-card px-3.5 py-2.5 text-[12.5px] leading-snug text-muted-ink">
-                <RefreshCwIcon className="mt-0.5 size-3.5 shrink-0 text-muted-soft" />
-                <span>
-                  Replaces your installed version while keeping your saved keys
-                  and settings.
-                </span>
+              <Note icon={RefreshCwIcon}>
+                {mod.installedVersion &&
+                mod.version &&
+                mod.installedVersion !== mod.version
+                  ? `Replaces ${mod.installedVersion} with ${mod.version}`
+                  : 'Replaces your installed version'}
+                , and keeps your saved keys and settings.
+              </Note>
+            )}
+
+            {mod.edited && (
+              <Note icon={PenLineIcon}>
+                The one you have was changed here, and this replaces those
+                changes. Your files are kept in “.replaced” in the mods folder.
+              </Note>
+            )}
+
+            {mod.needs?.map(need => (
+              <Note key={need.id} icon={PlugIcon}>
+                It needs the mod “{need.id}”, which you don’t have
+                {need.from ? `. Add it from ${need.from}` : ''}.
+              </Note>
+            ))}
+
+            {mod.whatsNew && (
+              <div>
+                <div className="mb-2 text-[12px] font-medium text-muted-soft">
+                  What’s new
+                </div>
+                <div className="max-h-48 overflow-y-auto rounded-[10px] border border-hairline-soft bg-surface-card px-3.5 py-2.5 type-caption whitespace-pre-wrap text-ink select-text">
+                  {mod.whatsNew
+                    .replace(/^##\s+\[?([^\]\n]+)\]?/gm, '$1')
+                    .replace(/^[-*]\s+/gm, '• ')}
+                </div>
               </div>
             )}
 
@@ -1325,16 +1453,24 @@ function ModDetailView({
 
       <div className="flex items-center justify-between gap-4 border-t border-hairline-soft bg-surface px-6 py-3.5">
         <span className="text-[12px] text-muted-soft/65">
-          Runs code on your computer.
+          Runs code on your computer, with your access to it.
         </span>
-        <Button size="sm" disabled={busy} onClick={byHand(onTogglePick)}>
+        <Button
+          size="sm"
+          disabled={busy || Boolean(mod.blocked)}
+          onClick={byHand(onTogglePick)}
+        >
           {busy
-            ? 'Adding…'
-            : isSingle
-              ? 'Add mod'
-              : isPicked
-                ? 'Unpick'
-                : 'Pick mod'}
+            ? isUpdate
+              ? 'Updating…'
+              : 'Adding…'
+            : isUpdate
+              ? 'Update'
+              : isSingle
+                ? 'Add mod'
+                : isPicked
+                  ? 'Unpick'
+                  : 'Pick mod'}
         </Button>
       </div>
     </>

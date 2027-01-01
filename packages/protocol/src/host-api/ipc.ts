@@ -167,6 +167,7 @@ import {
   ModSetIconInput,
   ModSetNameInput,
   ModSetSlotLabelInput,
+  ModSourceInput,
   ModSetSecretsInput,
   ModSetSettingsInput,
   ModUiActionInput,
@@ -1909,7 +1910,15 @@ export const invokes = {
   modsOpenImport: returns<ModImportPreview | null>()(
     z.tuple([ModOpenImportInput]),
   ),
-  /** Installs selected mods from a previously inspected .werkmod archive. */
+  /** Gets a repository's mods at one commit, to show before any is installed. Runs nothing. */
+  modsOpenSource: returns<ModImportPreview>()(z.tuple([ModSourceInput])),
+  /** Gets what a mod's repository has now, to show before it's installed. Runs nothing. */
+  modsOpenUpdate: returns<ModImportPreview>()(z.tuple([ModId])),
+  /** Asks the repositories of one mod, or of all, whether they have something newer. */
+  modsCheckUpdates: returns<ModsView>()(z.tuple([ModId.optional()])),
+  /** Leaves a mod as it is and stops following its repository. */
+  modsForgetSource: returns<ModsView>()(z.tuple([ModId])),
+  /** Installs selected mods from a previously inspected .werkmod archive or repository. */
   modsApplyImport: returns<ModApplyImportResult>()(
     z.tuple([ModApplyImportInput]),
   ),

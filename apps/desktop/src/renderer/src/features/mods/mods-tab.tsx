@@ -8,8 +8,10 @@ import {
 import {
   AlertCircleIcon,
   DownloadIcon,
+  FileIcon,
   FolderOpenIcon,
   FolderPlusIcon,
+  GitBranchIcon,
   MoreHorizontalIcon,
   PlusIcon,
   RefreshCwIcon,
@@ -74,6 +76,7 @@ import {
   type ModSlotFilter,
 } from './mod-slot-catalog';
 import {ModSlotMap} from './mod-slot-map';
+import {AddSourceDialog} from './mod-source';
 import {modIcon, useModUiContext} from './use-mod-ui';
 import type {ModsState} from './use-mods';
 import {useWindowModsState} from './window/loader';
@@ -311,6 +314,7 @@ export function ModsTab({
     null,
   );
 
+  const [addSourceOpen, setAddSourceOpen] = useState(false);
   const [draggingBundle, setDraggingBundle] = useState(false);
   const dragDepthRef = useRef(0);
   const [shareNotice, setShareNotice] = useState<string | null>(null);
@@ -514,6 +518,12 @@ export function ModsTab({
   const openExportDialog = (initialIds: string[] = []) => {
     setExportInitialIds(initialIds);
     setExportOpen(true);
+  };
+
+  const lookForUpdates = async () => {
+    setShareNotice('Looking for updates…');
+    await mods.checkUpdates();
+    setShareNotice(null);
   };
 
   const handleOpenImportPicker = async () => {
@@ -777,6 +787,15 @@ export function ModsTab({
             </ItemText>
           </button>
           <div className="flex shrink-0 items-center gap-3">
+            {mod.source?.update && (
+              <button
+                type="button"
+                onClick={() => mods.selectMod(mod.id, true)}
+                className="cursor-pointer rounded-(--radius-xs) type-caption text-ink underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+              >
+                Update available
+              </button>
+            )}
             {modSlots.length > 0 && (
               <span className="hidden type-caption text-muted-soft tabular-nums sm:inline">
                 {modSlots.length} {modSlots.length === 1 ? 'slot' : 'slots'}
@@ -866,6 +885,12 @@ export function ModsTab({
                 <FolderPlusIcon className="size-3.5" />
                 New group
               </DropdownMenuItem>
+              {allMods.some(m => m.source && m.source.follows !== 'fixed') && (
+                <DropdownMenuItem onClick={() => void lookForUpdates()}>
+                  <DownloadIcon className="size-3.5" />
+                  Check for updates
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onClick={() => void mods.refresh()}>
                 <RefreshCwIcon className="size-3.5" />
                 Rescan folders
@@ -886,14 +911,24 @@ export function ModsTab({
             <UploadIcon className="size-3.5" />
             Export
           </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => void handleOpenImportPicker()}
-          >
-            <DownloadIcon className="size-3.5" />
-            Import
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={<Button size="sm" variant="outline" />}
+            >
+              <DownloadIcon className="size-3.5" />
+              Add
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onClick={() => setAddSourceOpen(true)}>
+                <GitBranchIcon className="size-3.5" />
+                From GitHub…
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void handleOpenImportPicker()}>
+                <FileIcon className="size-3.5" />
+                From a file…
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button size="sm" onClick={() => openNewModForSlot(selectedSlot)}>
             <PlusIcon className="size-3.5" />
             New mod
@@ -1451,6 +1486,18 @@ export function ModsTab({
             }
 
             return res;
+          }}
+        />
+      )}
+
+      {addSourceOpen && (
+        <AddSourceDialog
+          onClose={() => setAddSourceOpen(false)}
+          openSource={mods.openSource}
+          onDiscard={mods.discardImport}
+          onFound={preview => {
+            setAddSourceOpen(false);
+            setImportBundle(preview);
           }}
         />
       )}
