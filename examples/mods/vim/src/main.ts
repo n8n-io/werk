@@ -1,7 +1,7 @@
 // The entry: the mode label, the menu, the hint labels and the search field over the page, and when Vim keys are on.
 
 import type {WerkWindow} from '../../../../packages/protocol/src/host-api/window-mods.ts';
-import {type Config, configOf, settingsOf} from './config.ts';
+import {type Config, configOf, type Plugin, settingsOf} from './config.ts';
 import {startVim, type VimState} from './engine.ts';
 import {CSS_TEXT} from './style.ts';
 
@@ -19,10 +19,25 @@ const element = <K extends keyof HTMLElementTagNameMap>(
 ): HTMLElementTagNameMap[K] =>
   Object.assign(document.createElement(tag), {className, textContent: text});
 
-/** What the user set in Settings → Mods → Vim. */
+/** The mods that bring keys: each says so on its own root, which goes with the mod (README.md, "Plugins"). */
+const plugins = (): Plugin[] =>
+  [
+    ...document.querySelectorAll<HTMLElement>(
+      'body > [data-werk-mod][data-vim-keys]',
+    ),
+  ]
+    .map(({dataset}) => ({
+      id: dataset.werkMod ?? '',
+      keys: dataset.vimKeys ?? '',
+    }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+
+let plugged = plugins();
+
+/** What the user set in Settings → Mods → Vim, and what the plugins bring. */
 function readConfig(): Config {
   const {raw, problems} = settingsOf(key => werk.settings.get(key));
-  const read = configOf(raw, /Mac/.test(navigator.platform));
+  const read = configOf(raw, /Mac/.test(navigator.platform), plugged);
 
   return {...read, problems: [...problems, ...read.problems]};
 }
@@ -173,10 +188,23 @@ watcher.observe(document.documentElement, {
   attributeFilter: [BUILT_IN],
 });
 
-werk.settings.onChange(() => {
+const reread = () => {
   config = readConfig();
   if (engine && last) draw(last);
+};
+
+werk.settings.onChange(reread);
+
+// Plugins come and go while Vim runs. The app adds to the body too, so only a change of theirs is read.
+const watching = new MutationObserver(() => {
+  const now = plugins();
+  if (JSON.stringify(now) === JSON.stringify(plugged)) return;
+  plugged = now;
+  reread();
 });
+
+watching.observe(document.body, {childList: true});
+werk.onStop(() => watching.disconnect());
 
 werk.commands.register({
   id: 'toggle',

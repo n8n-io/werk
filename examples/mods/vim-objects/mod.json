@@ -1,0 +1,8 @@
+{
+  "id": "vim-objects",
+  "name": "Vim: text objects",
+  "description": "Text objects for the Vim mod: v i p, v a c, v i m, v i ( and more. Then y copies and q quotes.",
+  "icon": "text-select",
+  "window": "window.js",
+  "permissions": ["window.control"]
+}

@@ -49,6 +49,7 @@ import {
   scrollerOf,
   sessionRows,
   suggesting,
+  tabCount,
   textRegion,
   unmark,
 } from './page.ts';
@@ -93,6 +94,15 @@ const IDLE: VimState = {
 const STAY_NORMAL_MS = 1500;
 const NOTE_MS = 1600;
 const SENT_MS = 500;
+/**
+ * What acts on the cursor, and so waits until it has arrived; a plugin's commands may too. Nothing else waits: it may
+ * move the keyboard (writing, a search, a pane, the terminal), and the keys after it are then not Vim's to hold.
+ */
+const WAITS = /^(cursor|visual|copy|scroll|search\.(next|previous)$|werk:mod:)/;
+/** What leaves for another tab or thread. It waits only behind a copy, which is of the text here. */
+const LEAVES = /^werk:(next-tab|prev-tab|next-needy)$/;
+const COPIES = /^(copy|visual\.copy$|werk:mod:)/;
+
 /** How quickly the two characters of `insertEscape` must follow each other. */
 const ESCAPE_MS = 200;
 const LINE_PX = 60;
@@ -135,8 +145,10 @@ export function startVim(host: VimHost) {
   } | null = null;
 
   let query = '';
-  /** Goes up with each search and key, so that a walk through the turns gives up. */
+  /** Goes up with each search, key and press of the pointer, so that a walk through the turns gives up. */
   let walking = 0;
+  /** The keys typed while the cursor is on its way to an end of the text (`gg`, `G`), which are read once it's there. */
+  let held: KeyboardEvent[] | undefined;
   let stopped = false;
 
   const setState = (next: Partial<VimState>) => {
@@ -343,10 +355,12 @@ export function startVim(host: VimHost) {
   const drawEarlier = async (region: HTMLElement): Promise<void> => {
     const scroller = scrollerOf(region);
     if (scroller === null) return;
+    const run = walking;
     let tries = 0;
 
     while (
       !stopped &&
+      run === walking &&
       region.isConnected &&
       firstTurn(region) > 0 &&
       tries < TRIES
@@ -367,20 +381,38 @@ export function startVim(host: VimHost) {
   };
 
   const toEdge = (which: 'first' | 'last') => (): boolean => {
-    const inCode = code();
-    if (inCode) inCode.edge(which);
-    else void toEnd(which);
+    const going = code() ? code()?.edge(which) : toEnd(which);
+    if (going) void holdKeys(going);
+
+    return true;
+  };
+
+  /** Brings the message box into view from a file's tab, tab by tab: the app has no command that does. */
+  const toComposer = async (): Promise<boolean> => {
+    for (let left = tabCount(); composer() === null && left > 0; left--) {
+      if (!host.run('next-tab').ok) return false;
+      await frames(2);
+    }
+
+    return composer() !== null;
+  };
+
+  /** Better no copy than one with a hole. */
+  const tooFar = (): boolean => {
+    if (code() || !textCursor.hasHoles()) return false;
+    note('Too far apart: the app hasn’t drawn all of it. Select less');
 
     return true;
   };
 
   const quote = async (): Promise<void> => {
-    const text = (await cursor().text()).trim();
+    if (tooFar()) return;
+    // The first line keeps its indent, as the others do.
+    const text = (await cursor().text()).replace(/^(\s*\n)+/, '').trimEnd();
     if (text === '') return note('Nothing selected');
     textCursor.cancel();
     codeCursor.cancel();
-    if (composer() === null && !host.run('next-tab').ok)
-      return note('No message box here');
+    if (!(await toComposer())) return note('No message box here');
     stayNormalUntil = 0;
     const lines = text.split('\n').map(line => `> ${line}`.trimEnd());
     const written = composer()?.textContent?.trim() ?? '';
@@ -392,6 +424,7 @@ export function startVim(host: VimHost) {
   };
 
   const copy = async (line: boolean): Promise<void> => {
+    if (!line && tooFar()) return;
     const at = cursor();
     const done = await (line ? at.copyLine() : at.copy());
     at.cancel();
@@ -523,20 +556,102 @@ export function startVim(host: VimHost) {
     sync();
   };
 
-  /** `gg` and `G` in a conversation: the end is drawn before the cursor goes there. */
-  const toEnd = async (which: 'first' | 'last'): Promise<void> => {
+  /**
+   * `gg` and `G` in a conversation: at once where that end is drawn, else (the promise) once it is. A key or a press
+   * meanwhile ends it: the page may show another thread by then.
+   */
+  const toEnd = (which: 'first' | 'last'): Promise<void> | undefined => {
     const region = textRegion();
-    if (region === null) return;
-    if (which === 'first') await drawEarlier(region);
-    const scroller = scrollerOf(region);
+    if (region === null) return undefined;
+    const run = walking;
+    const over = () => stopped || run !== walking || textRegion() !== region;
+    const turns = [...region.querySelectorAll('[data-turn]')];
+    const turn = which === 'first' ? turns[0] : turns.at(-1);
+    const isDrawn =
+      turn === undefined ||
+      (Boolean(turn.textContent) &&
+        (which === 'last' || firstTurn(region) === 0));
 
-    for (let i = 0; i < 2 && scroller; i++) {
-      scroller.scrollTop = which === 'first' ? 0 : scroller.scrollHeight;
-      await wait(50);
+    if (isDrawn) textCursor.edge(which);
+
+    const settled = async () => {
+      if (which === 'first' && !isDrawn) await drawEarlier(region);
+      const scroller = scrollerOf(region);
+
+      for (let i = 0; i < 2 && scroller && !over(); i++) {
+        scroller.scrollTop = which === 'first' ? 0 : scroller.scrollHeight;
+        await wait(50);
+      }
+
+      if (over()) return;
+      if (!isDrawn) textCursor.edge(which);
+      sync();
+    };
+
+    const going = settled();
+
+    return isDrawn ? undefined : going;
+  };
+
+  /** Keeps the keys typed until `going` is over, then reads them: `ggyy` copies the line it ends on. */
+  const holdKeys = async (going: Promise<void>): Promise<void> => {
+    if (held) return;
+    const keys: KeyboardEvent[] = [];
+    held = keys;
+    await going;
+    // A key that couldn't wait ended this.
+    if (held !== keys) return;
+    held = undefined;
+
+    while (keys.length > 0 && !stopped) {
+      // One of them set out for an end again.
+      if (held) return void (held as KeyboardEvent[]).push(...keys);
+      const event = keys.shift() as KeyboardEvent;
+      // Taken from the page already: after a quote they are words for the message box.
+      if (isTyping(focused()) && event.key.length === 1 && !event.ctrlKey)
+        document.execCommand('insertText', false, event.key);
+      else pressed(event);
+    }
+  };
+
+  /**
+   * Whether `token`, typed after the keys that wait, runs something that doesn't (`WAITS`). Leaves the run it ends in
+   * `typed`, and says so when other keys waited, which are dropped.
+   */
+  const cannotWait = (waiting: readonly KeyboardEvent[], token: string) => {
+    const {keymaps} = host.config();
+    const contexts = contextsNow(focused());
+    let before = '';
+    let copies = false;
+
+    const tokens = [...waiting.map(tokenOf), token];
+
+    for (const [index, each] of tokens.entries()) {
+      const keys = before === '' ? (each ?? '') : `${before} ${each}`;
+      const match = matchKeys(keymaps, contexts, keys);
+      const last = index === tokens.length - 1;
+
+      if (match.kind === 'pending') before = keys;
+      else if (
+        last &&
+        match.kind === 'run' &&
+        !WAITS.test(match.action) &&
+        !(copies && LEAVES.test(match.action))
+      ) {
+        typed = before;
+        const own = before === '' ? 0 : before.split(' ').length;
+        if (waiting.length > own)
+          // Once the key itself has been read, which clears what was said before.
+          later(() => note('Not all done: the text was still loading'), 0);
+
+        return true;
+      } else {
+        before = '';
+        if (match.kind === 'run' && COPIES.test(match.action)) copies = true;
+      }
     }
 
-    textCursor.edge(which);
-    sync();
+    return false;
   };
 
   const openSearch = (): boolean => {
@@ -782,26 +897,26 @@ export function startVim(host: VimHost) {
   };
 
   /**
-   * Another mod's command, which may move the cursor (README.md, "Plugins"): it finds it as the page's selection, with
-   * the count typed before the keys, and the cursor goes where it leaves it.
+   * Another mod's command, which may move the cursor (README.md, "Plugins"): it finds it as the page's selection, in
+   * the code editor as that of a text field, with the count typed before the keys, and the cursor goes where it leaves
+   * it.
    */
   const runMods = (id: string, n: number) => {
     const {dataset} = document.documentElement;
-    const at = focused();
-    // While something is typed, the page's selection is that field's.
-    const back =
-      code() === null && !isTyping(at) ? textCursor.lend() : undefined;
+    // Only where the cursor is: from the sidebar, say, there is none to lend.
+    const back = contextsNow(focused()).includes('text')
+      ? cursor().lend()
+      : undefined;
 
+    const at = focused();
     dataset.vimCount = String(n);
 
     try {
-      const result = host.run(id);
-      // A command that put the keyboard somewhere itself knows best.
-      if (result.ok && back?.() && focused() === at) leaveControl();
-
-      return result;
+      return host.run(id);
     } finally {
       delete dataset.vimCount;
+      // A command that put the keyboard somewhere itself knows best.
+      if (back?.() && focused() === at) leaveControl();
     }
   };
 
@@ -887,9 +1002,25 @@ export function startVim(host: VimHost) {
     if (!isTyping(at) && overlay() === undefined) resting = true;
     const token = tokenOf(event);
 
+    // Not those typed elsewhere meanwhile, in a palette or the message box.
+    if (held && token !== null && contextsNow(at).includes('text')) {
+      if (token === 'Esc') {
+        take(event);
+        held.length = 0;
+      } else if (cannotWait(held, token)) {
+        held = undefined;
+      } else {
+        take(event);
+
+        return void held.push(event);
+      }
+    }
+
     if (token === null) {
       // A Cmd key is the app's, and puts the keyboard where it wants.
       if (event.metaKey && event.key !== 'Meta') {
+        walking++;
+        if (held) held.length = 0;
         stayNormalUntil = 0;
         setState({links: IDLE.links});
         endRun();
@@ -1048,14 +1179,29 @@ export function startVim(host: VimHost) {
     on,
   );
 
+  window.addEventListener('focus', () => textCursor.focusing(), on);
   window.addEventListener('focusout', () => later(sync, 0), on);
   // From a plugin whose motion ends later, such as after a letter was typed: the cursor goes to the page's selection.
   document.addEventListener(
     'vim-follow',
     () => {
-      if (code() === null && !isTyping(focused()) && textCursor.follow())
-        leaveControl();
+      const inCode = code();
+      const at = focused();
+      if (inCode) inCode.follow();
+      // A selection put in a document gave it the keyboard.
+      else if (!isTyping(at) || textRegion()?.contains(at)) textCursor.follow();
+      leaveControl();
       sync();
+    },
+    on,
+  );
+
+  // What a plugin has to say, such as why it did nothing, in the place of Vim's own notes.
+  document.addEventListener(
+    'vim-note',
+    event => {
+      const {detail} = event as CustomEvent<unknown>;
+      if (typeof detail === 'string' && detail !== '') note(detail);
     },
     on,
   );
@@ -1065,6 +1211,8 @@ export function startVim(host: VimHost) {
     event => {
       if (!event.isTrusted) return;
       pointing = true;
+      walking++;
+      if (held) held.length = 0;
       stayNormalUntil = 0;
       wasIn = 'page';
       setState({links: IDLE.links});

@@ -352,6 +352,57 @@
     return {raw, problems};
   }
 
+  function plug(plugins2, leader, base, say2) {
+    const from = /* @__PURE__ */ new Map();
+
+    for (const {id, keys: lines} of plugins2)
+      for (const line of lines.split('\n').map(each => each.trim())) {
+        if (line === '') continue;
+        const [, when, keys, command, label] =
+          /^(\w+)\s+(.+?)\s+=\s+([\w.-]+)(?:\s+\((.+)\))?$/.exec(line) ?? [];
+
+        const known = CONTEXTS.find(each => each === when);
+        const where = `${id} "${keys ?? line}"`;
+
+        if (known === void 0 || !keys || !command) {
+          say2(where, "isn't a key and one of its commands");
+          continue;
+        }
+
+        const read = keysOf(keys, leader);
+        const first = 'value' in read ? (read.value.split(' ')[0] ?? '') : '';
+
+        if ('why' in read) say2(where, read.why);
+        else if (/^[1-9]$/.test(first)) say2(where, 'a digit begins a count');
+        else if (
+          TYPED.has(known) &&
+          ([...first].length === 1 || first === 'SPC')
+        )
+          say2(where, 'would keep you from typing it');
+        else {
+          const {value} = read;
+          const other = base[known].find(
+            ([own]) =>
+              own === value ||
+              own.startsWith(`${value} `) ||
+              value.startsWith(`${own} `),
+          );
+
+          if (other)
+            say2(
+              where,
+              `is taken by ${from.get(other) ?? 'Vim'} ("${other[0]}")`,
+            );
+          else {
+            const binding = [value, `werk:mod:${id}/${command}`, label ?? ''];
+
+            from.set(binding, id);
+            base[known].push(binding);
+          }
+        }
+      }
+  }
+
   function keyOf(written2, leader) {
     if (written2.toLowerCase() === 'leader') return {value: leader};
     const held = /^(C|A|Ctrl|Alt)[-+](.+)$/i.exec(written2);
@@ -398,7 +449,7 @@
       : {value: tokens.join(' ')};
   }
 
-  function configOf(raw, apple = true) {
+  function configOf(raw, apple = true, plugins2 = []) {
     const problems = [];
     const say2 = (where, why) => void problems.push(`${where}: ${why}`);
     const file = objectOf(raw) ?? {};
@@ -476,7 +527,9 @@
       ]),
     );
 
-    unmap(file.unmap, leader, base, say2);
+    const early = unmap(file.unmap, leader, base);
+    plug(plugins2, leader, base, say2);
+    unmap(file.unmap, leader, base, say2, early);
 
     return {keymaps: [own, base], groups, insertEscape, problems};
   }
@@ -589,7 +642,15 @@
     return `"${action}" isn't an action${closest(action, Object.keys(ACTIONS))}`;
   }
 
-  function unmap(raw, leader, base, say2) {
+  function unmap(
+    raw,
+    leader,
+    base,
+    say2 = () => {},
+    before = /* @__PURE__ */ new Set(),
+  ) {
+    const done = new Set(before);
+
     for (const [when, entries] of contextsOf(raw, 'unmap', say2)) {
       if (!Array.isArray(entries)) {
         say2(`unmap ${when}`, 'must be a list of keys, like ["C-c", "g t"]');
@@ -602,18 +663,29 @@
             ? keysOf(each, leader)
             : {why: 'a key is a text'};
 
-        if ('why' in keys) say2(`unmap ${when}`, keys.why);
-        else if (
+        if ('why' in keys) {
+          say2(`unmap ${when}`, keys.why);
+          continue;
+        }
+
+        const name = `${when} ${keys.value}`;
+        if (before.has(name)) continue;
+        const left = base[when].filter(([other]) => other !== keys.value);
+        if (left.length < base[when].length) done.add(name);
+        base[when] = left;
+        if (
+          !done.has(name) &&
           ![true, false].some(mac =>
             defaultsOn(mac)[when].some(
               ([own]) => written(own, leader) === keys.value,
             ),
           )
         )
-          say2(`unmap ${when} "${each}"`, 'the plugin has no such key there');
-        else base[when] = base[when].filter(([other]) => other !== keys.value);
+          say2(`unmap ${when} "${each}"`, 'nothing has that key there');
       }
     }
+
+    return done;
   }
 
   function contextsOf(raw, name, say2) {
@@ -1156,6 +1228,7 @@
   }
 
   const composer = () => all(document, AT.composer).find(shown) ?? null;
+  const tabCount = () => document.querySelectorAll('[role=tab]').length;
   const railRows = () =>
     all(document, `${AT.rail} :is(${AT.railRow})`).filter(shown);
 
@@ -1207,6 +1280,8 @@
     #column;
     /** Whether the page's selection is a pointer's, to be left as it was drawn until a key moves it. */
     #drawn = false;
+    /** The page's selection as the keyboard last moved. */
+    #given;
     constructor(region) {
       this.#region = region;
     }
@@ -1276,19 +1351,17 @@
     /**
      * Shows another mod where the cursor is, in the one place every mod can read and write: the page's selection. It is
      * collapsed on the cursor, or in visual mode what is selected. Returns what takes the cursor to where it was put
-     * since; `false`: nowhere else. Not in a document, where a selection would take the keyboard.
+     * since; `false`: nowhere else. A document can't be written in meanwhile, or each selection would give it the
+     * keyboard.
      */
     lend() {
       const region = this.#region();
       const head = this.#at();
       const selection = getSelection();
-      if (
-        region === null ||
-        head === void 0 ||
-        selection === null ||
-        region.isContentEditable
-      )
+      if (region === null || head === void 0 || selection === null)
         return () => false;
+      const written2 = region.isContentEditable;
+      if (written2) region.contentEditable = 'false';
       if (this.#selecting === void 0)
         selection.collapse(head.node, head.offset);
       else this.#select();
@@ -1296,17 +1369,47 @@
 
       return () => {
         const now = placeOf(selection);
-        if (now.every((part, i) => part === lent[i])) return false;
+        const moved = now.some((part, i) => part !== lent[i]);
+        const went = moved && this.#follow(region, selection);
+        if (written2) region.contentEditable = 'true';
+        if (written2) this.#clear(selection);
 
-        return this.follow();
+        return went;
       };
     }
-    /** Goes where the page's selection is: a collapsed one moves the cursor (and the end of a selection), another selects. */
+    /**
+     * Goes where another mod put the page's selection by itself, after its command. In a document that gave it the
+     * keyboard, and the editor then moved the selection: `focusing` saw where it had been put.
+     */
     follow() {
       const region = this.#region();
       const selection = getSelection();
+      if (region === null || selection === null) return false;
+      if (!region.isContentEditable) return this.#follow(region, selection);
+      const at = this.#given;
+      if (at?.anchorNode && at.focusNode && region.contains(at.focusNode))
+        selection.setBaseAndExtent(
+          at.anchorNode,
+          at.anchorOffset,
+          at.focusNode,
+          at.focusOffset,
+        );
+      const went = this.#follow(region, selection);
+      if (region.contains(document.activeElement)) focusPane();
+      this.#clear(selection);
 
-      if (selection === null || !selection.isCollapsed) {
+      return went;
+    }
+    /** The keyboard goes somewhere, and what is there hasn't heard of it yet. */
+    focusing() {
+      const selection = getSelection();
+      if (selection === null) return;
+      const {anchorNode, anchorOffset, focusNode, focusOffset} = selection;
+      this.#given = {anchorNode, anchorOffset, focusNode, focusOffset};
+    }
+    /** A collapsed selection moves the cursor (and the end of a selection), another selects. */
+    #follow(region, selection) {
+      if (!selection.isCollapsed) {
         if (!this.adopt()) return false;
         this.#reveal();
 
@@ -1314,13 +1417,18 @@
       }
 
       const {focusNode, focusOffset} = selection;
-      if (region === null || focusNode === null || !region.contains(focusNode))
-        return false;
+      if (focusNode === null || !region.contains(focusNode)) return false;
       const to = drawnNear(region, focusNode, focusOffset);
       if (to === void 0) return false;
       this.goTo(to.node, to.offset);
 
       return true;
+    }
+    /** In a document Vim paints what is selected itself, so none of the page's selection stays. */
+    #clear(selection) {
+      this.#drawn = false;
+      this.#given = void 0;
+      selection.removeAllRanges();
     }
     /** Takes the place a pointer chose: a press moves the cursor, a drag is a visual selection. */
     adopt() {
@@ -1479,8 +1587,15 @@
     edge(which) {
       const region = this.#region();
       if (region === null) return;
-      this.#move(() =>
-        edgeChar(region, which === 'first' ? 'forward' : 'backward'),
+      const end =
+        which === 'last'
+          ? [...region.querySelectorAll(MESSAGE)].at(-1)
+          : void 0;
+
+      this.#move(
+        () =>
+          (end && edgeChar(end, 'backward')) ??
+          edgeChar(region, which === 'first' ? 'forward' : 'backward'),
       );
 
       const scroller = this.#scroller(region);
@@ -1588,11 +1703,24 @@
     text() {
       this.#select();
 
+      return this.#region()?.isContentEditable === true
+        ? (this.#range()?.toString() ?? '')
+        : (getSelection()?.toString() ?? '');
+    }
+    /**
+     * Whether some of what is selected isn't on the page: the app empties the turns far from view, all but the last. It
+     * may be where the selection began that is gone.
+     */
+    hasHoles() {
+      if (this.#selecting === void 0) return false;
+      const range = this.#range();
+
       return (
-        this.#region()?.isContentEditable === true
-          ? (this.#range()?.toString() ?? '')
-          : (getSelection()?.toString() ?? '')
-      ).trim();
+        range === void 0 ||
+        [...(this.#region()?.querySelectorAll('[data-turn]:empty') ?? [])].some(
+          turn => range.intersectsNode(turn),
+        )
+      );
     }
     /** From the anchor to the cursor, both inside; `undefined` in normal mode. */
     #range() {
@@ -2127,13 +2255,14 @@
     for (const keymap of keymaps) {
       let longer = false;
 
-      for (const when of contexts)
+      for (const when of contexts) {
         for (const [keys, action, label] of keymap[when]) {
           if (keys === typed) return {kind: 'run', action, label};
           longer ||= keys.startsWith(`${typed} `);
         }
 
-      if (longer) return {kind: 'pending'};
+        if (longer) return {kind: 'pending'};
+      }
     }
 
     return {kind: 'none'};
@@ -2218,11 +2347,101 @@
     element2.click();
   }
 
+  // src/file.ts
+  const TAB = 4;
+  const widthOf = (char, col) => (char === '	' ? TAB - (col % TAB) : 1);
+
+  function drawn(text) {
+    if (!text.includes('	')) return text;
+    let line = '';
+    for (const char of text)
+      line += char === '	' ? ' '.repeat(widthOf(char, line.length)) : char;
+
+    return line;
+  }
+
+  const columnIn = (at, line = '') => ({
+    line: at.line,
+    col: Math.min(at.col, Math.max(0, line.length - 1)),
+  });
+
+  function placesIn(text) {
+    const written2 = text.split('\n');
+    const starts = [];
+    let next = 0;
+
+    for (const line of written2) {
+      starts.push(next);
+      next += line.length + 1;
+    }
+
+    const places = {
+      lines: written2.map(drawn),
+      rangeOf(from, to) {
+        const [first, last2] = [from, to].map(at => {
+          const offset = places.offsetOf(
+            columnIn(at, places.lines[at.line - 1]),
+          );
+
+          const second = (text.codePointAt(offset - 1) ?? 0) > 65535;
+
+          return second ? offset - 1 : offset;
+        });
+
+        const wide = (text.codePointAt(last2) ?? 0) > 65535;
+
+        return [first, last2 + (wide ? 2 : 1)];
+      },
+      placeBefore(offset) {
+        const wide = (text.codePointAt(offset - 2) ?? 0) > 65535;
+
+        return places.placeOf(offset - (wide ? 2 : 1));
+      },
+      offsetOf({line, col}) {
+        const at = Math.min(Math.max(line, 1), written2.length) - 1;
+        const own = written2[at] ?? '';
+        let offset = 0;
+
+        for (let to = 0; offset < own.length; offset++) {
+          to += widthOf(own[offset] ?? '', to);
+          if (to > col) break;
+        }
+
+        return (starts[at] ?? 0) + offset;
+      },
+      placeOf(offset) {
+        const at = Math.max(
+          0,
+          starts.findLastIndex(start2 => start2 <= offset),
+        );
+
+        const before = (written2[at] ?? '').slice(
+          0,
+          offset - (starts[at] ?? 0),
+        );
+
+        return {line: at + 1, col: drawn(before).length};
+      },
+    };
+
+    return places;
+  }
+
   // src/search.ts
   const MATCHES = 'werk-vim-search';
   const MOST2 = 2e3;
-  const folded = (text, query) =>
-    query === query.toLowerCase() ? text.toLowerCase() : text;
+
+  function folded(text, query) {
+    if (query !== query.toLowerCase()) return text;
+    const lower = text.toLowerCase();
+    if (lower.length === text.length) return lower;
+
+    return Array.from(text, letter => {
+      const small = letter.toLowerCase();
+
+      return small.length === letter.length ? small : letter;
+    }).join('');
+  }
 
   function matchesIn(region, query) {
     if (query === '') return [];
@@ -2278,8 +2497,35 @@
   const frame = () =>
     new Promise(resolve => requestAnimationFrame(() => resolve()));
 
+  const selectionOf = field2 =>
+    `${field2.selectionStart} ${field2.selectionEnd} ${field2.selectionDirection}`;
+
   const kindOf2 = char =>
     /\s/.test(char) ? 'space' : /[\p{L}\p{N}_]/u.test(char) ? 'word' : 'mark';
+
+  function wrapped(line, element2, text) {
+    const own = text.trimStart();
+    const row = {
+      element: element2,
+      from: line.text.length,
+      indent: text.length - own.length,
+      length: own.length,
+    };
+
+    return {...line, text: line.text + own, rows: [...line.rows, row]};
+  }
+
+  const rowAt = ({rows}, col) =>
+    rows.find(row => col >= row.from && col < row.from + row.length) ?? // An empty line.
+    rows.find(row => row.length === 0);
+
+  const rangeOf = (places, [from, to], whole) =>
+    whole
+      ? [
+          places.offsetOf({line: from.line, col: 0}),
+          places.offsetOf({line: to.line, col: Infinity}),
+        ]
+      : places.rangeOf(from, to);
 
   const CodeCursor = class {
     #root;
@@ -2292,6 +2538,13 @@
     #following;
     /** Goes up with each move, so that reading the file for a search or a copy gives way to it. */
     #moves = 0;
+    /** A line known to be in the file: the way there needs no looking out for its end. */
+    #sure = 0;
+    #lent;
+    /** The first and the last line drawn when that was last known. */
+    #near = [];
+    /** Whether the editor shows line numbers, seen once it did. */
+    #numbered = false;
     #observer;
     #host;
     /** Set for good once the mod stops: a scroll under way must draw nothing more. */
@@ -2309,6 +2562,10 @@
       this.cancel();
       this.#root = root2;
       this.#seen.clear();
+      this.#sure = 0;
+      this.#near = [];
+      this.#numbered = false;
+      this.#lent = void 0;
       const first = this.#lines()[0]?.line ?? 1;
       this.#head = {line: first, col: 0};
       this.#column = 0;
@@ -2326,44 +2583,102 @@
         if (number > 0) numbers.set(Number.parseFloat(row.style.top), number);
       }
 
-      const drawn = [...root2.querySelectorAll('.view-line')]
+      const rows = [...root2.querySelectorAll('.view-line')]
         .map(element2 => ({
           element: element2,
           top: Number.parseFloat(element2.style.top),
         }))
         .sort((a, b) => a.top - b.top);
 
-      const height = drawn[0]?.element.offsetHeight || 20;
-      const known = drawn.find(each => numbers.has(each.top));
+      const height = rows[0]?.element.offsetHeight || 20;
+      this.#numbered ||= numbers.size > 0;
+      const known = rows.find(each => numbers.has(each.top));
       const base = known
         ? (numbers.get(known.top) ?? 1) - Math.round(known.top / height)
         : 1;
 
       const lines = [];
+      let orphans = [];
 
-      for (const {element: element2, top} of drawn) {
+      for (const {element: element2, top} of rows) {
         const line = numbers.get(top) ?? base + Math.round(top / height);
         const text = (element2.textContent ?? '').replaceAll('\xA0', ' ');
-        const last2 = lines.at(-1);
+        const last3 = lines.at(-1);
 
-        if (numbers.size > 0 && !numbers.has(top) && last2 !== void 0) {
-          lines[lines.length - 1] = {...last2, text: last2.text + text};
+        if (this.#numbered && !numbers.has(top)) {
+          if (last3) lines[lines.length - 1] = wrapped(last3, element2, text);
+          else orphans.push({element: element2, text});
           continue;
         }
 
-        lines.push({line, text, element: element2});
+        const above = this.#within([line - 1], orphans);
+        if (above) lines.push(above);
+        orphans = [];
+        const row = {
+          element: element2,
+          from: 0,
+          indent: 0,
+          length: text.length,
+        };
+
+        lines.push({line, text, element: element2, rows: [row]});
       }
 
-      for (const each of lines) this.#seen.set(each.line, each.text);
+      const alone =
+        lines.length > 0 ? void 0 : this.#within(this.#near, orphans);
+
+      if (alone) lines.push(alone);
+      const [first, last2] = [lines[0], lines.at(-1)];
+      if (first && last2) this.#near = [first.line, last2.line];
+
+      for (const each of lines) {
+        const cut =
+          each === lines.at(-1) &&
+          this.#seen.get(each.line)?.startsWith(each.text) === true;
+
+        if (!cut) this.#seen.set(each.line, each.text);
+      }
 
       return lines;
+    }
+    /** Rows without the first of their line, as a part of that one of `lines` which has their text. */
+    #within(lines, rows) {
+      const [first] = rows;
+      const text = rows.map(each => each.text.trimStart()).join('');
+      if (first === void 0 || text === '') return void 0;
+
+      for (const line of lines) {
+        const whole = this.#seen.get(line) ?? '';
+        const from = whole.lastIndexOf(text);
+        if (from === -1) continue;
+        const before = whole.slice(0, from);
+        const none = {line, text: before, element: first.element, rows: []};
+
+        return rows.reduce(
+          (to, each) => wrapped(to, each.element, each.text),
+          none,
+        );
+      }
+
+      return void 0;
     }
     #box() {
       return this.#root
         ?.querySelector('.monaco-scrollable-element')
         ?.getBoundingClientRect();
     }
-    /** The range of `length` characters of a drawn line from `col`. */
+    /** What is drawn of a line from `from` up to `to`, a range for each row. */
+    #ranges({rows}, from, to) {
+      return rows.flatMap(row => {
+        const start2 = Math.max(from - row.from, 0);
+        const end = Math.min(to - row.from, row.length);
+
+        return start2 < end
+          ? (this.#range(row.element, row.indent + start2, row.indent + end) ??
+              [])
+          : [];
+      });
+    }
     #range(element2, col, to) {
       const walker = document.createTreeWalker(element2, NodeFilter.SHOW_TEXT);
       const range = document.createRange();
@@ -2465,15 +2780,17 @@
       block2.hidden = true;
 
       if (at !== void 0 && view !== void 0) {
-        const col = Math.min(this.#head.col, Math.max(0, at.text.length - 1));
-        const range = this.#range(at.element, col, col + 1);
+        const text = this.#seen.get(at.line) ?? at.text;
+        const col = Math.min(this.#head.col, Math.max(0, text.length - 1));
+        const row = rowAt(at, col);
+        const [range] = this.#ranges(at, col, col + 1);
         const box = range?.getBoundingClientRect();
-        const line = at.element.getBoundingClientRect();
+        const line = (row ?? at).element.getBoundingClientRect();
         const [left, width] = box?.width
           ? [box.left, box.width]
           : [line.left, 8];
 
-        if (line.top >= view.top - 1 && line.bottom <= view.bottom + 1) {
+        if (row && line.top >= view.top - 1 && line.bottom <= view.bottom + 1) {
           block2.hidden = false;
           Object.assign(block2.style, {
             left: `${left}px`,
@@ -2496,10 +2813,15 @@
 
       return forward ? [anchor, head] : [head, anchor];
     }
+    #drawnAt(at) {
+      return this.#seen.has(at.line)
+        ? columnIn(at, this.#seen.get(at.line))
+        : at;
+    }
     #paint(lines) {
       const ends = this.#ends();
       if (ends === void 0) return void CSS.highlights.delete(VISUAL2);
-      const [from, to] = ends;
+      const [from, to] = ends.map(at => this.#drawnAt(at));
       const whole = this.#selecting === 'lines';
       const ranges = lines.flatMap(each => {
         if (each.line < from.line || each.line > to.line) return [];
@@ -2507,7 +2829,7 @@
         const end =
           !whole && each.line === to.line ? to.col + 1 : each.text.length;
 
-        return this.#range(each.element, start2, end) ?? [];
+        return this.#ranges(each, start2, end);
       });
 
       CSS.highlights.set(VISUAL2, new Highlight(...ranges));
@@ -2528,46 +2850,121 @@
     /** Scrolls until the line `target` gives is drawn well inside the view, or the file has no more. */
     async #reveal(target) {
       let stuck = 0;
-      let before = '';
+      let before;
+      let way = 0;
 
       for (let tries = 0; tries < TRIES; tries++) {
         const view = this.#box();
         if (view === void 0 || this.#gone || !this.#root?.isConnected) return;
         const line = target();
         if (line < 1) return;
-        const inside = this.#lines().filter(each => {
-          const box = each.element.getBoundingClientRect();
+        const sure = line <= this.#sure;
+        const inside = this.#lines().flatMap(each => {
+          const box = each.rows
+            .map(({element: element2}) => element2.getBoundingClientRect())
+            .find(
+              ({top: top2, bottom}) =>
+                top2 >= view.top - 1 && bottom <= view.bottom + 1,
+            );
 
-          return box.top >= view.top - 1 && box.bottom <= view.bottom + 1;
+          return box ? [{line: each.line, element: each.element, box}] : [];
         });
 
         const [first, last2] = [inside[0]?.line ?? 1, inside.at(-1)?.line ?? 1];
         const height = inside[0]?.element.offsetHeight || 20;
+        const at = inside.find(each => each.line === line);
         let by = 0;
-        if (line < first + (first > 1 ? MARGIN2 : 0))
-          by = line - first - MARGIN2;
-        else if (line > last2 - MARGIN2) by = line - last2 + MARGIN2;
-        const tail = this.#lines().at(-1)?.element.getBoundingClientRect();
+
+        if (inside.length === 0)
+          by = way || (line > (this.#near[0] ?? Infinity) ? 1 : -1);
+        else if (line < first) by = line - first - MARGIN2;
+        else if (line > last2) by = line - last2 + MARGIN2;
+        else if (at) {
+          const above = Math.floor((at.box.top - view.top) / height);
+          const below = Math.floor((view.bottom - at.box.bottom) / height);
+          if (above < MARGIN2 && first > 1) by = above - MARGIN2;
+          else if (below < MARGIN2) by = MARGIN2 - below;
+        }
+
+        const tail = this.#lines()
+          .at(-1)
+          ?.rows.at(-1)
+          ?.element.getBoundingClientRect();
+
         if (by > 0 && tail !== void 0 && tail.bottom < view.bottom - height)
           return;
-        by = Math.min(Math.max(1, inside.length - MARGIN2), by);
-        const now = `${first}:${last2}`;
-        stuck = now === before ? stuck + 1 : 0;
-        if (by === 0 || stuck > 2) return;
-        before = now;
+        if (!sure) by = Math.min(Math.max(1, inside.length - MARGIN2), by);
+        if (by * way < 0 && at) return;
+        way = Math.sign(by);
+        if (inside.length === 0)
+          by *= Math.floor(view.height / height) - MARGIN2;
         const top = this.#top();
+        stuck = top === before ? stuck + 1 : 0;
+        if (by === 0 || stuck > 2) return;
+        before = top;
         this.#wheel(by * height);
         await frame();
         if (this.#top() === top) await frame();
       }
     }
-    /** Where the first drawn line stands: it changes as the editor has scrolled. */
+    /** Of a line that wraps, brings the row the cursor is on into view. */
+    async #revealRow() {
+      for (let tries = 0; tries < 20; tries++) {
+        const by = this.#beyond();
+        if (!by || this.#gone) return;
+        const top = this.#top();
+        this.#wheel(by);
+        await frame();
+        if (this.#top() === top) await frame();
+        if (this.#top() === top) return;
+      }
+    }
+    /** How far out of view the cursor's row is, in px; `undefined` when none of its line is drawn. */
+    #beyond() {
+      const view = this.#box();
+      const line = this.#lines().find(each => each.line === this.#head.line);
+      if (view === void 0 || line === void 0) return void 0;
+      const col = this.#col();
+      const row = rowAt(line, col);
+      const [first, last2] = [line.rows[0], line.rows.at(-1)];
+
+      if (row) {
+        const {
+          top: top2,
+          bottom: bottom2,
+          height: height2,
+        } = row.element.getBoundingClientRect();
+
+        if (top2 < view.top - 1) return top2 - view.top - height2;
+
+        return bottom2 > view.bottom + 1 ? bottom2 - view.bottom + height2 : 0;
+      }
+
+      if (first === void 0 || last2 === void 0) return void 0;
+      const up = col < first.from;
+      const away = up ? first.from - col : col + 1 - last2.from - last2.length;
+      const {top, bottom, height} = (
+        up ? first : last2
+      ).element.getBoundingClientRect();
+
+      const rows = Math.ceil(
+        away / Math.max(1, ...line.rows.map(each => each.length)),
+      );
+
+      return up
+        ? top - view.top - rows * height
+        : bottom - view.bottom + rows * height;
+    }
+    /** Where the file's beginning is, in px: it changes as the editor has scrolled. */
     #top() {
-      return this.#root?.querySelector('.view-line')?.getBoundingClientRect()
-        .top;
+      return this.#root
+        ?.querySelector('.lines-content')
+        ?.getBoundingClientRect().top;
     }
     async #go(line, col) {
       this.#moves++;
+      if (line > this.#head.line && !this.#seen.has(line))
+        line = Math.min(line, this.#readLines()?.lines.length ?? line);
       this.#head = {line: Math.max(1, line), col: Math.max(0, col)};
       this.#draw();
       await (this.#following ??= this.#follow());
@@ -2579,18 +2976,167 @@
 
       do {
         to = this.#head;
-        await this.#reveal(() => this.#head.line);
+        const long =
+          (this.#lines().find(each => each.line === to.line)?.rows.length ??
+            1) > 1;
+
+        if (!long || this.#beyond() !== 0)
+          await this.#reveal(() => this.#head.line);
+        await this.#revealRow();
       } while (to !== this.#head && !this.#gone);
 
       this.#following = void 0;
+      this.#sure = 0;
       const lines = this.#lines();
       const last2 = lines.at(-1)?.line;
       if (last2 !== void 0 && this.#head.line > last2)
         this.#head = {...this.#head, line: last2};
       this.#draw();
     }
+    /**
+     * The file as it is in the editor, edits included; `undefined` when the editor doesn't say. Its own keys select all
+     * of it and put the selection back, and its own Copy writes into data made here: the clipboard isn't touched, and
+     * nothing of this is drawn, as it's over before the page is. With all of it selected already there is nothing to put
+     * back: the editor's undo would take back what the user selected before.
+     */
+    #read() {
+      const input2 = this.#root?.querySelector(
+        'textarea, .native-edit-context',
+      );
+
+      const back = document.activeElement;
+      if (input2 == null || this.#gone) return void 0;
+      const mac = /Mac/.test(navigator.platform);
+      const event = {bubbles: true, cancelable: true, composed: true};
+      const press2 = key =>
+        !input2.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            ...event,
+            key,
+            code: `Key${key.toUpperCase()}`,
+            keyCode: key.toUpperCase().charCodeAt(0),
+            metaKey: mac,
+            ctrlKey: !mac,
+          }),
+        );
+
+      const copy = () => {
+        const clipboardData = new DataTransfer();
+        input2.dispatchEvent(
+          new ClipboardEvent('copy', {...event, clipboardData}),
+        );
+
+        return {
+          text: clipboardData.getData('text/plain'),
+          // With nothing selected the editor copies the caret's line, and says so.
+          line: /"isFromEmptySelection":(true|false)/.exec(
+            clipboardData.getData('vscode-editor-data'),
+          )?.[1],
+        };
+      };
+
+      input2.focus({preventScroll: true});
+
+      try {
+        const before = copy();
+        if (!press2('a')) return void 0;
+        const all2 = copy();
+        const had =
+          all2.line !== void 0 &&
+          all2.line === before.line &&
+          all2.text === before.text;
+
+        if (!had) press2('u');
+        const text = all2.text.replace(/\r\n?/g, '\n');
+
+        return this.#shows(text) ? text : void 0;
+      } finally {
+        if (back !== input2) {
+          input2.blur();
+          if (back instanceof HTMLElement) back.focus({preventScroll: true});
+        }
+      }
+    }
+    /** Whether `text` is this file, and not a part of it: the lines drawn, or their beginnings, are where they are in it. */
+    #shows(text) {
+      const bare = (line = '') => line.replaceAll(/\s/g, '');
+      const lines = text.split('\n');
+      const seen = this.#lines().filter(({text: own}) => bare(own) !== '');
+
+      return (
+        seen.length === 0 ||
+        seen.some(each =>
+          bare(lines[each.line - 1]).startsWith(bare(each.text)),
+        )
+      );
+    }
+    /** `#read`, with every line known from it. */
+    #readLines() {
+      const text = this.#read();
+      if (text === void 0) return void 0;
+      const places = placesIn(text);
+      this.#seen = new Map(places.lines.map((line, at) => [at + 1, line]));
+
+      return {...places, text};
+    }
+    /**
+     * Shows another mod the file and where the cursor is, in a text field: the page's selection can't be in lines that
+     * aren't drawn. Returns what takes the field back and goes where its selection was put; `undefined`: no file to show.
+     */
+    lend() {
+      const places = this.#readLines();
+      if (places === void 0) return void 0;
+      const field2 = document.createElement('textarea');
+      field2.hidden = true;
+      field2.dataset.vimFile =
+        this.#root?.closest('[data-mode-id]')?.dataset.modeId ?? '';
+
+      field2.value = places.text;
+      const ends = this.#ends();
+      if (ends === void 0) {
+        const at = places.offsetOf({line: this.#head.line, col: this.#col()});
+        field2.setSelectionRange(at, at);
+      } else
+        field2.setSelectionRange(
+          ...rangeOf(places, ends, this.#selecting === 'lines'),
+          ends[0] === this.#head ? 'backward' : 'forward',
+        );
+      this.#host().append(field2);
+      this.#lent = {field: field2, places, known: selectionOf(field2)};
+
+      return () => {
+        field2.remove();
+        this.follow();
+      };
+    }
+    /** Goes where the selection of the field lent last was put since. */
+    follow() {
+      const lent = this.#lent;
+      if (lent === void 0 || selectionOf(lent.field) === lent.known) return;
+      const {field: field2, places} = lent;
+      const {selectionStart, selectionEnd, selectionDirection} = field2;
+      lent.known = selectionOf(field2);
+      let to = places.placeOf(selectionStart);
+
+      if (selectionStart !== selectionEnd) {
+        const last2 = places.placeBefore(selectionEnd);
+        const back = selectionDirection === 'backward';
+        this.#anchor = back ? last2 : to;
+        this.#selecting = 'chars';
+        if (!back) to = last2;
+      }
+
+      this.#column = to.col;
+      this.#sure = places.lines.length;
+      void this.#go(to.line, to.col);
+    }
     #text(line) {
-      this.#lines();
+      const last2 = this.#lines().at(-1);
+      const end =
+        last2?.rows.at(-1)?.element.getBoundingClientRect().bottom ?? 0;
+
+      if (last2?.line === line && end > (this.#box()?.bottom ?? 0) - 1)
+        this.#readLines();
 
       return this.#seen.get(line) ?? '';
     }
@@ -2691,11 +3237,19 @@
 
       void this.#go(line, 0);
     }
+    /** Goes there at once; where the editor doesn't say how long the file is, once it was scrolled to its end. */
     edge(which) {
       this.#column = 0;
       if (which === 'first') return void this.#go(1, 0);
+      const end = this.#readLines()?.lines.length;
 
-      void (async () => {
+      if (end !== void 0) {
+        this.#sure = end;
+
+        return void this.#go(end, 0);
+      }
+
+      return (async () => {
         this.#wheel(1e7);
         await frame();
         await frame();
@@ -2754,16 +3308,28 @@
       const [from, to] = ends;
       const whole = this.#selecting === 'lines';
       const back = this.#head.line;
+      const file = this.#read();
+
+      if (file !== void 0) {
+        const text = file.slice(...rangeOf(placesIn(file), ends, whole));
+
+        return whole
+          ? `${text}
+`
+          : text;
+      }
+
       await this.#following;
       if (!(await this.#gather(from.line, to.line))) return '';
       await this.#reveal(() => back);
       const lines = [];
+      const [first, last2] = [this.#drawnAt(from), this.#drawnAt(to)];
 
       for (let line = from.line; line <= to.line; line++) {
         const text = this.#seen.get(line);
         if (text === void 0) return '';
-        const start2 = !whole && line === from.line ? from.col : 0;
-        const end = !whole && line === to.line ? to.col + 1 : text.length;
+        const start2 = !whole && line === from.line ? first.col : 0;
+        const end = !whole && line === to.line ? last2.col + 1 : text.length;
         lines.push(text.slice(start2, end));
       }
 
@@ -2775,20 +3341,24 @@
       return text !== '' && toClipboard(text);
     }
     async copyLine() {
-      return toClipboard(`${this.#text(this.#head.line)}
+      const line = this.#read()?.split('\n')[this.#head.line - 1];
+
+      return toClipboard(`${line ?? this.#text(this.#head.line)}
 `);
     }
-    async text() {
-      return (await this.#selected()).trimEnd();
+    text() {
+      return this.#selected();
     }
     /** Moves to the next place `query` is, reading the whole file the first time. A move meanwhile ends it. */
     async search(query, way, fromHere) {
       await this.#following;
       const moves = this.#moves;
-      let end = 0;
-      for (const line of this.#seen.keys()) end = Math.max(end, line);
+      const read = this.#readLines();
+      let end = read?.lines.length ?? 0;
+      if (!read)
+        for (const line of this.#seen.keys()) end = Math.max(end, line);
 
-      for (let tries = 0; tries < TRIES; tries++) {
+      for (let tries = 0; !read && tries < TRIES; tries++) {
         await this.#reveal(() => (moves === this.#moves ? Infinity : 0));
         if (moves !== this.#moves) return true;
         this.#lines();
@@ -2833,6 +3403,7 @@
       }
 
       this.#column = next.col;
+      if (read) this.#sure = end;
       await this.#go(next.line, next.col);
 
       return true;
@@ -2852,6 +3423,11 @@
   const STAY_NORMAL_MS = 1500;
   const NOTE_MS = 1600;
   const SENT_MS = 500;
+  const WAITS =
+    /^(cursor|visual|copy|scroll|search\.(next|previous)$|werk:mod:)/;
+
+  const LEAVES = /^werk:(next-tab|prev-tab|next-needy)$/;
+  const COPIES = /^(copy|visual\.copy$|werk:mod:)/;
   const ESCAPE_MS = 200;
   const LINE_PX = 60;
   const SETTLE_MS = [100, 300, 1e3];
@@ -2879,6 +3455,7 @@
     let looking = null;
     let query = '';
     let walking = 0;
+    let held;
     let stopped = false;
 
     const setState = next => {
@@ -3070,10 +3647,12 @@
     const drawEarlier = async region => {
       const scroller = scrollerOf(region);
       if (scroller === null) return;
+      const run2 = walking;
       let tries = 0;
 
       while (
         !stopped &&
+        run2 === walking &&
         region.isConnected &&
         firstTurn(region) > 0 &&
         tries < TRIES2
@@ -3093,20 +3672,35 @@
     };
 
     const toEdge = which => () => {
-      const inCode = code();
-      if (inCode) inCode.edge(which);
-      else void toEnd(which);
+      const going = code() ? code()?.edge(which) : toEnd(which);
+      if (going) void holdKeys(going);
+
+      return true;
+    };
+
+    const toComposer = async () => {
+      for (let left = tabCount(); composer() === null && left > 0; left--) {
+        if (!host.run('next-tab').ok) return false;
+        await frames(2);
+      }
+
+      return composer() !== null;
+    };
+
+    const tooFar = () => {
+      if (code() || !textCursor.hasHoles()) return false;
+      note('Too far apart: the app hasn\u2019t drawn all of it. Select less');
 
       return true;
     };
 
     const quote = async () => {
-      const text = (await cursor().text()).trim();
+      if (tooFar()) return;
+      const text = (await cursor().text()).replace(/^(\s*\n)+/, '').trimEnd();
       if (text === '') return note('Nothing selected');
       textCursor.cancel();
       codeCursor.cancel();
-      if (composer() === null && !host.run('next-tab').ok)
-        return note('No message box here');
+      if (!(await toComposer())) return note('No message box here');
       stayNormalUntil = 0;
       const lines = text.split('\n').map(line => `> ${line}`.trimEnd());
       const written2 = composer()?.textContent?.trim() ?? '';
@@ -3122,6 +3716,7 @@
     };
 
     const copy = async line => {
+      if (!line && tooFar()) return;
       const at = cursor();
       const done = await (line ? at.copyLine() : at.copy());
       at.cancel();
@@ -3191,7 +3786,7 @@
       let index =
         from === -1 ? (way === 'forward' ? 0 : turns().length - 1) : from;
 
-      let wrapped = false;
+      let wrapped2 = false;
       let first = from !== -1;
 
       while (run2 === walking && !stopped) {
@@ -3205,8 +3800,8 @@
             continue;
           }
 
-          if (wrapped) break;
-          wrapped = true;
+          if (wrapped2) break;
+          wrapped2 = true;
           if (way === 'forward') await drawEarlier(region);
           index = way === 'forward' ? 0 : turns().length - 1;
           continue;
@@ -3239,19 +3834,88 @@
       sync();
     };
 
-    const toEnd = async which => {
+    const toEnd = which => {
       const region = textRegion();
-      if (region === null) return;
-      if (which === 'first') await drawEarlier(region);
-      const scroller = scrollerOf(region);
+      if (region === null) return void 0;
+      const run2 = walking;
+      const over = () => stopped || run2 !== walking || textRegion() !== region;
+      const turns = [...region.querySelectorAll('[data-turn]')];
+      const turn = which === 'first' ? turns[0] : turns.at(-1);
+      const isDrawn =
+        turn === void 0 ||
+        (Boolean(turn.textContent) &&
+          (which === 'last' || firstTurn(region) === 0));
 
-      for (let i = 0; i < 2 && scroller; i++) {
-        scroller.scrollTop = which === 'first' ? 0 : scroller.scrollHeight;
-        await wait(50);
+      if (isDrawn) textCursor.edge(which);
+
+      const settled = async () => {
+        if (which === 'first' && !isDrawn) await drawEarlier(region);
+        const scroller = scrollerOf(region);
+
+        for (let i = 0; i < 2 && scroller && !over(); i++) {
+          scroller.scrollTop = which === 'first' ? 0 : scroller.scrollHeight;
+          await wait(50);
+        }
+
+        if (over()) return;
+        if (!isDrawn) textCursor.edge(which);
+        sync();
+      };
+
+      const going = settled();
+
+      return isDrawn ? void 0 : going;
+    };
+
+    const holdKeys = async going => {
+      if (held) return;
+      const keys = [];
+      held = keys;
+      await going;
+      if (held !== keys) return;
+      held = void 0;
+
+      while (keys.length > 0 && !stopped) {
+        if (held) return void held.push(...keys);
+        const event = keys.shift();
+        if (isTyping(focused()) && event.key.length === 1 && !event.ctrlKey)
+          document.execCommand('insertText', false, event.key);
+        else pressed(event);
+      }
+    };
+
+    const cannotWait = (waiting, token) => {
+      const {keymaps} = host.config();
+      const contexts = contextsNow(focused());
+      let before = '';
+      let copies = false;
+      const tokens = [...waiting.map(tokenOf), token];
+
+      for (const [index, each] of tokens.entries()) {
+        const keys = before === '' ? (each ?? '') : `${before} ${each}`;
+        const match = matchKeys(keymaps, contexts, keys);
+        const last2 = index === tokens.length - 1;
+
+        if (match.kind === 'pending') before = keys;
+        else if (
+          last2 &&
+          match.kind === 'run' &&
+          !WAITS.test(match.action) &&
+          !(copies && LEAVES.test(match.action))
+        ) {
+          typed = before;
+          const own2 = before === '' ? 0 : before.split(' ').length;
+          if (waiting.length > own2)
+            later(() => note('Not all done: the text was still loading'), 0);
+
+          return true;
+        } else {
+          before = '';
+          if (match.kind === 'run' && COPIES.test(match.action)) copies = true;
+        }
       }
 
-      textCursor.edge(which);
-      sync();
+      return false;
     };
 
     const openSearch = () => {
@@ -3493,19 +4157,18 @@
 
     const runMods = (id, n) => {
       const {dataset} = document.documentElement;
-      const at = focused();
-      const back =
-        code() === null && !isTyping(at) ? textCursor.lend() : void 0;
+      const back = contextsNow(focused()).includes('text')
+        ? cursor().lend()
+        : void 0;
 
+      const at = focused();
       dataset.vimCount = String(n);
 
       try {
-        const result = host.run(id);
-        if (result.ok && back?.() && focused() === at) leaveControl();
-
-        return result;
+        return host.run(id);
       } finally {
         delete dataset.vimCount;
+        if (back?.() && focused() === at) leaveControl();
       }
     };
 
@@ -3588,8 +4251,23 @@
       if (!isTyping(at) && overlay() === void 0) resting = true;
       const token = tokenOf(event);
 
+      if (held && token !== null && contextsNow(at).includes('text')) {
+        if (token === 'Esc') {
+          take(event);
+          held.length = 0;
+        } else if (cannotWait(held, token)) {
+          held = void 0;
+        } else {
+          take(event);
+
+          return void held.push(event);
+        }
+      }
+
       if (token === null) {
         if (event.metaKey && event.key !== 'Meta') {
+          walking++;
+          if (held) held.length = 0;
           stayNormalUntil = 0;
           setState({links: IDLE.links});
           endRun();
@@ -3736,13 +4414,27 @@
       on,
     );
 
+    window.addEventListener('focus', () => textCursor.focusing(), on);
     window.addEventListener('focusout', () => later(sync, 0), on);
     document.addEventListener(
       'vim-follow',
       () => {
-        if (code() === null && !isTyping(focused()) && textCursor.follow())
-          leaveControl();
+        const inCode = code();
+        const at = focused();
+        if (inCode) inCode.follow();
+        else if (!isTyping(at) || textRegion()?.contains(at))
+          textCursor.follow();
+        leaveControl();
         sync();
+      },
+      on,
+    );
+
+    document.addEventListener(
+      'vim-note',
+      event => {
+        const {detail} = event;
+        if (typeof detail === 'string' && detail !== '') note(detail);
       },
       on,
     );
@@ -3752,6 +4444,8 @@
       event => {
         if (!event.isTrusted) return;
         pointing = true;
+        walking++;
+        if (held) held.length = 0;
         stayNormalUntil = 0;
         wasIn = 'page';
         setState({links: IDLE.links});
@@ -3835,9 +4529,19 @@
   const element = (tag, className, text = '') =>
     Object.assign(document.createElement(tag), {className, textContent: text});
 
+  const plugins = () =>
+    [...document.querySelectorAll('body > [data-werk-mod][data-vim-keys]')]
+      .map(({dataset}) => ({
+        id: dataset.werkMod ?? '',
+        keys: dataset.vimKeys ?? '',
+      }))
+      .sort((a, b) => a.id.localeCompare(b.id));
+
+  let plugged = plugins();
+
   function readConfig() {
     const {raw, problems} = settingsOf(key => werk.settings.get(key));
-    const read = configOf(raw, /Mac/.test(navigator.platform));
+    const read = configOf(raw, /Mac/.test(navigator.platform), plugged);
 
     return {...read, problems: [...problems, ...read.problems]};
   }
@@ -3986,11 +4690,21 @@
     attributeFilter: [BUILT_IN],
   });
 
-  werk.settings.onChange(() => {
+  const reread = () => {
     config = readConfig();
     if (engine && last) draw(last);
+  };
+
+  werk.settings.onChange(reread);
+  const watching = new MutationObserver(() => {
+    const now = plugins();
+    if (JSON.stringify(now) === JSON.stringify(plugged)) return;
+    plugged = now;
+    reread();
   });
 
+  watching.observe(document.body, {childList: true});
+  werk.onStop(() => watching.disconnect());
   werk.commands.register({
     id: 'toggle',
     title: 'Vim: turn keys on or off',

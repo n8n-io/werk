@@ -146,6 +146,71 @@ export function settingsOf(get: (key: string) => unknown): {
   return {raw, problems};
 }
 
+/** A mod that brings keys for its commands, one a line: `text s = jump (Jump)`. */
+export interface Plugin {
+  /** The mod's id. */
+  readonly id: string;
+  readonly keys: string;
+}
+
+/**
+ * Adds plugins' keys to the mod's own. A plugin can only name commands of its own, and never takes a key that is
+ * there: the mod's come first, then the plugins' by their ids. `Your own keys` is another keymap, before all of these.
+ */
+function plug(
+  plugins: readonly Plugin[],
+  leader: string,
+  base: Record<When, Binding[]>,
+  say: Say,
+): void {
+  const from = new Map<Binding, string>();
+
+  for (const {id, keys: lines} of plugins)
+    for (const line of lines.split('\n').map(each => each.trim())) {
+      if (line === '') continue;
+      const [, when, keys, command, label] =
+        /^(\w+)\s+(.+?)\s+=\s+([\w.-]+)(?:\s+\((.+)\))?$/.exec(line) ?? [];
+
+      const known = CONTEXTS.find(each => each === when);
+      const where = `${id} "${keys ?? line}"`;
+
+      if (known === undefined || !keys || !command) {
+        say(where, "isn't a key and one of its commands");
+        continue;
+      }
+
+      const read = keysOf(keys, leader);
+      const first = 'value' in read ? (read.value.split(' ')[0] ?? '') : '';
+
+      if ('why' in read) say(where, read.why);
+      else if (/^[1-9]$/.test(first)) say(where, 'a digit begins a count');
+      else if (TYPED.has(known) && ([...first].length === 1 || first === 'SPC'))
+        say(where, 'would keep you from typing it');
+      else {
+        const {value} = read;
+        const other = base[known].find(
+          ([own]) =>
+            own === value ||
+            own.startsWith(`${value} `) ||
+            value.startsWith(`${own} `),
+        );
+
+        if (other)
+          say(where, `is taken by ${from.get(other) ?? 'Vim'} ("${other[0]}")`);
+        else {
+          const binding: Binding = [
+            value,
+            `werk:mod:${id}/${command}`,
+            label ?? '',
+          ];
+
+          from.set(binding, id);
+          base[known].push(binding);
+        }
+      }
+    }
+}
+
 type Read<T> = {readonly value: T} | {readonly why: string};
 
 /** One key as written (`j`, `C-d`, `Space`), as a press is named. */
@@ -197,7 +262,11 @@ export function keysOf(written: string, leader: string): Read<string> {
 }
 
 /** Reads `raw`, a settings file's content (`undefined`: no file), for a Mac (`apple`) or another computer. */
-export function configOf(raw: unknown, apple = true): Config {
+export function configOf(
+  raw: unknown,
+  apple = true,
+  plugins: readonly Plugin[] = [],
+): Config {
   const problems: string[] = [];
   const say = (where: string, why: string) =>
     void problems.push(`${where}: ${why}`);
@@ -280,7 +349,10 @@ export function configOf(raw: unknown, apple = true): Config {
     ]),
   ) as Record<When, Binding[]>;
 
-  unmap(file.unmap, leader, base, say);
+  // Keys left out make room for a plugin's, and a plugin's can be left out too.
+  const early = unmap(file.unmap, leader, base);
+  plug(plugins, leader, base, say);
+  unmap(file.unmap, leader, base, say, early);
 
   return {keymaps: [own, base], groups, insertEscape, problems};
 }
@@ -403,12 +475,19 @@ function notAction(action: string): string | undefined {
   return `"${action}" isn't an action${closest(action, Object.keys(ACTIONS))}`;
 }
 
+/**
+ * Leaves keys out of `base`. Without `say` it's a first go, and answers what it left out: those are done, as the key may
+ * be a plugin's by now, and the last go says the rest.
+ */
 function unmap(
   raw: unknown,
   leader: string,
   base: Record<When, Binding[]>,
-  say: Say,
-): void {
+  say: Say = () => {},
+  before: ReadonlySet<string> = new Set(),
+): ReadonlySet<string> {
+  const done = new Set(before);
+
   for (const [when, entries] of contextsOf(raw, 'unmap', say)) {
     if (!Array.isArray(entries)) {
       say(`unmap ${when}`, 'must be a list of keys, like ["C-c", "g t"]');
@@ -421,19 +500,31 @@ function unmap(
           ? keysOf(each, leader)
           : {why: 'a key is a text'};
 
-      if ('why' in keys) say(`unmap ${when}`, keys.why);
-      // One file serves every computer: a key the plugin has only on the other kind is no mistake.
-      else if (
+      if ('why' in keys) {
+        say(`unmap ${when}`, keys.why);
+        continue;
+      }
+
+      const name = `${when} ${keys.value}`;
+      if (before.has(name)) continue;
+      const left = base[when].filter(([other]) => other !== keys.value);
+      if (left.length < base[when].length) done.add(name);
+      base[when] = left;
+
+      // One file serves every computer: a key the mod has only on the other kind is no mistake.
+      if (
+        !done.has(name) &&
         ![true, false].some(mac =>
           defaultsOn(mac)[when].some(
             ([own]) => written(own, leader) === keys.value,
           ),
         )
       )
-        say(`unmap ${when} "${each}"`, 'the plugin has no such key there');
-      else base[when] = base[when].filter(([other]) => other !== keys.value);
+        say(`unmap ${when} "${each}"`, 'nothing has that key there');
     }
   }
+
+  return done;
 }
 
 /** The contexts a `map` or `unmap` names, the ones there are. */

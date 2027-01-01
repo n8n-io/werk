@@ -1,0 +1,8 @@
+{
+  "id": "vim-jump",
+  "name": "Vim: jump",
+  "description": "For the Vim mod: s, two letters, then the letter on the place you want to be. As flash.nvim does.",
+  "icon": "zap",
+  "window": "window.js",
+  "permissions": ["window.control"]
+}

@@ -1,0 +1,8 @@
+{
+  "id": "vim-marks",
+  "name": "Vim: marks",
+  "description": "A plugin for the Vim mod: m and a letter remembers a place in a conversation, ' and the letter goes back to it.",
+  "icon": "bookmark",
+  "window": "window.js",
+  "permissions": ["window.control"]
+}

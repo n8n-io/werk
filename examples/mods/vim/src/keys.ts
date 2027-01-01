@@ -60,7 +60,8 @@ export type Match =
 
 /**
  * What `typed` (every key of the run so far) means in `contexts`, the most specific first. The first of `keymaps` that
- * knows it decides (a person's own before the plugin's), in each a whole binding before a longer one it begins.
+ * knows it decides (a person's own before the mod's), in each a whole binding before a longer one it begins. But a
+ * longer one of a more specific context comes first: `a p` while selecting, though `a` alone writes in normal mode.
  */
 export function matchKeys(
   keymaps: readonly Keymap[],
@@ -70,13 +71,14 @@ export function matchKeys(
   for (const keymap of keymaps) {
     let longer = false;
 
-    for (const when of contexts)
+    for (const when of contexts) {
       for (const [keys, action, label] of keymap[when]) {
         if (keys === typed) return {kind: 'run', action, label};
         longer ||= keys.startsWith(`${typed} `);
       }
 
-    if (longer) return {kind: 'pending'};
+      if (longer) return {kind: 'pending'};
+    }
   }
 
   return {kind: 'none'};

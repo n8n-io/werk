@@ -2,8 +2,6 @@
 
 When the agent asks you something, a panel above the message box takes you through it one question at a time.
 
-![The panel above the message box](screenshot.png)
-
 ## Install
 
 Copy `mod.json` and `window.js` into a folder `ask` in your mods folder

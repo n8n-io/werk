@@ -6,14 +6,15 @@ there. This page takes you from an empty folder to a working one in about 10 min
 For a sidebar panel, a page, a status pill or anything that watches threads, a mod with a `host.ts` alone is simpler and
 also works on the web. Ask Werk's agent for one ([below](#let-werks-agent-write-it)).
 
-| Example                | What it is                                                 | Good to read for                      |
-| ---------------------- | ---------------------------------------------------------- | ------------------------------------- |
-| [`starter`](starter)   | your prompts, a key away; the mod this page builds         | the smallest whole mod                |
-| [`themes`](themes)     | Babi, Dracula, Gruvbox and One Dark, picked with a preview | changing colours                      |
-| [`palette`](palette)   | a Cmd+K for threads, files and commands                    | commands, a `host.ts` beside a window |
-| [`ask`](ask)           | the agent's questions, one at a time                       | questions, a panel inside the page    |
-| [`vim`](vim)           | Vim in the whole window                                    | taking every key, settings            |
-| [`vim-code`](vim-code) | motions for the Vim mod: `] c`, `[ c` and `g c`            | one mod building on another           |
+| Example                                                                        | What it is                                                             | Good to read for                      |
+| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------- | ------------------------------------- |
+| [`starter`](starter)                                                           | your prompts, a key away; the mod this page builds                     | the smallest whole mod                |
+| [`themes`](themes)                                                             | Babi, Dracula, Gruvbox and One Dark, picked with a preview             | changing colours                      |
+| [`palette`](palette)                                                           | a Cmd+K for threads, files and commands                                | commands, a `host.ts` beside a window |
+| [`ask`](ask)                                                                   | the agent's questions, one at a time                                   | questions, a panel inside the page    |
+| [`vim`](vim)                                                                   | Vim in the whole window                                                | taking every key, settings            |
+| [`vim-code`](vim-code)                                                         | motions for the Vim mod: `] c`, `[ c` and `g c`                        | one mod building on another           |
+| [`vim-jump`](vim-jump), [`vim-marks`](vim-marks), [`vim-objects`](vim-objects) | more plugins for the Vim mod: jump by two letters, marks, text objects | labels, places that last, selections  |
 
 To use one of these, copy its folder into your mods folder and go on at [step 3](#3-turn-it-on).
 

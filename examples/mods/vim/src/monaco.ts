@@ -1,14 +1,11 @@
 // The cursor in a code file. Werk shows code in Monaco, which draws only the lines in view and gives a mod no way to
 // its model: the cursor is a line number and a column, read from the drawn lines, and moving past them scrolls the
-// editor with wheel events. Lines seen are kept, for copying and searching.
+// editor with wheel events. The whole text, for searching, copying and plugins, comes from Monaco's own Copy (`#read`);
+// should that fail, lines seen are kept, and read by scrolling.
 
 import {toClipboard} from './clipboard.ts';
+import {type At, columnIn, type Places, placesIn} from './file.ts';
 import {folded} from './search.ts';
-
-interface At {
-  readonly line: number;
-  readonly col: number;
-}
 
 type Way = 'forward' | 'backward';
 export type Selecting = 'chars' | 'lines';
@@ -24,14 +21,66 @@ const TRIES = 400;
 const frame = () =>
   new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
 
+/** One line of the page. A long line of the file is several. */
+interface Row {
+  readonly element: HTMLElement;
+  /** Where in the file's line it begins, and how much is drawn before that to indent it. */
+  readonly from: number;
+  readonly indent: number;
+  readonly length: number;
+}
+
 interface Line {
   readonly line: number;
   readonly text: string;
+  /** Its first row. */
   readonly element: HTMLElement;
+  readonly rows: readonly Row[];
 }
+
+/** The file as a plugin has it (README.md, "Plugins"), and the selection in it that Vim knows of. */
+interface Lent {
+  readonly field: HTMLTextAreaElement;
+  readonly places: Places;
+  known: string;
+}
+
+const selectionOf = (field: HTMLTextAreaElement) =>
+  `${field.selectionStart} ${field.selectionEnd} ${field.selectionDirection}`;
 
 const kindOf = (char: string) =>
   /\s/.test(char) ? 'space' : /[\p{L}\p{N}_]/u.test(char) ? 'word' : 'mark';
+
+/** `line` with one more row, drawn as `text`. */
+function wrapped(line: Line, element: HTMLElement, text: string): Line {
+  const own = text.trimStart();
+  const row = {
+    element,
+    from: line.text.length,
+    indent: text.length - own.length,
+    length: own.length,
+  };
+
+  return {...line, text: line.text + own, rows: [...line.rows, row]};
+}
+
+const rowAt = ({rows}: Line, col: number): Row | undefined =>
+  rows.find(row => col >= row.from && col < row.from + row.length) ??
+  // An empty line.
+  rows.find(row => row.length === 0);
+
+/** From the first of two places to the last, both inside; in whole lines, up to the last's line break. */
+const rangeOf = (
+  places: Places,
+  [from, to]: readonly [At, At],
+  whole: boolean,
+): [number, number] =>
+  whole
+    ? [
+        places.offsetOf({line: from.line, col: 0}),
+        places.offsetOf({line: to.line, col: Infinity}),
+      ]
+    : places.rangeOf(from, to);
 
 export class CodeCursor {
   #root: HTMLElement | undefined;
@@ -44,6 +93,13 @@ export class CodeCursor {
   #following: Promise<void> | undefined;
   /** Goes up with each move, so that reading the file for a search or a copy gives way to it. */
   #moves = 0;
+  /** A line known to be in the file: the way there needs no looking out for its end. */
+  #sure = 0;
+  #lent: Lent | undefined;
+  /** The first and the last line drawn when that was last known. */
+  #near: readonly number[] = [];
+  /** Whether the editor shows line numbers, seen once it did. */
+  #numbered = false;
   #observer: MutationObserver | undefined;
   readonly #host: () => HTMLElement;
   /** Set for good once the mod stops: a scroll under way must draw nothing more. */
@@ -64,6 +120,10 @@ export class CodeCursor {
     this.cancel();
     this.#root = root;
     this.#seen.clear();
+    this.#sure = 0;
+    this.#near = [];
+    this.#numbered = false;
+    this.#lent = undefined;
     const first = this.#lines()[0]?.line ?? 1;
     this.#head = {line: first, col: 0};
     this.#column = 0;
@@ -84,35 +144,82 @@ export class CodeCursor {
       if (number > 0) numbers.set(Number.parseFloat(row.style.top), number);
     }
 
-    const drawn = [...root.querySelectorAll<HTMLElement>('.view-line')]
+    const rows = [...root.querySelectorAll<HTMLElement>('.view-line')]
       .map(element => ({element, top: Number.parseFloat(element.style.top)}))
       .sort((a, b) => a.top - b.top);
 
-    const height = drawn[0]?.element.offsetHeight || 20;
-    const known = drawn.find(each => numbers.has(each.top));
+    const height = rows[0]?.element.offsetHeight || 20;
+    this.#numbered ||= numbers.size > 0;
+    const known = rows.find(each => numbers.has(each.top));
     const base = known
       ? (numbers.get(known.top) ?? 1) - Math.round(known.top / height)
       : 1;
 
-    // A wrapped line is several drawn ones under one number: they are joined, the first standing for it.
+    // A wrapped line is several rows, only the first with a number. Those after it are drawn indented.
     const lines: Line[] = [];
+    let orphans: {element: HTMLElement; text: string}[] = [];
 
-    for (const {element, top} of drawn) {
+    for (const {element, top} of rows) {
       const line = numbers.get(top) ?? base + Math.round(top / height);
       const text = (element.textContent ?? '').replaceAll('\u00a0', ' ');
       const last = lines.at(-1);
 
-      if (numbers.size > 0 && !numbers.has(top) && last !== undefined) {
-        lines[lines.length - 1] = {...last, text: last.text + text};
+      if (this.#numbered && !numbers.has(top)) {
+        if (last) lines[lines.length - 1] = wrapped(last, element, text);
+        else orphans.push({element, text});
         continue;
       }
 
-      lines.push({line, text, element});
+      const above = this.#within([line - 1], orphans);
+      if (above) lines.push(above);
+      orphans = [];
+      const row = {element, from: 0, indent: 0, length: text.length};
+      lines.push({line, text, element, rows: [row]});
     }
 
-    for (const each of lines) this.#seen.set(each.line, each.text);
+    // A line taller than the view: nothing says which, but it was in view before.
+    const alone =
+      lines.length > 0 ? undefined : this.#within(this.#near, orphans);
+
+    if (alone) lines.push(alone);
+    const [first, last] = [lines[0], lines.at(-1)];
+    if (first && last) this.#near = [first.line, last.line];
+
+    for (const each of lines) {
+      // The last may go on below the view.
+      const cut =
+        each === lines.at(-1) &&
+        this.#seen.get(each.line)?.startsWith(each.text) === true;
+
+      if (!cut) this.#seen.set(each.line, each.text);
+    }
 
     return lines;
+  }
+
+  /** Rows without the first of their line, as a part of that one of `lines` which has their text. */
+  #within(
+    lines: readonly number[],
+    rows: readonly {element: HTMLElement; text: string}[],
+  ): Line | undefined {
+    const [first] = rows;
+    const text = rows.map(each => each.text.trimStart()).join('');
+    if (first === undefined || text === '') return undefined;
+
+    for (const line of lines) {
+      const whole = this.#seen.get(line) ?? '';
+      const from = whole.lastIndexOf(text);
+      if (from === -1) continue;
+      const before = whole.slice(0, from);
+      const none = {line, text: before, element: first.element, rows: []};
+
+      return rows.reduce<Line>(
+        (to, each) => wrapped(to, each.element, each.text),
+        none,
+      );
+    }
+
+    return undefined;
   }
 
   #box(): DOMRect | undefined {
@@ -121,7 +228,18 @@ export class CodeCursor {
       ?.getBoundingClientRect();
   }
 
-  /** The range of `length` characters of a drawn line from `col`. */
+  /** What is drawn of a line from `from` up to `to`, a range for each row. */
+  #ranges({rows}: Line, from: number, to: number): Range[] {
+    return rows.flatMap(row => {
+      const start = Math.max(from - row.from, 0);
+      const end = Math.min(to - row.from, row.length);
+
+      return start < end
+        ? (this.#range(row.element, row.indent + start, row.indent + end) ?? [])
+        : [];
+    });
+  }
+
   #range(element: HTMLElement, col: number, to: number): Range | undefined {
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
@@ -228,13 +346,15 @@ export class CodeCursor {
     block.hidden = true;
 
     if (at !== undefined && view !== undefined) {
-      const col = Math.min(this.#head.col, Math.max(0, at.text.length - 1));
-      const range = this.#range(at.element, col, col + 1);
+      const text = this.#seen.get(at.line) ?? at.text;
+      const col = Math.min(this.#head.col, Math.max(0, text.length - 1));
+      const row = rowAt(at, col);
+      const [range] = this.#ranges(at, col, col + 1);
       const box = range?.getBoundingClientRect();
-      const line = at.element.getBoundingClientRect();
+      const line = (row ?? at).element.getBoundingClientRect();
       const [left, width] = box?.width ? [box.left, box.width] : [line.left, 8];
 
-      if (line.top >= view.top - 1 && line.bottom <= view.bottom + 1) {
+      if (row && line.top >= view.top - 1 && line.bottom <= view.bottom + 1) {
         block.hidden = false;
         Object.assign(block.style, {
           left: `${left}px`,
@@ -259,10 +379,14 @@ export class CodeCursor {
     return forward ? [anchor, head] : [head, anchor];
   }
 
+  #drawnAt(at: At): At {
+    return this.#seen.has(at.line) ? columnIn(at, this.#seen.get(at.line)) : at;
+  }
+
   #paint(lines: readonly Line[]): void {
     const ends = this.#ends();
     if (ends === undefined) return void CSS.highlights.delete(VISUAL);
-    const [from, to] = ends;
+    const [from, to] = ends.map(at => this.#drawnAt(at)) as [At, At];
     const whole = this.#selecting === 'lines';
     const ranges = lines.flatMap(each => {
       if (each.line < from.line || each.line > to.line) return [];
@@ -270,7 +394,7 @@ export class CodeCursor {
       const end =
         !whole && each.line === to.line ? to.col + 1 : each.text.length;
 
-      return this.#range(each.element, start, end) ?? [];
+      return this.#ranges(each, start, end);
     });
 
     CSS.highlights.set(VISUAL, new Highlight(...ranges));
@@ -293,48 +417,123 @@ export class CodeCursor {
   /** Scrolls until the line `target` gives is drawn well inside the view, or the file has no more. */
   async #reveal(target: () => number): Promise<void> {
     let stuck = 0;
-    let before = '';
+    let before: number | undefined;
+    let way = 0;
 
     for (let tries = 0; tries < TRIES; tries++) {
       const view = this.#box();
       if (view === undefined || this.#gone || !this.#root?.isConnected) return;
       const line = target();
       if (line < 1) return;
-      const inside = this.#lines().filter(each => {
-        const box = each.element.getBoundingClientRect();
+      const sure = line <= this.#sure;
+      const inside = this.#lines().flatMap(each => {
+        const box = each.rows
+          .map(({element}) => element.getBoundingClientRect())
+          .find(
+            ({top, bottom}) => top >= view.top - 1 && bottom <= view.bottom + 1,
+          );
 
-        return box.top >= view.top - 1 && box.bottom <= view.bottom + 1;
+        return box ? [{line: each.line, element: each.element, box}] : [];
       });
 
       const [first, last] = [inside[0]?.line ?? 1, inside.at(-1)?.line ?? 1];
       const height = inside[0]?.element.offsetHeight || 20;
+      const at = inside.find(each => each.line === line);
       let by = 0;
-      if (line < first + (first > 1 ? MARGIN : 0)) by = line - first - MARGIN;
-      else if (line > last - MARGIN) by = line - last + MARGIN;
+
+      // Nothing but the middle of a line: on, the way it was going.
+      if (inside.length === 0)
+        by = way || (line > (this.#near[0] ?? Infinity) ? 1 : -1);
+      else if (line < first) by = line - first - MARGIN;
+      else if (line > last) by = line - last + MARGIN;
+      else if (at) {
+        const above = Math.floor((at.box.top - view.top) / height);
+        const below = Math.floor((view.bottom - at.box.bottom) / height);
+        if (above < MARGIN && first > 1) by = above - MARGIN;
+        else if (below < MARGIN) by = MARGIN - below;
+      }
+
       // Room left under the last line is the file's end: Monaco would scroll on into nothing.
-      const tail = this.#lines().at(-1)?.element.getBoundingClientRect();
+      const tail = this.#lines()
+        .at(-1)
+        ?.rows.at(-1)
+        ?.element.getBoundingClientRect();
+
       if (by > 0 && tail !== undefined && tail.bottom < view.bottom - height)
         return;
       // Upward the editor stops at the first line by itself, so only the way down is taken in steps.
-      by = Math.min(Math.max(1, inside.length - MARGIN), by);
-      const now = `${first}:${last}`;
-      stuck = now === before ? stuck + 1 : 0;
-      if (by === 0 || stuck > 2) return;
-      before = now;
+      if (!sure) by = Math.min(Math.max(1, inside.length - MARGIN), by);
+      // Among long lines there may be no room for the margin on both sides.
+      if (by * way < 0 && at) return;
+      way = Math.sign(by);
+      if (inside.length === 0) by *= Math.floor(view.height / height) - MARGIN;
       const top = this.#top();
+      stuck = top === before ? stuck + 1 : 0;
+      if (by === 0 || stuck > 2) return;
+      before = top;
       this.#wheel(by * height);
       await frame();
       if (this.#top() === top) await frame();
     }
   }
 
-  /** Where the first drawn line stands: it changes as the editor has scrolled. */
+  /** Of a line that wraps, brings the row the cursor is on into view. */
+  async #revealRow(): Promise<void> {
+    for (let tries = 0; tries < 20; tries++) {
+      const by = this.#beyond();
+      if (!by || this.#gone) return;
+      const top = this.#top();
+      this.#wheel(by);
+      await frame();
+      if (this.#top() === top) await frame();
+      if (this.#top() === top) return;
+    }
+  }
+
+  /** How far out of view the cursor's row is, in px; `undefined` when none of its line is drawn. */
+  #beyond(): number | undefined {
+    const view = this.#box();
+    const line = this.#lines().find(each => each.line === this.#head.line);
+    if (view === undefined || line === undefined) return undefined;
+    const col = this.#col();
+    const row = rowAt(line, col);
+    const [first, last] = [line.rows[0], line.rows.at(-1)];
+
+    if (row) {
+      const {top, bottom, height} = row.element.getBoundingClientRect();
+      if (top < view.top - 1) return top - view.top - height;
+
+      return bottom > view.bottom + 1 ? bottom - view.bottom + height : 0;
+    }
+
+    if (first === undefined || last === undefined) return undefined;
+    // The row isn't drawn: about as many rows away as its text is.
+    const up = col < first.from;
+    const away = up ? first.from - col : col + 1 - last.from - last.length;
+    const {top, bottom, height} = (
+      up ? first : last
+    ).element.getBoundingClientRect();
+
+    const rows = Math.ceil(
+      away / Math.max(1, ...line.rows.map(each => each.length)),
+    );
+
+    return up
+      ? top - view.top - rows * height
+      : bottom - view.bottom + rows * height;
+  }
+
+  /** Where the file's beginning is, in px: it changes as the editor has scrolled. */
   #top(): number | undefined {
-    return this.#root?.querySelector('.view-line')?.getBoundingClientRect().top;
+    return this.#root?.querySelector('.lines-content')?.getBoundingClientRect()
+      .top;
   }
 
   async #go(line: number, col: number): Promise<void> {
     this.#moves++;
+    // Below what was seen may be the file's end: a copy right after this must not find the cursor past it.
+    if (line > this.#head.line && !this.#seen.has(line))
+      line = Math.min(line, this.#readLines()?.lines.length ?? line);
     this.#head = {line: Math.max(1, line), col: Math.max(0, col)};
     this.#draw();
     await (this.#following ??= this.#follow());
@@ -347,10 +546,18 @@ export class CodeCursor {
 
     do {
       to = this.#head;
-      await this.#reveal(() => this.#head.line);
+      const long =
+        (this.#lines().find(each => each.line === to.line)?.rows.length ?? 1) >
+        1;
+
+      // On another row of a line that is taller than the view, going to its start would only be a way back.
+      if (!long || this.#beyond() !== 0)
+        await this.#reveal(() => this.#head.line);
+      await this.#revealRow();
     } while (to !== this.#head && !this.#gone);
 
     this.#following = undefined;
+    this.#sure = 0;
     const lines = this.#lines();
     const last = lines.at(-1)?.line;
     if (last !== undefined && this.#head.line > last)
@@ -358,8 +565,154 @@ export class CodeCursor {
     this.#draw();
   }
 
+  /**
+   * The file as it is in the editor, edits included; `undefined` when the editor doesn't say. Its own keys select all
+   * of it and put the selection back, and its own Copy writes into data made here: the clipboard isn't touched, and
+   * nothing of this is drawn, as it's over before the page is. With all of it selected already there is nothing to put
+   * back: the editor's undo would take back what the user selected before.
+   */
+  #read(): string | undefined {
+    const input = this.#root?.querySelector<HTMLElement>(
+      'textarea, .native-edit-context',
+    );
+
+    const back = document.activeElement;
+    if (input == null || this.#gone) return undefined;
+    const mac = /Mac/.test(navigator.platform);
+    const event = {bubbles: true, cancelable: true, composed: true};
+    const press = (key: string) =>
+      !input.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          ...event,
+          key,
+          code: `Key${key.toUpperCase()}`,
+          keyCode: key.toUpperCase().charCodeAt(0),
+          metaKey: mac,
+          ctrlKey: !mac,
+        } as KeyboardEventInit),
+      );
+
+    const copy = () => {
+      const clipboardData = new DataTransfer();
+      input.dispatchEvent(
+        new ClipboardEvent('copy', {...event, clipboardData}),
+      );
+
+      return {
+        text: clipboardData.getData('text/plain'),
+        // With nothing selected the editor copies the caret's line, and says so.
+        line: /"isFromEmptySelection":(true|false)/.exec(
+          clipboardData.getData('vscode-editor-data'),
+        )?.[1],
+      };
+    };
+
+    input.focus({preventScroll: true});
+
+    try {
+      const before = copy();
+      if (!press('a')) return undefined;
+      const all = copy();
+      const had =
+        all.line !== undefined &&
+        all.line === before.line &&
+        all.text === before.text;
+
+      if (!had) press('u');
+      const text = all.text.replace(/\r\n?/g, '\n');
+
+      return this.#shows(text) ? text : undefined;
+    } finally {
+      if (back !== input) {
+        input.blur();
+        if (back instanceof HTMLElement) back.focus({preventScroll: true});
+      }
+    }
+  }
+
+  /** Whether `text` is this file, and not a part of it: the lines drawn, or their beginnings, are where they are in it. */
+  #shows(text: string): boolean {
+    const bare = (line = '') => line.replaceAll(/\s/g, '');
+    const lines = text.split('\n');
+    const seen = this.#lines().filter(({text: own}) => bare(own) !== '');
+
+    return (
+      seen.length === 0 ||
+      seen.some(each => bare(lines[each.line - 1]).startsWith(bare(each.text)))
+    );
+  }
+
+  /** `#read`, with every line known from it. */
+  #readLines(): (Places & {text: string}) | undefined {
+    const text = this.#read();
+    if (text === undefined) return undefined;
+    const places = placesIn(text);
+    this.#seen = new Map(places.lines.map((line, at) => [at + 1, line]));
+
+    return {...places, text};
+  }
+
+  /**
+   * Shows another mod the file and where the cursor is, in a text field: the page's selection can't be in lines that
+   * aren't drawn. Returns what takes the field back and goes where its selection was put; `undefined`: no file to show.
+   */
+  lend(): (() => void) | undefined {
+    const places = this.#readLines();
+    if (places === undefined) return undefined;
+    const field = document.createElement('textarea');
+    field.hidden = true;
+    field.dataset.vimFile =
+      this.#root?.closest<HTMLElement>('[data-mode-id]')?.dataset.modeId ?? '';
+
+    field.value = places.text;
+    const ends = this.#ends();
+
+    if (ends === undefined) {
+      const at = places.offsetOf({line: this.#head.line, col: this.#col()});
+      field.setSelectionRange(at, at);
+    } else
+      field.setSelectionRange(
+        ...rangeOf(places, ends, this.#selecting === 'lines'),
+        ends[0] === this.#head ? 'backward' : 'forward',
+      );
+
+    this.#host().append(field);
+    this.#lent = {field, places, known: selectionOf(field)};
+
+    return () => {
+      field.remove();
+      this.follow();
+    };
+  }
+
+  /** Goes where the selection of the field lent last was put since. */
+  follow(): void {
+    const lent = this.#lent;
+    if (lent === undefined || selectionOf(lent.field) === lent.known) return;
+    const {field, places} = lent;
+    const {selectionStart, selectionEnd, selectionDirection} = field;
+    lent.known = selectionOf(field);
+    let to = places.placeOf(selectionStart);
+
+    if (selectionStart !== selectionEnd) {
+      const last = places.placeBefore(selectionEnd);
+      const back = selectionDirection === 'backward';
+      this.#anchor = back ? last : to;
+      this.#selecting = 'chars';
+      if (!back) to = last;
+    }
+
+    this.#column = to.col;
+    this.#sure = places.lines.length;
+    void this.#go(to.line, to.col);
+  }
+
   #text(line: number): string {
-    this.#lines();
+    const last = this.#lines().at(-1);
+    const end = last?.rows.at(-1)?.element.getBoundingClientRect().bottom ?? 0;
+    // Its end is below the view.
+    if (last?.line === line && end > (this.#box()?.bottom ?? 0) - 1)
+      this.#readLines();
 
     return this.#seen.get(line) ?? '';
   }
@@ -467,11 +820,19 @@ export class CodeCursor {
     void this.#go(line, 0);
   }
 
-  edge(which: 'first' | 'last'): void {
+  /** Goes there at once; where the editor doesn't say how long the file is, once it was scrolled to its end. */
+  edge(which: 'first' | 'last'): Promise<void> | undefined {
     this.#column = 0;
     if (which === 'first') return void this.#go(1, 0);
+    const end = this.#readLines()?.lines.length;
 
-    void (async () => {
+    if (end !== undefined) {
+      this.#sure = end;
+
+      return void this.#go(end, 0);
+    }
+
+    return (async () => {
       this.#wheel(1e7);
       await frame();
       await frame();
@@ -538,17 +899,26 @@ export class CodeCursor {
     const [from, to] = ends;
     const whole = this.#selecting === 'lines';
     const back = this.#head.line;
+    const file = this.#read();
+
+    if (file !== undefined) {
+      const text = file.slice(...rangeOf(placesIn(file), ends, whole));
+
+      return whole ? `${text}\n` : text;
+    }
+
     await this.#following;
     if (!(await this.#gather(from.line, to.line))) return '';
     await this.#reveal(() => back);
     const lines: string[] = [];
+    const [first, last] = [this.#drawnAt(from), this.#drawnAt(to)];
 
     for (let line = from.line; line <= to.line; line++) {
       const text = this.#seen.get(line);
       // Folded away: better nothing than a copy with a hole.
       if (text === undefined) return '';
-      const start = !whole && line === from.line ? from.col : 0;
-      const end = !whole && line === to.line ? to.col + 1 : text.length;
+      const start = !whole && line === from.line ? first.col : 0;
+      const end = !whole && line === to.line ? last.col + 1 : text.length;
       lines.push(text.slice(start, end));
     }
 
@@ -562,22 +932,25 @@ export class CodeCursor {
   }
 
   async copyLine(): Promise<boolean> {
-    return toClipboard(`${this.#text(this.#head.line)}\n`);
+    const line = this.#read()?.split('\n')[this.#head.line - 1];
+
+    return toClipboard(`${line ?? this.#text(this.#head.line)}\n`);
   }
 
-  async text(): Promise<string> {
-    return (await this.#selected()).trimEnd();
+  text(): Promise<string> {
+    return this.#selected();
   }
 
   /** Moves to the next place `query` is, reading the whole file the first time. A move meanwhile ends it. */
   async search(query: string, way: Way, fromHere: boolean): Promise<boolean> {
     await this.#following;
     const moves = this.#moves;
-    let end = 0;
-    for (const line of this.#seen.keys()) end = Math.max(end, line);
+    const read = this.#readLines();
+    let end = read?.lines.length ?? 0;
+    if (!read) for (const line of this.#seen.keys()) end = Math.max(end, line);
 
     // Past the lines seen there may be more: read on until the editor has none.
-    for (let tries = 0; tries < TRIES; tries++) {
+    for (let tries = 0; !read && tries < TRIES; tries++) {
       await this.#reveal(() => (moves === this.#moves ? Infinity : 0));
       if (moves !== this.#moves) return true;
       this.#lines();
@@ -621,6 +994,7 @@ export class CodeCursor {
     }
 
     this.#column = next.col;
+    if (read) this.#sure = end;
     await this.#go(next.line, next.col);
 
     return true;

@@ -2,8 +2,6 @@
 
 Babi, Dracula, Gruvbox and One Dark for n8n Werk, switched from the command palette, each in light and dark.
 
-![The theme picker over a chat](screenshot.png)
-
 ## Install
 
 Copy this folder to your mods folder (Settings → Mods shows where) as `themes`, then Settings → Mods → Themes →

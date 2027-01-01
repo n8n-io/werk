@@ -2,6 +2,7 @@
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
+import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const fromDesktop = createRequire(
@@ -28,14 +29,23 @@ await build({
 // As the repository's commit hook would leave it, so committing changes nothing. A fix can call for another, so
 // until it stays the same.
 const root = fileURLToPath(new URL('../../../', import.meta.url));
+const fromHere = createRequire(import.meta.url);
+
+/** Runs a tool of the repository's by its script: what is in `.bin` is no program on Windows. */
+const run = (name, ...args) => {
+  const file = fromHere.resolve(`${name}/package.json`);
+  const script = join(dirname(file), fromHere(file).bin[name]);
+  execFileSync(process.execPath, [script, ...args, out], {
+    cwd: root,
+    stdio: 'inherit',
+  });
+};
+
 let before;
 
 do {
   before = readFileSync(out, 'utf8');
 
-  for (const [tool, ...args] of [['oxlint', '--fix', '--silent'], ['oxfmt']])
-    execFileSync(`${root}node_modules/.bin/${tool}`, [...args, out], {
-      cwd: root,
-      stdio: 'inherit',
-    });
+  run('oxlint', '--fix', '--silent');
+  run('oxfmt');
 } while (readFileSync(out, 'utf8') !== before);

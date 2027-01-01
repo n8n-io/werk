@@ -3,8 +3,6 @@
 Normal, insert and visual mode for n8n Werk: a cursor in conversations and files, panes, tabs and threads by
 keyboard, link hints, a Space menu and search. A port of [pi-vim](https://github.com/sudoish/pi-vim) (MIT).
 
-![The Space menu over a conversation](leader-menu.png)
-
 ## Install
 
 Copy this folder to the mods folder (Settings → Mods shows where), then open Settings → Mods → Vim → Review →
@@ -45,12 +43,19 @@ Coming from a version with `VIM_SETTINGS` at the top of `window.js`? Copy yours 
 
 ## Plugins: motions of your own
 
-A plugin is another mod with a command. Give the command keys in **Your own keys**, by `werk:mod:<mod id>/<command id>`:
+A plugin is another mod with a command. It brings the keys for it too, one a line: where, the keys, the command, and a
+name for the menu. They work once the plugin is approved:
 
+```js
+werk.commands.register({id: 'next', title: 'Vim: next code block', run: next});
+werk.ui.root().dataset.vimKeys = 'text ] c = next (Next code block)';
 ```
-text ] c = werk:mod:vim-code/next (Next code block)
-visual ] c = werk:mod:vim-code/next
-```
+
+**Your own keys** come first, then Vim's, then the plugins'. A plugin's key that is taken is left out, which is said
+beside the mode. To use another key, write it in **Your own keys** as `text ] b = werk:mod:vim-code/next`; to free a key,
+name it in **Keys to leave out**: one of Vim's is the plugin's then. A plugin can only name commands of its own.
+
+`text` holds in visual mode too; `visual` is for keys that mean something only there.
 
 When a key runs a mod's command, the page's selection is the cursor, for both sides:
 
@@ -59,12 +64,27 @@ When a key runs a mod's command, the page's selection is the cursor, for both si
 - **Selecting:** `getSelection().setBaseAndExtent(…)` starts visual mode, as a text object does.
 - **A count,** as in `3 ] c`, is in `document.documentElement.dataset.vimCount`.
 - **Later,** such as after another letter was typed: move the selection, then `document.dispatchEvent(new Event('vim-follow'))`.
+- **Saying why nothing happened:** `document.dispatchEvent(new CustomEvent('vim-note', {detail: 'No link here'}))`.
 
-[`vim-code`](../vim-code) is one to copy. It works in conversations, diffs and shown files; not in the code editor and
-documents, which keep their own cursor.
+**In the code editor** only the lines in view are on the page, so there Vim lends the file as a text field, and the
+selection in that is the cursor:
+
+```js
+const file = document.querySelector('textarea[data-vim-file]'); // null: use the page's selection
+const next = file?.value.indexOf('TODO', file.selectionStart + 1) ?? -1;
+if (next !== -1) file.setSelectionRange(next, next); // two different places select
+```
+
+`file.value` is the whole text, with edits not saved yet; writing to it changes nothing. `file.dataset.vimFile` is its
+language, such as `markdown`. In visual mode the end that moves is at `selectionStart` when `selectionDirection` is
+`'backward'`. The field is there while your command starts: keep it if you go on later, and then send `vim-follow`.
+
+[`vim-code`](../vim-code) is one to copy. It works in conversations, documents and files.
 
 ## What it can't do
 
+- A plugin can't learn a file's path, where a place in the code editor is on the screen, or change the text.
+- What the app hasn't drawn isn't copied: a selection over turns far apart is refused with a note, never cut short.
 - No motions inside the message box or an editor, and no cursor in diffs or web pages.
 - A terminal, an embedded frame and another mod's panel keep every key. Questions of the agent are answered through `f`.
 - It never presses an approval. When the app puts the keyboard on **Allow**, the mod takes it back to the

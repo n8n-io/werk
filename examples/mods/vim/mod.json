@@ -24,7 +24,7 @@
       "key": "defaults",
       "type": "boolean",
       "label": "The keys the mod comes with",
-      "description": "Off leaves only your own.",
+      "description": "Off leaves only your own and your plugins'.",
       "default": true
     },
     {
