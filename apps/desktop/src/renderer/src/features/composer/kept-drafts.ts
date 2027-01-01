@@ -99,7 +99,6 @@ const attachmentCounts = new Map<string, number>();
 
 /** Monotonic revision counters per draft key so async callers can detect concurrent edits. */
 const revisions = new Map<string, number>();
-let remoteRevision = 0;
 
 const bumpRevision = (key: string) => {
   revisions.set(key, (revisions.get(key) ?? 0) + 1);
@@ -164,8 +163,20 @@ const notify = () => {
 
 // Another window or device typed: its drafts show up on threads opened after.
 viewState.subscribe(KEY, () => {
-  loaded = undefined;
-  remoteRevision += 1;
+  const prev = loaded;
+  const next = read();
+  loaded = next;
+
+  if (prev) {
+    const keys = new Set([...prev.keys(), ...next.keys()]);
+
+    for (const k of keys) {
+      if (JSON.stringify(prev.get(k)) !== JSON.stringify(next.get(k))) {
+        bumpRevision(k);
+      }
+    }
+  }
+
   notify();
 });
 
@@ -175,8 +186,20 @@ viewState.subscribe(AT_KEY, () => {
 });
 
 viewState.subscribe(REFS_KEY, () => {
-  loadedRefs = undefined;
-  remoteRevision += 1;
+  const prev = loadedRefs;
+  const next = readRefs();
+  loadedRefs = next;
+
+  if (prev) {
+    const keys = new Set([...prev.keys(), ...next.keys()]);
+
+    for (const k of keys) {
+      if (JSON.stringify(prev.get(k)) !== JSON.stringify(next.get(k))) {
+        bumpRevision(k);
+      }
+    }
+  }
+
   notify();
 });
 
@@ -192,9 +215,8 @@ export const keptDrafts = {
   attachments: (key: string): number => attachmentCounts.get(key) ?? 0,
   /** When this draft was last typed in or had an attachment added, in ms since epoch, if known. */
   at: (key: string): number | undefined => timestamps().get(key),
-  /** Opaque revision token for `key` that changes whenever text, attachments, or references change. */
-  revision: (key: string): string =>
-    `${remoteRevision}:${revisions.get(key) ?? 0}`,
+  /** Monotonic revision number for `key` that changes whenever text, attachments, or references change. */
+  revision: (key: string): number => revisions.get(key) ?? 0,
   set(key: string, segments: Segment[], at = Date.now()): void {
     const had = hasDraft(key);
     const hasText = hasDraftContent(segments);

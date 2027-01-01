@@ -816,7 +816,12 @@ export function App() {
 
   // A message sent from a new thread's page starts a thread, which takes what was open on that page (files,
   // terminals): the page's key and when it was sent, so only a thread started then takes them.
-  const startedFrom = useRef<{key: string; at: number} | null>(null);
+  const startedFrom = useRef<{
+    key: string;
+    at: number;
+    revision: number;
+  } | null>(null);
+
   const where = usePlace(workspace, session, transcript.running);
   const {worktreeId: placeWorktreeId, placement, cloudThread} = where;
   // What the rail picked for the project column: Home, or a project.
@@ -956,7 +961,12 @@ export function App() {
   const send: typeof sendMessage = useCallback(
     (...args) => {
       if (blankKey && !session?.threadId) {
-        startedFrom.current = {key: blankKey, at: Date.now()};
+        startedFrom.current = {
+          key: blankKey,
+          at: Date.now(),
+          revision: keptDrafts.revision(blankKey),
+        };
+
         // Its row in the sidebar holds still until the thread it becomes takes its place.
         markDraftSent(blankKey);
       }
@@ -1553,8 +1563,12 @@ export function App() {
     const started = startedFrom.current;
     if (!started || !threadId) return;
     startedFrom.current = null;
-    // Its message went out: the page is no longer a draft.
-    keptDrafts.drop(started.key);
+
+    // Its message went out: drop the blank-page draft only if it wasn't edited while sending.
+    if (keptDrafts.revision(started.key) === started.revision) {
+      keptDrafts.drop(started.key);
+    }
+
     const thread = workspace?.threads.find(t => t.id === threadId);
 
     if (
@@ -5865,7 +5879,7 @@ export function App() {
 
       let outgoing = text;
       let usedDraft = false;
-      const draftRevision = includeDraft ? keptDrafts.revision(draftKey) : '';
+      const draftRevision = includeDraft ? keptDrafts.revision(draftKey) : 0;
       const draftRefs = includeDraft ? keptDrafts.getReferences(draftKey) : [];
 
       if (includeDraft) {
