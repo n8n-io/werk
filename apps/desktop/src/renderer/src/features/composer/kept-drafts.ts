@@ -1,3 +1,4 @@
+import {MAX_MESSAGE_REFERENCES, MessageReference} from '@n8n-werk/protocol';
 import {useSyncExternalStore} from 'react';
 
 import {markFreshlyOpened} from '@/lib/archive';
@@ -13,6 +14,9 @@ const KEY = 'drafts';
 
 /** When each draft was last opened or typed in, keyed the same way, in the host's view state. */
 const AT_KEY = 'draftsAt';
+
+/** Structured reference chips attached to unsent drafts, keyed the same way, kept across reloads. */
+const REFS_KEY = 'draftRefs';
 
 /** How many threads' drafts are kept; the ones typed in longest ago drop out first. */
 const MAX_DRAFTS = 100;
@@ -57,22 +61,50 @@ function readAt(): Map<string, number> {
   );
 }
 
+function readRefs(): Map<string, MessageReference[]> {
+  const parsed = viewState.get(REFS_KEY);
+  if (typeof parsed !== 'object' || parsed === null) return new Map();
+
+  return new Map(
+    Object.entries(parsed).flatMap(([k, list]) => {
+      if (!Array.isArray(list)) return [];
+      const valid: MessageReference[] = [];
+
+      for (const item of list) {
+        const res = MessageReference.safeParse(item);
+        if (res.success) valid.push(res.data);
+      }
+
+      return valid.length
+        ? [[k, valid.slice(0, MAX_MESSAGE_REFERENCES)] as const]
+        : [];
+    }),
+  );
+}
+
 /** Read once view state has loaded, which is before anything renders. */
 let loaded: Map<string, Segment[]> | undefined;
 let loadedAt: Map<string, number> | undefined;
+let loadedRefs: Map<string, MessageReference[]> | undefined;
 const drafts = () => (loaded ??= read());
 const timestamps = () => (loadedAt ??= readAt());
+const draftRefs = () => (loadedRefs ??= readRefs());
 
 /** Attachment counts per draft key, kept in memory (attachments don't survive restarts). */
 const attachmentCounts = new Map<string, number>();
 
 const hasAttachments = (key: string) => (attachmentCounts.get(key) ?? 0) > 0;
+const hasReferences = (key: string) => (draftRefs().get(key)?.length ?? 0) > 0;
 
-/** True when `key` has unsent text/chips or pending attachments. */
+/** True when `key` has unsent text/chips, pending references, or pending attachments. */
 const hasDraft = (key: string): boolean => {
   const list = drafts().get(key);
 
-  return (list !== undefined && hasDraftContent(list)) || hasAttachments(key);
+  return (
+    (list !== undefined && hasDraftContent(list)) ||
+    hasAttachments(key) ||
+    hasReferences(key)
+  );
 };
 
 function keep() {
@@ -81,12 +113,26 @@ function keep() {
     .filter(([, list]) => hasDraftContent(list))
     .slice(-MAX_DRAFTS);
 
-  const keptKeys = new Set(kept.map(([k]) => k));
+  const keptRefs = [...draftRefs()]
+    .filter(([, list]) => list.length > 0)
+    .slice(-MAX_DRAFTS);
+
+  const keptKeys = new Set([
+    ...kept.map(([k]) => k),
+    ...keptRefs.map(([k]) => k),
+  ]);
+
   const keptAt = [...timestamps()].filter(([k]) => keptKeys.has(k));
 
   viewState.set(
     KEY,
     kept.length ? Object.fromEntries(kept) : undefined,
+    WRITE_DELAY,
+  );
+
+  viewState.set(
+    REFS_KEY,
+    keptRefs.length ? Object.fromEntries(keptRefs) : undefined,
     WRITE_DELAY,
   );
 
@@ -115,10 +161,18 @@ viewState.subscribe(AT_KEY, () => {
   notify();
 });
 
+viewState.subscribe(REFS_KEY, () => {
+  loadedRefs = undefined;
+  notify();
+});
+
 /** Unsent text per thread (with its link chips), kept across switching threads and restarts. */
 export const keptDrafts = {
   get: (key: string): Segment[] | undefined => drafts().get(key),
-  /** Whether this key has unsent text/chips or pending attachments. */
+  /** Structured references currently attached to this draft key. */
+  getReferences: (key: string): MessageReference[] =>
+    draftRefs().get(key) ?? [],
+  /** Whether this key has unsent text/chips, pending references, or pending attachments. */
   has: (key: string): boolean => hasDraft(key),
   /** How many attachments are currently pending for this key. */
   attachments: (key: string): number => attachmentCounts.get(key) ?? 0,
@@ -133,7 +187,7 @@ export const keptDrafts = {
     if (hasText) {
       drafts().set(key, segments);
       timestamps().set(key, at);
-    } else if (!hasAttachments(key)) {
+    } else if (!hasAttachments(key) && !hasReferences(key)) {
       timestamps().delete(key);
     }
 
@@ -161,11 +215,45 @@ export const keptDrafts = {
 
     queueMicrotask(notify);
   },
+  /** Sets the structured references attached to this draft key (deduped by id, bounded to MAX_MESSAGE_REFERENCES). */
+  setReferences(
+    key: string,
+    references: readonly MessageReference[],
+    at = Date.now(),
+  ): void {
+    const had = hasDraft(key);
+    draftRefs().delete(key);
+
+    if (references.length > 0) {
+      const seen = new Set<string>();
+      const next: MessageReference[] = [];
+
+      for (const ref of references) {
+        if (seen.has(ref.id)) continue;
+        seen.add(ref.id);
+        next.push(ref);
+        if (next.length >= MAX_MESSAGE_REFERENCES) break;
+      }
+
+      if (next.length > 0) {
+        draftRefs().set(key, next);
+        timestamps().set(key, at);
+      }
+    } else if (!hasDraft(key)) {
+      timestamps().delete(key);
+    }
+
+    if (isNewThread(key) && !had && hasDraft(key)) markFreshlyOpened(key);
+
+    keep();
+    queueMicrotask(notify);
+  },
   /** A new thread's page is done with: archived, or its message sent. */
   drop(key: string): void {
     const removedDraft = drafts().delete(key);
     const removedAttachments = attachmentCounts.delete(key);
-    if (!removedDraft && !removedAttachments) return;
+    const removedRefs = draftRefs().delete(key);
+    if (!removedDraft && !removedAttachments && !removedRefs) return;
     timestamps().delete(key);
     keep();
     queueMicrotask(notify);
@@ -218,11 +306,30 @@ export function onResetDraft(fn: (key: string) => void): () => void {
 /** Fired when text is put in a page's box from outside it; `detail` is its key. The box reads it again. */
 const FILL_DRAFT_EVENT = 'n8n-werk:fill-draft';
 
-/** Puts `text` in a new thread's box, after anything already typed there, and only once. */
-export function fillDraft(key: string, text: string): void {
+/** Puts `text` (and optional structured `references`) in a thread's box, after anything already typed there, and only once. */
+export function fillDraft(
+  key: string,
+  text: string,
+  references?: readonly MessageReference[],
+): void {
   const had = keptDrafts.get(key) ?? [];
-  const next = appendText(had, text);
+  const next = text ? appendText(had, text) : had;
   if (next !== had) keptDrafts.set(key, next);
+
+  if (references?.length) {
+    const existing = keptDrafts.getReferences(key);
+    const merged = [...existing];
+    const seen = new Set(existing.map(r => r.id));
+
+    for (const ref of references) {
+      if (seen.has(ref.id)) continue;
+      seen.add(ref.id);
+      merged.push(ref);
+      if (merged.length >= MAX_MESSAGE_REFERENCES) break;
+    }
+
+    keptDrafts.setReferences(key, merged);
+  }
 
   window.dispatchEvent(new CustomEvent(FILL_DRAFT_EVENT, {detail: key}));
 }
@@ -249,6 +356,8 @@ const readNewKeys = () => {
   for (const k of drafts().keys())
     if (isNewThread(k) && hasDraft(k)) keys.add(k);
   for (const k of attachmentCounts.keys())
+    if (isNewThread(k) && hasDraft(k)) keys.add(k);
+  for (const k of draftRefs().keys())
     if (isNewThread(k) && hasDraft(k)) keys.add(k);
 
   const next = [...keys].sort(

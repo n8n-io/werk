@@ -461,7 +461,7 @@ export function threadHandlers(
       btwRuns.delete(id);
       ctx.queue.clear(id);
 
-      const {attachments} = await ctx.threads.rewind(id, turns);
+      const {attachments, references} = await ctx.threads.rewind(id, turns);
 
       const patch: Partial<
         Pick<ThreadMeta, 'topics' | 'topicsCheckedTurns' | 'updatedAt'>
@@ -483,6 +483,7 @@ export function threadHandlers(
       const message = {
         text: trimmed,
         attachments,
+        ...(references.length ? {references} : {}),
         edited: true as const,
         typed: true as const,
       };
@@ -635,7 +636,14 @@ export function threadHandlers(
       await ctx.tell(threadId, msg);
     },
 
-    async sendMessage({text, attachments, intent, freshWorktree, typed}) {
+    async sendMessage({
+      text,
+      attachments,
+      references,
+      intent,
+      freshWorktree,
+      typed,
+    }) {
       // Read before waiting on images or worktree creation, so the message goes where the user sent it even if they switch meanwhile.
       let threadId = store.activeThreadId;
       if (threadId) await ctx.threads.assertHistoryWritable(threadId);
@@ -689,7 +697,9 @@ export function threadHandlers(
           text.trim() ||
           attachments
             .map(a => ('path' in a ? basename(a.path) : a.name))
-            .join(', ');
+            .join(', ') ||
+          references?.map(r => r.label).join(', ') ||
+          NEW_THREAD_TITLE;
 
         const modelId = settings.modelFor(null)?.id;
         // It keeps the settings it starts with, so changing them later in Settings only reaches new threads.
@@ -762,6 +772,7 @@ export function threadHandlers(
       const message = {
         text,
         attachments: saved,
+        ...(references?.length ? {references} : {}),
         ...(intent ? {intent} : {}),
         ...userTyped(typed, intent),
       };
@@ -808,6 +819,7 @@ export function threadHandlers(
     async queueMessage({
       text,
       attachments,
+      references,
       intent,
       mode: requestedMode,
       threadId: targetThreadId,
@@ -829,6 +841,7 @@ export function threadHandlers(
       const id = ctx.queue.add(threadId, {
         text,
         attachments: saved,
+        ...(references?.length ? {references} : {}),
         ...(intent ? {intent} : {}),
         ...userTyped(typed, intent),
       });
@@ -987,7 +1000,10 @@ export function threadHandlers(
       await ctx.tell(threadId, msg);
     },
 
-    async messageThread(threadId, {text, attachments, intent, typed, source}) {
+    async messageThread(
+      threadId,
+      {text, attachments, references, intent, typed, source},
+    ) {
       if (!store.thread(threadId)) throw new Error('Thread not found.');
       if (ctx.threads.busy(threadId))
         throw new Error('The agent is still working.');
@@ -996,6 +1012,7 @@ export function threadHandlers(
       const message = {
         text,
         attachments: saveAttachments(threadId, prepared),
+        ...(references?.length ? {references} : {}),
         ...(intent ? {intent} : {}),
         ...userTyped(typed, intent),
         ...(source ? {telemetrySource: source} : {}),
@@ -1038,6 +1055,7 @@ export function threadHandlers(
       id,
       text,
       attachments,
+      references,
       model,
       effort,
       policy,
@@ -1110,6 +1128,7 @@ export function threadHandlers(
       const message = {
         text,
         attachments: saved,
+        ...(references?.length ? {references} : {}),
         firstTurn,
         telemetrySource: 'cli' as const,
         telemetryIsNewThread: true,

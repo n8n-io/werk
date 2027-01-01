@@ -73,6 +73,66 @@ test('a draft without workspaceId or threadId defaults to the most recent non-bo
   assert.deepEqual(pushed, [at('app', null, 'local')]);
 });
 
+test('a draft forwards structured references and supports drafting into an existing thread', () => {
+  const {ctx, pushed} = setup();
+  const references = [
+    {
+      id: 'part-radome-lid',
+      label: '@radome_lid',
+      kind: 'cad-part',
+      summary: 'Radome lid shell',
+      source: '3D Build',
+      data: {
+        modelPath: 'cad/drone.glb',
+        partId: 'radome_lid',
+        coordinates: {x: 0, y: 12.5, z: 44},
+        measurementsMm: {width: 142, depth: 142, height: 38},
+      },
+    },
+  ];
+
+  draftModThread(
+    ctx,
+    {prompt: '@Werk make it grey', workspaceId: 'app', references},
+    '3D Build',
+  );
+
+  draftModThread(
+    ctx,
+    {
+      target: 'thread',
+      threadId: 't',
+      prompt: '@Werk make it grey',
+      references,
+    },
+    '3D Build',
+  );
+
+  assert.deepEqual(pushed, [
+    {
+      modName: '3D Build',
+      workspaceId: 'app',
+      worktreeId: null,
+      placement: 'local',
+      prompt: '@Werk make it grey',
+      references,
+    },
+    {
+      modName: '3D Build',
+      workspaceId: 'app',
+      worktreeId: 'wt',
+      placement: 'local',
+      threadId: 't',
+      prompt: '@Werk make it grey',
+      references,
+    },
+  ]);
+
+  assert.throws(() =>
+    draftModThread(ctx, {target: 'thread', prompt: 'missing threadId'}, 'M'),
+  );
+});
+
 test('a draft is refused without a workspace a thread can start in', () => {
   const {ctx, pushed} = setup();
 

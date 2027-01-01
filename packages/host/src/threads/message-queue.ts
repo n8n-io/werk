@@ -18,7 +18,7 @@ export type MessageThreadType =
 /** A message as it goes out, with its attachments already saved with the thread. */
 export type OutgoingMessage = Pick<
   QueuedMessage,
-  'text' | 'attachments' | 'intent' | 'external' | 'typed'
+  'text' | 'attachments' | 'references' | 'intent' | 'external' | 'typed'
 > & {
   /** Set for a message that waited in the queue, which was saved under it. */
   id?: string;

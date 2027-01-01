@@ -4588,7 +4588,7 @@ export function App() {
         onRestored={clearRestored}
         onComposingChange={openBotOf ? undefined : setThreadComposing}
         attachments={attachments}
-        onSend={(text, files, typed) => {
+        onSend={(text, files, typed, references) => {
           const base = withComments(text);
 
           if (pinnedTask && !session.threadId) {
@@ -4599,17 +4599,17 @@ export function App() {
             }
 
             clearPinnedTask(draftKey);
-            void send(outgoing, files, undefined, undefined, typed);
+            void send(outgoing, files, undefined, undefined, typed, references);
 
             return;
           }
 
-          void send(base, files, undefined, undefined, typed);
+          void send(base, files, undefined, undefined, typed, references);
         }}
         // A blank thread has no turn to wait for, so only a real one queues.
         onQueue={
           session.threadId
-            ? (text, files, typed) =>
+            ? (text, files, typed, references) =>
                 void queue(
                   withComments(text),
                   files,
@@ -4617,6 +4617,7 @@ export function App() {
                   undefined,
                   undefined,
                   typed,
+                  references,
                 )
             : undefined
         }

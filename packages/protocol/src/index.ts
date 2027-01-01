@@ -3,6 +3,7 @@ import {z} from 'zod';
 import {AppProposal} from './app.ts';
 import {MemoryProposalRef, RecalledEntry} from './long-term-memory.ts';
 import {McpSignInClient, McpUpdateCard} from './mcp.ts';
+import {MessageReference, MessageReferenceList} from './message-references.ts';
 import {MAX_REMEMBERED_RULES, PermissionRule} from './permissions.ts';
 import {MAX_QUESTIONS, Question, QuestionAnswer} from './question.ts';
 import {
@@ -263,6 +264,23 @@ export type Attachment = z.infer<typeof Attachment>;
 
 export const MAX_ATTACHMENTS = 10;
 
+export {
+  MAX_MESSAGE_REFERENCES,
+  MAX_MESSAGE_REFERENCES_BYTES,
+  MAX_REFERENCE_DATA_BYTES,
+  MAX_REFERENCE_DATA_DEPTH,
+  MAX_REFERENCE_ID_LENGTH,
+  MAX_REFERENCE_KIND_LENGTH,
+  MAX_REFERENCE_LABEL_LENGTH,
+  MAX_REFERENCE_SOURCE_LENGTH,
+  MAX_REFERENCE_SUMMARY_LENGTH,
+  MessageReference,
+  MessageReferenceList,
+  isPlainJsonObject,
+  measureMessageReferenceBytes,
+  sanitizePlainJsonObject,
+} from './message-references.ts';
+
 /**
  * What a message the app wrote on the user's behalf is for, so clients can show it as such. Only the app sets it,
  * never typed text, so a user's own message never turns into a card by looking like one. The model sees just the text.
@@ -410,6 +428,7 @@ export const ClientMsg = z.discriminatedUnion('type', [
       type: z.literal('session.message'),
       text: z.string(),
       attachments: z.array(Attachment).max(MAX_ATTACHMENTS).optional(),
+      references: MessageReferenceList.optional(),
       intent: MessageIntent.optional(),
       external: ExternalOrigin.optional(),
       /** Set when this message replaced an earlier one via rewind-and-resend. */
@@ -418,8 +437,8 @@ export const ClientMsg = z.discriminatedUnion('type', [
       typed: z.literal(true).optional(),
     })
     .refine(
-      m => m.text.trim() || m.attachments?.length,
-      'A message needs text or an attachment.',
+      m => m.text.trim() || m.attachments?.length || m.references?.length,
+      'A message needs text, an attachment, or a reference.',
     ),
   z.object({
     type: z.literal('approval.respond'),
@@ -570,6 +589,7 @@ export const CoreEvent = z.discriminatedUnion('type', [
     at: z.number().int().nonnegative().optional(),
     text: z.string(),
     attachments: z.array(Attachment).optional(),
+    references: z.array(MessageReference).optional(),
     intent: MessageIntent.optional(),
     external: ExternalOrigin.optional(),
     /** Set when the user edited a past message and rewound the thread from this turn. */
@@ -593,6 +613,7 @@ export const CoreEvent = z.discriminatedUnion('type', [
     at: z.number().int().nonnegative(),
     text: z.string(),
     attachments: z.array(Attachment).optional(),
+    references: z.array(MessageReference).optional(),
     /** Who sent it, when it wasn't the user typing it (another thread), as on `turn.started`. */
     intent: MessageIntent.optional(),
   }),

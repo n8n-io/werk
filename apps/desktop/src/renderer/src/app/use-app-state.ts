@@ -1,6 +1,7 @@
 import type {
   CoreEvent,
   MessageIntent,
+  MessageReference,
   MessageWhileRunning,
 } from '@n8n-werk/protocol';
 import type {
@@ -166,6 +167,7 @@ function sameWorkspaceSwitch(a: AppState, b: AppState): boolean {
 export interface Restored {
   text: string;
   files: PendingAttachment[];
+  references?: MessageReference[];
 }
 
 interface Callbacks {
@@ -673,7 +675,15 @@ export function useAppState(callbacks: Callbacks) {
 
         if (event.withdrawn && text !== null) {
           const sent = lastSent.current;
-          const message = {text, files: sent?.text === text ? sent.files : []};
+          const same = sent?.text === text;
+          const message: Restored = {
+            text,
+            files: same ? sent.files : [],
+            ...(same && sent.references?.length
+              ? {references: sent.references}
+              : {}),
+          };
+
           turns.current = Math.max(0, turns.current - 1);
           if (turns.current === 0) restoreOnShow.current = message;
           else setRestored(message);
@@ -1240,18 +1250,29 @@ export function useAppState(callbacks: Callbacks) {
       intent?: MessageIntent,
       threadId?: string | null,
       typed?: boolean,
+      references?: MessageReference[],
     ): Promise<boolean> => {
       const attempt = {stopped: false};
       attemptRef.current = attempt;
       setSending(true);
 
       const giveBack = () => {
-        if (!intent) setRestored({text, files: attachments});
+        if (!intent)
+          setRestored({
+            text,
+            files: attachments,
+            ...(references?.length ? {references} : {}),
+          });
 
         return false;
       };
 
-      if (!intent) lastSent.current = {text, files: attachments};
+      if (!intent)
+        lastSent.current = {
+          text,
+          files: attachments,
+          ...(references?.length ? {references} : {}),
+        };
 
       try {
         const inputs = await toAttachmentInputs(attachments);
@@ -1275,6 +1296,7 @@ export function useAppState(callbacks: Callbacks) {
         const input = {
           text,
           attachments: inputs,
+          ...(references?.length ? {references} : {}),
           ...(intent ? {intent} : {}),
           ...(wantFresh ? {freshWorktree: true} : {}),
           ...(typed && !intent ? {typed: true as const} : {}),
@@ -1328,11 +1350,13 @@ export function useAppState(callbacks: Callbacks) {
       threadId?: string | null,
       /** As for `send`: only the composer passes it. */
       typed?: boolean,
+      references?: MessageReference[],
     ): Promise<boolean> => {
       try {
         await host.queueMessage({
           text,
           attachments: await toAttachmentInputs(attachments),
+          ...(references?.length ? {references} : {}),
           ...(intent ? {intent} : {}),
           ...(mode ? {mode} : {}),
           ...(threadId ? {threadId} : {}),

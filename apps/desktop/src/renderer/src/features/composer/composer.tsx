@@ -1,4 +1,8 @@
-import type {MessageWhileRunning, SkillInfo} from '@n8n-werk/protocol';
+import type {
+  MessageReference,
+  MessageWhileRunning,
+  SkillInfo,
+} from '@n8n-werk/protocol';
 import {
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENT_MB,
@@ -25,6 +29,7 @@ import {
   SpinnerIcon,
   StopIcon,
 } from '@/components/icons';
+import {ReferenceChipList} from '@/components/reference-chip';
 import {Button} from '@/components/ui/button';
 import {Dialog, DialogContent} from '@/components/ui/dialog';
 import {
@@ -273,7 +278,11 @@ export function Composer({
   /** A message is on its way to starting a turn; stopping then brings it back into the box. */
   sending?: boolean;
   /** A message the user stopped before the agent did anything, to put back in the box; taken once, then `onRestored`. */
-  restored?: {text: string; files: PendingAttachment[]} | null;
+  restored?: {
+    text: string;
+    files: PendingAttachment[];
+    references?: MessageReference[];
+  } | null;
   onRestored?: () => void;
   /** Files to send with the message; the composer adds pasted and picked files to them. */
   attachments: Attachments;
@@ -285,12 +294,14 @@ export function Composer({
     text: string,
     attachments: PendingAttachment[],
     typed: boolean,
+    references?: MessageReference[],
   ) => void;
   /** Takes a message sent while the agent works, to go out after it; without it, sending waits for the agent. */
   onQueue?: (
     text: string,
     attachments: PendingAttachment[],
     typed: boolean,
+    references?: MessageReference[],
   ) => void;
   /** Handles a `/btw <question>` ephemeral side question without interrupting or queueing on the thread. */
   onBtw?: (question: string) => void;
@@ -315,13 +326,23 @@ export function Composer({
   const [draft, setDraft] = useState(() => ({
     key: draftKey,
     segments: keptDrafts.get(draftKey) ?? [],
+    references: keptDrafts.getReferences(draftKey),
   }));
 
   // Another thread opened: show its draft instead (the input remounts on the key).
   if (draft.key !== draftKey)
-    setDraft({key: draftKey, segments: keptDrafts.get(draftKey) ?? []});
+    setDraft({
+      key: draftKey,
+      segments: keptDrafts.get(draftKey) ?? [],
+      references: keptDrafts.getReferences(draftKey),
+    });
   const segments =
     draft.key === draftKey ? draft.segments : (keptDrafts.get(draftKey) ?? []);
+
+  const references =
+    draft.key === draftKey
+      ? draft.references
+      : keptDrafts.getReferences(draftKey);
 
   // Archiving this new thread's page from the sidebar empties the box: a fresh input, as on another page.
   const [resets, setResets] = useState(0);
@@ -329,7 +350,7 @@ export function Composer({
     () =>
       onResetDraft(key => {
         if (key !== draftKey) return;
-        setDraft({key, segments: []});
+        setDraft({key, segments: [], references: []});
         setResets(n => n + 1);
       }),
     [draftKey],
@@ -340,7 +361,12 @@ export function Composer({
     () =>
       onFillDraft(key => {
         if (key !== draftKey) return;
-        setDraft({key, segments: keptDrafts.get(key) ?? []});
+        setDraft({
+          key,
+          segments: keptDrafts.get(key) ?? [],
+          references: keptDrafts.getReferences(key),
+        });
+
         setResets(n => n + 1);
       }),
     [draftKey],
@@ -357,7 +383,10 @@ export function Composer({
 
   // Chips are only how links and images are shown: the full URL and `[Image n]` are what's sent.
   const text = segmentsToText(segments, images);
-  const composing = Boolean(text.trim() || attachments.items.length);
+  const composing = Boolean(
+    text.trim() || attachments.items.length || references.length,
+  );
+
   const lastReported = useRef<{key: string; composing: boolean} | null>(null);
 
   useEffect(() => {
@@ -390,7 +419,18 @@ export function Composer({
       setDraft(d => {
         keptDrafts.set(d.key, next);
 
-        return {key: d.key, segments: next};
+        return {...d, segments: next};
+      }),
+    [],
+  );
+
+  const removeReference = useCallback(
+    (id: string) =>
+      setDraft(d => {
+        const next = d.references.filter(r => r.id !== id);
+        keptDrafts.setReferences(d.key, next);
+
+        return {...d, references: next};
       }),
     [],
   );
@@ -399,7 +439,11 @@ export function Composer({
   const picker = useRef<HTMLInputElement>(null);
   const btwQuestion = onBtw ? parseBtw(text) : null;
   const canSend = Boolean(
-    text.trim() || attachments.items.length || comments > 0 || pinned,
+    text.trim() ||
+    attachments.items.length ||
+    references.length ||
+    comments > 0 ||
+    pinned,
   );
 
   const box = useRef<HTMLDivElement>(null);
@@ -501,10 +545,18 @@ export function Composer({
     setSentPast(suggestion);
     // The agent's suggestion sent unchanged is the agent's wording, not the user's.
     const typed = text.trim() !== suggestion?.trim();
-    if (running) onQueue?.(text.trim(), attachments.items, typed);
-    else onSend(text.trim(), attachments.items, typed);
+    const outgoingReferences = references.length ? references : undefined;
+    if (running)
+      onQueue?.(text.trim(), attachments.items, typed, outgoingReferences);
+    else onSend(text.trim(), attachments.items, typed, outgoingReferences);
     input.current?.set([]);
     attachments.clear();
+
+    if (references.length) {
+      keptDrafts.setReferences(draftKey, []);
+      setDraft(d => ({...d, references: []}));
+    }
+
     setFocused(false);
   };
 
@@ -554,11 +606,31 @@ export function Composer({
       ? [...message, '\n', ...current]
       : message;
 
+    let nextRefs = keptDrafts.getReferences(draftKey);
+
+    if (restored.references?.length) {
+      const seen = new Set(nextRefs.map(r => r.id));
+      const merged = [...nextRefs];
+
+      for (const ref of restored.references) {
+        if (seen.has(ref.id)) continue;
+        seen.add(ref.id);
+        merged.push(ref);
+      }
+
+      keptDrafts.setReferences(draftKey, merged);
+      nextRefs = keptDrafts.getReferences(draftKey);
+    }
+
     if (input.current) {
       input.current.set(next, addedImages);
+
+      if (restored.references?.length) {
+        queueMicrotask(() => setDraft(d => ({...d, references: nextRefs})));
+      }
     } else {
       keptDrafts.set(draftKey, next);
-      setDraft({key: draftKey, segments: next});
+      setDraft({key: draftKey, segments: next, references: nextRefs});
     }
 
     onRestored?.();
@@ -614,6 +686,14 @@ export function Composer({
         />
       ))}
     </div>
+  );
+
+  const referenceStrip = references.length > 0 && (
+    <ReferenceChipList
+      references={references}
+      onRemove={disabled ? undefined : removeReference}
+      className="pb-1 pr-7"
+    />
   );
 
   const toolbar = (
@@ -758,6 +838,7 @@ export function Composer({
         <div className="flex min-h-0 flex-1 flex-col gap-2 pr-8 pb-2">
           {tray}
           {attachmentStrip}
+          {referenceStrip}
           {inputElement(true)}
         </div>
         <div className="shrink-0 pt-2">{toolbar}</div>
@@ -804,6 +885,7 @@ export function Composer({
           )}
           {tray}
           {!focused && attachmentStrip}
+          {!focused && referenceStrip}
           {!focused && <div className="pr-7">{inputElement(false)}</div>}
           {!focused && toolbar}
         </div>

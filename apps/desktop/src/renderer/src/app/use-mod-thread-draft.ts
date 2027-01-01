@@ -10,15 +10,32 @@ export function useModThreadDraft() {
   useEffect(
     () =>
       host.onModThreadDraft(
-        ({modName, workspaceId, worktreeId, placement, prompt}) => {
+        ({
+          modName,
+          workspaceId,
+          worktreeId,
+          placement,
+          threadId,
+          prompt,
+          references,
+        }) => {
           const open = async () => {
-            await host.newThread(
-              workspaceId,
-              worktreeId ?? undefined,
-              placement,
-            );
+            if (threadId) {
+              await host.openThread(threadId);
+              fillDraft(threadId, prompt, references);
+            } else {
+              await host.newThread(
+                workspaceId,
+                worktreeId ?? undefined,
+                placement,
+              );
 
-            fillDraft(newThreadKey(workspaceId, worktreeId, placement), prompt);
+              fillDraft(
+                newThreadKey(workspaceId, worktreeId, placement),
+                prompt,
+                references,
+              );
+            }
 
             showNotice({
               id: 'mod-thread-draft',
@@ -32,7 +49,9 @@ export function useModThreadDraft() {
             showNotice({
               id: 'mod-thread-draft',
               tone: 'error',
-              title: `The mod “${modName}” couldn’t open a new thread`,
+              title: threadId
+                ? `The mod “${modName}” couldn’t open that thread`
+                : `The mod “${modName}” couldn’t open a new thread`,
               lines: [err instanceof Error ? err.message : String(err)],
             }),
           );

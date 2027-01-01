@@ -1,6 +1,7 @@
 import {z} from 'zod';
 
 import {McpServerName} from '../mcp.ts';
+import type {MessageReference} from '../message-references.ts';
 import type {ShowViewInput} from './views.ts';
 
 /** Where a mod lives: user-wide in the Loop data folder, or shared inside a workspace's `.n8n-loop/mods/`. */
@@ -644,13 +645,17 @@ export const ModUiErrorInput = z.object({
 });
 export type ModUiErrorInput = z.infer<typeof ModUiErrorInput>;
 
-/** A new thread a mod asked to have written for the user: the place whose new-thread page opens, and its text. */
+/** A draft a mod asked to have written for the user: either a new thread's composer or an existing thread's composer. */
 export interface ModThreadDraft {
   modName: string;
   workspaceId: string;
   worktreeId: string | null;
   placement: 'local' | 'cloud';
+  /** Present when drafting into an existing thread rather than opening a new thread page. */
+  threadId?: string;
   prompt: string;
+  /** Optional structured references pre-attached as removable, inspectable chips in the composer. */
+  references?: MessageReference[];
 }
 
 /** Live event pushed by an active host mod via `ctx.emit(event, data)`. */

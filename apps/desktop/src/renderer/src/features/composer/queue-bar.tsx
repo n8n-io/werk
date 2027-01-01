@@ -28,6 +28,7 @@ import {
   TabIconAction,
 } from '@/components/composer-tab';
 import {Markdown} from '@/components/markdown';
+import {ReferenceChipList} from '@/components/reference-chip';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {BotPeersContext} from '@/features/transcript/bot-peers-context';
 import {parseBoardStageMessage} from '@/features/transcript/parse-board-stage-message';
@@ -421,8 +422,17 @@ function QueueRow({
           >
             {text}
           </span>
+        ) : m.references && m.references.length > 0 ? (
+          <span className="text-muted-ink">References only</span>
         ) : (
           <span className="text-muted-ink">Attachments only</span>
+        )}
+        {m.references && m.references.length > 0 && (
+          <ReferenceChipList
+            references={m.references}
+            compact
+            className="mt-1"
+          />
         )}
         {held && !m.steering && !m.interrupting && (
           <span className="text-muted-ink"> · sends after the git change</span>
