@@ -41,13 +41,34 @@ const ModToolInput = z.object({
       'logs',
       'check',
       'open',
+      'new',
     ])
     .describe(
-      'list: show the user mods folder path and all installed mods with their status and errors. reload: rescan disk and hot-reload changed, errored, or named mods on demand. enable/disable: turn a mod on or off by id. rpc: invoke a mod RPC method to test it. logs: read recent ctx.log entries and HTML slot UI errors. check: render and verify a mod panel or rail page (validating ViewSpec or inspecting staged HTML + screenshot). open: navigate the app window to a mod rail page or panel.',
+      'new: make a mod in a git repository of its own, with a README, changelog, test and CI check, ready to push to GitHub and share (needs id, name, description). list: show the user mods folder path and all installed mods with their status and errors. reload: rescan disk and hot-reload changed, errored, or named mods on demand. enable/disable: turn a mod on or off by id. rpc: invoke a mod RPC method to test it. logs: read recent ctx.log entries and HTML slot UI errors. check: render and verify a mod panel or rail page (validating ViewSpec or inspecting staged HTML + screenshot). open: navigate the app window to a mod rail page or panel.',
     ),
   id: ModIdField.describe(
-    'Mod id (required for enable, disable, rpc, check, open; optional filter for list, reload, logs).',
+    'Mod id (required for new, enable, disable, rpc, check, open; optional filter for list, reload, logs).',
   ),
+  name: z.string().min(1).max(80).optional().describe('new: its name.'),
+  description: z
+    .string()
+    .min(1)
+    .max(240)
+    .optional()
+    .describe('new: one sentence on what it does for the user.'),
+  starter: z
+    .enum(['host', 'window'])
+    .optional()
+    .describe(
+      'new: host (default) starts with a panel and a command, window with a script that runs in the app window.',
+    ),
+  folder: z
+    .string()
+    .max(1000)
+    .optional()
+    .describe(
+      'new: whole path of an empty or new folder to make it in, when the user wants it elsewhere than in the mods folder. It runs from there.',
+    ),
   method: z
     .string()
     .max(80)
@@ -205,6 +226,10 @@ function formatMod(mod: ModView, ui: ModUiSnapshot): string {
     `  folder: ${mod.folderPath}`,
   ];
 
+  if (mod.source)
+    parts.push(
+      `  from: ${mod.source.name}, ${mod.source.at}${mod.source.update ? ` (${mod.source.update} is available, the user can update in Settings → Mods)` : ''}${mod.source.edited ? ', changed here since' : ''}`,
+    );
   if (mod.error) parts.push(`  error: ${mod.error}`);
   if (mod.status === 'needs-review') parts.push(`  ${waitsForUser(mod)}`);
   if (mod.window)
@@ -539,6 +564,26 @@ export function modAppTool(mods: ModManager, opts?: ModAppToolOptions): Tool {
           return ok(
             formatted,
             `${entries.length} log entr${entries.length === 1 ? 'y' : 'ies'}`,
+          );
+        }
+
+        if (input.action === 'new') {
+          const {id, name, description, starter = 'host', folder} = input;
+
+          if (!id || !name || !description)
+            return fail('new requires an id, a name and a description.');
+
+          const made = await mods.create({
+            id,
+            name,
+            description,
+            starter,
+            ...(folder ? {folder} : {}),
+          });
+
+          return ok(
+            `Made ${made.folder}, a git repository with nothing committed yet. Edit its files, then reload. Its README says how to share it.\n\n${formatList(made.view, mods.uiSnapshot(), id)}`,
+            `made ${id}`,
           );
         }
 

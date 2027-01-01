@@ -84,6 +84,8 @@ interface StoredModsDoc {
   paused: boolean;
   /** The user's own mods that were there when the app began to ask about those are taken in; others wait. */
   asksAboutOwn?: boolean;
+  /** Folders elsewhere that hold one mod each, which run from there. */
+  linkedFolders?: string[];
   groups: ModGroup[];
   mods: Record<string, StoredModRecord>;
 }
@@ -240,6 +242,13 @@ export class ModStore {
         doc = {
           paused: Boolean(parsed.paused),
           asksAboutOwn: parsed.asksAboutOwn === true,
+          ...(Array.isArray(parsed.linkedFolders)
+            ? {
+                linkedFolders: parsed.linkedFolders.filter(
+                  folder => typeof folder === 'string',
+                ),
+              }
+            : {}),
           groups,
           mods,
         };
@@ -273,6 +282,24 @@ export class ModStore {
   askAboutOwn(): void {
     if (this.doc.asksAboutOwn) return;
     this.doc.asksAboutOwn = true;
+    this.scheduleSave();
+  }
+
+  get linkedFolders(): readonly string[] {
+    return this.doc.linkedFolders ?? [];
+  }
+
+  linkFolder(folder: string): void {
+    if (this.linkedFolders.includes(folder)) return;
+    this.doc.linkedFolders = [...this.linkedFolders, folder];
+    this.scheduleSave();
+  }
+
+  unlinkFolder(folder: string): void {
+    this.doc.linkedFolders = this.linkedFolders.filter(
+      other => other !== folder,
+    );
+
     this.scheduleSave();
   }
 

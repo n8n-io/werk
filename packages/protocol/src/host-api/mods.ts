@@ -304,6 +304,10 @@ export interface ModView {
   workspaceId?: string;
   workspaceName?: string;
   folderPath: string;
+  /** It runs from a folder of the user's outside the mods folder, which removing it leaves alone. */
+  linked?: boolean;
+  /** Its folder is a git repository, which is never deleted. */
+  repository?: boolean;
   groupId: string;
   enabled: boolean;
   /** Workspace IDs where this mod is enabled; absent means enabled for all workspaces. */

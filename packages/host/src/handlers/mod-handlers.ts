@@ -41,6 +41,7 @@ type ModHandlers = Pick<
   | 'modsOpenUpdate'
   | 'modsCheckUpdates'
   | 'modsForgetSource'
+  | 'modsLinkFolder'
   | 'modsApplyImport'
   | 'modsDiscardImport'
   | 'modsRpc'
@@ -338,6 +339,14 @@ export function modHandlers(
       requireMods(ctx);
 
       return ctx.mods.forgetSource(id);
+    },
+    modsLinkFolder: async () => {
+      requireMods(ctx);
+      const [folder] = await requireDesktop(ctx.env).pickFolders(
+        ctx.env.homeDir,
+      );
+
+      return folder ? ctx.mods.linkFolder(folder) : null;
     },
     modsApplyImport: async ({token, items}) => {
       requireMods(ctx);

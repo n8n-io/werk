@@ -434,6 +434,11 @@ export function findModFolders(root: string, path = ''): string[] {
     .sort();
 }
 
+/** Makes a folder a repository, for its author to commit to. */
+export async function startRepository(folder: string): Promise<void> {
+  await git(['init', '-q', '-b', 'main', folder]);
+}
+
 async function git(args: string[], cwd?: string): Promise<string> {
   const {stdout} = await run('git', args, {
     ...(cwd ? {cwd} : {}),

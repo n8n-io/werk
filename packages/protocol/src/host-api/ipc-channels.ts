@@ -392,6 +392,7 @@ export const invokeChannels = {
   modsOpenUpdate: 'mods:open-update',
   modsCheckUpdates: 'mods:check-updates',
   modsForgetSource: 'mods:forget-source',
+  modsLinkFolder: 'mods:link-folder',
   modsApplyImport: 'mods:apply-import',
   modsDiscardImport: 'mods:discard-import',
   modsRpc: 'mods:rpc',
