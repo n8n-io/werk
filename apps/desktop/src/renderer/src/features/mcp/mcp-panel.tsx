@@ -21,6 +21,7 @@ import {local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
 import {CatalogAuth} from './catalog-auth';
+import {catalogMatcher} from './catalog-match';
 import {CommunitySectionHeader} from './community-section';
 import {
   clearPendingMcpInstall,
@@ -64,17 +65,10 @@ export function McpPanel() {
   const catalog = useMcpCatalog({query: trimmed || undefined});
   const allowCommand = Boolean(local());
 
-  const catalogByServer = useMemo(() => {
-    const byName = new Map<string, McpCatalogEntry>();
-    const byUrl = new Map<string, McpCatalogEntry>();
-
-    for (const entry of curated?.entries ?? []) {
-      byName.set(entry.server, entry);
-      if (entry.config.url) byUrl.set(entry.config.url, entry);
-    }
-
-    return {byName, byUrl};
-  }, [curated]);
+  const matchCatalog = useMemo(
+    () => catalogMatcher(curated?.entries ?? []),
+    [curated],
+  );
 
   const servers = useMemo(() => view?.servers ?? [], [view?.servers]);
 
@@ -104,9 +98,7 @@ export function McpPanel() {
     const needle = trimmed.toLowerCase();
 
     return servers.filter(s => {
-      const entry =
-        catalogByServer.byName.get(s.name) ??
-        (s.config.url ? catalogByServer.byUrl.get(s.config.url) : undefined);
+      const {entry} = matchCatalog(s);
 
       return (
         s.name.toLowerCase().includes(needle) ||
@@ -116,7 +108,7 @@ export function McpPanel() {
         s.config.command?.toLowerCase().includes(needle)
       );
     });
-  }, [servers, trimmed, catalogByServer]);
+  }, [servers, trimmed, matchCatalog]);
 
   const available = useMemo(
     () =>
@@ -346,17 +338,13 @@ export function McpPanel() {
             {hasPrimaryRows && (
               <SettingsCard>
                 {filteredServers.map(s => {
-                  const entry =
-                    catalogByServer.byName.get(s.name) ??
-                    (s.config.url
-                      ? catalogByServer.byUrl.get(s.config.url)
-                      : undefined);
+                  const {entry, title} = matchCatalog(s);
 
                   return (
                     <ServerRow
                       key={s.name}
                       server={s}
-                      title={entry?.name}
+                      title={title}
                       description={entry?.description}
                       actions={rowActions(s)}
                       canSaveSecrets={view.canSaveSecrets}
