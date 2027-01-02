@@ -99,6 +99,18 @@ function omission(count: number) {
 
 /** Keep each section's entries together even when it borrows space from another. */
 function renderSection(section: MemorySection, budget: number, now: number) {
+  // A notice can cost more than the last few facts. Try the facts alone first.
+  const full = fitSection(section, budget, now, false);
+
+  return full.left ? fitSection(section, budget, now, true) : full;
+}
+
+function fitSection(
+  section: MemorySection,
+  budget: number,
+  now: number,
+  notify: boolean,
+) {
   const entries = section.entries.filter(
     e => e.kind !== 'goal' || isGoal(e, now),
   );
@@ -111,7 +123,8 @@ function renderSection(section: MemorySection, budget: number, now: number) {
   let priorityOverflow = false;
 
   // Count a leading newline per line, including headings and any omission notice.
-  const footer = (count: number) => (count ? 1 + omission(count).length : 0);
+  const footer = (count: number) =>
+    notify && count ? 1 + omission(count).length : 0;
 
   function add(line: string, goal = false) {
     const cost =
@@ -165,7 +178,7 @@ function renderSection(section: MemorySection, budget: number, now: number) {
     }
   }
 
-  if (left && used + heading.length + 1 + footer(left) <= budget) {
+  if (notify && left && used + heading.length + 1 + footer(left) <= budget) {
     lines.push(omission(left));
     used += footer(left);
   }

@@ -77,3 +77,15 @@ test('an explicit cap includes headings and overflow even when pins alone exceed
   assert.match(text, /5 more entries/);
   assert.equal(renderMemory([section], 0, 10), '');
 });
+
+test('two short facts fit even if an omission notice would not', () => {
+  const facts = entries(project, 2).map((e, i) => ({
+    ...e,
+    id: i ? 'b' : 'a',
+    text: i ? 'y' : 'x',
+  }));
+
+  const text = renderMemory([{title: 'P', entries: facts, flat: true}], 40);
+  assert.match(text, /x \[id: a\][\s\S]*y \[id: b\]/);
+  assert.ok(text.length <= 40);
+});
