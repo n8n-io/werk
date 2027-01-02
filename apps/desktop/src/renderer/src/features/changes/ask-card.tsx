@@ -6,6 +6,7 @@ import {SparklesIcon} from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 
 import {Button} from '@/components/ui/button';
+import {isSubmitEnter, useEnterSubmits} from '@/lib/send-key';
 
 import {lineLabel} from './review';
 import {getAskDraft, setAskDraft} from './review-drafts';
@@ -87,7 +88,7 @@ function ReplyBox({
         className="block min-h-[24px] w-full resize-none self-center bg-transparent text-ink outline-none placeholder:text-muted-soft [field-sizing:content]"
         onChange={e => update(e.target.value)}
         onKeyDown={e => {
-          if (e.key === 'Enter' && !e.shiftKey) {
+          if (isSubmitEnter(e)) {
             e.preventDefault();
             submit();
           }
@@ -207,6 +208,7 @@ export function StepAsk({
   const [open, setOpen] = useState(
     () => getAskDraft(`step:${draftKey}`) !== '',
   );
+  const enterSubmits = useEnterSubmits();
 
   const update = (next: string) => {
     setText(next);
@@ -233,7 +235,7 @@ export function StepAsk({
             className="block min-h-[24px] w-full resize-none bg-transparent text-ink outline-none placeholder:text-muted-soft [field-sizing:content]"
             onChange={e => update(e.target.value)}
             onKeyDown={e => {
-              if (e.key === 'Enter' && !e.shiftKey) {
+              if (isSubmitEnter(e)) {
                 e.preventDefault();
                 submit();
               }
@@ -243,7 +245,7 @@ export function StepAsk({
           />
           <div className="flex items-center gap-1.5">
             <span className="type-caption text-muted-soft">
-              ↵ to ask · Esc to close
+              {enterSubmits && '↵ to ask · Esc to close'}
             </span>
             <Button
               variant="ghost"

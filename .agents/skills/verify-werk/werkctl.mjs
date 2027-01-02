@@ -74,7 +74,7 @@ const HELP = {
   press: '<keys>  e.g. Enter, Escape, Meta+K, "Shift+Tab Enter"',
   insert:
     '<text>  insert text into whatever has focus (for fields with no name)',
-  send: '<prompt>  type into the composer and press Enter',
+  send: '<prompt>  type into the composer and send it',
   'wait-for': '<role> [name] [--gone] [--timeout ms]',
   'wait-settle':
     '[--timeout ms]  no thread running, no model request in flight, DOM quiet',
@@ -516,7 +516,11 @@ const commands = {
       const box = await boxOf(cdp, await composer(cdp));
       await click(cdp, box.cx, box.cy);
       await insertText(cdp, prompt);
-      await press(cdp, 'Enter');
+      // With Cmd/Ctrl it sends whatever the send key is; plain Enter starts a new line on touch.
+      await press(
+        cdp,
+        process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter',
+      );
 
       // A new thread shows up once the host creates it; an open thread keeps its id.
       let thread = null;

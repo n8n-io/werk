@@ -71,7 +71,7 @@ pnpm werkctl drag tab notes.md --to 1030,780 --shot outline --cancel   # held th
 pnpm werkctl type textbox "Message" "hello"
 pnpm werkctl press Meta+K        # also Enter, Escape, "Shift+Tab Enter"
 pnpm werkctl insert "feature-x"  # into whatever has focus (fields with no name)
-pnpm werkctl send "write a hello file"                   # composer + Enter, returns the thread id
+pnpm werkctl send "write a hello file"                   # composer + send key, returns the thread id
 pnpm werkctl wait-for button "Run now" --timeout 5000    # or --gone
 pnpm werkctl wait-settle --timeout 60000                 # no turn running, no model call, DOM quiet
 pnpm werkctl reload                                      # persistence checks

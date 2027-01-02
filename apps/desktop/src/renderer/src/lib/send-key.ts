@@ -7,9 +7,21 @@ import {shortcutLabel} from './shortcut-labels';
 export type {SendKey} from '../../../shared/shortcuts';
 
 const STORAGE_KEY = 'rokura:send-key';
-const DEFAULT_SEND_KEY: SendKey = 'enter';
+/** A finger is the main pointer: a phone or tablet, whose on-screen keyboard has no Shift+Enter. */
+const TOUCH_QUERY = '(pointer: coarse)';
 const listeners = new Set<() => void>();
-let fallback: SendKey = DEFAULT_SEND_KEY;
+let fallback: SendKey | null = null;
+
+function touchMedia(): MediaQueryList | null {
+  return typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function'
+    ? window.matchMedia(TOUCH_QUERY)
+    : null;
+}
+
+function isTouch(): boolean {
+  return touchMedia()?.matches ?? false;
+}
 
 export function isSendKey(value: unknown): value is SendKey {
   return value === 'enter' || value === 'mod-enter';
@@ -45,16 +57,23 @@ function subscribe(listener: () => void): () => void {
 
   window.addEventListener('storage', onStorage);
 
+  // A tablet gaining or losing a trackpad.
+  const media = touchMedia();
+  media?.addEventListener('change', listener);
+
   return () => {
     listeners.delete(listener);
+    media?.removeEventListener('change', listener);
     window.removeEventListener('storage', onStorage);
   };
 }
 
+/** The chosen key; until one is chosen, Enter sends, except on touch, where it starts a new line. */
 export function getSendKey(): SendKey {
   const value = read();
+  if (isSendKey(value)) return value;
 
-  return isSendKey(value) ? value : DEFAULT_SEND_KEY;
+  return isTouch() ? 'mod-enter' : 'enter';
 }
 
 export function setSendKey(value: SendKey): void {
@@ -63,6 +82,33 @@ export function setSendKey(value: SendKey): void {
 
 export function useSendKey(): SendKey {
   return useSyncExternalStore(subscribe, getSendKey);
+}
+
+export function useIsTouch(): boolean {
+  return useSyncExternalStore(subscribe, isTouch);
+}
+
+/** Whether plain Enter submits the small text boxes (comments, edits, tasks): always, except on touch when it doesn't send. */
+function enterSubmits(): boolean {
+  return !isTouch() || getSendKey() === 'enter';
+}
+
+export function useEnterSubmits(): boolean {
+  return useSyncExternalStore(subscribe, enterSubmits);
+}
+
+/** Whether a key press in a small text box submits it, rather than starting a new line. */
+export function isSubmitEnter(e: {
+  key: string;
+  shiftKey: boolean;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  nativeEvent: {isComposing: boolean};
+}): boolean {
+  if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing)
+    return false;
+
+  return e.metaKey || e.ctrlKey || enterSubmits();
 }
 
 /** The key that sends a message with this setting, for tooltips and settings copy: `'Enter'`, `'⌘Enter'` or `'Ctrl+Enter'`. */

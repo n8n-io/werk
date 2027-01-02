@@ -4,6 +4,7 @@ import {type FormEvent, useEffect, useRef, useState} from 'react';
 import {ArrowUpIcon, SpinnerIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
+import {isSubmitEnter, useEnterSubmits} from '@/lib/send-key';
 import {cn} from '@/lib/utils';
 
 const MAX_TEXTAREA_HEIGHT = 192;
@@ -22,6 +23,7 @@ export function NewTaskPopover({
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const enterSubmits = useEnterSubmits();
   const sendingRef = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -97,11 +99,7 @@ export function NewTaskPopover({
             disabled={sending}
             onChange={e => setText(e.target.value)}
             onKeyDown={e => {
-              if (
-                e.key === 'Enter' &&
-                !e.shiftKey &&
-                !e.nativeEvent.isComposing
-              ) {
+              if (isSubmitEnter(e)) {
                 e.preventDefault();
                 void submit();
               }
@@ -123,7 +121,7 @@ export function NewTaskPopover({
               type="submit"
               size="icon-sm"
               disabled={sending || !canSend}
-              title="Send to board (Enter)"
+              title={enterSubmits ? 'Send to board (Enter)' : 'Send to board'}
               aria-label="Send to board"
               className={cn(
                 'shrink-0 rounded-full transition-colors duration-(--duration-fast) disabled:opacity-100',

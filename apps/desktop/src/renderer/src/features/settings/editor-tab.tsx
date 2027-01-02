@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import {useState, useSyncExternalStore} from 'react';
 
+import {ArrowUpIcon} from '@/components/icons';
 import {
   SettingsCard,
   SettingsHeader,
@@ -41,7 +42,13 @@ import {
 } from '@/lib/question-submit';
 import {setRailNames, useRailNames} from '@/lib/rail-names';
 import {setRailScratchpad, useRailScratchpad} from '@/lib/rail-scratchpad';
-import {isSendKey, sendKeyLabel, setSendKey, useSendKey} from '@/lib/send-key';
+import {
+  isSendKey,
+  sendKeyLabel,
+  setSendKey,
+  useIsTouch,
+  useSendKey,
+} from '@/lib/send-key';
 import {
   BUILT_IN_THEME,
   type ColorMode,
@@ -73,21 +80,25 @@ const linkOptions = [
   {value: 'side', label: 'n8n Werk - side by side'},
 ];
 
-const sendKeyOptions = () => {
+const sendKeyOptions = (touch: boolean) => {
   const modLabel = sendKeyLabel('mod-enter');
 
   return [
     {
       value: 'enter',
       label: 'Enter',
-      description: 'Press Enter to send, Shift+Enter for a new line.',
+      description: touch
+        ? 'Press Enter to send. New lines need a keyboard with Shift+Enter.'
+        : 'Press Enter to send, Shift+Enter for a new line.',
       icon: <CornerDownLeftIcon size={12} />,
     },
     {
       value: 'mod-enter',
-      label: modLabel,
-      description: `Press ${modLabel} to send, Enter for a new line.`,
-      icon: <CommandIcon size={12} />,
+      label: touch ? 'Send button' : modLabel,
+      description: touch
+        ? 'Tap Send to send, Enter for a new line.'
+        : `Press ${modLabel} to send, Enter for a new line.`,
+      icon: touch ? <ArrowUpIcon size={12} /> : <CommandIcon size={12} />,
     },
   ];
 };
@@ -525,7 +536,7 @@ export function EditorTab({
   const showScratchpad = useRailScratchpad();
   const finishChime = useFinishChime();
   const sendKey = useSendKey();
-  const sendOptions = sendKeyOptions();
+  const sendOptions = sendKeyOptions(useIsTouch());
   const chosenSendKey = sendOptions.find(option => option.value === sendKey);
   const vimMode = useVimMode();
   const {problems: keymapProblems, path: keymapPath} = useUserKeymap(vimMode);

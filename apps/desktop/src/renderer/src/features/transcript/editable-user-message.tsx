@@ -10,6 +10,7 @@ import {ArrowUpIcon, PencilIcon, XIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {COMPOSER_INPUT} from '@/lib/focus';
+import {isSubmitEnter, useEnterSubmits} from '@/lib/send-key';
 import {cn} from '@/lib/utils';
 
 import {type RenderImageChip, UserMessageText} from './user-message-text';
@@ -38,6 +39,7 @@ export function EditableUserMessage({
   const editButton = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
   const isEditing = editing && !disabled;
+  const enterSubmits = useEnterSubmits();
 
   useEffect(() => {
     if (!isEditing) return;
@@ -138,7 +140,7 @@ export function EditableUserMessage({
               if (e.key === 'Escape') {
                 e.preventDefault();
                 cancel();
-              } else if (e.key === 'Enter' && !e.shiftKey && changed) {
+              } else if (isSubmitEnter(e) && changed) {
                 e.preventDefault();
                 save();
               }
@@ -147,7 +149,9 @@ export function EditableUserMessage({
             className="field-sizing-content block min-h-[2.5rem] w-full resize-none bg-transparent text-[14px] leading-[1.55] text-ink outline-none placeholder:text-muted-soft"
           />
           <div className="flex items-center justify-between gap-2 pt-1">
-            <span className="type-caption text-muted-soft">Esc to cancel</span>
+            <span className="type-caption text-muted-soft">
+              {enterSubmits && 'Esc to cancel'}
+            </span>
             <Button
               size="icon-sm"
               className={cn(
@@ -158,7 +162,9 @@ export function EditableUserMessage({
               )}
               onClick={save}
               disabled={!changed}
-              title="Save and resend (Enter)"
+              title={
+                enterSubmits ? 'Save and resend (Enter)' : 'Save and resend'
+              }
               aria-label="Save and resend"
             >
               <ArrowUpIcon />

@@ -1,12 +1,13 @@
 import {type ReactNode, useEffect, useRef, useState} from 'react';
 
 import {Button} from '@/components/ui/button';
+import {isSubmitEnter, useEnterSubmits} from '@/lib/send-key';
 
 import {QuoteExcerpt} from './quote-excerpt';
 
 /**
  * The box a comment is written in, the same wherever Loop takes comments: what it's about, quiet above, then the
- * text. Enter adds it, Shift+Enter starts a new line, Escape cancels. `footer` takes the place of the keys hint, for
+ * text. Enter adds it (on touch it starts a new line), Shift+Enter starts a new line, Escape cancels. `footer` takes the place of the keys hint, for
  * a choice that goes with the comment.
  */
 export function CommentEditor({
@@ -30,6 +31,7 @@ export function CommentEditor({
   onCancel: () => void;
 }) {
   const [text, setText] = useState('');
+  const enterSubmits = useEnterSubmits();
   const area = useRef<HTMLTextAreaElement>(null);
   // Not autoFocus: the box can sit over a scrolled page, and focusing must not scroll it.
   useEffect(() => {
@@ -64,7 +66,7 @@ export function CommentEditor({
           // Keys typed here are for the box, not for shortcuts of what it sits on.
           e.stopPropagation();
 
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+          if (isSubmitEnter(e)) {
             e.preventDefault();
             submit();
           }
@@ -75,7 +77,7 @@ export function CommentEditor({
       <div className="flex items-center gap-1.5">
         {footer ?? (
           <span className="type-caption text-muted-soft">
-            ↵ to add · Esc to cancel
+            {enterSubmits && '↵ to add · Esc to cancel'}
           </span>
         )}
         <Button
