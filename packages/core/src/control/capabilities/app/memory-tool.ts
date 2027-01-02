@@ -308,7 +308,7 @@ const MEMORY_BODY = [
 
 const PROJECT_MEMORY = [
   '## Project memory',
-  'Actively maintain shared project memory for other threads. Before finishing, save durable decisions and their rationale, requirements, constraints, architecture choices and reusable findings without waiting to be asked. Use memory(action: "remember", scope: "project") for a new fact.',
+  'When the user states a lasting project requirement, decision or constraint, save it and its rationale before answering, even if the user also asks a question. Do not wait for a request to remember it. Use memory(action: "remember", scope: "project", from: "user") for a new user-stated fact. Also retain reusable findings and architecture choices with their actual sources.',
   'Check existing facts first. Search with scope "project" for missing details, not the general SQL view. For a changed decision, propose an update to the matching entry instead of adding a contradiction. Distinguish decisions from verified live state.',
   'Skip routine fixes, task progress, temporary workarounds and facts readily available from Git, Linear or GitHub. Never save secrets or personal data.',
 ].join('\n');
