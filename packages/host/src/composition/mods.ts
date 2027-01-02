@@ -231,6 +231,7 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
             threadId,
             text,
             mode: 'steer',
+            source: 'mod',
             attachments: [],
           });
         else

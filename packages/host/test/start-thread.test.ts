@@ -161,6 +161,7 @@ async function modFixture(
   t: TestContext,
   permissions = [
     'workspace.read',
+    'ui.slots',
     'threads.events',
     'threads.control',
     'threads.approvals',
@@ -184,6 +185,7 @@ async function modFixture(
   writeFileSync(
     join(dir, 'host.mjs'),
     `export default {onStart(ctx) {
+      if(${permissions.includes('ui.slots')})ctx.ui.registerPanel({id:'monitor',title:'Monitor',renderHtml:async()=>JSON.stringify(ctx.workspace.overview())});
       ctx.rpc.handle('overview',()=>ctx.workspace.overview());
       for(const name of ['start','turn','toolOutput','message','stop','confirmResponse'])
         ctx.rpc.handle(name,args=>ctx.threads[name](...args));
@@ -237,6 +239,18 @@ test('mod overview and direct targets enforce the same visibility and workspace 
   );
 
   assert.equal('credentials' in overview.settings, false);
+  await assert.rejects(
+    ctx.mods.renderUi(
+      {
+        modId: 'monitor',
+        kind: 'panel',
+        slotId: 'monitor',
+        context: {workspaceId},
+      },
+      {diagnostic: true},
+    ),
+    /not available to agents/,
+  );
   await assert.rejects(rpc('turn', hidden.id), /not available/);
   await assert.rejects(rpc('message', outside.id, 'No'), /not available/);
   await assert.rejects(

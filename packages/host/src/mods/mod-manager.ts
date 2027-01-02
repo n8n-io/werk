@@ -3034,15 +3034,9 @@ export class ModManager {
       throw new Error(`Mod "${input.modId}" is not active.`);
     }
 
-    if (!opts?.diagnostic) {
-      const rawCtx = input.context ?? {};
-      const resolvedWorkspaceId = rawCtx.workspaceId ?? rawCtx.projectId;
-
-      if (!this.isEnabledForWorkspace(input.modId, resolvedWorkspaceId)) {
-        throw new Error(
-          `Mod "${input.modId}" is not enabled in this workspace.`,
-        );
-      }
+    const workspaceId = input.context?.workspaceId ?? input.context?.projectId;
+    if (!this.isEnabledForWorkspace(input.modId, workspaceId)) {
+      throw new Error(`Mod "${input.modId}" is not enabled in this workspace.`);
     }
 
     let def: ModPanelDef | ModRailPageDef | ModArtifactDef | undefined;
@@ -3080,13 +3074,15 @@ export class ModManager {
     try {
       const ms = this.deps.timeouts?.renderMs ?? RENDER_TIMEOUT_MS;
       const result = await withTimeout(
-        this.renderSlot(
-          input,
-          item,
-          def,
-          active.canOpenBrowserTab,
-          diagnostic,
-          opts?.htmlTransform,
+        this.agentCall.run(diagnostic, () =>
+          this.renderSlot(
+            input,
+            item,
+            def,
+            active.canOpenBrowserTab,
+            diagnostic,
+            opts?.htmlTransform,
+          ),
         ),
         ms,
         key,

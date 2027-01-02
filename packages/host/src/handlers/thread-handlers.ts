@@ -818,6 +818,7 @@ export function threadHandlers(
       intent,
       mode: requestedMode,
       threadId: targetThreadId,
+      source,
       typed,
     }) {
       const threadId = targetThreadId ?? store.activeThreadId;
@@ -863,6 +864,7 @@ export function threadHandlers(
         ctx.trackMessageSent?.(threadId, {
           delivery,
           intent,
+          ...(source && {explicitSource: source}),
           typed: Boolean(typed && !intent),
           hasAttachments: saved.length > 0,
         });

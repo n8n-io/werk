@@ -455,11 +455,10 @@ export function modAppTool(mods: ModManager, opts?: ModAppToolOptions): Tool {
               }
             }
 
-            if (before.status !== 'active') {
-              await mods.setEnabled(input.id, true);
-            }
-
+            // onStart must see the new scope, not the previously saved one.
             view = mods.setWorkspaces(input.id, input.workspaceIds);
+            if (before.status !== 'active')
+              view = await mods.setEnabled(input.id, true);
           } else {
             view = await mods.setEnabled(input.id, input.action === 'enable');
           }
@@ -537,6 +536,15 @@ export function modAppTool(mods: ModManager, opts?: ModAppToolOptions): Tool {
           }
 
           const ui = mods.uiSnapshot();
+          if (!mods.isEnabledForWorkspace(input.id, opts?.workspaceId))
+            return fail(`Mod "${input.id}" is not enabled in this workspace.`);
+          const context = {
+            ...input.context,
+            workspaceId:
+              input.context?.workspaceId ??
+              input.context?.projectId ??
+              opts?.workspaceId,
+          };
           const slot = resolveCheckSlot(ui, input.id, input.kind, input.slotId);
           if ('error' in slot) return fail(slot.error);
 
@@ -552,7 +560,7 @@ export function modAppTool(mods: ModManager, opts?: ModAppToolOptions): Tool {
               modId: input.id,
               kind: slot.kind,
               slotId: slot.slotId,
-              context: input.context,
+              context,
             },
             {
               diagnostic: true,
@@ -613,7 +621,7 @@ export function modAppTool(mods: ModManager, opts?: ModAppToolOptions): Tool {
                           modId: input.id,
                           kind: slot.kind,
                           slotId: slot.slotId,
-                          context: input.context,
+                          context,
                         },
                         {
                           diagnostic: true,
