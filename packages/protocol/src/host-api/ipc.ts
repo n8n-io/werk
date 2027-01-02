@@ -105,6 +105,7 @@ import {
   CredentialInput,
   CredentialUpdate,
   DiffScopeInput,
+  GroupId,
   Id,
   ListDirOptions,
   LocalBranchName,
@@ -337,13 +338,6 @@ export interface VoiceRealtimeConnectResult {
   sdp: string;
   model: string;
 }
-
-const GroupId = z
-  .string()
-  .trim()
-  .min(1)
-  .max(200)
-  .regex(/^[\w.-]+$/);
 
 const TaskId = z.string().trim().min(1).max(300);
 

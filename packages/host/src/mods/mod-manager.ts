@@ -127,6 +127,7 @@ import {
   MOD_UI_KIT_CSS,
   MOD_UI_KIT_FONT_CSS,
 } from './mod-ui-kit';
+import {modThreadAccess, type ModThreadAccess} from './thread-access';
 import type {
   BotModEvent,
   BotPromptAddition,
@@ -193,6 +194,7 @@ export interface WorkspaceModRoot {
 }
 
 export interface ModManagerDeps {
+  threadAccess?: ModThreadAccess;
   /** Root folder for user-wide mods (e.g. `<dataDir>/mods`). */
   userDir: string;
   /** The types mod authors get (`skills/mod-author/werk.d.ts`), put beside the mods. Absent for none. */
@@ -765,6 +767,7 @@ class ModTimeoutError extends Error {}
 
 /** The mod was turned off or reloaded while it was working. */
 class ModStoppedError extends Error {}
+class ModDeniedError extends Error {}
 
 function errorMessage(err: unknown): string {
   if (err instanceof Error) return err.message;
@@ -2130,14 +2133,18 @@ export class ModManager {
               const rawResult = await withTimeout(
                 Promise.race([
                   Promise.resolve().then(() =>
-                    def.run(input as Record<string, unknown>, {
-                      threadId: context.threadId,
-                      workspaceId,
-                      projectId: workspaceId,
-                      workspaceDirs: this.deps.workspaceDirs(context.threadId),
-                      isBot: context.isBot,
-                      signal: controller.signal,
-                    }),
+                    this.agentCall.run(true, () =>
+                      def.run(input as Record<string, unknown>, {
+                        threadId: context.threadId,
+                        workspaceId,
+                        projectId: workspaceId,
+                        workspaceDirs: this.deps.workspaceDirs(
+                          context.threadId,
+                        ),
+                        isBot: context.isBot,
+                        signal: controller.signal,
+                      }),
+                    ),
                   ),
                   stopped,
                 ]),
@@ -2164,7 +2171,8 @@ export class ModManager {
             } catch (err) {
               if (
                 !(err instanceof ModTimeoutError) &&
-                !(err instanceof ModStoppedError)
+                !(err instanceof ModStoppedError) &&
+                !(err instanceof ModDeniedError)
               ) {
                 this.recordRuntimeError(modId, active, err, `tool:${toolName}`);
               }
@@ -3026,15 +3034,9 @@ export class ModManager {
       throw new Error(`Mod "${input.modId}" is not active.`);
     }
 
-    if (!opts?.diagnostic) {
-      const rawCtx = input.context ?? {};
-      const resolvedWorkspaceId = rawCtx.workspaceId ?? rawCtx.projectId;
-
-      if (!this.isEnabledForWorkspace(input.modId, resolvedWorkspaceId)) {
-        throw new Error(
-          `Mod "${input.modId}" is not enabled in this workspace.`,
-        );
-      }
+    const workspaceId = input.context?.workspaceId ?? input.context?.projectId;
+    if (!this.isEnabledForWorkspace(input.modId, workspaceId)) {
+      throw new Error(`Mod "${input.modId}" is not enabled in this workspace.`);
     }
 
     let def: ModPanelDef | ModRailPageDef | ModArtifactDef | undefined;
@@ -3072,13 +3074,15 @@ export class ModManager {
     try {
       const ms = this.deps.timeouts?.renderMs ?? RENDER_TIMEOUT_MS;
       const result = await withTimeout(
-        this.renderSlot(
-          input,
-          item,
-          def,
-          active.canOpenBrowserTab,
-          diagnostic,
-          opts?.htmlTransform,
+        this.agentCall.run(diagnostic, () =>
+          this.renderSlot(
+            input,
+            item,
+            def,
+            active.canOpenBrowserTab,
+            diagnostic,
+            opts?.htmlTransform,
+          ),
         ),
         ms,
         key,
@@ -3381,7 +3385,8 @@ export class ModManager {
       // A slow action isn't a broken one: counting it could turn a mod off in the middle of its work.
       if (
         !(err instanceof ModTimeoutError) &&
-        !(err instanceof ModStoppedError)
+        !(err instanceof ModStoppedError) &&
+        !(err instanceof ModDeniedError)
       ) {
         this.recordRuntimeError(modId, active, err, key);
       }
@@ -3393,11 +3398,14 @@ export class ModManager {
     }
   }
 
+  private readonly agentCall = new AsyncLocalStorage<boolean>();
+
   async callRpc(
     modId: string,
     method: string,
     payload: unknown,
     workspaceId?: string,
+    origin: 'agent' | 'ui' = 'ui',
   ): Promise<unknown> {
     const active = this.active.get(modId);
     if (!active) throw new Error(`Mod "${modId}" is not active.`);
@@ -3415,7 +3423,9 @@ export class ModManager {
       throw new Error(`Mod "${modId}" has no RPC method "${method}".`);
     }
 
-    return this.answer(modId, active, `rpc:${method}`, () => handler(payload));
+    return this.answer(modId, active, `rpc:${method}`, () =>
+      this.agentCall.run(origin === 'agent', () => handler(payload)),
+    );
   }
 
   /** Forwards a live thread CoreEvent to every active mod subscribed to `onThreadEvent`. */
@@ -4048,6 +4058,41 @@ export class ModManager {
       }
     };
 
+    const threadApi = modThreadAccess(
+      this.deps,
+      workspaceId =>
+        this.active.get(modId) === active &&
+        this.isEnabledForWorkspace(modId, workspaceId),
+      async (title, message) => {
+        const result = await this.requestPrompt(
+          modId,
+          active,
+          'confirm',
+          requestId => ({
+            requestId,
+            modId,
+            modName: item.manifest.name,
+            kind: 'confirm',
+            title,
+            message,
+          }),
+        );
+
+        if (result.cancelled || result.value !== true)
+          throw new ModDeniedError('Action cancelled.');
+      },
+    );
+
+    const access = (permission: ModPermission) => {
+      requirePerm(permission);
+      if (this.agentCall.getStore())
+        throw new ModDeniedError(
+          'Thread access is not available to agents through mod tools or RPC.',
+        );
+
+      return threadApi;
+    };
+
     const notifyUi = () => {
       if (!active.starting) this.pushUi();
     };
@@ -4357,6 +4402,11 @@ export class ModManager {
         },
       },
       threads: {
+        start: input => access('threads.control').start(input),
+        message: (id, text) => access('threads.control').message(id, text),
+        stop: id => access('threads.control').stop(id),
+        turn: (id, before) => access('threads.events').turn(id, before),
+        toolOutput: (id, seq) => access('threads.events').toolOutput(id, seq),
         events: threadId => {
           requirePerm('threads.events');
 
@@ -4372,6 +4422,8 @@ export class ModManager {
 
           return this.deps.threadOwner(threadId);
         },
+        confirmResponse: (threadId, msg) =>
+          access('threads.approvals').confirmResponse(threadId, msg),
         respondApproval: (threadId, msg) => {
           requirePerm('threads.approvals');
 
@@ -5117,6 +5169,7 @@ export class ModManager {
         },
       },
       workspace: {
+        overview: () => access('workspace.read').overview(),
         workspaces: () => {
           requirePerm('workspace.read');
 

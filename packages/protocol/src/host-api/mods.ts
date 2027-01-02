@@ -1,7 +1,49 @@
 import {z} from 'zod';
 
+import type {ApprovalPolicy, TurnStatus} from '../index.ts';
 import {McpServerName} from '../mcp.ts';
+import {Id, StartThreadInput} from './inputs.ts';
+import type {ThreadStatus} from './types.ts';
 import type {ShowViewInput} from './views.ts';
+
+/** Only composer choices. A mod cannot supply an id, mark input as typed or run unattended. */
+export const ModStartThreadInput = z.strictObject({
+  workspaceId: Id,
+  workspaceGroupId: StartThreadInput.shape.workspaceGroupId,
+  worktreeId: StartThreadInput.shape.worktreeId,
+  text: StartThreadInput.shape.text.refine(text => Boolean(text.trim())),
+  modelId: Id.optional(),
+  effort: StartThreadInput.shape.effort,
+  contextLimit: StartThreadInput.shape.contextLimit,
+  policy: StartThreadInput.shape.policy,
+});
+export type ModStartThreadInput = z.infer<typeof ModStartThreadInput>;
+
+export interface ModWorkspaceOverview {
+  workspaces: {
+    id: string;
+    name: string;
+    groups?: {id: string; name: string}[];
+    worktrees?: {id: string; name: string; workspaceGroupId?: string}[];
+  }[];
+  threads: {
+    id: string;
+    title: string;
+    workspaceId: string;
+    workspaceGroupId?: string;
+    worktreeId?: string;
+    status: ThreadStatus;
+    createdAt: number;
+    updatedAt: number;
+    lastTurnStatus?: TurnStatus;
+  }[];
+  settings: {
+    defaultModelId: string | null;
+    models: {id: string; name: string}[];
+    policy: ApprovalPolicy;
+    featureFlags: {projects: boolean};
+  };
+}
 
 /** Where a mod lives: user-wide in the Loop data folder, or shared inside a workspace's `.n8n-loop/mods/`. */
 export const ModScope = z.enum(['user', 'workspace']);
@@ -83,6 +125,7 @@ export type ModSettingValue = z.infer<typeof ModSettingValue>;
 /** Capabilities a mod declares in `mod.json`, shown in plain language in Settings and review cards. */
 export const ModPermission = z.enum([
   'threads.events',
+  'threads.control',
   'threads.deliver',
   'threads.draft',
   'threads.create',

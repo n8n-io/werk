@@ -562,9 +562,20 @@ test('host enforces workspace scoping on tool.run, renderUi, runUiAction, and bo
     /not enabled in this workspace/i,
   );
 
-  // Diagnostic renderUi still works for werk_mods check.
+  // A diagnostic must respect the caller's workspace, not only its sample data.
+  const blocked = await modAppTool(h.manager, {workspaceId: 'ws-alpha'}).run(
+    {action: 'check', id: 'guarded-mod', context: {workspaceId: 'ws-beta'}},
+    {signal: new AbortController().signal} as never,
+  );
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.output, /not enabled in this workspace/i);
   const diag = await h.manager.renderUi(
-    {modId: 'guarded-mod', kind: 'panel', slotId: 'status', context: {}},
+    {
+      modId: 'guarded-mod',
+      kind: 'panel',
+      slotId: 'status',
+      context: {workspaceId: 'ws-beta'},
+    },
     {diagnostic: true},
   );
 
@@ -614,6 +625,8 @@ test('onWorkspaceDeleted prunes enablement/settings/storage, setWorkspaces dedup
         ctx.storage.set('starts', starts);
         const changes = [];
         const settingChanges = [];
+        const startupScope=ctx.workspace.enabledIds();
+        ctx.rpc.handle('startupScope',()=>startupScope);
         const off = ctx.workspace.onEnabledChange(ids => changes.push(ids));
         ctx.settings.onChange((changed, wsId) => settingChanges.push({changed, wsId}));
         ctx.rpc.handle('starts', () => starts);
@@ -776,6 +789,17 @@ test('onWorkspaceDeleted prunes enablement/settings/storage, setWorkspaces dedup
 
   assert.deepEqual(afterLastDelete.enabledWorkspaces, []);
   assert.equal(h.manager.isEnabledForWorkspace('prune-mod', 'ws-alpha'), false);
+
+  await h.manager.setEnabled('prune-mod', false);
+  const restart = await tool.run(
+    {action: 'enable', id: 'prune-mod', workspaceIds: ['ws-alpha']},
+    sig,
+  );
+  assert.equal(restart.ok, true);
+  assert.deepEqual(
+    await h.manager.callRpc('prune-mod', 'startupScope', undefined),
+    ['ws-alpha'],
+  );
 
   await h.manager.stop();
 });

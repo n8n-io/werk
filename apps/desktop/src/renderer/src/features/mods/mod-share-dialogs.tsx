@@ -85,6 +85,12 @@ const PERMISSION_META: Record<
     detail: 'Add dynamic context to threads',
     shortLabel: 'add context to threads',
   },
+  'threads.control': {
+    icon: CheckCircle2Icon,
+    title: 'Thread controls',
+    detail: 'Start, message and stop threads with confirmation',
+    shortLabel: 'control threads with confirmation',
+  },
   'threads.approvals': {
     icon: CheckCircle2Icon,
     title: 'Approval prompts',

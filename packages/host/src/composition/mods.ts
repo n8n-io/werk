@@ -2,6 +2,7 @@ import {join} from 'node:path';
 
 import type {AppContext} from '../app-context';
 import type {StoredBot} from '../bots/bots';
+import {threadHandlers} from '../handlers/thread-handlers';
 import {ModManager} from '../mods/mod-manager';
 import {ModStore} from '../mods/mod-store';
 import type {
@@ -11,6 +12,8 @@ import type {
   ModDraftThreadInput,
 } from '../mods/types';
 import {saveAttachment} from '../threads/attachments';
+import {groupsOf, membership} from '../worktrees/thread-move';
+import {nameOf} from '../worktrees/worktree-service';
 import {botFolder} from './bots';
 
 function resolveDefaultModProjectId(ctx: AppContext): string | undefined {
@@ -142,7 +145,108 @@ export async function composeMods(ctx: AppContext): Promise<ModManager> {
   const store = await ModStore.open(ctx.storage.documents, ctx.env.cipher);
   const userDir = join(ctx.env.dataDir, 'mods');
 
+  const handlers = threadHandlers(ctx);
+
+  const visibleWorkspace = (id: string) => {
+    const workspace = ctx.store.workspace(id);
+
+    return workspace && !workspace.botId && !ctx.bots.ofWorkspace(id)
+      ? workspace
+      : undefined;
+  };
+
+  const visibleThread = (id: string) => {
+    const thread = ctx.store.thread(id);
+
+    return thread &&
+      !thread.archivedAt &&
+      !thread.reviewOf &&
+      !thread.automationId &&
+      !thread.privateTo &&
+      !ctx.bots.ofThread(id) &&
+      visibleWorkspace(thread.workspaceId)
+      ? thread
+      : undefined;
+  };
+
   return new ModManager(store, {
+    threadAccess: {
+      workspace: id => visibleWorkspace(id)?.name,
+      thread: visibleThread,
+      overview: enabled => {
+        const projects = ctx.settings.featureFlags.projects;
+        const workspaces = ctx.store.workspaces
+          .filter(w => enabled(w.id) && visibleWorkspace(w.id))
+          .map(w => {
+            const groups = projects ? groupsOf(w) : undefined;
+
+            return {
+              id: w.id,
+              name: w.name,
+              groups: groups?.map(({id, name}) => ({id, name})),
+              worktrees: w.worktrees?.map(tree => ({
+                id: tree.id,
+                name: nameOf(tree),
+                workspaceGroupId: groups && membership(groups, tree.id).id,
+              })),
+            };
+          });
+
+        const ids = new Set(workspaces.map(w => w.id));
+        const threads = ctx.store.threads
+          .filter(t => ids.has(t.workspaceId) && visibleThread(t.id))
+          .map(t => ({
+            id: t.id,
+            title: t.title,
+            workspaceId: t.workspaceId,
+            workspaceGroupId: projects ? t.workspaceGroupId : undefined,
+            worktreeId: t.worktreeId ?? undefined,
+            status: ctx.threads.status(t.id),
+            createdAt: t.createdAt,
+            updatedAt: t.updatedAt,
+            lastTurnStatus: ctx.threads.lastTurnStatus(t.id),
+          }));
+
+        return {
+          workspaces,
+          threads,
+          settings: {
+            defaultModelId: ctx.settings.defaultModelId,
+            models: ctx.settings.usableModels.map(({id, name}) => ({id, name})),
+            policy: ctx.settings.policy,
+            featureFlags: {projects},
+          },
+        };
+      },
+      start: async ({modelId, ...input}) =>
+        handlers.startThread({
+          ...input,
+          model: modelId,
+          source: 'mod',
+          attachments: [],
+        }),
+      message: async (threadId, text) => {
+        if (ctx.threads.busy(threadId))
+          await handlers.queueMessage({
+            threadId,
+            text,
+            mode: 'steer',
+            source: 'mod',
+            attachments: [],
+          });
+        else
+          await handlers.messageThread(threadId, {
+            text,
+            attachments: [],
+            source: 'mod',
+          });
+      },
+      stop: async id => handlers.sendToThread(id, {type: 'session.cancel'}),
+      turn: async (id, before) =>
+        (await handlers.getEarlierThreadEvents(id, before, 1)).events,
+      toolOutput: async (id, seq) =>
+        (await handlers.getToolCallDetail(id, [seq]))?.output ?? null,
+    },
     userDir,
     ...(ctx.env.appSkillsDir
       ? {typesFile: join(ctx.env.appSkillsDir, 'mod-author', 'werk.d.ts')}

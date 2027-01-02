@@ -483,6 +483,7 @@ function addModPermissionSlots(
     perms.has('threads.create') ||
     perms.has('threads.draft') ||
     perms.has('threads.deliver') ||
+    perms.has('threads.control') ||
     perms.has('threads.approvals') ||
     perms.has('threads.attachments')
   ) {

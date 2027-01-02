@@ -15,7 +15,9 @@ import type {
   ModRailNav,
   ModRenderContext,
   ModSettingValue,
+  ModStartThreadInput,
   ModStatusPillSlot,
+  ModWorkspaceOverview,
   ModTriggerEventSpec,
   ModUiTone,
 } from '@n8n-werk/protocol/host-api/mods';
@@ -484,9 +486,19 @@ export interface HostModContext {
     deliver(threadId: string, message: ModDeliverMessage): string | null;
   };
   readonly threads: {
+    start(input: ModStartThreadInput): Promise<string>;
+    message(threadId: string, text: string): Promise<void>;
+    stop(threadId: string): Promise<void>;
+    turn(threadId: string, beforeSeq?: number): Promise<CoreEvent[]>;
+    toolOutput(threadId: string, seq: number): Promise<string | null>;
     events(threadId: string): readonly CoreEvent[];
     running(threadId: string): boolean;
     owner(threadId: string): ModThreadOwner | undefined;
+    /** Confirm a pending ordinary-thread request in Werk before sending the response. */
+    confirmResponse(
+      threadId: string,
+      msg: Extract<ClientMsg, {type: 'approval.respond'}>,
+    ): Promise<void>;
     respondApproval(
       threadId: string,
       msg: Extract<ClientMsg, {type: 'approval.respond'}>,
@@ -556,6 +568,7 @@ export interface HostModContext {
   };
   /** Read-only workspace metadata, enablement state, and thread listing. */
   readonly workspace: {
+    overview(): ModWorkspaceOverview;
     /** Lists available workspaces. Needs `workspace.read`. */
     workspaces(): ModWorkspaceInfo[];
     /** Lists available workspaces. Needs `workspace.read`. */

@@ -36,6 +36,13 @@ export {
  */
 
 export const Id = z.string().min(1).max(200);
+export const GroupId = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .regex(/^[\w.-]+$/);
+
 const text = (max: number) => z.string().max(max);
 
 /** Where a place runs: this computer, or the project's cloud machine. */
@@ -176,7 +183,7 @@ export const MessageInput = z
      */
     typed: z.literal(true).optional(),
     /** Optional client origin for telemetry (e.g. `'cli'` for follow-up messages sent from the CLI). */
-    source: z.enum(['cli']).optional(),
+    source: z.enum(['cli', 'mod']).optional(),
   })
   .refine(
     m => m.text.trim() || m.attachments.length,
@@ -185,13 +192,18 @@ export const MessageInput = z
 export type MessageInput = z.infer<typeof MessageInput>;
 
 /**
- * A thread started by a client that isn't a window, such as `loop`: made in the project's main checkout with its first
- * message, without opening it, so the app's open thread stays as it is. What's left out is the app's, as for a thread
- * started in the app.
+ * Start a thread with its first message without changing the open thread or draft.
+ * Defaults to the workspace's main checkout and the app's settings.
  */
 export const StartThreadInput = z
   .strictObject({
+    /** Origin for telemetry; defaults to the CLI. */
+    source: z.enum(['user', 'mod']).optional(),
     workspaceId: Id,
+    /** Direct membership on the main checkout; with a worktree, asserts its current project (including 'default'). */
+    workspaceGroupId: GroupId.optional(),
+    /** An existing worktree in this workspace. Determines the thread's placement and project. */
+    worktreeId: Id.optional(),
     /** The id to give it, so the client can follow its events from the first one; a new one when absent. */
     id: Id.optional(),
     text: text(200_000),
@@ -223,6 +235,7 @@ export const QueueMessageInput = z
     intent: MessageIntent.optional(),
     /** Overrides `messageWhileRunning` (and the bot steer default) for this message. */
     mode: MessageWhileRunning.optional(),
+    source: z.literal('mod').optional(),
     /** Target thread to queue into; defaults to the active thread. */
     threadId: Id.optional(),
     /**
