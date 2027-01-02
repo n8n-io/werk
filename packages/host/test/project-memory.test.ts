@@ -101,6 +101,22 @@ test('leaving a project does not restore a deleted workspace fact on later turns
   assert.doesNotMatch(await refresh(), /Obsolete plan/);
 });
 
+test('a workspace deletion through another store reaches a thread that left its project', async () => {
+  const {store, dir, id, memory, tools} = await fixture();
+  const writer = new JsonMemoryStore(testEnv(join(dir, 'data')), () => []);
+  const {id: threadId} = store.createThread(id, 'Reader');
+  store.moveThreadToGroup(id, 'a', threadId);
+  const workspace = {kind: 'workspace', workspaceId: id} as const;
+  const saved = await memory.apply(workspace, add('Previous deadline'), 'user');
+  assert.ok(saved);
+  const refresh = (await tools(threadId)).sections?.[0]?.refreshContext;
+  assert.ok(refresh);
+  store.moveThreadToGroup(id, 'default', threadId);
+  assert.match(await refresh(), /Previous deadline/);
+  await writer.apply(workspace, {kind: 'remove', entryId: saved.id}, 'user');
+  assert.doesNotMatch(await refresh(), /Previous deadline/);
+});
+
 test('project stays a workspace alias only while Projects is disabled', async () => {
   const {store, id, memory} = await fixture();
   let enabled = false;

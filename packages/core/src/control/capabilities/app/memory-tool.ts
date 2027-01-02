@@ -470,14 +470,9 @@ export async function memoryTools(
     ].join('\n');
 
   // A sibling can save through a different store instance, without firing this provider's watcher.
-  let latest = initial;
-
   const refreshContext = async () => {
-    if (!latest.key && !groupKey() && pool) return context(latest);
-
     const loaded = await load();
     if (loaded.key !== groupKey()) return '<memory>\n(empty)\n</memory>';
-    latest = loaded;
     pool = loaded.sections.flatMap(x => x.entries);
     poolFor = loaded.key;
     loadedAt = Date.now();
