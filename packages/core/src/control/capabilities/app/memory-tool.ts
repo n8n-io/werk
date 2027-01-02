@@ -177,6 +177,8 @@ export interface MemoryToolsOptions {
    * approval, whatever `askFirst` says; only an addition in a turn the user typed is saved at once (`typedTurn`).
    */
   group?: () => MemoryScope | undefined;
+  /** With Projects disabled, legacy callers use 'project' for workspace memory. */
+  projectsEnabled?: () => boolean;
   /**
    * The number of the turn in progress when a message the user typed in the app started it: never another thread's
    * message, a bot's, a schedule, or one from an outside channel. Whether the text follows from that
@@ -335,7 +337,9 @@ export async function memoryTools(
   const scopeOf = (input: Input) => {
     if (input.scope !== 'project') return input.scope;
 
-    return opts.group ? 'named-project' : 'workspace';
+    return opts.group && (opts.projectsEnabled?.() ?? true)
+      ? 'named-project'
+      : 'workspace';
   };
 
   const groupKey = () => {
@@ -466,10 +470,14 @@ export async function memoryTools(
     ].join('\n');
 
   // A sibling can save through a different store instance, without firing this provider's watcher.
+  let latest = initial;
+
   const refreshContext = async () => {
-    if (!initial.key && !groupKey() && !poolFor) return context(initial);
+    if (!latest.key && !groupKey() && pool) return context(latest);
+
     const loaded = await load();
     if (loaded.key !== groupKey()) return '<memory>\n(empty)\n</memory>';
+    latest = loaded;
     pool = loaded.sections.flatMap(x => x.entries);
     poolFor = loaded.key;
     loadedAt = Date.now();

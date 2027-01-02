@@ -84,6 +84,53 @@ async function fixture() {
   return {dir, store, id, memory, scope, ctx, tools};
 }
 
+test('leaving a project does not restore a deleted workspace fact on later turns', async () => {
+  const {store, id, memory, tools} = await fixture();
+  const {id: threadId} = store.createThread(id, 'Reader');
+  const workspace = {kind: 'workspace', workspaceId: id} as const;
+  const saved = await memory.apply(workspace, add('Obsolete plan'), 'user');
+  assert.ok(saved);
+  const refresh = (await tools(threadId)).sections?.[0]?.refreshContext;
+  assert.ok(refresh);
+  assert.match(await refresh(), /Obsolete plan/);
+  store.moveThreadToGroup(id, 'a', threadId);
+  await refresh();
+  await memory.apply(workspace, {kind: 'remove', entryId: saved.id}, 'user');
+  store.moveThreadToGroup(id, 'default', threadId);
+  assert.doesNotMatch(await refresh(), /Obsolete plan/);
+  assert.doesNotMatch(await refresh(), /Obsolete plan/);
+});
+
+test('project stays a workspace alias only while Projects is disabled', async () => {
+  const {store, id, memory} = await fixture();
+  let enabled = false;
+  const tool = (
+    await memoryTools({
+      store: memory,
+      threadId: 'reader',
+      ...projectMemoryScopes(store, id),
+      group: () => undefined,
+      projectsEnabled: () => enabled,
+    })
+  ).tools.memory;
+
+  assert.ok(tool);
+  const input = {
+    action: 'remember',
+    scope: 'project',
+    text: 'Workspace convention',
+  };
+
+  const approval = await tool.policy.approval?.(input, {} as never);
+  await tool.run(input, {approved: approval?.action} as never);
+  const search = async () =>
+    (await tool.run({action: 'search', scope: 'project'}, {} as never)).output;
+
+  assert.match(await search(), /Workspace convention/);
+  enabled = true;
+  assert.doesNotMatch(await search(), /Workspace convention/);
+});
+
 test('a group scope has its own key', () => {
   assert.equal(
     memoryScopeKey({kind: 'group', workspaceId: 'p', groupId: 'g'}),
