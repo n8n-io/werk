@@ -225,6 +225,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             },
             ...projectMemoryScopes(store, workspaceId),
             typedTurn: () => typedTurn(ctx, threadId),
+            projectsEnabled: () => projectsEnabled(ctx),
             // Asked on every call: the thread or its worktree can move to another named project.
             group: () =>
               threadMemoryScopes(

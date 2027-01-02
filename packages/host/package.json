@@ -40,6 +40,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
     "@n8n-werk/config": "workspace:*",
     "@types/pg": "^8.23.1",
     "ai": "^7.0.181",

@@ -10,16 +10,13 @@ import {
  * the records; this is only their view in the prompt.
  */
 
-/** About 500 tokens: what working memory may take of every request. Everything else is a search away. */
-export const MEMORY_CONTEXT_CHARS = 2000;
+/** 2,000 characters each for user and workspace memory; 4,000 for the named project. */
+export const MEMORY_CONTEXT_CHARS = 8000;
 
 /**
  * How many entries of a topic the context lists; the rest are a topic away, so memory stays a short index as it grows.
  */
 const TOPIC_PREVIEW = 2;
-
-/** How many entries a section without topics lists; the rest are a search away. */
-const FLAT_PREVIEW = 10;
 
 export interface MemorySection {
   /** Heading for the entries, e.g. "Yours" or "github.com/acme/api". */
@@ -92,89 +89,155 @@ function memoryIndexLine(e: MemoryEntry): string {
 const isGoal = (e: MemoryEntry, now: number) =>
   e.kind === 'goal' && (!e.expires || e.expires > now);
 
-/**
- * Memory as every session starts with it, shortest first: current goals, then the core entries (pinned, or picked by
- * dreaming) in full, then an index of the rest grouped by topic: the first `TOPIC_PREVIEW` of each topic, one short
- * line each, and how many more the topic holds, opened with the memory tool. Whatever doesn't fit in `maxChars` is
- * left for the memory tool's search, and the text says so. Entries come in the store's order. A `flat` section has
- * no topics: its entries follow the core ones as one list, up to `FLAT_PREVIEW`.
- */
+const goalsHeading = '## Current goals';
+
+function omission(count: number) {
+  return count
+    ? `(${count} more ${count === 1 ? 'entry' : 'entries'}: use memory(action: "search"))`
+    : '';
+}
+
+/** Keep each section's entries together even when it borrows space from another. */
+function renderSection(section: MemorySection, budget: number, now: number) {
+  // A notice can cost more than the last few facts. Try the facts alone first.
+  const full = fitSection(section, budget, now, false);
+
+  return full.left ? fitSection(section, budget, now, true) : full;
+}
+
+function fitSection(
+  section: MemorySection,
+  budget: number,
+  now: number,
+  notify: boolean,
+) {
+  const entries = section.entries.filter(
+    e => e.kind !== 'goal' || isGoal(e, now),
+  );
+
+  const heading = `## ${section.title}`;
+  const goals: string[] = [];
+  const lines: string[] = [];
+  let left = entries.length;
+  let used = 0;
+  let priorityOverflow = false;
+
+  // Count a leading newline per line, including headings and any omission notice.
+  const footer = (count: number) =>
+    notify && count ? 1 + omission(count).length : 0;
+
+  function add(line: string, goal = false) {
+    const cost =
+      line.length + 1 + (goal && !goals.length ? goalsHeading.length + 1 : 0);
+
+    const title = lines.length || !goal || left > 1 ? heading.length + 1 : 0;
+    if (used + cost + title + footer(left - 1) > budget) return false;
+    (goal ? goals : lines).push(line);
+    used += cost;
+    left--;
+
+    return true;
+  }
+
+  const facts = entries.filter(e => e.kind !== 'goal');
+  for (const e of entries)
+    if (e.kind === 'goal' && !add(memoryIndexLine(e), true))
+      priorityOverflow = true;
+  for (const e of [
+    ...facts.filter(e => e.pinned),
+    ...facts.filter(e => !e.pinned && e.core),
+  ])
+    if (!add(memoryLine(e))) priorityOverflow = true;
+
+  const topics = new Map<string, MemoryEntry[]>();
+
+  for (const e of facts) {
+    if (e.pinned || e.core) continue;
+    if (section.flat) add(memoryIndexLine(e));
+    else topics.set(e.topic, [...(topics.get(e.topic) ?? []), e]);
+  }
+
+  for (const [topic, group] of topics) {
+    let shown = 0;
+
+    for (const e of group.slice(0, TOPIC_PREVIEW)) {
+      const prefix = shown ? '' : `### ${topic}\n`;
+      if (add(prefix + memoryIndexLine(e))) shown++;
+    }
+
+    if (shown && shown < group.length) {
+      const note = `- (${group.length - shown} more: open topic ${topic})`;
+
+      if (
+        used + heading.length + 1 + note.length + 1 + footer(left) <=
+        budget
+      ) {
+        lines.push(note);
+        used += note.length + 1;
+      }
+    }
+  }
+
+  if (notify && left && used + heading.length + 1 + footer(left) <= budget) {
+    lines.push(omission(left));
+    used += footer(left);
+  }
+
+  if (lines.length) {
+    lines.unshift(heading);
+    used += heading.length + 1;
+  }
+
+  return {goals, lines, used, left, priorityOverflow};
+}
+
+/** Reserve user/project/workspace shares first, then lend unused space to overflowing sections. */
 export function renderMemory(
   sections: readonly MemorySection[],
   maxChars = MEMORY_CONTEXT_CHARS,
   now = Date.now(),
 ): string {
-  let used = 0;
-  let left = 0;
-  const out: string[] = [];
+  if (!(maxChars > 0)) return '';
+  const active = sections.filter(s => s.entries.length);
+  const scopes = active.map(s => {
+    if (s.flat) return 'project';
 
-  const fits = (line: string) => {
-    if (used + line.length > maxChars) {
-      left++;
+    return s.entries[0]?.scope.kind === 'user' ? 'user' : 'workspace';
+  });
 
-      return false;
-    }
-
-    used += line.length + 1;
-
-    return true;
-  };
-
-  const goals = sections.flatMap(s => s.entries.filter(e => isGoal(e, now)));
-  const goalLines = goals.map(memoryIndexLine).filter(fits);
-  if (goalLines.length) out.push('## Current goals', ...goalLines);
-
-  for (const s of sections) {
-    const rest = s.entries.filter(e => e.kind !== 'goal');
-    if (!rest.length) continue;
-    const core = rest
-      .filter(e => e.pinned || e.core)
-      .map(e => memoryLine(e))
-      .filter(fits);
-
-    const topics = new Map<string, MemoryEntry[]>();
-    const others = rest.filter(e => !e.pinned && !e.core);
-
-    if (s.flat) {
-      core.push(
-        ...others.slice(0, FLAT_PREVIEW).map(memoryIndexLine).filter(fits),
-      );
-
-      left += Math.max(0, others.length - FLAT_PREVIEW);
-    } else
-      for (const e of others)
-        topics.set(e.topic, [...(topics.get(e.topic) ?? []), e]);
-
-    const byTopic: [string, string[]][] = [];
-
-    for (const [topic, entries] of topics) {
-      const lines = entries
-        .slice(0, TOPIC_PREVIEW)
-        .map(memoryIndexLine)
-        .filter(fits);
-
-      const more = entries.length - TOPIC_PREVIEW;
-
-      if (more > 0) {
-        const note = `- (${more} more: open topic ${topic})`;
-        if (fits(note)) lines.push(note);
-        else left += more;
-      }
-
-      if (lines.length) byTopic.push([topic, lines]);
-    }
-
-    if (!core.length && !byTopic.length) continue;
-    out.push(`## ${s.title}`, ...core);
-    for (const [topic, lines] of byTopic) out.push(`### ${topic}`, ...lines);
-  }
-
-  if (left)
-    out.push(
-      `(${left} more ${left === 1 ? 'entry' : 'entries'}: search them with the memory tool.)`,
+  // Additional workspace scopes (e.g. a repo and its local checkout) share one reservation.
+  const parts = active.map((section, i) => {
+    const scope = scopes[i];
+    const share = scope === 'project' ? 0.5 : 0.25;
+    const budget = Math.floor(
+      (maxChars * share) / scopes.filter(s => s === scope).length,
     );
 
-  return out.join('\n');
+    return {section, result: renderSection(section, budget, now)};
+  });
+
+  // The first line doesn't need its leading newline.
+  let spare = maxChars + 1 - parts.reduce((sum, p) => sum + p.result.used, 0);
+  const overflow = parts
+    .filter(p => p.result.left)
+    .sort(
+      (a, b) =>
+        Number(b.result.priorityOverflow) - Number(a.result.priorityOverflow),
+    );
+
+  for (const part of overflow) {
+    if (spare <= 0) break;
+    const budget = part.result.used + spare;
+    part.result = renderSection(part.section, budget, now);
+    spare = budget - part.result.used;
+  }
+
+  const goals = parts.flatMap(p => p.result.goals);
+
+  return [
+    ...(goals.length ? [goalsHeading, ...goals] : []),
+    ...parts.flatMap(p => p.result.lines),
+  ].join('\n');
 }
 
 /** A fact the Observer thinks is worth keeping beyond its thread. */
