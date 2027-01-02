@@ -80,9 +80,19 @@ export interface HostModContext {
     deliver(threadId: string, message: ModDeliverMessage): string | null;
   };
   readonly threads: {
+    start(input: ModStartThreadInput): Promise<string>;
+    message(threadId: string, text: string): Promise<void>;
+    stop(threadId: string): Promise<void>;
+    turn(threadId: string, beforeSeq?: number): Promise<CoreEvent[]>;
+    toolOutput(threadId: string, seq: number): Promise<string | null>;
     events(threadId: string): readonly CoreEvent[];
     running(threadId: string): boolean;
     owner(threadId: string): ModThreadOwner | undefined;
+    /** Confirm a pending ordinary-thread request in Werk before sending the response. */
+    confirmResponse(
+      threadId: string,
+      msg: Extract<ClientMsg, {type: 'approval.respond'}>,
+    ): Promise<void>;
     respondApproval(
       threadId: string,
       msg: Extract<ClientMsg, {type: 'approval.respond'}>,
@@ -152,6 +162,7 @@ export interface HostModContext {
   };
   /** Read-only workspace metadata, enablement state, and thread listing. */
   readonly workspace: {
+    overview(): ModWorkspaceOverview;
     /** Lists available workspaces. Needs `workspace.read`. */
     workspaces(): ModWorkspaceInfo[];
     /** Lists available workspaces. Needs `workspace.read`. */
@@ -264,6 +275,7 @@ export interface ModManifest {
     | 'tasks.write'
     | 'threads.approvals'
     | 'threads.attachments'
+    | 'threads.control'
     | 'threads.create'
     | 'threads.deliver'
     | 'threads.draft'
@@ -930,6 +942,17 @@ export interface ModDeliverMessage {
   external?: ExternalOrigin;
 }
 
+export interface ModStartThreadInput {
+  workspaceId: string;
+  text: string;
+  workspaceGroupId?: string;
+  worktreeId?: string;
+  modelId?: string;
+  effort?: string;
+  contextLimit?: number;
+  policy?: 'ask' | 'auto' | 'read-only' | 'yolo';
+}
+
 export interface ModThreadOwner {
   bot: ModBotInfo;
   threadTitle?: string;
@@ -1328,6 +1351,32 @@ export interface ModPromptInput {
   placeholder?: string;
   defaultValue?: string;
   confirmLabel?: string;
+}
+
+export interface ModWorkspaceOverview {
+  workspaces: {
+    id: string;
+    name: string;
+    groups?: {id: string; name: string}[];
+    worktrees?: {id: string; name: string; workspaceGroupId?: string}[];
+  }[];
+  threads: {
+    id: string;
+    title: string;
+    workspaceId: string;
+    workspaceGroupId?: string;
+    worktreeId?: string;
+    status: ThreadStatus;
+    createdAt: number;
+    updatedAt: number;
+    lastTurnStatus?: TurnStatus;
+  }[];
+  settings: {
+    defaultModelId: string | null;
+    models: {id: string; name: string}[];
+    policy: ApprovalPolicy;
+    featureFlags: {projects: boolean};
+  };
 }
 
 export interface ModWorkspaceInfo {
@@ -1781,6 +1830,18 @@ export interface ModPickOptionView {
   label: string;
   description?: string;
 }
+
+export type ThreadStatus = 'idle' | 'running' | 'waiting';
+
+export type TurnStatus =
+  | 'cancelled'
+  | 'completed'
+  | 'context-full'
+  | 'failed'
+  | 'interrupted'
+  | 'step-limit';
+
+export type ApprovalPolicy = 'ask' | 'auto' | 'read-only' | 'yolo';
 
 export type McpServerState =
   | 'authorizing'

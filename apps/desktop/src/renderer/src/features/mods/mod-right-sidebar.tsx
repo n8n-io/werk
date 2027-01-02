@@ -50,6 +50,7 @@ const PERMISSION_LABELS: Record<ModPermission, string> = {
   'threads.draft': 'Open a new thread with a prompt filled in',
   'threads.create': 'Create and embed native Werk threads owned by this mod',
   'threads.prompt': 'Add dynamic context to threads',
+  'threads.control': 'Start, message and stop threads with confirmation',
   'threads.approvals': 'Answer approval prompts',
   'threads.attachments': 'Save and read thread attachments',
   'agent.tools': 'Register tools that agents can call in threads and bots',

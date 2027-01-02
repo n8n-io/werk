@@ -27,6 +27,7 @@ import {CloudThreadGit} from '../git/thread-git/cloud';
 import {LocalThreadGit} from '../git/thread-git/local';
 import type {ThreadGit} from '../git/thread-git/thread-git';
 import {requireProjects} from '../issues/projects-flag';
+import {worktreeProblem} from '../sources';
 import type {ThreadMeta} from '../stores/workspace-store';
 import {NEW_THREAD_TITLE, titleFrom} from '../stores/workspace/thread-index';
 import {smallThreadModel} from '../thread-model';
@@ -55,7 +56,9 @@ import {
   earlierEventsPage,
   searchThreadsView,
 } from '../views/workspace';
+import {groupOfThread} from '../worktrees/thread-move';
 import {
+  placementOf,
   worktreeService,
   type WorktreeService,
 } from '../worktrees/worktree-service';
@@ -241,6 +244,17 @@ export function threadHandlers(
       ? `t:${at}`
       : `c:${at.workspaceId}:${at.worktreeId ?? ''}:${at.placement ?? ''}`;
 
+  function requirePlacement(where: 'local' | 'cloud') {
+    if (where === 'cloud' && !ctx.cloud.enabled) throw new CloudOffError();
+    if (!ctx.placements().includes(where))
+      throw new Error(
+        where === 'cloud'
+          ? (ctx.cloud.setupProblem() ??
+              'Cloud threads need a cloud sandbox. Set one up in Settings.')
+          : 'Threads on this host run in the cloud.',
+      );
+  }
+
   return {
     newThread(workspaceId, worktreeId, placement, parentId, groupId) {
       if (groupId !== undefined) {
@@ -302,14 +316,7 @@ export function threadHandlers(
         ? (worktree.placement ?? 'local')
         : (placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local'));
 
-      if (where === 'cloud' && !ctx.cloud.enabled) throw new CloudOffError();
-      if (!ctx.placements().includes(where))
-        throw new Error(
-          where === 'cloud'
-            ? (ctx.cloud.setupProblem() ??
-                'Cloud threads need a cloud sandbox. Set one up in Settings.')
-            : 'Threads on this host run in the cloud.',
-        );
+      requirePlacement(where);
       ctx.activate(
         workspaceId,
         null,
@@ -1034,7 +1041,10 @@ export function threadHandlers(
     },
 
     async startThread({
+      source: requestedSource,
       workspaceId,
+      workspaceGroupId,
+      worktreeId,
       id,
       text,
       attachments,
@@ -1047,17 +1057,43 @@ export function threadHandlers(
       autoTitle,
       observeOnFinish,
     }) {
-      if (!store.workspace(workspaceId)) throw new Error('Project not found.');
+      const source = requestedSource ?? 'cli';
+      // Resolve the destination after attachment preparation: a worktree may have moved meanwhile.
+      const prepared = await prepareAttachments(attachments);
+      const project = store.workspace(workspaceId);
+      if (!project) throw new Error('Project not found.');
       if (ctx.bots.ofWorkspace(workspaceId))
         throw new Error('A bot has just the one conversation.');
       if (id && store.thread(id))
         throw new Error('That thread already exists.');
-      const prepared = await prepareAttachments(attachments);
-      const placement = ctx.defaultPlacementFor
-        ? ctx.defaultPlacementFor(workspaceId)
-        : ctx.env.cloudOnly
-          ? 'cloud'
-          : 'local';
+
+      if (workspaceGroupId !== undefined) {
+        requireProjects(ctx);
+        store.threadGroup(workspaceId, workspaceGroupId);
+      }
+
+      const worktree = project.worktrees?.find(w => w.id === worktreeId);
+      if (worktreeId !== undefined && !worktree)
+        throw new WorktreeNotFoundError();
+      const placement = worktree
+        ? placementOf(worktree)
+        : (ctx.defaultPlacementFor?.(workspaceId) ??
+          (ctx.env.cloudOnly ? 'cloud' : 'local'));
+
+      if (worktree) {
+        if (
+          workspaceGroupId !== undefined &&
+          groupOfThread(project, {worktreeId}).id !== workspaceGroupId
+        )
+          throw new Error('That worktree is no longer in this project.');
+        // Never silently fall back to a different checkout for an explicit destination.
+        requirePlacement(placement);
+
+        if (placement === 'local') {
+          const problem = worktreeProblem(worktree, project.sources);
+          if (problem) throw new Error(problem);
+        }
+      }
 
       ctx.runtime(workspaceId, null, [], undefined, placement);
       // The app's model, effort and context window unless asked for others, checked as a thread the agent starts is.
@@ -1076,10 +1112,11 @@ export function threadHandlers(
         workspaceId,
         text,
         modelId,
-        undefined,
+        worktreeId,
         placement,
         {
           ...threadOwnSettings(settings, modelId),
+          ...(!worktree && workspaceGroupId && {workspaceGroupId}),
           ...(choice && {
             effort: choice.effort,
             contextLimit: choice.contextLimit,
@@ -1087,7 +1124,7 @@ export function threadHandlers(
           ...(policy && {policy}),
           ...(unattended && {unattended}),
           ...(id && {id}),
-          source: 'cli',
+          source,
         },
       ).id;
 
@@ -1111,9 +1148,9 @@ export function threadHandlers(
         text,
         attachments: saved,
         firstTurn,
-        telemetrySource: 'cli' as const,
+        telemetrySource: source,
         telemetryIsNewThread: true,
-      };
+      } as const;
 
       if (ctx.gitQueue.holds(threadId)) {
         const queuedId = ctx.queue.add(threadId, message);
@@ -1121,7 +1158,7 @@ export function threadHandlers(
         if (queuedId) {
           ctx.trackMessageSent?.(threadId, {
             delivery: 'queue',
-            explicitSource: 'cli',
+            explicitSource: source,
             isNewThread: true,
             hasAttachments: saved.length > 0,
           });
@@ -1130,7 +1167,7 @@ export function threadHandlers(
         await ctx.startTurn(threadId, message);
         ctx.trackMessageSent?.(threadId, {
           delivery: 'send',
-          explicitSource: 'cli',
+          explicitSource: source,
           isNewThread: true,
           hasAttachments: saved.length > 0,
         });

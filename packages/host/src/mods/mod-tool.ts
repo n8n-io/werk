@@ -588,7 +588,13 @@ export function modAppTool(mods: ModManager, opts?: ModAppToolOptions): Tool {
 
           if (opts?.inspect && firstRender.url) {
             const bridge = await startModCheckRpcBridge((method, payload) =>
-              mods.callRpc(input.id!, method, payload),
+              mods.callRpc(
+                input.id!,
+                method,
+                payload,
+                opts?.workspaceId,
+                'agent',
+              ),
             );
 
             try {
@@ -748,6 +754,7 @@ export function modAppTool(mods: ModManager, opts?: ModAppToolOptions): Tool {
             input.method,
             input.payload,
             opts?.workspaceId,
+            'agent',
           );
 
           const serialized =
