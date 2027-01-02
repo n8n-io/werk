@@ -7,11 +7,14 @@ import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
 import {mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {basename, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 
+import {McpServer} from '@modelcontextprotocol/server';
+import {StdioServerTransport} from '@modelcontextprotocol/server/stdio';
 import {memoryTools} from '@n8n-werk/core';
+import type {z} from 'zod';
 
 import {JsonMemoryStore} from '../../src/stores/memory-store';
 
@@ -27,7 +30,7 @@ const cases = {
 
 const group = {kind: 'group', workspaceId: 'demo', groupId: 'aurora'} as const;
 
-export function projectMemory(dataDir: string): ReturnType<typeof memoryTools> {
+function projectMemory(dataDir: string): ReturnType<typeof memoryTools> {
   return memoryTools({
     store: new JsonMemoryStore({dataDir}),
     threadId: 'demo',
@@ -58,11 +61,14 @@ async function evaluate(name: string, prompt: string, dataDir: string) {
   const provider = await projectMemory(dataDir);
   const section = provider.sections?.[0];
   assert.ok(section);
-  const fixture = fileURLToPath(
-    new URL('../../../mcp/evals/project-memory.ts', import.meta.url),
-  );
+  const args = [
+    '--import',
+    import.meta.resolve('tsx'),
+    fileURLToPath(import.meta.url),
+    '--serve',
+    dataDir,
+  ];
 
-  const args = ['--import', import.meta.resolve('tsx'), fixture, dataDir];
   const instructions = join(dataDir, 'instructions.md');
   await writeFile(
     instructions,
@@ -156,7 +162,34 @@ async function evaluate(name: string, prompt: string, dataDir: string) {
   }
 }
 
-if (import.meta.main) {
+if (process.argv[2] === '--serve') {
+  const dir = process.argv[3];
+  assert.ok(dir && basename(dir).startsWith('project-memory-eval-'));
+  const provider = await projectMemory(dir);
+  const memory = provider.tools.memory;
+  assert.ok(memory);
+  const server = new McpServer({name: 'werk', version: '1.0.0'});
+  server.registerTool(
+    'memory',
+    {
+      description: memory.spec.description,
+      inputSchema: memory.spec.inputSchema as z.ZodObject,
+    },
+    async input => {
+      const approval = await memory.policy.approval?.(input, {} as never);
+      const result = await memory.run(input, {
+        approved: approval?.action,
+      } as never);
+
+      return {
+        content: [{type: 'text', text: result.output}],
+        isError: !result.ok,
+      };
+    },
+  );
+
+  await server.connect(new StdioServerTransport());
+} else {
   console.log(modelId);
 
   for (const [name, prompt] of Object.entries(cases)) {
