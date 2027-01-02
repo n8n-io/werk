@@ -27,7 +27,6 @@ const RECALL_PER_PRE_STEP = 10;
 
 import type {NoteSource} from '../../../intelligence/context/notes.ts';
 import {
-  MEMORY_CONTEXT_CHARS,
   memoryLine,
   renderMemory,
 } from '../../../intelligence/memory/long-term.ts';
@@ -89,7 +88,7 @@ const Input = z.object({
     .enum(['user', 'workspace', 'project', 'named-project', 'system'])
     .optional()
     .describe(
-      "remember: 'user' for the user's own preferences, in every workspace; 'workspace' (default; 'project' is accepted as an alias) for facts about this workspace/codebase; 'named-project' for facts that hold only for the named project this thread belongs to (a group of threads and worktrees in this workspace), when it is in one, e.g. a decision or constraint the user states for it. Adding one is saved at once in a turn the user's own message started; in any other turn (another thread's message, a bot's, a schedule), and every update or forget, it waits for the user's approval on a card, and the result says which; 'system' for how an outside system the user works with behaves (a data tool, service or product used across workspaces), named in system. search: limits the search to one. update/forget: must match the entry's scope if given.",
+      "Use 'project' (alias 'named-project') for facts specific to this thread's named project, 'workspace' for shared codebase facts, 'user' for preferences across workspaces or 'system' for an outside system. Remember defaults to the current named project, otherwise workspace. Project additions in typed turns can save directly; other project changes need approval. Search defaults to all readable scopes; update and forget must match the entry's scope.",
     ),
   system: z
     .string()
@@ -128,7 +127,7 @@ const Input = z.object({
     .max(60)
     .optional()
     .describe(
-      'remember/update: lowercase words joined by -, e.g. "testing"; reuse an existing topic when one fits. Leave it out for scope \'named-project\', whose memory has no topics. open: the topic to open.',
+      'remember/update: lowercase words joined by -, e.g. "testing"; reuse an existing topic when one fits. Leave it out for scope \'project\', whose memory has no topics. open: the topic to open.',
     ),
   artifact: MemoryArtifact.optional().describe(
     'remember/update: a reusable file to keep with the entry, e.g. a SQL query or script that took work to get right: {name: "keep_rate.sql", body: "..."}. The summary says what it is for.',
@@ -307,6 +306,13 @@ const MEMORY_BODY = [
   'When the user explicitly corrects a standing rule or fact, search for the old wording in the relevant scope. Use action "update" with the exact entry_id, matching scope, corrected text and from: "user". Replace obsolete details too ([] to clear). Never add a conflicting second entry. Keep workspace corrections in this workspace, not in global preferences. If the target or lasting intent is unclear, ask rather than guess. Follow one-off exceptions ("just this time") without changing memory.',
 ].join('\n');
 
+const PROJECT_MEMORY = [
+  '## Project memory',
+  'Actively maintain shared project memory for other threads. Before finishing, save durable decisions and their rationale, requirements, constraints, architecture choices and reusable findings without waiting to be asked. Use memory(action: "remember", scope: "project") for a new fact.',
+  'Check existing facts first. Search with scope "project" for missing details, not the general SQL view. For a changed decision, propose an update to the matching entry instead of adding a contradiction. Distinguish decisions from verified live state.',
+  'Skip routine fixes, task progress, temporary workarounds and facts readily available from Git, Linear or GitHub. Never save secrets or personal data.',
+].join('\n');
+
 /** How long recall goes on with the entries it read before reading them again, for what was saved since. */
 const POOL_FRESH_MS = 60_000;
 
@@ -325,6 +331,13 @@ export async function memoryTools(
 
   const groupNow = () => opts.group?.();
 
+  // Providers without named projects retain the legacy workspace alias.
+  const scopeOf = (input: Input) => {
+    if (input.scope !== 'project') return input.scope;
+
+    return opts.group ? 'named-project' : 'workspace';
+  };
+
   const groupKey = () => {
     const group = groupNow();
 
@@ -339,7 +352,7 @@ export async function memoryTools(
       user,
       ...(group ? [group] : []),
       project,
-      ...(opts.alsoRead ?? []),
+      ...(opts.alsoRead ?? []).filter(s => s.kind !== 'group'),
     ].filter((s, i, all) => all.findIndex(o => sameScope(o, s)) === i);
   };
 
@@ -352,14 +365,8 @@ export async function memoryTools(
   };
 
   const load = async () => {
-    const group = groupNow();
-    const key = group ? memoryScopeKey(group) : '';
-    const scopes = [
-      user,
-      ...(group ? [group] : []),
-      project,
-      ...(opts.alsoRead ?? []),
-    ].filter((s, i, all) => all.findIndex(o => sameScope(o, s)) === i);
+    const key = groupKey();
+    const scopes = scopesNow();
 
     const sections = await Promise.all(
       scopes.map(async scope => ({
@@ -378,7 +385,7 @@ export async function memoryTools(
   const sections = initial.sections;
   /**
    * What recall picks from: kept up to date with what's saved during the session, so an entry saved in one thread can
-   * come up in another already open. The context block stays as it was rendered, to keep the prompt's cache.
+   * come up in another already open. The next turn also refreshes the project context.
    */
   let pool: MemoryEntry[] | undefined = sections.flatMap(s => s.entries);
   let poolFor = initial.key;
@@ -420,7 +427,7 @@ export async function memoryTools(
       }
     }
 
-    return pool ?? [];
+    return poolFor === groupKey() ? (pool ?? []) : [];
   };
 
   // Rules for a moment told in the current turn, so a second UI edit doesn't repeat the first one's.
@@ -444,7 +451,7 @@ export async function memoryTools(
 
   const render = (shown: typeof sections) =>
     [
-      renderMemory(shown, opts.maxChars ?? MEMORY_CONTEXT_CHARS),
+      renderMemory(shown, opts.maxChars),
       systems.length
         ? `## Outside systems (search with scope system)\n${systems.map(s => `- ${s.name}: ${plural(s.count, 'entry', 'entries')}`).join('\n')}`
         : '',
@@ -452,21 +459,22 @@ export async function memoryTools(
       .filter(Boolean)
       .join('\n');
 
-  let rendered = render(sections);
-  let renderedFor = initial.key;
+  const context = (loaded: typeof initial) =>
+    [
+      ...(loaded.key ? [PROJECT_MEMORY] : []),
+      `<memory>\n${render(loaded.sections) || '(empty)'}\n</memory>`,
+    ].join('\n');
 
-  // Rendered again only when the thread moved to another named project (or out of one): what it reads changed.
-  const context = async () => {
-    if (groupKey() !== renderedFor) {
-      const loaded = await load();
-      rendered = render(loaded.sections);
-      renderedFor = loaded.key;
-      pool = loaded.sections.flatMap(x => x.entries);
-      poolFor = loaded.key;
-      loadedAt = Date.now();
-    }
+  // A sibling can save through a different store instance, without firing this provider's watcher.
+  const refreshContext = async () => {
+    if (!initial.key && !groupKey() && !poolFor) return context(initial);
+    const loaded = await load();
+    if (loaded.key !== groupKey()) return '<memory>\n(empty)\n</memory>';
+    pool = loaded.sections.flatMap(x => x.entries);
+    poolFor = loaded.key;
+    loadedAt = Date.now();
 
-    return `<memory>\n${rendered || '(empty)'}\n</memory>`;
+    return context(loaded);
   };
 
   // Outside systems' entries are only read once the work touches one, then kept for the session.
@@ -623,7 +631,7 @@ export async function memoryTools(
       );
 
     const scope = writableScope(entry.scope);
-    const reqScope = input.scope === 'project' ? 'workspace' : input.scope;
+    const reqScope = scopeOf(input);
     if (
       !scope ||
       (reqScope && reqScope !== scope) ||
@@ -653,9 +661,11 @@ export async function memoryTools(
             'Use update with entry_id to replace an existing memory.',
           );
 
-        const group = input.scope === 'named-project' ? groupNow() : undefined;
+        const target = scopeOf(input);
+        const group =
+          !target || target === 'named-project' ? groupNow() : undefined;
 
-        if (input.scope === 'named-project' && !group)
+        if (target === 'named-project' && !group)
           throw new Error(
             "This thread is not in a named project. Use scope 'workspace' for facts about this codebase.",
           );
@@ -832,7 +842,11 @@ export async function memoryTools(
       if (!approved && input.action === 'open') {
         const topic = input.topic!.trim().toLowerCase();
         // A query takes up to 10 scopes.
-        const all = [...scopesNow(), ...systemScopes];
+        const all = [
+          ...scopesNow().filter(s => s.kind !== 'group'),
+          ...systemScopes,
+        ];
+
         const found: MemoryEntry[] = [];
         for (let i = 0; i < all.length; i += 10)
           found.push(
@@ -867,12 +881,13 @@ export async function memoryTools(
 
       if (!approved) {
         const scopes = scopesNow();
+        const target = scopeOf(input);
         const searched =
           input.scope === 'user'
             ? [user]
-            : input.scope === 'workspace' || input.scope === 'project'
+            : target === 'workspace'
               ? scopes.filter(s => s.kind !== 'user' && s.kind !== 'group')
-              : input.scope === 'named-project'
+              : target === 'named-project'
                 ? scopes.filter(s => s.kind === 'group')
                 : input.scope === 'system'
                   ? input.system
@@ -918,6 +933,7 @@ export async function memoryTools(
         // Search past thread transcripts alongside explicit memories when the host provides a thread index.
         const workspaceFilter = input.workspace ?? input.project;
         const wantThreads =
+          target !== 'named-project' &&
           Boolean(opts.searchThreads) &&
           (Boolean(input.query) ||
             Boolean(workspaceFilter) ||
@@ -933,6 +949,12 @@ export async function memoryTools(
               limit: 12,
             }).catch(() => [] as ThreadSearchHit[])
           : [];
+
+        // A thread may move while search or a linked entry is being read.
+        if (searched.some(s => s.kind === 'group' && !sameScope(s, groupNow())))
+          throw new Error(
+            'Project changed during memory search. Search again.',
+          );
 
         const sections: string[] = [];
 
@@ -979,8 +1001,7 @@ export async function memoryTools(
         opts.onUsage?.({
           kind: 'search',
           action: 'search',
-          scopeKind:
-            input.scope === 'project' ? 'workspace' : (input.scope ?? 'all'),
+          scopeKind: target ?? 'all',
           resultCount: found.length,
           ...(wantThreads && {threadHitCount: threadHits.length}),
         });
@@ -1149,8 +1170,11 @@ export async function memoryTools(
         slot: 'memory',
         title: 'Long-term memory',
         body: MEMORY_BODY,
-        context: await context(),
-        ...(opts.group && {refreshContext: context}),
+        context:
+          initial.key === groupKey()
+            ? context(initial)
+            : await refreshContext(),
+        ...(opts.group && {refreshContext}),
       },
     ],
     notes: [recall],

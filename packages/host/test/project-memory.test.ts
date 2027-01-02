@@ -4,12 +4,15 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import {memoryTools} from '@n8n-werk/core';
+import {memoryTools, Session} from '@n8n-werk/core';
 import {
   type MemoryScope,
   memoryScopeKey,
   PROJECT_MEMORY_TOPIC,
 } from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
+import {simulateReadableStream} from 'ai';
+import {MockLanguageModelV4} from 'ai/test';
 
 import type {AppContext} from '../src/app-context.ts';
 import {fileStorage} from '../src/data/file-storage.ts';
@@ -78,7 +81,7 @@ async function fixture() {
       group: () => threadMemoryScopes(store, id, threadId, true).group,
     });
 
-  return {store, id, memory, scope, ctx, tools};
+  return {dir, store, id, memory, scope, ctx, tools};
 }
 
 test('a group scope has its own key', () => {
@@ -134,6 +137,81 @@ test('a thread reads the memory of the named project it is in now', async () => 
   assert.equal(group(plain.id), undefined);
 });
 
+test('an open thread gets a sibling’s save on its next turn and drops it on a project move', async t => {
+  const {dir, store, id, memory, scope, tools} = await fixture();
+  const writer = store.createThread(id, 'Writer');
+  const reader = store.createThread(id, 'Reader');
+  for (const thread of [writer, reader])
+    store.moveThreadToGroup(id, 'a', thread.id);
+  await memory.apply(scope('b'), add('Launch B ships in June'), 'user');
+
+  const model = new MockLanguageModelV4({
+    doStream: async () => ({
+      stream: simulateReadableStream({
+        chunks: [
+          {type: 'text-start' as const, id: 't'},
+          {type: 'text-delta' as const, id: 't', delta: 'Ready.'},
+          {type: 'text-end' as const, id: 't'},
+          {
+            type: 'finish' as const,
+            finishReason: {unified: 'stop' as const, raw: 'stop'},
+            usage: {
+              inputTokens: {
+                total: 10,
+                noCache: 10,
+                cacheRead: 0,
+                cacheWrite: 0,
+              },
+              outputTokens: {total: 5, text: 5, reasoning: 0},
+            },
+          },
+        ],
+      }),
+    }),
+  });
+
+  const session = new Session({
+    model,
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    loadTools: () => tools(reader.id),
+    onEvent() {},
+  });
+
+  t.after(() => session.dispose());
+
+  const nextTurn = async () => {
+    await session.handle({type: 'session.message', text: 'What is new?'});
+    // Old turns stay in history; only inspect what the model was told this turn.
+    const last = model.doStreamCalls
+      .at(-1)!
+      .prompt.findLast(m => m.role === 'user');
+
+    return JSON.stringify(last?.content);
+  };
+
+  assert.doesNotMatch(await nextTurn(), /Launch A|Launch B/);
+
+  const tool = (await tools(writer.id, false, () => 1)).tools.memory!;
+  const input = {
+    action: 'remember',
+    text: 'Launch A ships in March',
+    from: 'user',
+  };
+
+  const approval = await tool.policy.approval!(input, {} as never);
+  await tool.run(input, {approved: approval!.action} as never);
+  const [saved] = await memory.find({scopes: [scope('a')]});
+  assert.equal(saved?.text, input.text);
+  const updated = await nextTurn();
+  assert.match(updated, /Launch A ships in March/);
+  assert.doesNotMatch(updated, /Launch B/);
+
+  store.moveThreadToGroup(id, 'b', reader.id);
+  const moved = await nextTurn();
+  assert.match(moved, /Launch B ships in June/);
+  assert.doesNotMatch(moved, /Launch A/);
+});
+
 test("a thread finds its own named project's entries and nobody else's", async () => {
   const {store, id, memory, scope, tools} = await fixture();
   const inA = store.createThread(id, 'In A');
@@ -142,6 +220,15 @@ test("a thread finds its own named project's entries and nobody else's", async (
   await memory.apply(scope('a'), add('Launch A ships in March'), 'user');
   await memory.apply(scope('b'), add('Launch B ships in June'), 'user');
 
+  const writer = (await tools(inA.id, false, () => 1)).tools.memory!;
+  const input = {
+    action: 'remember',
+    scope: 'workspace',
+    text: 'Launch tooling ships in July',
+  };
+
+  const approval = await writer.policy.approval!(input, {} as never);
+  await writer.run(input, {approved: approval!.action} as never);
   const provider = await tools(inA.id);
   const tool = provider.tools.memory!;
   const search = async (t: typeof tool, input: object = {}) =>
@@ -156,16 +243,28 @@ test("a thread finds its own named project's entries and nobody else's", async (
   assert.doesNotMatch(provider.sections![0]!.context!, /June/);
   assert.match(await search(tool), /March/);
   assert.doesNotMatch(await search(tool), /June/);
-  assert.match(await search(tool, {scope: 'named-project'}), /March/);
-  assert.doesNotMatch(await search(tool, {scope: 'workspace'}), /March|June/);
+  const workspace = await search(tool, {scope: 'workspace'});
+  assert.match(workspace, /July/);
+  assert.doesNotMatch(workspace, /March|June/);
+
+  // The first entry must stay searchable even beyond the project preview.
+  for (let i = 0; i < 64; i++)
+    await memory.apply(scope('a'), add(`Checklist item ${i}`), 'user');
+
+  for (const scope of ['project', 'named-project']) {
+    const hits = await search(tool, {scope});
+    assert.match(hits, /March/);
+    assert.doesNotMatch(hits, /June|July/);
+  }
 
   const outside = await tools(loose.id);
   assert.doesNotMatch(outside.sections![0]!.context!, /March|June/);
   assert.doesNotMatch(await search(outside.tools.memory!), /March|June/);
-  assert.doesNotMatch(
-    await search(outside.tools.memory!, {scope: 'named-project'}),
-    /March|June/,
-  );
+  for (const scope of ['project', 'named-project'])
+    assert.doesNotMatch(
+      await search(outside.tools.memory!, {scope}),
+      /March|June|July/,
+    );
 
   // The same session after a move: the next turn's context and searches are the new project's.
   store.moveThreadToGroup(id, 'b', inA.id);
@@ -189,7 +288,7 @@ test("an addition to the named project's memory is saved at once in a turn the u
   const remember = async (text: string, from?: string, with_ = tool) => {
     const input = {
       action: 'remember',
-      scope: 'named-project',
+      scope: 'project',
       text,
       ...(from && {from}),
     };
@@ -265,6 +364,25 @@ test("an addition to the named project's memory is saved at once in a turn the u
   const out = await tool.run(forget, {approved: approval!.action} as never);
   assert.match(out.output, /^Not saved yet/);
   assert.equal((await entries()).length, 2);
+
+  const correction = {
+    action: 'update',
+    scope: 'project',
+    entry_id: first!.id,
+    text: 'We ship on Mondays',
+    from: 'user',
+  };
+
+  const edit = await tool.policy.approval!(correction, {} as never);
+  const pendingEdit = await tool.run(correction, {
+    approved: edit!.action,
+  } as never);
+
+  const proposalId = pendingEdit.meta?.memoryProposal?.id;
+  assert.ok(proposalId);
+  assert.equal((await memory.get(first!.id))?.text, 'We ship on Fridays');
+  await memoryHandlers(ctx).memoryApprove(proposalId);
+  assert.equal((await memory.get(first!.id))?.text, 'We ship on Mondays');
 
   // A bot or a reviewer is given no typed turn: nothing of theirs is saved without a card.
   const unattended = (await tools(thread.id)).tools.memory!;
@@ -487,7 +605,7 @@ test('a stale approval fails with the reason, which the card keeps, and is not a
 });
 
 test('nobody reads a pending proposal: not the context, a search, or another thread', async () => {
-  const {store, id, memory, scope, tools} = await fixture();
+  const {store, id, memory, scope, tools, ctx} = await fixture();
   const thread = store.createThread(id, 'In A');
   const other = store.createThread(id, 'Also in A');
   store.moveThreadToGroup(id, 'a', thread.id);
@@ -513,7 +631,9 @@ test('nobody reads a pending proposal: not the context, a search, or another thr
   assert.deepEqual(await memory.scopes(), []);
 
   // The proposing thread, a session opened after it, and one in the same project.
-  for (const p of [provider, await tools(thread.id), await tools(other.id)]) {
+  const sibling = await tools(other.id);
+
+  for (const p of [provider, await tools(thread.id), sibling]) {
     assert.doesNotMatch(await p.sections![0]!.refreshContext!(), /[Zz]ebra/);
 
     for (const search of [
@@ -527,6 +647,11 @@ test('nobody reads a pending proposal: not the context, a search, or another thr
         /[Zz]ebra/,
       );
   }
+
+  // Refresh must also work without the host rebuilding the tool provider.
+  const [proposal] = await memory.proposals([scope('a')]);
+  await memoryHandlers(ctx).memoryApprove(proposal!.id);
+  assert.match(await sibling.sections![0]!.refreshContext!(), /Zebra rollout/);
 });
 
 test('deleting a named project deletes its memory and pending proposals, and nothing else', async () => {
