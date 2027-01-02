@@ -5,6 +5,8 @@ import { Select as SelectPrimitive } from "@base-ui/react/select"
 import { cn } from "cn"
 import { ChevronDownIcon, CheckIcon, ChevronUpIcon } from "lucide-react"
 
+import { usePickerBackStep } from "@/lib/use-back-steps"
+
 import {
   menuCheckClass,
   menuCheckableClass,
@@ -37,7 +39,11 @@ const selectGroupClass = menuGroupClass
 
 const selectLabelClass = menuLabelClass
 
-const Select = SelectPrimitive.Root
+function Select<Value, Multiple extends boolean | undefined = false>(
+  props: SelectPrimitive.Root.Props<Value, Multiple> & { open?: never; defaultOpen?: never }
+) {
+  return <SelectPrimitive.Root {...props} {...usePickerBackStep(props.onOpenChange)} />
+}
 
 function SelectGroup({ className, ...props }: SelectPrimitive.Group.Props) {
   return (

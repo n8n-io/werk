@@ -27,5 +27,11 @@ All desktop UI tokens live in `apps/desktop/src/renderer/src/styles/`:
 5. **Cross-surface parity**
    - Canvas pages (`packages/host/src/canvas/kit.css`) mirror `n8n-light.css` / `n8n-dark.css`.
    - Sandboxed mods receive computed tokens from `apps/desktop/src/renderer/src/features/mods/mod-slot-renderer.tsx` (including on `data-user-theme` changes).
-6. **Automated enforcement**
+6. **Phones and touch**
+   - **Layout:** `useIsMobile()` decides on the phone layout, and `max-md:` styles follow it. Don't add width checks of your own for it: a phone held sideways is wider than `md`.
+   - **Back:** on a phone the system's Back closes what's in front, one thing at a time. Dialogs, menus, popovers and pickers from `components/ui` and `MobileSheet` already do. An overlay made by hand calls `useOverlayBackStep(open, close)`, and a new screen or page joins `layers` in `mobile-shell.tsx`.
+   - **Hover:** nothing may be reachable by hover alone. Show it under `[@media(hover:none)]` as well.
+   - **Code:** a Monaco editor as tall as its content calls `leaveTouchToPage(host)`, or swiping on it won't scroll the page.
+7. **Automated enforcement**
    - `apps/desktop/test/design-tokens.test.ts` and `apps/desktop/test/theme.test.ts` run in `pnpm test` and CI to block undefined tokens, low-contrast pink text, raw Tailwind palette colors, and desktop ↔ canvas ↔ mod drift.
+   - `apps/desktop/test/back-step-coverage.test.ts` blocks popups and overlays that Back would skip.

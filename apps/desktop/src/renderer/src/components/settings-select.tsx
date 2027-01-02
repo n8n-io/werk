@@ -2,6 +2,7 @@ import {Menu as MenuPrimitive} from '@base-ui/react/menu';
 import {CheckIcon, ChevronDownIcon, InfoIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
+import {DropdownMenu} from '@/components/ui/dropdown-menu';
 import {
   menuCheckClass,
   menuCheckableClass,
@@ -185,7 +186,7 @@ export function SettingsSelect({
   );
 
   return (
-    <MenuPrimitive.Root>
+    <DropdownMenu>
       {tooltip ? (
         <Tooltip>
           <TooltipTrigger render={trigger} />
@@ -217,7 +218,7 @@ export function SettingsSelect({
           </MenuPrimitive.Popup>
         </MenuPrimitive.Positioner>
       </MenuPrimitive.Portal>
-    </MenuPrimitive.Root>
+    </DropdownMenu>
   );
 }
 

@@ -178,16 +178,14 @@
     padding-inline: 24px;
   }
 }
-@media (max-width: 767px) {
-  .code-guide-toolbar {
-    padding: 6px 10px;
-    gap: 6px;
-  }
-  .code-guide-intro,
-  .code-guide-chapter {
-    padding: 14px 16px;
-  }
-  .code-guide-comment {
-    padding: 16px;
-  }
+/* The phone layout (lib/use-is-mobile.ts), which a phone on its side has too although it's wider. */
+.code-guide[data-mobile] .code-guide-toolbar {
+  padding: 6px 10px;
+  gap: 6px;
+}
+.code-guide[data-mobile] :is(.code-guide-intro, .code-guide-chapter) {
+  padding: 14px 16px;
+}
+.code-guide[data-mobile] .code-guide-comment {
+  padding: 16px;
 }

@@ -452,6 +452,9 @@ export function App() {
   // Terminals and tabs need a host on this machine; without one their buttons are hidden.
   const local = localApi();
   const isMobile = useIsMobile();
+  // Folding or narrowing into the phone layout keeps the open thread in front; starting on a phone shows the Inbox.
+  const [beenWide, setBeenWide] = useState(!isMobile);
+  if (!isMobile && !beenWide) setBeenWide(true);
   const newTabPlacements = useNewTabPlacements();
   const terminalCwds = useTerminalCwds();
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
@@ -8345,8 +8348,9 @@ export function App() {
                       dispatch({type: 'cover', cover: {kind: 'usage'}})
                     }
                     onOpenPalette={() => palette.current?.open()}
-                    onLeaveCovers={() => {
-                      dispatch({type: 'leave'});
+                    startOnContent={beenWide}
+                    onLeaveCovers={then => {
+                      dispatch({type: 'leave'}, then);
                       if (showingChanges) closePage('changes');
                       if (showingConflicts) closePage('conflicts');
                       if (showingContextPage) closePage('context');

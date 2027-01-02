@@ -4,11 +4,13 @@ import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu
 import { cn } from "cn"
 import { ChevronRightIcon } from "lucide-react"
 
+import { usePopupBackStep } from "@/lib/use-back-steps"
+
 import { menuItemClass, menuLabelClass, menuPopupClass, menuSeparatorClass } from "./menu-styles"
 
 /** A menu that opens where the user right-clicks its trigger, in the look of the app's other menus. */
-function ContextMenu({ ...props }: ContextMenuPrimitive.Root.Props) {
-  return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />
+function ContextMenu(props: Omit<ContextMenuPrimitive.Root.Props, "actionsRef">) {
+  return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} {...usePopupBackStep(props)} />
 }
 
 function ContextMenuTrigger({ ...props }: ContextMenuPrimitive.Trigger.Props) {

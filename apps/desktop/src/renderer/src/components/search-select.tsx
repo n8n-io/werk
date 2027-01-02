@@ -2,6 +2,7 @@ import {Combobox} from '@base-ui/react/combobox';
 import {CheckIcon, ChevronDownIcon, SearchIcon} from 'lucide-react';
 import {type ReactNode, useMemo} from 'react';
 
+import {ComboboxRoot} from '@/components/ui/combobox';
 import {
   menuCheckClass,
   menuMetaClass,
@@ -90,7 +91,7 @@ export function SearchSelect({
   );
 
   return (
-    <Combobox.Root
+    <ComboboxRoot
       items={items}
       value={selected}
       disabled={disabled}
@@ -215,6 +216,6 @@ export function SearchSelect({
           </Combobox.Popup>
         </Combobox.Positioner>
       </Combobox.Portal>
-    </Combobox.Root>
+    </ComboboxRoot>
   );
 }

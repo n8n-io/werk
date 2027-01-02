@@ -52,6 +52,7 @@ import {WithSplitMenu} from '@/features/panes';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
 import {isShortcut, shortcutHint} from '@/lib/shortcuts';
+import {useOverlayBackStep} from '@/lib/use-back-steps';
 import {cn} from '@/lib/utils';
 
 import {AgentReview} from './agent-review';
@@ -1312,6 +1313,15 @@ function CommitMenu({
     ? `${state.unpushed} ${state.unpushed === 1 ? 'commit' : 'commits'}`
     : '';
 
+  const shown = open && (canCommit || canPush);
+
+  const close = () => {
+    setOpen(false);
+    flow.cancel();
+  };
+
+  useOverlayBackStep(shown, close);
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (message.trim()) await flow.commit(message.trim());
@@ -1357,16 +1367,13 @@ function CommitMenu({
             <span className="hidden @4xl/toolbar:inline">Commit</span>
             <ChevronDownIcon size={14} />
           </Button>
-          {open && (canCommit || canPush) && (
+          {shown && (
             <>
               <button
                 type="button"
                 aria-label="Close"
                 className="fixed inset-0 z-40 cursor-default"
-                onClick={() => {
-                  setOpen(false);
-                  flow.cancel();
-                }}
+                onClick={close}
               />
               {flow.warning ? (
                 <div className={cn(POPOVER, 'text-[12px]')}>
@@ -1496,6 +1503,7 @@ export function ReviewMenu({
   const {threadId, comments, quotes} = review;
   const count = comments.length + quotes.length;
   const [open, setOpen] = useState(false);
+  useOverlayBackStep(open, () => setOpen(false));
   const [summary, setSummary] = useState('');
   const canPostPr = Boolean(
     pr && pr.state !== 'merged' && pr.state !== 'closed' && onPostPrReview,

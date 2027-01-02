@@ -11,6 +11,7 @@ import {createPortal} from 'react-dom';
 
 import {useReducedMotion} from '@/lib/accessibility';
 import {useLatest} from '@/lib/hooks';
+import {useOverlayBackStep} from '@/lib/use-back-steps';
 import {cn} from '@/lib/utils';
 
 const DISMISS_DISTANCE_PX = 88;
@@ -20,7 +21,8 @@ const EXIT_MS = 180;
 /**
  * Full-width bottom sheet for mobile overlays (Git, Workspace tools, Bot panel,
  * Memory topics). Supports enter/exit transitions, swipe-to-dismiss on the
- * handle/header, body scroll lock, focus restoration, and visualViewport height.
+ * handle/header, body scroll lock, focus restoration, and staying above the
+ * on-screen keyboard.
  */
 export function MobileSheet({
   open,
@@ -41,12 +43,17 @@ export function MobileSheet({
 }): ReactNode {
   const titleId = useId();
   const close = useLatest(onClose);
+  useOverlayBackStep(open, onClose);
   const reduced = useReducedMotion();
   const [rendered, setRendered] = useState(open);
   const [visible, setVisible] = useState(false);
   const [dragY, setDragY] = useState(0);
   const [dragging, setDragging] = useState(false);
-  const [viewportH, setViewportH] = useState<number | null>(null);
+  // The part of the screen the keyboard leaves free; null where the browser can't tell or the page is zoomed in.
+  const [viewport, setViewport] = useState<{
+    top: number;
+    height: number;
+  } | null>(null);
 
   const sheetRef = useRef<HTMLDivElement>(null);
   const dragStartRef = useRef<{
@@ -114,11 +121,22 @@ export function MobileSheet({
     const vv = window.visualViewport;
 
     const syncViewport = () => {
-      if (vv) setViewportH(Math.round(vv.height));
+      if (!vv) return;
+      const top = Math.round(vv.offsetTop);
+      const height = Math.round(vv.height);
+
+      setViewport(prev => {
+        if (vv.scale > 1.01) return null;
+
+        return prev?.top === top && prev.height === height
+          ? prev
+          : {top, height};
+      });
     };
 
     syncViewport();
     vv?.addEventListener('resize', syncViewport);
+    vv?.addEventListener('scroll', syncViewport);
 
     // Move focus into the dialog if it isn't already inside.
     const focusTimer = window.setTimeout(() => {
@@ -133,9 +151,9 @@ export function MobileSheet({
       window.clearTimeout(focusTimer);
       window.removeEventListener('keydown', onKey, true);
       vv?.removeEventListener('resize', syncViewport);
+      vv?.removeEventListener('scroll', syncViewport);
       if (root) root.inert = wasInert;
       document.body.style.overflow = prevOverflow;
-      setViewportH(null);
       previousFocusRef.current?.focus?.({preventScroll: true});
     };
   }, [open, close]);
@@ -179,10 +197,10 @@ export function MobileSheet({
 
   if (!rendered) return null;
 
-  const heightStyle = viewportH
+  const heightStyle = viewport
     ? {
-        maxHeight: `${Math.round(viewportH * (tall ? 0.9 : 0.82))}px`,
-        ...(tall ? {height: `${Math.round(viewportH * 0.9)}px`} : {}),
+        maxHeight: `${Math.round(viewport.height * (tall ? 0.9 : 0.82))}px`,
+        ...(tall ? {height: `${Math.round(viewport.height * 0.9)}px`} : {}),
       }
     : undefined;
 
@@ -194,7 +212,11 @@ export function MobileSheet({
         : {transform: 'translateY(100%)'};
 
   return createPortal(
-    <div inert={!open} className="fixed inset-0 z-50 flex flex-col justify-end">
+    <div
+      inert={!open}
+      style={viewport ? {...viewport, bottom: 'auto'} : undefined}
+      className="fixed inset-0 z-50 flex flex-col justify-end"
+    >
       <div
         aria-hidden
         onClick={onClose}
@@ -211,9 +233,9 @@ export function MobileSheet({
         tabIndex={-1}
         style={{...heightStyle, ...translateStyle}}
         className={cn(
-          'relative z-10 flex w-full flex-col overflow-hidden rounded-t-[20px] border-t border-hairline bg-surface shadow-(--shadow-lg) outline-none pb-[env(safe-area-inset-bottom)]',
+          'relative z-10 flex w-full flex-col overflow-hidden rounded-t-[20px] border-t border-hairline bg-surface shadow-(--shadow-lg) outline-none pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]',
           !dragging && 'transition-transform duration-200 ease-out',
-          !viewportH && (tall ? 'h-[88dvh]' : 'max-h-[82dvh]'),
+          !viewport && (tall ? 'h-[88dvh]' : 'max-h-[82dvh]'),
         )}
       >
         {/* Drag handle + swipeable header */}

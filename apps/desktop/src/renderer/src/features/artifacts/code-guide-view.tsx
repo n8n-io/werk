@@ -337,6 +337,7 @@ function CodeGuideContent({
       tabIndex={-1}
       role="tabpanel"
       aria-label={guide.title}
+      data-mobile={isMobile || undefined}
       className="code-guide absolute inset-0 flex outline-none"
       onKeyDown={event => {
         if (event.key === 'Escape') {

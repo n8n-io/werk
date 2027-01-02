@@ -262,6 +262,19 @@
   );
 }
 
+/*
+ * The phone layout, which a phone on its side has too although it's wider than `md`. lib/use-is-mobile.ts decides and
+ * marks the root.
+ */
+@custom-variant max-md {
+  @media (width < 48rem) {
+    @slot;
+  }
+  &:where(:root[data-phone] *) {
+    @slot;
+  }
+}
+
 /* macOS draws its window controls over the top-left corner of the window. */
 @custom-variant darwin (&:where(body[data-platform="darwin"]:not([data-fullscreen]) *));
 /* Windows and Linux draw their Window Controls Overlay over the top bar. */

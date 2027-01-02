@@ -11,6 +11,7 @@ import {useState} from 'react';
 import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {host} from '@/lib/host';
+import {useOverlayBackStep} from '@/lib/use-back-steps';
 import {cn} from '@/lib/utils';
 
 import {Inline} from './ask-card';
@@ -41,6 +42,7 @@ export function AgentReview({
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
+  useOverlayBackStep(open, () => setOpen(false));
   const {reviewing, findings, findingsStale, agentReview: run} = review;
 
   const toDecide = (findings?.findings ?? []).filter(

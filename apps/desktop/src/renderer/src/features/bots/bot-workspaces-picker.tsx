@@ -3,6 +3,7 @@ import {CheckIcon, ChevronDownIcon, LayersIcon, SearchIcon} from 'lucide-react';
 import {useMemo, useState} from 'react';
 
 import {FolderIcon} from '@/components/icons';
+import {ComboboxRoot} from '@/components/ui/combobox';
 import {
   menuCheckClass,
   menuSearchClass,
@@ -70,7 +71,7 @@ export function BotWorkspacesPicker({
   );
 
   return (
-    <Combobox.Root
+    <ComboboxRoot
       multiple
       items={items}
       value={picked.length ? picked : [ALL]}
@@ -160,6 +161,6 @@ export function BotWorkspacesPicker({
           </Combobox.Popup>
         </Combobox.Positioner>
       </Combobox.Portal>
-    </Combobox.Root>
+    </ComboboxRoot>
   );
 }

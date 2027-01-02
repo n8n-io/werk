@@ -4,10 +4,11 @@ import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
 import { KeyHint } from "@/components/ui/command"
+import { usePopupBackStep } from "@/lib/use-back-steps"
 import { XIcon } from "lucide-react"
 
-function Dialog({ ...props }: DialogPrimitive.Root.Props) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />
+function Dialog(props: Omit<DialogPrimitive.Root.Props, "actionsRef">) {
+  return <DialogPrimitive.Root data-slot="dialog" {...props} {...usePopupBackStep(props)} />
 }
 
 function DialogTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
